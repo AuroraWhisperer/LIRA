@@ -56,6 +56,42 @@ test('built-in opening profiles and fixed canvas styles keep their own settings'
     { openingPixelQuality: 'low', openingPixelAudioVolume: '0.2' });
 });
 
+test('a fixed bunny scene reads the shared pet and logo transform while another opening is active', () => {
+  const settings = { ...DEFAULT_SETTINGS, openingStyle: 'classic', openingBunnyPet: 'dog',
+    openingBunnyLogo: 'custom', openingBunnyLogoAngle: '-27', openingBunnyLogoY: '43.25', openingBunnyLogoScale: '140' };
+  const data = getOpeningConfig({ settings: { get: () => settings } });
+  const projected = projectOverlayResponse('opening', '/api/opening/config', data);
+  const bunny = resolveOpeningAppearance(projected, { style: 'bunny-loading' });
+  assert.equal(bunny.bunnyPet, 'dog');
+  assert.equal(bunny.bunnyLogo, 'custom');
+  assert.equal(bunny.bunnyLogoAngle, -27);
+  assert.equal(bunny.bunnyLogoY, 43.25);
+  assert.equal(bunny.bunnyLogoScale, 140);
+  assert.equal(resolveOpeningAppearance(projected, { style: 'original' }).style, 'classic');
+  for (const values of [{ openingBunnyLogoX: ' ' }, { openingBunnyLogoScale: 0 }, { openingBunnyLogoAngle: 190 }]) {
+    assert.ok(normalizeSettingsPatch(values, DEFAULT_SETTINGS).error);
+  }
+});
+
+test('fixed openings choose audio from their own profile in scenes and independent sources', async () => {
+  const { mergeConfig, parseConfig } = await loadModuleExports(
+    path.join(__dirname, '../../public/js/overlays/opening.js'), { URLSearchParams });
+  const data = getOpeningConfig({ settings: { get: () => ({ openingStyle: 'bunny-loading', openingEnabled: 'true' }) } });
+  for (const style of ['classic', 'pixel-cassette']) {
+    const audioUrl = `/opening-media/${style}.mp3`;
+    data.styles[style].audioUrl = audioUrl;
+    const output = projectOverlayResponse('opening', '/api/opening/config', data);
+    const scene = resolveOpeningAppearance(output, { style });
+    assert.equal(scene.audio, 'browser');
+    assert.equal(scene.audioUrl, audioUrl);
+    assert.equal(resolveOpeningAppearance({ ...output, previewMuted: true }, { style }).audio, 'none');
+    const query = '?style=bunny-loading';
+    const direct = mergeConfig({ ...output, ...output.styles[style] }, parseConfig(query), new URLSearchParams(query));
+    assert.equal(direct.audio, 'none');
+    assert.equal(direct.audioUrl, '');
+  }
+});
+
 test('opening media serves only the two selected style files and revokes a cleared selection', async t => {
   const dataDir = createScratchDirectory('opening-selected-media-');
   fs.mkdirSync(path.join(dataDir, 'opening-music'));

@@ -2,11 +2,13 @@
 
 const { getInitial, now } = require('../shared/utils');
 const { toSimplifiedChinese } = require('../shared/chinese-text');
-const { sameCloudSongs, matchesLegacyTruncatedUpload } = require('../shared/cloud-song-snapshot');
+const { MAX_LIBRARY_SONGS, sameCloudSongs, matchesLegacyTruncatedUpload } = require('../shared/cloud-song-snapshot');
 const { createCloudSongSyncStore } = require('./cloud-song-sync-store');
 
+const SONG_DELETE_BATCH_SIZE = 500;
+
 function assertSongImportLimit(count) {
-  if (count <= 5000) return;
+  if (count <= MAX_LIBRARY_SONGS) return;
   throw Object.assign(new Error('结果歌库超过 5000 首，无法完整同步；请先在歌库整理至 5000 首以内。'), {
     code: 'SONG_IMPORT_LIMIT_EXCEEDED',
     statusCode: 422,
@@ -107,11 +109,14 @@ function createSongStore(songDb) {
     return songDb.prepare('SELECT * FROM songs WHERE id = ?').get(Number(id));
   }
 
-  function deleteSongWithinTransaction(id) {
-    const songId = Number(id);
-    songDb.prepare('UPDATE queue SET song_id = NULL WHERE song_id = ?').run(songId);
-    songDb.prepare('UPDATE requests SET song_id = NULL WHERE song_id = ?').run(songId);
-    songDb.prepare('DELETE FROM songs WHERE id = ?').run(songId);
+  function deleteSongsWithinTransaction(ids) {
+    for (let offset = 0; offset < ids.length; offset += SONG_DELETE_BATCH_SIZE) {
+      const batch = ids.slice(offset, offset + SONG_DELETE_BATCH_SIZE);
+      const placeholders = batch.map(() => '?').join(', ');
+      songDb.prepare(`UPDATE queue SET song_id = NULL WHERE song_id IN (${placeholders})`).run(...batch);
+      songDb.prepare(`UPDATE requests SET song_id = NULL WHERE song_id IN (${placeholders})`).run(...batch);
+      songDb.prepare(`DELETE FROM songs WHERE id IN (${placeholders})`).run(...batch);
+    }
   }
 
   function listCategoryRows() {
@@ -138,15 +143,15 @@ function createSongStore(songDb) {
         return withTransaction(
           () => {
             const categoryName = song.categoryName || '默认';
-            const category = ensureCategoryWithinTransaction(categoryName);
             const updatedAt = song.updatedAt || now();
             const enabled = song.isEnabled ? 1 : 0;
 
             if (song.id !== null && song.id !== undefined) {
-              const existing = songDb
-                .prepare('SELECT id, request_price, song_clip FROM songs WHERE id = ?')
-                .get(Number(song.id));
+              const existing = readSongById(song.id);
               if (!existing) throw new Error('歌曲不存在。');
+              // A filtered-out song can change while its form is open. Rebase the draft in the write transaction.
+              const edited = (field) => !song.editedFields || song.editedFields.includes(field);
+              const categoryId = edited('categoryName') ? ensureCategoryWithinTransaction(categoryName).id : existing.category_id;
               songDb
                 .prepare(
                   `
@@ -158,24 +163,25 @@ function createSongStore(songDb) {
             `,
                 )
                 .run(
-                  song.name,
-                  song.namePinyin || getInitial(song.name),
-                  song.nameInitial || getInitial(song.name),
-                  song.artist || '',
-                  category.id,
-                  enabled,
-                  song.note || '',
-                  song.tags || '',
-                  song.language || '',
-                  song.sourcePlatform || '',
-                  song.hasRequestPrice ? song.requestPrice || '' : existing.request_price,
-                  song.hasSongClip ? song.songClip || '' : existing.song_clip,
+                  edited('name') ? song.name : existing.name,
+                  edited('name') ? song.namePinyin || getInitial(song.name) : existing.name_pinyin,
+                  edited('name') ? song.nameInitial || getInitial(song.name) : existing.name_initial,
+                  edited('artist') ? song.artist || '' : existing.artist,
+                  categoryId,
+                  edited('isEnabled') ? enabled : existing.is_enabled,
+                  edited('note') ? song.note || '' : existing.note,
+                  edited('tags') ? song.tags || '' : existing.tags,
+                  edited('language') ? song.language || '' : existing.language,
+                  edited('sourcePlatform') ? song.sourcePlatform || '' : existing.source_platform,
+                  song.hasRequestPrice && edited('requestPrice') ? song.requestPrice || '' : existing.request_price,
+                  song.hasSongClip && edited('songClip') ? song.songClip || '' : existing.song_clip,
                   updatedAt,
                   Number(song.id),
                 );
               return readSongById(song.id);
             }
 
+            const category = ensureCategoryWithinTransaction(categoryName);
             const existing = songDb
               .prepare('SELECT id, request_price, song_clip FROM songs WHERE name = ? AND artist = ? LIMIT 1')
               .get(song.name, song.artist || '');
@@ -217,7 +223,11 @@ function createSongStore(songDb) {
       }
     },
 
-    listRows({ query = '', categories = [], language = '', artist = '', enabledOnly = false } = {}) {
+    listRows({
+      query = '', categories = [], language = '', artist = '', enabledOnly = false,
+      simplifiedLanguage = language && toSimplifiedChinese(language),
+      simplifiedArtist = artist && toSimplifiedChinese(artist),
+    } = {}) {
       const conditions = [];
       const args = [];
       if (query) {
@@ -230,13 +240,13 @@ function createSongStore(songDb) {
         conditions.push(`(song_categories.name IS NOT NULL AND (${categories.map(() => 'lira_simplified_text(song_categories.name) LIKE ?').join(' OR ')}))`);
         args.push(...categories.map((category) => `%${toSimplifiedChinese(category)}%`));
       }
-      if (language) {
+      if (simplifiedLanguage) {
         conditions.push('(lira_simplified_text(songs.language) = ? OR lira_simplified_text(songs.language) LIKE ?)');
-        args.push(toSimplifiedChinese(language), `%${toSimplifiedChinese(language)}%`);
+        args.push(simplifiedLanguage, `%${simplifiedLanguage}%`);
       }
-      if (artist) {
+      if (simplifiedArtist) {
         conditions.push('(lira_simplified_text(songs.artist) = ? OR lira_simplified_text(songs.artist) LIKE ?)');
-        args.push(toSimplifiedChinese(artist), `%${toSimplifiedChinese(artist)}%`);
+        args.push(simplifiedArtist, `%${simplifiedArtist}%`);
       }
       if (enabledOnly) conditions.push('songs.is_enabled = 1');
       const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -322,7 +332,7 @@ function createSongStore(songDb) {
 
     deleteSong(id) {
       return withTransaction(
-        () => deleteSongWithinTransaction(id),
+        () => deleteSongsWithinTransaction([Number(id)]),
         { syncPending: true },
       );
     },
@@ -343,6 +353,10 @@ function createSongStore(songDb) {
 
     countSongs() {
       return songDb.prepare('SELECT COUNT(*) AS count FROM songs').get().count;
+    },
+
+    getSongCounts() {
+      return songDb.prepare('SELECT COUNT(*) AS songCount, COUNT(*) FILTER (WHERE is_enabled = 1) AS enabledSongCount FROM songs').get();
     },
 
     listCategories() {
@@ -397,10 +411,11 @@ function createSongStore(songDb) {
     applyImportUpdate(buildPlan) {
       return withTransaction(
         () => {
-          const plan = buildPlan(store.listRows(), store.listCategories());
+          const currentCategories = store.listCategories();
+          const plan = buildPlan(store.listRows(), currentCategories);
           const total = plan.rows.length - (plan.counts.deleted || 0);
-          for (const id of plan.deletions) deleteSongWithinTransaction(id);
-          const categories = new Map(listCategoryRows().map((row) => [row.name, row]));
+          deleteSongsWithinTransaction(plan.deletions);
+          const categories = new Map(currentCategories.map((row) => [row.name, row]));
           let createdCategories = 0;
           for (const { id, song } of plan.changes) {
             const categoryName = song.categoryName || '默认';
@@ -468,6 +483,7 @@ function createSongStore(songDb) {
         FROM songs
         LEFT JOIN song_categories ON song_categories.id = songs.category_id
         WHERE songs.is_enabled = 1
+        ORDER BY songs.name, songs.artist
       `,
         )
         .all();

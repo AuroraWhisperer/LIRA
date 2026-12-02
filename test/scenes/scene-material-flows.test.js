@@ -195,7 +195,6 @@ test('correcting a desktop clock import adds the background once at canvas size'
   await desktop.locator('#otherClockFeature input[accept=".zip"]').setInputFiles({ name: 'bg.zip', mimeType: 'application/zip', buffer: zip });
   await desktop.getByRole('button', { name: /前往.*导入/ }).click();
   await desktop.getByRole('dialog', { name: '确认添加样式' }).getByRole('button', { name: '添加样式' }).click();
-  await desktop.getByRole('button', { name: /添加到画布：.*小背景/ }).click();
   await editor.locator('.scene-editor-item.is-selected[data-component="background"]').waitFor();
   await publish(editor);
   const items = fixture.service.get(scene.document.id).document.items;

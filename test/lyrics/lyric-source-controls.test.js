@@ -10,15 +10,17 @@ const sourceState = (source, selection = 'auto') => ({
   source, selection,
   qqClient: { supported: true, message: 'QQ 等待播放', artists: [] },
   neteaseClient: { supported: true, message: '网易云等待播放', artists: [] },
+  kugouClient: { supported: true, message: '酷狗等待播放', artists: [] },
 });
 
 async function controlsFixture(api, initial = sourceState('internal')) {
   const window = new EventTarget();
-  const inputs = ['auto', 'qq-client', 'netease-client'].map((value) => ({ name: 'desktopLyricSource', value }));
+  const inputs = ['auto', 'qq-client', 'netease-client', 'kugou-client'].map((value) => ({ name: 'desktopLyricSource', value }));
   const groups = ['internal', 'external', 'wesing'].map((value) => ({ name: 'desktopLyricSourceGroup', value }));
   const listeners = new Map();
   const elements = new Map();
-  for (const id of ['SourceControls', 'SourceStatus', 'FollowStatus', 'SourceTrack', 'SourceRetry', 'QQStatus', 'NetEaseStatus', 'NetEaseRetry', 'ExternalControls', 'WeSingSettings']) elements.set(`desktopLyric${id}`, {
+  for (const id of ['SourceControls', 'SourceStatus', 'FollowStatus', 'SourceTrack', 'SourceRetry', 'QQStatus',
+    'NetEaseStatus', 'NetEaseRetry', 'KugouStatus', 'KugouRetry', 'ExternalControls', 'WeSingSettings']) elements.set(`desktopLyric${id}`, {
     querySelectorAll: (selector) => selector === 'input[name="desktopLyricSourceGroup"]' ? groups : inputs,
     addEventListener(type, fn) { listeners.set(`${id}:${type}`, [...(listeners.get(`${id}:${type}`) || []), fn]); },
   });
@@ -65,10 +67,22 @@ test('categories retain the last external preference', async () => {
     requests.push([url, source]);
     return { data: sourceState('internal', source) };
   }, sourceState('internal', 'internal'));
-  for (const value of ['external', 'qq-client', 'netease-client', 'wesing', 'internal', 'external']) await f.change(value);
-  assert.equal(f.inputs.find((input) => input.checked).value, 'netease-client');
-  assert.deepEqual(requests, ['auto', 'qq-client', 'netease-client', 'wesing', 'internal', 'netease-client']
+  for (const value of ['external', 'qq-client', 'netease-client', 'kugou-client', 'wesing', 'internal', 'external']) await f.change(value);
+  assert.equal(f.inputs.find((input) => input.checked).value, 'kugou-client');
+  assert.deepEqual(requests, ['auto', 'qq-client', 'netease-client', 'kugou-client', 'wesing', 'internal', 'kugou-client']
     .map((source) => ['/api/playback/lyric-source', source]));
+});
+
+test('Kugou metadata-only feedback displays the track without a lyric credit', async () => {
+  const current = sourceState('kugou-client');
+  Object.assign(current.kugouClient, { message: '已读取歌曲信息，暂无同步歌词', trackTitle: '夜航', artists: ['歌手甲'], lyricSource: '' });
+  const f = await controlsFixture(async () => {}, current);
+  assert.equal(f.elements.get('desktopLyricKugouStatus').textContent, current.kugouClient.message);
+  const track = f.elements.get('desktopLyricSourceTrack');
+  assert.equal(track.hidden, false);
+  assert.ok(track.textContent.includes(current.kugouClient.trackTitle));
+  assert.ok(track.textContent.includes(current.kugouClient.artists[0]));
+  assert.doesNotMatch(track.textContent, /歌词/);
 });
 
 test('source controls stay disabled until the source preference is loaded', async () => {
@@ -102,7 +116,7 @@ test('external retry remains available while another source is preferred', async
   const requests = [];
   const f = await controlsFixture(async (...args) => { requests.push(args); return { data: initial }; }, initial);
   assert.equal(f.inputs.find((input) => input.checked).value, 'qq-client');
-  for (const id of ['SourceRetry', 'NetEaseRetry']) {
+  for (const id of ['SourceRetry', 'NetEaseRetry', 'KugouRetry']) {
     assert.equal(f.listeners.get(`${id}:click`).length, 1);
     f.listeners.get(`${id}:click`)[0]();
     await tick();
@@ -110,6 +124,7 @@ test('external retry remains available while another source is preferred', async
   assert.deepEqual(requests.map(([url, body]) => [url, { ...body }]), [
     ['/api/playback/lyric-source/refresh', { source: 'qq-client' }],
     ['/api/playback/lyric-source/refresh', { source: 'netease-client' }],
+    ['/api/playback/lyric-source/refresh', { source: 'kugou-client' }],
   ]);
 });
 

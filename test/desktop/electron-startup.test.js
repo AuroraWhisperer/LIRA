@@ -6,10 +6,44 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 const { createScratchDirectory, removeScratchDirectory } = require('../helpers/scratch-directory');
+const { launchElectron } = require('../helpers/shared-electron');
 
 const projectDir = path.resolve(__dirname, '../..');
 const entry = path.join(projectDir, require('../../package.json').main);
 const main = path.join(projectDir, 'src/electron/main.js');
+
+test('the usage guide Electron fixture starts its admin page with both flush acknowledgement signatures', { timeout: 30000 }, async t => {
+  const directory = createScratchDirectory('usage-guide-startup-');
+  let electronApp;
+  t.after(async () => {
+    try { await electronApp?.close(); }
+    finally { removeScratchDirectory(directory); }
+  });
+  require('../../scripts/usage-guide-shots/seed-data.cjs').seed(directory);
+  // Keep both the fixture's SQLite databases and its Chromium profile inside this run.
+  const probe = path.join(directory, 'fixture.cjs');
+  fs.writeFileSync(probe, `
+    const manifest = require(${JSON.stringify(require.resolve('../../scripts/usage-guide-shots/manifest'))});
+    manifest.OUT_ROOT = manifest.DATA_DIR = __dirname;
+    require(${JSON.stringify(require.resolve('../../scripts/usage-guide-shots/electron-fixture.cjs'))});
+  `);
+  electronApp = await launchElectron({ cwd: projectDir, args: [probe] });
+  await electronApp.evaluate(async () => {
+    for (let i = 0; i < 150 && !global.usageShots; i++) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    if (!global.usageShots) throw new Error('Usage guide fixture failed to start');
+    await global.usageShots.open('admin');
+  });
+  const page = await electronApp.firstWindow();
+  await page.waitForURL('**/admin?desktop=1');
+  await page.locator('#queueList').waitFor();
+  const replies = await page.evaluate(() => Promise.all([
+    window.musicAPI.confirmShutdownFlush(),
+    window.musicAPI.confirmShutdownFlush(1),
+  ]));
+  for (const reply of replies) assert.equal(reply.error, 'SCREENSHOT_FIXTURE_ONLY');
+});
 
 test('Electron startup reports load failures and exits instead of remaining in the background', {
   skip: process.platform !== 'win32',

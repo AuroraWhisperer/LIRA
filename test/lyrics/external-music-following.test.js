@@ -6,7 +6,7 @@ const { buildMusicRuntime } = require('../../src/server/music-runtime');
 const { routes } = require('../../src/server/routes/playback-routes');
 const { createExternalClientLyricResolver } = require('../../src/music/external-client-lyrics');
 
-async function fixture(t, extra = {}) {
+async function fixture(t, extra = {}, isAuthorized) {
   const samples = {};
   const starts = {};
   const stops = {};
@@ -16,9 +16,10 @@ async function fixture(t, extra = {}) {
     return { start: () => { starts[source] = (starts[source] || 0) + 1; },
       stop: () => { stops[source] = (stops[source] || 0) + 1; } };
   };
-  const runtime = buildMusicRuntime({ dataDir: {}, settingsStore: { getSettings: () => ({}) },
+  const runtime = buildMusicRuntime({ dataDir: {}, isAuthorized, settingsStore: { getSettings: () => ({}) },
     webSocketHub: { broadcast: (message) => messages.push(message) },
     runtimeOptions: { qqClientPlatform: 'win32', neteaseClientPlatform: 'win32', weSingPlatform: 'linux',
+      kugouClientPlatform: 'linux', kugouClientMonitorFactory: monitor('kugou'),
       qqClientMonitorFactory: monitor('qq'), neteaseClientMonitorFactory: monitor('netease'),
       qqClientLyricResolver: async () => ({ source: 'qq', lines: [{ startMs: 0, text: 'QQ line' }] }),
       neteaseClientLyricResolver: async () => ({ source: 'netease', lines: [{ startMs: 0, text: 'NetEase line' }] }), ...extra },
@@ -347,6 +348,123 @@ test('playing without lyrics stays its own source and late inactive results cann
   await sample('netease', 'Paused');
   await sample('qq', 'Stopped');
   assert.equal(runtime.getNowPlayingState().playing, false);
+});
+
+test('KuGou follows the measured playback bar, clears a metadata-only track and hands off to QQ', async (t) => {
+  let time = 100000;
+  t.mock.method(Date, 'now', () => time);
+  const requests = [];
+  const { runtime, samples, sample } = await fixture(t, { kugouClientPlatform: 'win32',
+    kugouClientLyricResolver: async ({ title }) => {
+      requests.push(title);
+      return { source: 'kugou', lines: [{ startMs: 0, text: 'Start' }, { startMs: 45000, text: 'Middle' }] };
+    },
+  });
+  const bar = { detected: true, title: 'Recording', artist: 'Artist', clockSource: 'uia',
+    positionMs: 46000, durationMs: 211000, playbackStatus: 'Paused' };
+  const send = changes => samples.kugou({ ...bar, timelineUpdatedAt: ++time, ...changes });
+  send(); send();
+  await new Promise(setImmediate);
+  assert.equal(runtime.getLyricSource().source, 'kugou-client');
+  assert.equal(runtime.getLyricState().lineText, 'Middle');
+  assert.equal(runtime.getLyricState().playing, false);
+  send({ positionMs: 5000 });
+  assert.equal(runtime.getLyricState().lineText, 'Start');
+  const titleOnly = { title: 'New recording', clockSource: null, positionMs: null, durationMs: null,
+    playbackStatus: 'Unknown' };
+  send(titleOnly); send(titleOnly);
+  assert.equal(runtime.getNowPlayingState().trackTitle, titleOnly.title);
+  assert.equal(runtime.getLyricTimeline().lines.length, 0);
+  assert.deepEqual(requests, ['Recording']);
+  await runtime.selectLyricSource('kugou-client');
+  await sample('qq');
+  assert.equal(runtime.getLyricSource().source, 'qq-client', 'the only playing client wins');
+  assert.equal(runtime.getLyricTimeline().lines[0].text, 'QQ line');
+});
+
+test('KuGou invalidates in-flight lyrics when a revised duration makes the recording ambiguous', async (t) => {
+  let time = 100000;
+  t.mock.method(Date, 'now', () => time);
+  const late = Promise.withResolvers();
+  const requests = [];
+  const { runtime, samples } = await fixture(t, { kugouClientPlatform: 'win32',
+    kugouClientLyricResolver: ({ durationMs }) => {
+      requests.push(durationMs);
+      return durationMs === 180000 ? late.promise : null;
+    },
+  });
+  function paused(durationMs, elapsed = 500) {
+    time += elapsed;
+    samples.kugou({ detected: true, title: 'Same song', artist: 'Singer', playbackStatus: 'Paused',
+      clockSource: 'uia', timelineUpdatedAt: time, positionMs: 30000, durationMs });
+  }
+  paused(180000); paused(180000);
+  paused(182000);
+  late.resolve({ source: 'kugou', lines: [{ startMs: 0, text: 'Old recording' }] });
+  await new Promise(setImmediate);
+  assert.equal(runtime.getLyricTimeline().lines.length, 0);
+  paused(182000, 2000);
+  await new Promise(setImmediate);
+  assert.deepEqual(requests, [180000, 182000]);
+  assert.equal(runtime.getLyricState().status, 'empty');
+});
+
+test('KuGou waits for workspace authorization and retires its monitor on logout', async (t) => {
+  let authorized = false;
+  let lookups = 0;
+  const { runtime, starts, stops, sample } = await fixture(t, { kugouClientPlatform: 'win32',
+    kugouClientLyricResolver: async () => { lookups++; return null; },
+  }, () => authorized);
+  assert.equal(starts.kugou, undefined);
+  runtime.setKugouCaptureAuthorized(true);
+  assert.equal(starts.kugou, undefined);
+  authorized = true;
+  runtime.setKugouCaptureAuthorized(true);
+  await sample('kugou', 'Paused');
+  assert.equal(lookups, 1);
+  authorized = false;
+  runtime.setKugouCaptureAuthorized(false);
+  await sample('kugou', 'Paused');
+  assert.equal(lookups, 1);
+  assert.equal(stops.kugou, 1);
+  assert.equal(runtime.getLyricSource().kugouClient.detected, false);
+});
+
+test('a confirmed KuGou recording recovers its paused anchor after a conflicting sample', async (t) => {
+  const { runtime, samples } = await fixture(t, { kugouClientPlatform: 'win32',
+    kugouClientLyricResolver: async () => ({ lines: [{ startMs: 0, text: 'Confirmed' }] }),
+  });
+  const paused = { detected: true, title: 'Recording', artist: 'Artist', clockSource: 'smtc',
+    playbackStatus: 'Paused', durationMs: 180000, positionMs: 30000, timelineUpdatedAt: Date.now() - 10000 };
+  samples.kugou(paused); samples.kugou(paused);
+  await new Promise(setImmediate);
+  samples.kugou({ detected: true, clockConflict: true });
+  assert.equal(runtime.getLyricTimeline().lines.length, 0);
+  samples.kugou(paused); samples.kugou(paused);
+  await new Promise(setImmediate);
+  assert.equal(runtime.getLyricState().lineText, 'Confirmed');
+  assert.equal(runtime.getLyricState().currentMs, 30000);
+});
+
+test('the KuGou playback bar confirms the effective SMTC pause but rejects a conflicting seek', async (t) => {
+  let time = 100000;
+  t.mock.method(Date, 'now', () => time);
+  const { runtime, samples } = await fixture(t, { kugouClientPlatform: 'win32',
+    kugouClientLyricResolver: async () => ({ lines: [{ startMs: 0, text: 'Confirmed' }] }),
+  });
+  function send(at, playbackStatus, barMs) {
+    time = at;
+    samples.kugou({ detected: true, title: 'Song', artist: 'Artist', clockSource: 'smtc',
+      positionMs: 0, durationMs: 180000, timelineUpdatedAt: 90000, playbackStatus,
+      positionCheck: { sampledAt: at, positionMs: barMs } });
+  }
+  send(100000, 'Playing', 10000); send(100500, 'Playing', 10000);
+  await new Promise(setImmediate);
+  send(101000, 'Paused', 11000);
+  assert.equal(runtime.getLyricState().currentMs, 11000);
+  assert.equal(runtime.getLyricState().lineText, 'Confirmed');
+  send(102000, 'Paused', 3000);
+  assert.equal(runtime.getLyricTimeline().lines.length, 0);
 });
 
 test('internal lyric HTTP publications preserve artwork without extending lyric responses', async (t) => {

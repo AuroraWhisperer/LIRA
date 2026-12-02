@@ -93,6 +93,16 @@ contextBridge.exposeInMainWorld('weeklySchedule', {
   exportPng: (template) => ipcRenderer.invoke('weekly-schedule:export-png', template),
 });
 
+const floatingLyricsControl = (action, ...args) => ipcRenderer.invoke('floating-lyrics:control', action, ...args);
+contextBridge.exposeInMainWorld('floatingLyrics', {
+  open: () => floatingLyricsControl('open'),
+  close: () => floatingLyricsControl('close'),
+  setLocked: locked => floatingLyricsControl('set-locked', locked),
+  getStatus: () => floatingLyricsControl('get-status'),
+  publish: (kind, value) => ipcRenderer.send('floating-lyrics:publish', kind, value),
+  onStatus: subscribe('floating-lyrics:status'),
+});
+
 contextBridge.exposeInMainWorld('songAssistantDesktop', {
   pickScreenColor: () => ipcRenderer.invoke('desktop:pick-screen-color'),
   cancelScreenColor: () => ipcRenderer.invoke('desktop:cancel-screen-color'),
@@ -130,8 +140,16 @@ contextBridge.exposeInMainWorld('musicAPI', {
   selectWeSingCacheDirectory: () => ipcRenderer.invoke('music:select-wesing-cache'),
   resolveLocalMediaUrls: (paths) => ipcRenderer.invoke('music:resolve-local-media-urls', paths),
   savePlaybackState: (clientId, payload) => ipcRenderer.invoke('playback:save-state', { clientId, payload }),
-  confirmShutdownFlush: () => ipcRenderer.invoke('playback:flush-ack'),
-  onPrepareShutdown: subscribe('app:prepare-shutdown', false),
+  confirmShutdownFlush: (queryId) => queryId === undefined
+    ? ipcRenderer.invoke('playback:flush-ack')
+    : ipcRenderer.invoke('playback:flush-ack', queryId),
+  onPrepareShutdown: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    return subscribe('app:prepare-shutdown')(queryId => {
+      if (Number.isSafeInteger(queryId) && queryId > 0) callback(queryId);
+      else callback();
+    });
+  },
 });
 
 contextBridge.exposeInMainWorld('bilibiliAuth', {
@@ -162,8 +180,15 @@ contextBridge.exposeInMainWorld('liraLicense', {
   setGiftThanksReplies: (replies) => ipcRenderer.invoke('license:set-gift-thanks-replies', replies),
   onGiftInteractionStateChanged: subscribe('license:gift-interaction-state-changed'),
   getState: () => ipcRenderer.invoke('license:get-state'),
+  listAccounts: () => ipcRenderer.invoke('license:list-accounts'),
+  login: (payload) => ipcRenderer.invoke('license:login', payload),
+  forgetAccount: (payload) => ipcRenderer.invoke('license:forget-account', payload),
+  logout: () => ipcRenderer.invoke('license:logout'),
+  openAccountSwitcher: () => ipcRenderer.invoke('license:open-account-switcher'),
+  cancelAccountSwitch: () => ipcRenderer.invoke('license:cancel-account-switch'),
   activate: (payload) => ipcRenderer.invoke('license:activate', payload),
   retry: () => ipcRenderer.invoke('license:retry'),
+  resumeConnection: () => ipcRenderer.invoke('license:resume-connection'),
   getGiftCatalogState: () => ipcRenderer.invoke('license:get-gift-catalog-state'),
   getFontLibraryState: () => ipcRenderer.invoke('license:get-font-library-state'),
   retryFontLibrary: () => ipcRenderer.invoke('license:retry-font-library'),

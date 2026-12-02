@@ -19,15 +19,15 @@ function unavailableRuntime(code) {
   };
 }
 
-function createDynamicLotteryRuntime({ db, auth, fetchImpl = globalThis.fetch }) {
-  if (!db || !auth) {
-    return unavailableRuntime(!db ? 'LOTTERY_STORAGE_UNAVAILABLE' : 'LOTTERY_DESKTOP_REQUIRED');
+function createDynamicLotteryRuntime({ db, budgetDb = db, auth, fetchImpl = globalThis.fetch }) {
+  if (!db || !budgetDb || !auth) {
+    return unavailableRuntime(!db || !budgetDb ? 'LOTTERY_STORAGE_UNAVAILABLE' : 'LOTTERY_DESKTOP_REQUIRED');
   }
   const clock = {
     nowMs: Date.now,
     sleep: (ms, signal) => delay(ms, undefined, { signal }),
   };
-  const store = createDynamicLotteryStore(db);
+  const store = createDynamicLotteryStore(db, budgetDb);
   const drawStore = createLotteryDrawStore(db);
   let recoveredScope = null;
   function getIdentity() {

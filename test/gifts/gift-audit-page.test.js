@@ -149,12 +149,35 @@ test('gift audit compares the submitted bubble and capture time while records lo
   assert.equal(match.serverId, 'at-submitted-time');
 });
 
+test('slow fallback reads share one request and a new socket snapshot takes precedence', async () => {
+  const baseline = Promise.withResolvers();
+  const snapshots = [];
+  let requests = 0;
+  let poll;
+  let socket;
+  await loadAuditPage({
+    globals: {
+      fetch() { requests++; return baseline.promise; },
+      setInterval(callback) { poll = callback; },
+      WebSocket: class { static OPEN = 1; constructor() { socket = this; } },
+    },
+    renderConnBar: state => snapshots.push(state.revision),
+  });
+  poll();
+  poll();
+  assert.equal(requests, 1);
+  socket.onmessage({ data: JSON.stringify({ type: 'snapshot', state: { revision: 2 } }) });
+  baseline.resolve({ json: async () => ({ ok: true, data: { revision: 1 } }) });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(snapshots, [2]);
+});
+
 function giftBubbleHtml(userName) {
   return `<div class="gift-item"><div class="user-name">${userName}</div>
     <span class="gift-name">Synthetic Gift</span><div class="gift-1-50"></div></div>`;
 }
 
-async function loadAuditPage() {
+async function loadAuditPage({ globals = {}, renderConnBar = () => {} } = {}) {
   const elements = new Map();
   const get = id => {
     if (!elements.has(id)) elements.set(id, {
@@ -169,6 +192,7 @@ async function loadAuditPage() {
   const stateRequest = Promise.withResolvers();
   let firstFetch = true;
   const context = vm.createContext({
+    AbortController,
     document: { getElementById: get },
     window: { addEventListener() {} },
     location: { protocol: 'http:', host: 'synthetic.invalid' },
@@ -179,9 +203,10 @@ async function loadAuditPage() {
       firstFetch = false;
       return Promise.resolve({ json: async () => ({ ok: true, data: {} }) });
     },
+    ...globals,
   });
   const view = {
-    renderBubbleTable() {}, renderConnBar() {}, renderServerTable() {}, updateStats() {},
+    renderBubbleTable() {}, renderConnBar, renderServerTable() {}, updateStats() {},
     renderComparison(results) { comparisons.push(results); },
     showToast(message, type) { toasts.push({ message, type }); },
   };

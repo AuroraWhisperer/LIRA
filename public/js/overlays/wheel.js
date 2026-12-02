@@ -73,6 +73,11 @@ function connectSocket() {
   if (socketController) return;
   socketController = createOverlaySocket({
     onOpen: () => loadState(),
+    onClose: (_event, wasOpen) => {
+      if (!wasOpen) return;
+      stateRevision += 1;
+      clearTimeout(snapshotRetryTimer);
+    },
     onMessage: (payload) => {
       if (payload.type !== 'wheel:update') return;
       stateRevision += 1;

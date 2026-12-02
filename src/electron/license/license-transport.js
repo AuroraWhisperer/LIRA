@@ -1,6 +1,7 @@
 'use strict';
 
 const { readResponseText: readBoundedResponseText } = require('../../shared/response-body');
+const { readRetryAfter } = require('../../shared/http-retry-after');
 
 const { normalizeRemoteRootOrigin } = require('../../shared/remote-url-policy');
 const { readBoundedSse } = require('../../shared/bounded-sse-reader');
@@ -35,6 +36,7 @@ function createLicenseTransport(options = {}) {
       controller.abort();
     }, timeoutMs);
     try {
+      controller.signal.throwIfAborted();
       const response = await fetchImpl(`${baseUrl}${pathname}`, {
         method,
         headers: {
@@ -53,6 +55,10 @@ function createLicenseTransport(options = {}) {
           etag: safeHeaderValue(response.headers?.get?.('etag')),
         };
       }
+      if (response.status === 206 || (response.ok && requestOptions.expectedStatus && response.status !== requestOptions.expectedStatus)) {
+        await response.body?.cancel?.();
+        throw new RemoteLicenseError('INVALID_RESPONSE', undefined, { status: response.status, retryable: true });
+      }
       const maxResponseBytes = Math.max(1024, Number(requestOptions.maxResponseBytes) || 1024 * 1024);
       const text = await readResponseText(
         response,
@@ -67,10 +73,15 @@ function createLicenseTransport(options = {}) {
               retryable: requestOptions.retryResponseTooLarge !== false && (response.ok || isRetryableStatus(response.status)),
             },
           ),
-      );
+      ).catch(error => {
+        if (response.ok || externalSignal?.aborted || error instanceof RemoteLicenseError) throw error;
+        // An interrupted error body does not invalidate the received HTTP rejection or Retry-After.
+        return '';
+      });
       let data = {};
       try {
-        data = text ? JSON.parse(text) : {};
+        const emptyAllowed = !response.ok || response.status === 204 || response.status === 205;
+        data = !text && emptyAllowed ? {} : JSON.parse(text);
       } catch (_) {
         throw new RemoteLicenseError('INVALID_RESPONSE', undefined, {
           status: response.status,
@@ -105,10 +116,9 @@ function createLicenseTransport(options = {}) {
       }
       return data;
     } catch (error) {
+      externalSignal?.throwIfAborted();
       if (error instanceof RemoteLicenseError) throw error;
-      if (error?.name === 'AbortError' && externalSignal?.aborted) throw error;
-      if (error?.name === 'AbortError' && timedOut)
-        throw new RemoteLicenseError('REQUEST_TIMEOUT', undefined, { retryable: true });
+      if (timedOut) throw new RemoteLicenseError('REQUEST_TIMEOUT', undefined, { retryable: true });
       throw new RemoteLicenseError('NETWORK_UNAVAILABLE', undefined, {
         retryable: true,
       });
@@ -164,12 +174,13 @@ function createLicenseTransport(options = {}) {
           redirect: 'error',
         });
       } catch (error) {
+        controller.signal.throwIfAborted();
         if (error?.name === 'AbortError') throw error;
         throw new RemoteLicenseError('NETWORK_UNAVAILABLE', undefined, { retryable: true });
       }
       if (!response.ok) throw await readStreamError(response, now());
       const contentType = String(response.headers?.get?.('content-type') || '');
-      if (!/^text\/event-stream(?:\s*;|$)/iu.test(contentType) || !response.body?.getReader) {
+      if (response.status === 206 || !/^text\/event-stream(?:\s*;|$)/iu.test(contentType) || !response.body?.getReader) {
         try {
           await response.body?.cancel?.();
         } catch (error) {
@@ -197,7 +208,8 @@ function createLicenseTransport(options = {}) {
       });
     } catch (error) {
       if (options.signal?.aborted) throw options.signal.reason;
-      if (timedOut) throw new RemoteLicenseError('REQUEST_TIMEOUT', undefined, { retryable: true });
+      if (timedOut && !(error instanceof RemoteLicenseError))
+        throw new RemoteLicenseError('REQUEST_TIMEOUT', undefined, { retryable: true });
       throw error;
     } finally {
       clearTimeout(timer);
@@ -235,17 +247,6 @@ async function readStreamError(response, now) {
     retryable: isRetryableStatus(response.status),
     index: data.index,
   });
-}
-
-function readRetryAfter(response, now) {
-  const value = String(response.headers?.get?.('retry-after') || '').trim();
-  if (!value) return undefined;
-  const delay = /^\d+$/.test(value)
-    ? Number(value) * 1000
-    : /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*[, ]/.test(value)
-      ? Math.max(0, Date.parse(value) - now)
-      : NaN;
-  return Number.isSafeInteger(delay) && delay >= 0 ? delay : undefined;
 }
 
 function isRetryableStatus(status) {

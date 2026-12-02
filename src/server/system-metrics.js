@@ -17,10 +17,11 @@ async function getSystemMetrics(rawWindowMs = 5000) {
 
   await sleep(windowMs);
 
-  const cpuEnd = readSystemCpuSnapshot();
+  const endCpus = os.cpus();
+  const cpuEnd = readSystemCpuSnapshot(endCpus);
   const processCpuDelta = process.cpuUsage(processCpuStart);
   const processElapsedMicros = Number(process.hrtime.bigint() - processTimeStart) / 1000;
-  const cpuCount = Math.max(os.cpus().length, 1);
+  const cpuCount = Math.max(endCpus.length, 1);
   const totalMemory = os.totalmem();
   const freeMemory = os.freemem();
   const processMemory = process.memoryUsage();
@@ -59,8 +60,8 @@ async function getSystemMetrics(rawWindowMs = 5000) {
   };
 }
 
-function readSystemCpuSnapshot() {
-  return os.cpus().reduce(
+function readSystemCpuSnapshot(cpus = os.cpus()) {
+  return cpus.reduce(
     (snapshot, cpu) => {
       const times = cpu.times || {};
       const total = Object.values(times).reduce((sum, value) => sum + value, 0);

@@ -127,7 +127,7 @@ test('quit drains a scene waiting for scheduled renewal and reaches the actual p
 for (const entry of ['ipc', 'native']) {
   test(`${entry} window close keeps the renderer alive until its actual playback flush is acknowledged`, async (t) => {
     const h = createShutdownHarness({ realPlaybackFlush: true, renderedPath: '/admin?desktop=1' });
-    t.after(acknowledgePlaybackFlush);
+    t.after(() => acknowledgePlaybackFlush());
     await h.start();
     const window = h.window;
     if (entry === 'ipc') h.handlers.get('desktop:close-window')();
@@ -153,7 +153,7 @@ for (const entry of ['ipc', 'native']) {
 
 test('repeated native close retains the existing shutdown deadline when the renderer never acknowledges', async (t) => {
   const h = createShutdownHarness({ realPlaybackFlush: true, renderedPath: '/admin?desktop=1' });
-  t.after(acknowledgePlaybackFlush);
+  t.after(() => acknowledgePlaybackFlush());
   await h.start();
   const window = h.window;
   window.close();
@@ -173,15 +173,48 @@ test('repeated native close retains the existing shutdown deadline when the rend
   assert.equal(h.count('app:exit'), 1);
 });
 
-test('closing the rendered license page skips the player handshake', async () => {
-  const h = createShutdownHarness({ realPlaybackFlush: true });
+test('session-end queries share a checkpoint without starting shutdown, and a subsequent close needs a fresh acknowledgement', async t => {
+  const h = createShutdownHarness({ realPlaybackFlush: true, renderedPath: '/admin' });
   await h.start();
+  const requests = [];
+  t.after(() => acknowledgePlaybackFlush(requests.at(-1)));
+  h.window.webContents.send = (channel, id) => {
+    if (channel === 'app:prepare-shutdown') requests.push(id);
+  };
+  const query = () => h.window.emit('query-session-end', { preventDefault() { assert.fail('session query was vetoed'); } });
+  query();
+  query();
+  assert.equal(requests.length, 1);
+  assert.equal(h.shutdownPromise, null);
+  assert.equal(acknowledgePlaybackFlush(requests[0]), true);
+  await h.settle();
+  assert.equal(h.runtimeOpen, true);
+  query();
+  assert.notEqual(requests[1], requests[0]);
+  assert.equal(acknowledgePlaybackFlush(requests[0]), false);
+
   h.window.close();
   h.cloudIdle.resolve(); h.remoteIdle.resolve(); h.backendStop.resolve();
+  await h.settle();
+  assert.equal(requests.length, 3);
+  assert.equal(acknowledgePlaybackFlush(requests[1]), false);
+  assert.equal(h.count('app:exit'), 0);
+  assert.equal(acknowledgePlaybackFlush(), true);
   await h.shutdownPromise;
-  assert.equal(h.logs.find(log => log.scope === 'playback-flush').value.status, 'skipped');
-  assert.equal(h.count('ipc:app:prepare-shutdown'), 0);
   assert.equal(h.count('app:exit'), 1);
+});
+
+test('closing a rendered login or account switch page skips the player handshake', async () => {
+  for (const renderedPath of ['/license', '/license?view=switch']) {
+    const h = createShutdownHarness({ realPlaybackFlush: true, renderedPath });
+    await h.start();
+    h.window.close();
+    h.cloudIdle.resolve(); h.remoteIdle.resolve(); h.backendStop.resolve();
+    await h.shutdownPromise;
+    assert.equal(h.logs.find(log => log.scope === 'playback-flush').value.status, 'skipped');
+    assert.equal(h.count('ipc:app:prepare-shutdown'), 0);
+    assert.equal(h.count('app:exit'), 1);
+  }
 });
 
 test('each loaded document receives the current maximize state of its existing window', async () => {
@@ -359,6 +392,23 @@ test('ordinary restart installs a ready update after draining, including a downl
     assert.ok(h.calls.indexOf('update:install') < h.calls.indexOf('app:exit'));
     await h.restart();
     assert.equal(h.count('update:install'), 1);
+  });
+});
+
+test('workspace handoff relaunches once or lets an installation already in progress finish it', async t => {
+  for (const status of ['downloaded', 'installing']) await t.test(status, async () => {
+    const h = createShutdownHarness();
+    await h.start();
+    h.publishUpdate({ status, canInstall: status === 'downloaded' });
+    assert.equal(h.licenseOptions.onWorkspaceSelected({ origin: 'https://auth.example.test', streamerId: 12 }), true);
+    assert.equal(h.count('update:workspace-relaunch'), 1);
+    h.remoteIdle.resolve();
+    h.cloudIdle.resolve();
+    h.backendStop.resolve();
+    await h.shutdownPromise;
+    assert.equal(h.count('app:relaunch'), status === 'downloaded' ? 1 : 0);
+    assert.equal(h.count('update:install'), status === 'installing' ? 1 : 0);
+    assert.equal(h.count('app:exit'), 1);
   });
 });
 

@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { ACCOUNT_SWITCH_PAGE } = require('../shared/admin-page-paths');
 const {
   app,
   autoUpdater,
@@ -49,13 +50,20 @@ const { createDesktopMainWindow } = require('./desktop-main-window');
 const { createClientAppearance } = require('./client-appearance');
 const { registerClientAppearanceIpc } = require('./ipc/client-appearance-ipc');
 const { registerScreenColorPicker } = require('./screen-color-picker');
+const { registerFloatingLyrics } = require('./floating-lyrics');
 const { createAudioAssistant } = require('./audio-assistant');
 const { createAudioComponentManager } = require('./audio-component-manager');
 const { createAudioStateSender, registerAudioAssistantIpc } = require('./ipc/audio-assistant-ipc');
 const { createPlaybackOutput } = require('./playback-output');
 const { registerPlaybackOutputIpc } = require('./ipc/playback-output-ipc');
-const { migrateLegacyUserData, migrateLegacyPartitions, resolveDesktopUserDataPaths } = require('./desktop-user-data');
-const { migrateBrowserData, migrateCacheData } = require('../storage/data-directory-migration');
+const { migrateLegacyUserData, resolveDesktopUserDataPaths } = require('./desktop-user-data');
+const { assertRuntimeStopped, migrateBrowserData } = require('../storage/data-directory-migration');
+const { prepareAccountWorkspaceDevice } = require('../storage/account-workspace-migration-device');
+const { accountWorkspace, configureWorkspacePaths, ensureWorkspaceDirectory, workspaceMatchesOwner, workspacePartition } = require('./account-workspace');
+const { createDesktopAccountRegistry } = require('./license/desktop-accounts');
+const { createAccountAvatarProjection } = require('./license/account-avatar-projection');
+const { workspacePort } = require('./account-workspace-ports');
+const { readAuthorizedIdentity } = require('./authorized-identity');
 const { registerLocalFontPermissionHandler } = require('./desktop-permissions');
 const { createLocalMediaAccess, hasExactOrigin } = require('./local-media-access');
 const { registerLocalMediaProtocol } = require('./local-media-protocol');
@@ -90,6 +98,10 @@ let paths = { dataDir: '', logDir: '', logFile: '', terminalLogFile: '' };
 let runtime = null;
 let requestAuth = null;
 let localMediaAccess = null;
+let accountRegistry;
+let workspace;
+let workspaceOwner;
+let workspaceRelaunch = false;
 let disposeMediaHeaders = null;
 const startupTiming = { startedAt: 0 };
 const { writeLog, nextSequence: nextLogSequence, startRun: startLogRun } = createDesktopLogger({
@@ -157,6 +169,7 @@ var clientAppearance = null;
 var doubaoSession = null;
 var disposeClientAppearanceIpc = null;
 var disposeScreenColorPicker = null;
+var disposeFloatingLyrics = null;
 var audioAssistant = null;
 var audioComponent = null;
 var playbackOutput = null;
@@ -165,6 +178,7 @@ var disposeAudioAssistantIpc = null;
 var dynamicLotteryAuth = null;
 var disposeLotteryAuthIpc = null;
 var disposeLicenseIpc = null;
+var disposeAccountAvatarProjection = null;
 var guardExpiryAuth = null;
 var disposeGuardExpiryIpc = null;
 var disposeGiftInteractionIpc = null;
@@ -182,12 +196,14 @@ var disposePlannerReminderIpc = null;
 const remoteGiftCatalogBootstrapBase = resolveConfiguredBaseUrl();
 
 const desktopWindow = createDesktopMainWindow({
+  getSession: () => session.fromPartition(workspacePartition('desktop')),
   BrowserWindow,
   preloadPath: path.join(__dirname, 'preload.js'),
   iconPath: WINDOW_ICON,
   getThemeId: () => clientAppearance.getThemeId(),
   bindRequestAuth: window => requestAuth.bindWindow(window, shell),
   onCloseRequest: () => desktopLifecycle.requestClose(),
+  onQuerySessionEnd: () => { void requestPlaybackFlush({ sessionQuery: true }); },
   onReady: () => {
     runtime?.startBackgroundMaintenance?.();
     readinessController?.onWindowReady();
@@ -206,7 +222,7 @@ const desktopLifecycle = createDesktopLifecycle({
       app.relaunch();
     };
     const state = desktopUpdate.getState();
-    if (state.canInstall || state.status === 'installing') {
+    if (state.status === 'installing' || (!workspaceRelaunch && state.canInstall)) {
       return updateMgr.installUpdate().then(result => result.status === 'installing' ? 'update' : relaunch());
     }
     relaunch();
@@ -275,13 +291,20 @@ try {
   app.setPath('userData', desktopUserDataPaths.dataDir);
   gotInstanceLock = app.requestSingleInstanceLock();
   if (gotInstanceLock) {
+    assertRuntimeStopped(fs, desktopUserDataPaths.dataDir);
     migrateBrowserData({ dataDir: desktopUserDataPaths.dataDir });
-    migrateCacheData({ dataDir: desktopUserDataPaths.dataDir });
-    fs.mkdirSync(desktopUserDataPaths.browserDir, { recursive: true });
-    app.setPath('userData', desktopUserDataPaths.browserDir);
-    app.setPath('sessionData', desktopUserDataPaths.browserDir);
-    app.setPath('logs', desktopUserDataPaths.logDir);
-    app.setPath('crashDumps', path.join(desktopUserDataPaths.browserDir, 'Crashpad'));
+    prepareAccountWorkspaceDevice({ deviceDataDir: desktopUserDataPaths.dataDir });
+    accountRegistry = createDesktopAccountRegistry({ deviceDataDir: desktopUserDataPaths.dataDir, safeStorage });
+    workspaceOwner = accountRegistry.readStartup().active;
+    workspace = accountWorkspace(desktopUserDataPaths.dataDir, workspaceOwner);
+    // A restored index may outlive its data directory. Let verified migration
+    // recreate the workspace before the backend initializes any empty databases.
+    if (workspaceOwner && !require('../storage/account-workspace-migration')
+      .isAccountWorkspaceReady(desktopUserDataPaths.dataDir, workspace.dataDir, workspaceOwner)) {
+      workspaceOwner = null;
+      workspace = accountWorkspace(desktopUserDataPaths.dataDir, null);
+    }
+    configureWorkspacePaths(app, desktopUserDataPaths, workspace);
   }
 } catch (error) {
   userDataMigrationState.error = error;
@@ -336,6 +359,9 @@ async function drainBeforeRuntimeStop() {
   readinessController = null;
   licenseResumeController?.unregister();
   disposeLicenseIpc?.();
+  disposeAccountAvatarProjection?.();
+  try { accountRegistry?.flushPendingAvatar(); }
+  catch { writeLog('account-avatar', { event: 'projection-failed' }); }
   disposeLotteryAuthIpc?.();
   disposeGuardExpiryIpc?.();
   guardExpiryAuth?.dispose();
@@ -348,6 +374,7 @@ async function drainBeforeRuntimeStop() {
   disposeDesktopNotificationsIpc?.();
   disposeClientAppearanceIpc?.();
   disposeScreenColorPicker?.();
+  disposeFloatingLyrics?.();
   disposeAudioAssistantIpc?.();
   disposePlaybackOutputIpc?.();
   plannerReminderController?.dispose();
@@ -379,7 +406,7 @@ async function drainBeforeRuntimeStop() {
 async function startDesktopApp() {
   configureDesktopEnvironment();
   audioComponent = createAudioComponentManager({
-    dataDir: paths.dataDir,
+    dataDir: desktopUserDataPaths.dataDir,
     bundledDirectory: path.join(app.isPackaged ? process.resourcesPath : path.join(ROOT_DIR, 'build'), 'audio-assistant'),
     canDownload: () => licenseManager?.getState() === LicenseState.AUTHORIZED,
     onState: state => {
@@ -419,12 +446,10 @@ async function startDesktopApp() {
   startupTiming.startedAt = startupStartedAt;
   logStartupPhase('start', startupStartedAt);
   var phaseStartedAt = Date.now();
-  migrateLegacyPartitions({ app, writeLog });
-  logStartupPhase('partition-migration', phaseStartedAt);
   configureMenu();
   configureLocalMediaProtocol();
   desktopNotifications = createDesktopNotifications({
-    dataDir: paths.dataDir,
+    dataDir: desktopUserDataPaths.dataDir,
     Notification,
     getMainWindow: () => desktopWindow.getWindow(),
     icon: WINDOW_ICON,
@@ -499,13 +524,14 @@ async function startDesktopApp() {
     logout: () => cloudSyncController.logoutBilibili(),
   });
   requestAuth = createDesktopRequestAuth({
-    desktopSession: session.defaultSession,
+    desktopSession: session.fromPartition(workspacePartition('desktop')),
     getMainWindow: () => desktopWindow.getWindow(),
     getBaseUrl: () => desktopWindow.getBaseUrl(),
     getToken: () => runtime?.getApiToken?.() || '',
   });
-  disposeMediaHeaders = configureMediaRequestHeaders(session.defaultSession, requestAuth);
-  configureAudioMediaCors(session.defaultSession, { getMainWindow: () => desktopWindow.getWindow(), getDesktopBaseUrl: () => desktopWindow.getBaseUrl() });
+  const desktopSession = session.fromPartition(workspacePartition('desktop'));
+  disposeMediaHeaders = configureMediaRequestHeaders(desktopSession, requestAuth);
+  configureAudioMediaCors(desktopSession, { getMainWindow: () => desktopWindow.getWindow(), getDesktopBaseUrl: () => desktopWindow.getBaseUrl() });
   configureAutoUpdater();
   phaseStartedAt = Date.now();
   await restoreMusicCookieSnapshots();
@@ -521,7 +547,8 @@ async function startDesktopApp() {
       if (licenseManager?.isAuthorized()) desktopNotifications.notifyGift(item);
     },
     host: process.env.HOST || '127.0.0.1',
-    startPort: 3000,
+    startPort: await workspacePort(desktopUserDataPaths.dataDir, workspaceOwner,
+      { legacyOwner: workspaceOwner && accountRegistry.readVerifiedLegacyIdentity() }),
     musicAuth: musicProviderAuth,
     bilibiliAuth: {
       getAuthState: getBilibiliAuthState,
@@ -563,13 +590,21 @@ async function startDesktopApp() {
   doubaoSession = createDoubaoSession({ BrowserWindow, session, safeStorage, dataDir: paths.dataDir, getParent: () => desktopWindow.getWindow() });
   await doubaoSession.initialize();
   if (desktopLifecycle.isShuttingDown()) return;
+  const projectAccountAvatar = createAccountAvatarProjection({
+    owner: workspaceOwner, registry: accountRegistry,
+    getAuthorizedIdentity: getAuthorizedWorkspaceIdentity, isShuttingDown: desktopLifecycle.isShuttingDown,
+    onError: () => writeLog('account-avatar', { event: 'projection-failed' }),
+  });
   runtime = createDesktopRuntime(serverRuntimeModule, {
     dataDir: paths.dataDir,
+    publicResourceDataDir: desktopUserDataPaths.dataDir,
+    deviceDataDir: workspaceOwner ? desktopUserDataPaths.dataDir : undefined,
     resourceFetch: (url, options) => net.fetch(url, options),
     nativeMusicCapture: true,
     pickComponentWebFile: createComponentWebPicker({ dialog, getWindow: () => desktopWindow.getWindow() }),
     getClientTheme: clientAppearance.getThemeId,
     getClientFont: clientAppearance.getFontId,
+    onAccountAvatarCommitted: projectAccountAvatar,
     safeStorage,
     doubaoSession,
     openAiLoginBrowser: (url) => shell.openExternal(url),
@@ -581,7 +616,7 @@ async function startDesktopApp() {
     isPackaged: app.isPackaged,
     appPath: app.isPackaged ? path.join(process.resourcesPath, 'app.asar') : '',
     licenseGate: {
-      isAuthorized: () => licenseManager?.isAuthorized() === true,
+      isAuthorized: isWorkspaceAuthorized,
     },
     getFanScope: () => fanScopeFor(licenseManager),
     getSceneOwner: () => getSceneOwner(licenseManager),
@@ -605,11 +640,18 @@ async function startDesktopApp() {
   logStartupPhase('runtime-ready', phaseStartedAt);
 
   licenseManager = createLicenseManager({
-    dataDir: paths.dataDir,
+    dataDir: desktopUserDataPaths.dataDir,
+    accountRegistry,
+    workspaceOwner,
+    prepareWorkspace,
+    onWorkspaceSelected,
     safeStorage,
     appVersion: app.getVersion(),
     isPackaged: app.isPackaged,
     appPath: app.isPackaged ? path.join(process.resourcesPath, 'app.asar') : '',
+  });
+  disposeAccountAvatarProjection = licenseManager.onStateChanged(({ state }) => {
+    if (state === LicenseState.AUTHORIZED) projectAccountAvatar(() => runtime.getSetting('accountAvatar'));
   });
   dynamicLotteryAuth = createDynamicLotteryAuth({
     session,
@@ -660,6 +702,11 @@ async function startDesktopApp() {
     getMainWindow: () => desktopWindow.getWindow(),
     getDesktopBaseUrl: () => serverInfo.baseUrl,
   });
+  disposeFloatingLyrics = registerFloatingLyrics({
+    ipcMain, BrowserWindow, screen, session,
+    getMainWindow: () => desktopWindow.getWindow(), getDesktopBaseUrl: () => serverInfo.baseUrl,
+    getAuthorizedIdentity: getAuthorizedWorkspaceIdentity, onAuthorizationChanged: licenseManager.onStateChanged,
+  });
   await licenseManager.bootstrap();
   if (desktopLifecycle.isShuttingDown()) return;
   writeLog('license-state', {
@@ -671,7 +718,7 @@ async function startDesktopApp() {
     runtime,
     bilibiliAuth: {
       getAuthState: desktopAuth.getBilibiliSessionState,
-      getCookieHeader: getBilibiliCookieHeader,
+      getUploadCookie: desktopAuth.getBilibiliUploadCookie,
       getSessionRevision: desktopAuth.getBilibiliSessionRevision,
       replaceCookieHeader: replaceBilibiliCookieHeader,
       login: loginBilibiliAccount,
@@ -755,15 +802,14 @@ async function startDesktopApp() {
   licenseResumeController = createLicenseResumeHandler({
     powerMonitor,
     getLicenseManager: () => licenseManager,
-    afterResume: async () => {
-      if (!licenseManager?.isAuthorized()) return;
+    afterResume: async (isCurrent) => {
       void fanProfileController?.start().catch(error => writeLog('fan-profile-resume', error));
       try {
         await cloudSyncController?.syncNow();
       } catch (error) {
         writeLog('cloud-sync-resume', error);
       }
-      if (licenseManager?.isAuthorized()) {
+      if (isCurrent()) {
         try { await remoteGiftController?.resume(); }
         catch (error) { writeLog('gift-sync-resume', error); }
       }
@@ -773,7 +819,7 @@ async function startDesktopApp() {
   licenseResumeController.register();
 
   registerLocalFontPermissionHandler({
-    desktopSession: session.defaultSession,
+    desktopSession,
     dialog,
     desktopBaseUrl: serverInfo.baseUrl,
     getMainWindow: () => desktopWindow.getWindow(),
@@ -801,10 +847,10 @@ async function startDesktopApp() {
 
 function configureDesktopEnvironment() {
   paths = Object.freeze({
-    dataDir: desktopUserDataPaths.dataDir,
-    logDir: desktopUserDataPaths.logDir,
-    logFile: path.join(desktopUserDataPaths.logDir, 'desktop.log'),
-    terminalLogFile: path.join(desktopUserDataPaths.logDir, 'terminal.log'),
+    dataDir: workspace.dataDir,
+    logDir: workspace.logDir,
+    logFile: path.join(workspace.logDir, 'desktop.log'),
+    terminalLogFile: path.join(workspace.logDir, 'terminal.log'),
   });
   fs.mkdirSync(paths.dataDir, { recursive: true });
   fs.mkdirSync(paths.logDir, { recursive: true });
@@ -835,12 +881,55 @@ function configureMenu() {
 }
 
 function isPathAllowedForLocalMedia(filePath) {
-  return Boolean(localMediaAccess && localMediaAccess.isAllowed(filePath));
+  return isWorkspaceAuthorized() && Boolean(localMediaAccess && localMediaAccess.isAllowed(filePath));
 }
 
 function configureLocalMediaProtocol() {
-  registerLocalMediaProtocol(protocol, (canonical) => localMediaAccess?.isCanonicalAllowed(canonical),
+  registerLocalMediaProtocol(session.fromPartition(workspacePartition('desktop')).protocol,
+    (canonical) => isWorkspaceAuthorized() && localMediaAccess?.isCanonicalAllowed(canonical),
     () => desktopWindow.getBaseUrl());
+}
+
+function isWorkspaceAuthorized() {
+  return Boolean(getAuthorizedWorkspaceIdentity());
+}
+
+function getAuthorizedWorkspaceIdentity() {
+  if (workspaceRelaunch) return null;
+  const identity = readAuthorizedIdentity(licenseManager);
+  return workspaceMatchesOwner(workspace, desktopUserDataPaths.dataDir, identity) ? identity : null;
+}
+
+async function prepareWorkspace(owner, legacyIdentity) {
+  if (!owner) return;
+  const deviceDataDir = desktopUserDataPaths.dataDir;
+  const target = accountWorkspace(deviceDataDir, owner);
+  const legacyOwner = legacyIdentity || accountRegistry.readVerifiedLegacyIdentity();
+  await workspacePort(deviceDataDir, owner, { legacyOwner, checkAssigned: target.directory !== workspace.directory });
+  ensureWorkspaceDirectory(deviceDataDir, target.directory);
+  const { prepareAccountWorkspace } = require('../storage/account-workspace-migration');
+  const { createElectronSecretCodec } = require('../ai/secret-codec');
+  const { webFileReferences } = require('../server/component-web-references');
+  try {
+    prepareAccountWorkspace({ deviceDataDir, workspaceDir: target.dataDir, origin: owner.origin,
+      streamerId: owner.streamerId, accountName: owner.accountName,
+      legacyIdentity: legacyOwner,
+      sceneSecretCodec: createElectronSecretCodec(safeStorage), webFileReferences });
+  } catch (error) {
+    writeLog('workspace-prepare-error', { code: error.code || 'WORKSPACE_IMPORT_FAILED' });
+    throw new Error('ACCOUNT_WORKSPACE_UNAVAILABLE', { cause: error });
+  }
+}
+
+function onWorkspaceSelected(owner) {
+  if (accountWorkspace(desktopUserDataPaths.dataDir, owner).directory === workspace.directory) return false;
+  workspaceRelaunch = true;
+  updateMgr.suppressInstallForWorkspaceRelaunch();
+  disposeFloatingLyrics?.();
+  runtime?.endWorkspaceOutputs?.();
+  // Reopen databases, Chromium sessions, subscriptions and the file allowlist as one unit.
+  void desktopLifecycle.requestShutdown({ restart: true });
+  return true;
 }
 
 function logStartupPhase(phase, startedAt, extra = {}) {
@@ -853,11 +942,12 @@ function logStartupPhase(phase, startedAt, extra = {}) {
   });
 }
 
-async function requestPlaybackFlush() {
+async function requestPlaybackFlush({ sessionQuery = false } = {}) {
   const window = desktopWindow.getWindow();
-  const onLicensePage = window && !window.isDestroyed()
-    && window.webContents.mainFrame?.url === desktopWindow.getBaseUrl() + '/license';
-  var result = await playbackFlush.requestPlaybackFlush(onLicensePage ? null : window);
-  writeLog('playback-flush', result);
+  const frameUrl = window && !window.isDestroyed() ? window.webContents.mainFrame?.url : '';
+  const base = desktopWindow.getBaseUrl();
+  const onLicensePage = frameUrl === base + '/license' || frameUrl === base + ACCOUNT_SWITCH_PAGE;
+  var result = await playbackFlush.requestPlaybackFlush(onLicensePage ? null : window, undefined, { sessionQuery });
+  writeLog(sessionQuery ? 'session-query-flush' : 'playback-flush', result);
   return result;
 }

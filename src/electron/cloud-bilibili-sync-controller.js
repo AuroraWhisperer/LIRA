@@ -1,8 +1,35 @@
 'use strict';
 
-function createCloudBilibiliSyncController({ runtime, licenseManager, bilibiliAuth, isCurrent, shouldApply, recordRevision }) {
+function assertCredentialSnapshot(result, minimumRevision) {
+  if (typeof result?.loggedIn !== 'boolean' || !Number.isSafeInteger(result.revision) || result.revision < minimumRevision
+    || (result.loggedIn && (typeof result.cookie !== 'string' || !result.cookie.trim()))) {
+    throw Object.assign(new Error('Invalid cloud credential snapshot.'), { code: 'INVALID_RESPONSE' });
+  }
+}
+
+function createCloudBilibiliSyncController({ runtime, licenseManager, bilibiliAuth, isCurrent, shouldApply, writeScope, recordRevision }) {
   const getPendingLogout = (accountKey) => runtime.getPendingCloudBilibiliLogout?.(accountKey) || null;
   let localCleanup = null;
+
+  function writeCredentials(work, cookie, stillWanted, mutationId) {
+    const options = { signal: work.signal };
+    const loggedIn = cookie !== null;
+    return writeScope('bilibili', work, mutationId, async () => {
+      const result = loggedIn ? await licenseManager.setBilibiliCredentialsInternal(cookie, options)
+        : await licenseManager.clearBilibiliCredentialsInternal(options);
+      if (!Number.isSafeInteger(result?.revision) || result.revision < 0 || result.loggedIn !== loggedIn) {
+        throw Object.assign(new Error('Invalid cloud credential acknowledgement.'), { code: 'INVALID_RESPONSE' });
+      }
+      return result;
+    }, async () => {
+      const summary = work.cloudState?.bilibili;
+      if (summary?.initialized === false) return null;
+      const result = await licenseManager.getBilibiliCredentialsInternal(options);
+      assertCredentialSnapshot(result, summary?.revision ?? 0);
+      if (result.initialized === false || result.loggedIn !== loggedIn || (loggedIn && result.cookie !== cookie)) return null;
+      return { loggedIn, revision: result.revision };
+    }, stillWanted);
+  }
 
   async function clearLocalLogout(work, pending, options = { signal: work.signal }) {
     const cleanup = {
@@ -47,8 +74,9 @@ function createCloudBilibiliSyncController({ runtime, licenseManager, bilibiliAu
       if (Number.isSafeInteger(currentRevision) && localCleanup.revision !== currentRevision) return false;
     }
     const clearedRevision = localCleanup.revision;
-    const result = await licenseManager.clearBilibiliCredentialsInternal({ signal: work.signal });
-    if (isPending() && (clearedRevision === null || clearedRevision === bilibiliAuth.getSessionRevision?.())) {
+    const canConfirm = () => isPending() && (clearedRevision === null || clearedRevision === bilibiliAuth.getSessionRevision?.());
+    const result = await writeCredentials(work, null, canConfirm, pending.mutationId);
+    if (result && canConfirm()) {
       runtime.acknowledgePendingCloudBilibiliLogout(work.accountKey, pending.mutationId);
       localCleanup = null;
     }
@@ -56,17 +84,13 @@ function createCloudBilibiliSyncController({ runtime, licenseManager, bilibiliAu
   }
 
   async function upload(work) {
-    const requestOptions = { signal: work.signal };
     const pending = getPendingLogout(work.accountKey);
     if (pending) return uploadLogout(work, pending);
-    const state = await bilibiliAuth.getAuthState();
-    if (!isCurrent(work)) return false;
-    if (state?.loggedIn) {
-      const cookie = await bilibiliAuth.getCookieHeader();
-      if (!isCurrent(work)) return false;
-      return licenseManager.setBilibiliCredentialsInternal(cookie, requestOptions);
-    }
-    return licenseManager.clearBilibiliCredentialsInternal(requestOptions);
+    const revision = bilibiliAuth.getSessionRevision?.();
+    const stillWanted = () => revision === bilibiliAuth.getSessionRevision?.() && !getPendingLogout(work.accountKey);
+    const cookie = await bilibiliAuth.getUploadCookie();
+    if (!isCurrent(work) || !stillWanted()) return false;
+    return writeCredentials(work, cookie, stillWanted);
   }
 
   async function reconcile(state, work) {
@@ -86,15 +110,8 @@ function createCloudBilibiliSyncController({ runtime, licenseManager, bilibiliAu
       signal: work.signal,
     });
     if (!isCurrent(work)) return;
-    if (
-      typeof result?.loggedIn !== 'boolean' ||
-      !Number.isSafeInteger(result.revision) ||
-      result.revision < 0 ||
-      (result.loggedIn && (typeof result.cookie !== 'string' || !result.cookie.trim()))
-    ) {
-      throw Object.assign(new Error('Invalid cloud credential snapshot.'), { code: 'INVALID_RESPONSE' });
-    }
-    const cloudRevision = Math.max(Number(state.revision) || 0, Number(result?.revision) || 0);
+    assertCredentialSnapshot(result, state.revision);
+    const cloudRevision = result.revision;
     if (!shouldApply('bilibili', cloudRevision, work)) return;
     const applied = result.loggedIn
       ? await bilibiliAuth.replaceCookieHeader(result.cookie, { isCurrent: canWrite })

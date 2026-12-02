@@ -10,6 +10,8 @@ const { DatabaseSync } = require('node:sqlite');
 const schema = require('./schema');
 const databaseMigrations = require('./database-migrations');
 const dynamicLotteryMigrations = require('./dynamic-lottery-migrations');
+const deviceLotteryBudget = require('./device-lottery-budget');
+const { isOwnedDirectory } = require('../shared/file-retention');
 const databaseMaintenance = require('./database-maintenance');
 
 const DB_FILE_NAMES = {
@@ -52,6 +54,7 @@ function createDatabases(options = {}) {
     databases.giftDb.exec(schema.GIFT_INDEX_SCHEMA);
     databaseMigrations.migrateLegacySuperChatsToDedicatedDatabase(databases.songDb, databases.superChatDb);
 
+    if (options.deviceDataDir) databases.lotteryBudgetDb = openDeviceBudget(options.deviceDataDir);
     databases.lotteryDb = createLotteryDatabase(dataDir);
 
     return databases;
@@ -61,14 +64,33 @@ function createDatabases(options = {}) {
   }
 }
 
+function openDeviceBudget(root) {
+  return optionalLotteryDatabase(() => {
+    if (!isOwnedDirectory(root, root)) throw new Error('Unsafe device budget directory.');
+    const file = path.join(root, 'lottery-request-budget.db');
+    for (const suffix of ['', '-wal', '-shm', '-journal']) {
+      const stat = fs.lstatSync(file + suffix, { throwIfNoEntry: false });
+      if (stat && (!stat.isFile() || stat.nlink !== 1)) throw new Error('Unsafe device budget file.');
+    }
+    checkDatabaseVersion(file, deviceLotteryBudget.key, deviceLotteryBudget.version);
+    return openSqliteDatabase(file);
+  }, db => deviceLotteryBudget.initializeDeviceLotteryBudget(db, root, DB_FILE_NAMES.lotteryDb));
+}
+
 function createLotteryDatabase(dataDir) {
+  return optionalLotteryDatabase(() => {
+    const file = path.join(dataDir, DB_FILE_NAMES.lotteryDb);
+    const { key, steps } = dynamicLotteryMigrations.migrationPlan;
+    checkDatabaseVersion(file, key, steps.length);
+    return openSqliteDatabase(file, { foreignKeys: true });
+  }, dynamicLotteryMigrations.runDynamicLotteryMigrations);
+}
+
+function optionalLotteryDatabase(open, migrate) {
   let lotteryDb = null;
   try {
-    const filePath = path.join(dataDir, DB_FILE_NAMES.lotteryDb);
-    const { key, steps } = dynamicLotteryMigrations.migrationPlan;
-    checkDatabaseVersion(filePath, key, steps.length);
-    lotteryDb = openSqliteDatabase(filePath, { foreignKeys: true });
-    dynamicLotteryMigrations.runDynamicLotteryMigrations(lotteryDb);
+    lotteryDb = open();
+    migrate(lotteryDb);
     return lotteryDb;
   } catch (error) {
     if (lotteryDb) databaseMaintenance.closeDatabases(lotteryDb);
@@ -93,6 +115,7 @@ function getSchemaVersions(databases) {
   if (databases.lotteryDb) {
     versions.lotteryDb = dynamicLotteryMigrations.getDynamicLotterySchemaVersion(databases.lotteryDb);
   }
+  if (databases.lotteryBudgetDb) versions.lotteryBudgetDb = schema.getSchemaVersion(databases.lotteryBudgetDb, deviceLotteryBudget.key);
   return versions;
 }
 

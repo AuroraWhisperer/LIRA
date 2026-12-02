@@ -73,7 +73,7 @@ function createFixture(t, initialAccount = 'first') {
     },
     bilibiliAuth: {
       getAuthState: async () => ({ loggedIn: Boolean(cookie) }),
-      getCookieHeader: async () => cookie,
+      getUploadCookie: async () => cookie || null,
       async replaceCookieHeader(value) {
         cookie = value;
         calls.push(['apply', value]);

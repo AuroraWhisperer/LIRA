@@ -10,7 +10,7 @@ const { projectOverlayResponse } = require('../../src/server/overlay-projection'
 const { loadModuleExports } = require('../helpers/frontend-modules');
 
 test('opening style validates before settings are written and falls back to the classic stage', () => {
-  for (const style of ['classic', 'pixel-cassette', 'moonlit-fan']) {
+  for (const style of ['classic', 'pixel-cassette', 'bunny-loading', 'moonlit-fan']) {
     const patch = normalizeSettingsPatch({ openingStyle: ` ${style} ` }, DEFAULT_SETTINGS);
     assert.equal(patch.error, undefined);
     assert.equal(patch.values.openingStyle, style);

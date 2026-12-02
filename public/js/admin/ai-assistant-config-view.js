@@ -347,7 +347,6 @@ function setText(id, text) {
 export function renderStatus(status) {
   document.getElementById('xiaomiAiQueueState').textContent = String(status.queued || 0);
   if (status.lastError) document.getElementById('xiaomiAiSaveState').textContent = `最近错误：${status.lastError}`;
-  if (status.doubao) renderDoubaoStatus(status.doubao);
 }
 
 export function renderDoubaoStatus(status) {

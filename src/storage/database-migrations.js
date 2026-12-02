@@ -1,6 +1,7 @@
 'use strict';
 
-const { now, cleanText, normalizePositiveInteger, getInitial } = require('../shared/utils');
+const { now, cleanText, normalizePositiveInteger } = require('../shared/utils');
+const { correctSongInitials, correctHInitials } = require('./song-initial-migration');
 const {
   migrateLegacySuperChatsToDedicatedDatabase,
   dropLegacySuperChatTable,
@@ -126,13 +127,7 @@ function getMigrationPlan(options = {}) {
       // v17：弹幕外观按授权账号在本机持久化。
       migrateDanmakuAppearance,
       // v18：修正旧拼音界标生成的首字母，不改歌曲内容、时间戳或同步任务。
-      (db) => {
-        const update = db.prepare('UPDATE songs SET name_pinyin = ?, name_initial = ? WHERE id = ?');
-        for (const song of db.prepare('SELECT id, name, name_pinyin, name_initial FROM songs').all()) {
-          const initial = getInitial(song.name);
-          if (song.name_pinyin !== initial || song.name_initial !== initial) update.run(initial, initial, song.id);
-        }
-      },
+      correctSongInitials,
       // v19：观众每日成功点歌次数独立于队列和可编辑粉丝汇总。
       (db) => {
         db.exec(`CREATE TABLE IF NOT EXISTS song_request_daily_counts (
@@ -152,13 +147,7 @@ function getMigrationPlan(options = {}) {
       // v21：场景发布正文与账号弹幕外观按行检测变更。
       migrateSceneBodyTokens,
       // v22：修复旧 H 界标将「哈」归到 G 的歌曲，保留业务字段及修改时间。
-      (db) => {
-        const candidates = db.prepare("SELECT id, name FROM songs WHERE name_initial = 'G' OR name_pinyin = 'G'");
-        const update = db.prepare("UPDATE songs SET name_initial = 'H', name_pinyin = 'H' WHERE id = ?");
-        for (const song of candidates.all()) {
-          if (getInitial(song.name) === 'H') update.run(song.id);
-        }
-      },
+      correctHInitials,
       // v23：保存发布时使用共享固定地址的图层。
       (db) => {
         if (!db.prepare('PRAGMA table_info(component_scenes)').all().some(column => column.name === 'published_shared_ids')) {

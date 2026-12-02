@@ -189,9 +189,13 @@ for (const editedPrice of [null, '20']) test(`a dirty song form preserves import
   const store = createSongStore(db);
   const song = songService.saveSong(store, { name: '合并测试', requestPrice: '10', isEnabled: true });
   const page = await open(t);
-  const refresh = () => page.evaluate((rows) => {
-    window.songs.renderSongs(rows, new Set(), new Set(), new Set(), { complete: true });
-  }, songService.listSongs(store));
+  if (!editedPrice) await page.locator('#enabledFilter').selectOption('true');
+  const refresh = async () => {
+    const filters = await page.evaluate(() => window.songs.readSongFilters());
+    await page.evaluate(({ rows, complete }) => {
+      window.songs.renderSongs(rows, new Set(), new Set(), new Set(), { complete });
+    }, { rows: songService.listSongs(store, filters), complete: !filters.enabledOnly });
+  };
   await refresh();
   await page.locator(`[data-edit-song="${song.id}"]`).dispatchEvent('click');
   await page.waitForFunction((id) => document.getElementById('songId').value === String(id), song.id);
@@ -199,11 +203,12 @@ for (const editedPrice of [null, '20']) test(`a dirty song form preserves import
   if (editedPrice) await page.locator('#songRequestPrice').fill(editedPrice);
   await page.locator('#songNote').evaluate((input) => { input.focus(); input.setSelectionRange(0, 2); });
 
-  const input = { rows: [{ name: song.name, requestPrice: '30', isEnabled: false, note: 'imported note' }] };
+  const input = { replaceAll: true, rows: [{ name: song.name, requestPrice: '30', isEnabled: false, note: 'imported note' }] };
   const preview = previewSongImport(store, input);
   assert.equal(applySongImport(store, { ...input, previewToken: preview.previewToken }).updated, 1);
   await refresh();
   await refresh();
+  if (!editedPrice) assert.equal(await page.locator(`[data-edit-song="${song.id}"]`).count(), 0);
   assert.deepEqual(await page.locator('#songNote').evaluate((input) => [input.selectionStart, input.selectionEnd]), [0, 2],
     'refresh must not replace the active draft input and move its selection');
   await page.getByRole('button', { name: '保存歌曲', exact: true }).click();

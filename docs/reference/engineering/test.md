@@ -158,7 +158,7 @@ npm run verify:roundtrip
 - **[安装目录测试](../../../test/engineering/installer-directory.test.js)**：验证默认目录、沿用旧路径、用户指定路径优先、无 D 盘及重解析点/ACL 拒绝。
 - **[数据保护测试](../../../test/engineering/installer-migration.test.js)**：验证同目录快路径原地保留（及卸载器被替换/路径不匹配时回退）、换目录、旧数据迁回、备份恢复、冲突中止与文件占用重试。
 - **[自动关闭测试](../../../test/engineering/installer-app-exit.test.js)**：覆盖原生窗口/无窗口进程确认关闭、取消、超时重试、静默退出、其他目录同名隔离，以及电音助手真实命名事件退出。
-- **[卸载保留与清理测试](../../../test/engineering/installer-uninstall.test.js)**：通过独立就绪文件区分启动（限时 30 秒）与删除执行（限时 10 秒），超时终止子进程后再清理隔离目录，验证默认保留数据、确认删除、静默/升级、无关文件保留与目录链接保护。使用真实文件句柄验证程序短暂占用后能完成卸载、持续占用时报告对应路径并保留卸载器。
+- **[卸载保留与清理测试](../../../test/engineering/installer-uninstall.test.js)**：原生卸载进程在各用例自己的临时目录解包插件。通过独立就绪文件区分启动（限时 30 秒）与删除执行（限时 10 秒），超时终止子进程后再清理隔离目录，验证默认保留数据、确认删除、静默/升级、无关文件保留与目录链接保护。使用真实文件句柄验证程序短暂占用后能完成卸载、持续占用时报告对应路径并保留卸载器。
 - **[更新管理回归](../../../test/desktop/update-manager.test.js)**：以真实 `NsisUpdater` 与本地 HTTP 服务验证增量传输字节、已下载包离线复用、缺块图/Range 失败回退整包及摘要校验失败拦截。
 
 [installer-tools.js](../../../test/helpers/installer-tools.js) 优先读取 `LIRA_TEST_MAKENSIS`（编译器）和 `LIRA_TEST_NSIS_PLUGINS`（含 `StdUtils.dll`、`nsProcess.dll` 的 Unicode 插件目录），未指定时自动只读查找 `ELECTRON_BUILDER_CACHE`（默认 `%LOCALAPPDATA%/electron-builder/Cache`）下的 `nsis-3.0.4.1` 与 `nsis-resources-3.4.1`（不下载工具，显式无效路径直接失败）。`verify` 已包含该组，无需预先单跑；完整 Windows 验收前可用以下命令检查工具：
@@ -283,7 +283,9 @@ npm run verify
 | **桌面层** | | 见各列 |
 | [bilibili-login-window.test.js](../../../test/bilibili/bilibili-login-window.test.js) | `electron/bilibili-login-window`（登录窗口） | [desktop/auth.md](../desktop/auth.md) |
 | [bilibili-startup-wiring.test.js](../../../test/bilibili/bilibili-startup-wiring.test.js) | `electron/cloud-sync-controller`（取消登录不上传，登录成功上传凭据） | [desktop/main.md](../desktop/main.md) |
-| [desktop-lyrics.test.js](../../../test/lyrics/desktop-lyrics.test.js) | 桌面歌词浏览器源状态与时间轴规范化 | [frontend/playback.md](../frontend/playback.md) + [frontend/overlays.md](../frontend/overlays.md) |
+| [desktop-lyrics.test.js](../../../test/lyrics/desktop-lyrics.test.js) | 直播歌词浏览器源状态与时间轴规范化 | [frontend/playback.md](../frontend/playback.md) + [frontend/overlays.md](../frontend/overlays.md) |
+| [floating-lyric-editor.test.js](../../../test/admin/floating-lyric-editor.test.js) / [floating-lyric-renderer.test.js](../../../test/lyrics/floating-lyric-renderer.test.js) | 管理页同步桌面外观和歌词快照，悬浮窗按播放位置和曲目更新时间轴 | [frontend/app.md](../frontend/app.md) |
+| [floating-lyrics-electron.test.js](../../../test/desktop/floating-lyrics-electron.test.js) | 悬浮窗的调用来源、账户边界、生命周期与锁定穿透 | [desktop/windows.md](../desktop/windows.md) |
 | [desktop-lyric-settings.test.js](../../../test/lyrics/desktop-lyric-settings.test.js) | 歌词比例控件换算与颜色透明度应用 | [frontend/app.md](../frontend/app.md) + [frontend/overlays.md](../frontend/overlays.md) |
 | [desktop-lyric-settings-runtime.test.js](../../../test/lyrics/desktop-lyric-settings-runtime.test.js) | 字体权限、设置预览与自动保存 | 同上 |
 | [desktop-lyric-fonts-browser.test.js](../../../test/lyrics/desktop-lyric-fonts-browser.test.js) | 多语言字体实际命中、常规/加粗补字与离线按需加载 | 同上 |
@@ -355,7 +357,11 @@ npm run verify
   - `test/admin/audio-assistant*.test.js` 覆盖入口与连续参数保存。按“开始”时会等待本批保存请求，任一请求失败都会阻止当次启动，后续独立编辑仍可保存。`test/desktop/audio-assistant*.test.js` 覆盖 IPC 来源、输入授权、进程复用和退出。
   - `npm run test:audio-native` 默认验证 C# 音频核心与真实管道，播放检查会逐个打开枚举到的非 ASIO 输出并写入静音 PCM。原生测试源码位于 `test/desktop/audio-assistant-native/`，中间产物与状态在 `tmp/`。其中 `InstallationExitChecks.cs` 验证安装退出事件与延期记录跨进程接管。仅使用合成输入输出时，见[原生音频与状态帧验证命令](../../../native/audio-assistant/README.md#验证)。
 - **周表生成器与导出**：[weekly-schedule-model.test.js](../../../test/admin/weekly-schedule-model.test.js) 与 [weekly-schedule-storage.test.js](../../../test/admin/weekly-schedule-storage.test.js) 覆盖日期、模板隔离与写入顺序；[weekly-schedule-export.test.js](../../../test/desktop/weekly-schedule-export.test.js) 覆盖参数校验、重试、取消与文件/窗口生命周期；[weekly-schedule-electron.test.js](../../../test/desktop/weekly-schedule-electron.test.js)（`desktop` 组）在隔离 Electron 环境下验证真实 preload、IndexedDB、图片编辑保存与 1920×1080 四角像素标记（版式可读性仍需人工查看）。
-- **外置样式包与网页组件导入**：[woodland-style-package.test.js](../../../test/scenes/woodland-style-package.test.js) 覆盖 ZIP 校验/导入、哈希与旧媒体 URL Range/HEAD 兼容；[woodland-style-import-electron.test.js](../../../test/desktop/woodland-style-import-electron.test.js)（`desktop` 组）在隔离 Electron 中验证真实导入与画布重载；[component-web-import.test.js](../../../test/scenes/component-web-import.test.js) 注入包目录暂态锁与索引提交失败，验证安装前允许锁重试但禁止索引失败后重放安装。
+- **外置样式包与网页组件导入**
+  - `desktop` 组在隔离 Electron 中验证单款自动加入草稿、手动发布及画布重载。重复导入同一 ZIP 时保留画布选择和布局，移除图层后可从卡片重新放置。[桌面导入测试](../../../test/desktop/woodland-style-import-electron.test.js)
+  - 画布测试覆盖原位更换样式、移除库中卡片后已发布图层继续显示，以及画布已满时选中恢复的图层或保留未能放置的新样式卡片。[画布样式库测试](../../../test/admin/component-style-library.test.js)
+  - 安装接口测试区分同版本重复导入、恢复已移除的包和同版本摘要冲突（HTTP 409）。林间花信的用例还覆盖 ZIP 校验与导入、哈希及旧媒体 URL 的 Range/HEAD 兼容。[样式包接口测试](../../../test/scenes/component-styles.test.js) · [林间花信包测试](../../../test/scenes/woodland-style-package.test.js)
+  - 网页导入测试注入包目录暂态锁与索引提交失败，验证安装前允许锁重试但禁止索引失败后重放安装。[网页组件导入测试](../../../test/scenes/component-web-import.test.js)
 - **豆包会话夹具**：豆包会话的 Electron 测试夹具保持窗口隐藏并拦截 `show()` / `focus()`，避免发布验证弹窗抢焦点，同时保留真实会话、加密存储与导航限制校验。
 
 ## 3. 静态检查：`npm run check`

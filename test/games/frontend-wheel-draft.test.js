@@ -24,6 +24,8 @@ test('wheel drafts block spins, survive broadcasts and can retry a failed save',
   });
   await page.locator('#wheelCardTrigger').click();
   assert.equal(await page.locator('#wheelSpinBtn').isEnabled(), true);
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('app:wheel-update', { detail: window.wheelData })));
+  assert.equal(await page.locator('.wheel-label-input').first().evaluate(input => input === document.activeElement), true);
   await page.locator('.wheel-label-input').first().fill('新的选项');
   await page.locator('.wheel-weight-input').first().fill('5');
   assert.equal(await page.locator('#wheelSpinBtn').isDisabled(), true);
@@ -71,9 +73,11 @@ test('wheel drafts compare against the latest saved options after a background u
   await page.locator('.wheel-label-input').first().fill('本地草稿');
   await page.evaluate(() => {
     window.wheelData.entries[0].label = '其他入口保存的选项';
+    window.wheelData.limits = { ...window.wheelData.limits, maxLabelLength: 18, maxWeight: 50 };
     window.wheel.renderWheelState(window.wheelData);
   });
   assert.equal(await page.locator('.wheel-label-input').first().inputValue(), '本地草稿');
+  assert.equal(await page.locator('.wheel-weight-input').first().getAttribute('max'), '50');
   await page.locator('.wheel-label-input').first().fill('原选项');
   assert.equal(await page.locator('#wheelSpinBtn').isDisabled(), true);
 });

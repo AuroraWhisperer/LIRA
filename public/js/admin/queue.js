@@ -8,14 +8,13 @@ import {
   api,
   dangerConfirm,
 } from '../shared/utils.js';
-import { escapeHtml, escapeAttr } from '../shared/html-escape.js';
+import { escapeHtml } from '../shared/html-escape.js';
 import { withMultilingualFallback } from '../shared/font-family.js';
 import { formatTime } from '../shared/display-format.js';
 import { stateService } from './state.js';
-import { bindQueueCopyButtons, bindQueueWheel } from './queue-list-view.js';
+import { bindQueueWheel, createQueueRow, queueButton, renderQueueRows } from './queue-list-view.js';
 
 let queueHeadId = null;
-const queueRenderSignatures = new WeakMap();
 
 function initQueueForm() {
   const randomButton = document.getElementById('randomSongBtn');
@@ -62,81 +61,76 @@ function renderQueueState(queue = {}, settings = {}) {
   const queueItems = [queue.current, ...(queue.waiting || [])].filter(Boolean);
   queueHeadId = queueItems[0]?.id ?? null;
   const list = document.getElementById('queueList');
-  const signature = JSON.stringify([queueItems, queueItems.length ? null : [settings.paused, settings.danmakuMonitoringEnabled]]);
-  if (queueRenderSignatures.get(list) === signature) return;
-  document.getElementById('queueSize').textContent = `${queueItems.length} 首`;
-  if (queueItems.length === 0) {
-    const paused = settings.paused === true || settings.paused === 'true';
-    const monitoringOff = settings.danmakuMonitoringEnabled === false || settings.danmakuMonitoringEnabled === 'false';
-    const hint = monitoringOff ? '弹幕监控已关闭，暂不接收观众点歌'
-      : paused ? '点歌已暂停，恢复后可接收观众点歌' : '观众点歌后，会按顺序出现在这里';
-    list.innerHTML = `
+  const size = document.getElementById('queueSize');
+  const label = `${queueItems.length} 首`;
+  if (size.textContent !== label) size.textContent = label;
+  renderQueueRows(list, queueItems, createSongRow, queueItems.length ? '' : emptyQueueHtml(settings));
+}
+
+function emptyQueueHtml(settings) {
+  const paused = settings.paused === true || settings.paused === 'true';
+  const monitoringOff = settings.danmakuMonitoringEnabled === false || settings.danmakuMonitoringEnabled === 'false';
+  const hint = monitoringOff ? '弹幕监控已关闭，暂不接收观众点歌'
+    : paused ? '点歌已暂停，恢复后可接收观众点歌' : '观众点歌后，会按顺序出现在这里';
+  return `
       <div class="empty queue-empty">
         <div class="empty-icon" aria-hidden="true"><img class="empty-queue-image" src="/img/admin/queue/admin-queue-song.webp" alt="" draggable="false"></div>
         <div class="empty-text">暂无点歌</div>
         <div class="empty-hint">${hint}</div>
       </div>
     `;
-  } else {
-    list.innerHTML = queueItems
-      .map((item, index) => {
-        const liveButton = index === 0
-          ? `<button class="queue-live-button" type="button" aria-pressed="${Boolean(item.is_live)}" title="${item.is_live ? '取消 LIVE，恢复排队顺序' : '标记 LIVE，准备唱或正在唱，保留第 1 位'}" aria-label="${item.is_live ? '取消 LIVE' : '标记 LIVE'}" data-action="${item.is_live ? 'unlive' : 'live'}" data-id="${item.id}">LIVE</button>`
-          : '';
-        const pinButton =
-          index === 0 && !item.is_pinned
-            ? ''
-            : `
-              <button class="icon" title="${item.is_pinned ? '取消置顶' : '置顶'}" type="button" data-action="${item.is_pinned ? 'unpin' : 'pin'}" data-id="${item.id}">${item.is_pinned ? '↧' : '↑'}</button>`;
+}
 
-        // 根据歌曲名长度决定字体大小
-        const pinMark = item.is_pinned
-          ? '<svg class="queue-pin-icon" aria-hidden="true"><use href="/img/admin/workbench-icons.svg#pin"></use></svg>'
-          : '';
-        const songText = `${pinMark}${index + 1}. ${escapeHtml(item.song_name)}`;
-        const textLength = (item.song_name || '').length;
-        let lengthAttr = '';
-        if (textLength > 35) {
-          lengthAttr = ' data-length="very-long"';
-        } else if (textLength > 20) {
-          lengthAttr = ' data-length="long"';
-        }
-
-        return `
-          <div class="queue-row${item.is_live ? ' is-live' : ''}">
-            <div>
-              <div class="song"${lengthAttr}>${songText}</div>
-              <div class="meta">${escapeHtml(requesterLabel(item))} · ${escapeHtml(sourceLabel(item))} · ${formatTime(item.created_at)}</div>
-            </div>
-            <div class="queue-actions">
-              ${liveButton}
-              ${pinButton}
-              <button class="icon" title="复制歌名" aria-label="复制歌名" type="button" data-copy="${escapeAttr(item.song_name)}">
-                <svg class="queue-action-icon" aria-hidden="true"><use href="/img/admin/workbench-icons.svg#copy"></use></svg>
-              </button>
-              <button class="icon" title="删除" type="button" data-action="delete" data-id="${item.id}">×</button>
-            </div>
-          </div>
-        `;
-      })
-      .join('');
+function createSongRow(id) {
+  const { element, song, meta, actions, copy } = createQueueRow('复制歌名', '歌名已复制');
+  const actionButton = (action, title, text) => {
+    const button = queueButton(title, text, runQueueAction);
+    button.dataset.action = action;
+    button.dataset.id = String(id);
+    return button;
+  };
+  actions.append(actionButton('delete', '删除', '×'));
+  let live, pin;
+  function update(item, index) {
+    element.className = item.is_live ? 'queue-row is-live' : 'queue-row';
+    const pinMark = item.is_pinned
+      ? '<svg class="queue-pin-icon" aria-hidden="true"><use href="/img/admin/workbench-icons.svg#pin"></use></svg>' : '';
+    song.innerHTML = `${pinMark}${index + 1}. ${escapeHtml(item.song_name)}`;
+    const length = (item.song_name || '').length;
+    if (length > 20) song.dataset.length = length > 35 ? 'very-long' : 'long';
+    else delete song.dataset.length;
+    meta.textContent = `${requesterLabel(item)} · ${sourceLabel(item)} · ${formatTime(item.created_at)}`;
+    copy.dataset.copy = item.song_name ?? '';
+    if (index === 0) {
+      live ??= actionButton('live', '', 'LIVE');
+      live.className = 'queue-live-button';
+      live.dataset.action = item.is_live ? 'unlive' : 'live';
+      live.title = item.is_live ? '取消 LIVE，恢复排队顺序' : '标记 LIVE，准备唱或正在唱，保留第 1 位';
+      live.setAttribute('aria-pressed', String(Boolean(item.is_live)));
+      live.setAttribute('aria-label', item.is_live ? '取消 LIVE' : '标记 LIVE');
+      if (!live.parentNode) actions.prepend(live);
+    } else live?.remove();
+    if (index > 0 || item.is_pinned) {
+      pin ??= actionButton('pin', '', '');
+      pin.dataset.action = item.is_pinned ? 'unpin' : 'pin';
+      pin.title = item.is_pinned ? '取消置顶' : '置顶';
+      pin.textContent = item.is_pinned ? '↧' : '↑';
+      if (!pin.parentNode) actions.insertBefore(pin, copy);
+    } else pin?.remove();
   }
+  return { element, update };
+}
 
-  list.querySelectorAll('[data-action]').forEach((button) => {
-    button.addEventListener('click', async () => {
-      if (button.disabled) return;
-      button.disabled = true;
-      try {
-        await queueAction(button.dataset.action, button.dataset.id);
-      } catch (error) {
-        if (error.code === 'QUEUE_LIVE_NOT_FIRST') await stateService.reloadState();
-      } finally {
-        button.disabled = false;
-      }
-    });
-  });
-  bindQueueCopyButtons(list, '歌名已复制');
-  queueRenderSignatures.set(list, signature);
+async function runQueueAction(button) {
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    await queueAction(button.dataset.action, button.dataset.id);
+  } catch (error) {
+    if (error.code === 'QUEUE_LIVE_NOT_FIRST') await stateService.reloadState();
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function applyAdminQueueFontPreview(settings = {}) {

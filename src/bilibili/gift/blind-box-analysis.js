@@ -5,10 +5,17 @@ const { resolveGiftSourceScope } = require('./source-scope');
 const { normalizeHistoryFilters } = require('./history-filters');
 
 const BLIND_BOX_ANALYSIS_VIEWS = new Set(['users', 'boxes', 'records']);
+const RECORD_SORT_VALUES = {
+  createdAt: (row) => row.created_at,
+  profit: (row) => normalizeSignedMoney(row.blind_profit),
+  cost: (row) => normalizeMoney(row.blind_box_price),
+  value: (row) => normalizeMoney(row.total_price),
+  num: (row) => normalizePositiveInteger(row.num) || 1,
+};
 const BLIND_BOX_ANALYSIS_SORTS = {
   users: new Set(['profit', 'boxCount', 'totalCost', 'totalValue', 'lastOpenedAt']),
   boxes: new Set(['profit', 'boxCount', 'viewerCount', 'totalCost', 'totalValue']),
-  records: new Set(['createdAt', 'profit', 'cost', 'value', 'num']),
+  records: new Set(Object.keys(RECORD_SORT_VALUES)),
 };
 const statsCache = new WeakMap();
 const analysisCache = new WeakMap();
@@ -192,12 +199,13 @@ function getBlindBoxAnalysis(context, options = {}) {
     return true;
   });
   const summary = summarizeBlindBoxRows(filteredRows);
-  const allItems = buildBlindBoxAnalysisItems(filteredRows, view);
+  const allItems = buildBlindBoxAnalysisItems(filteredRows, view, sort);
   sortBlindBoxAnalysisItems(allItems, sort, direction);
   const total = allItems.length;
   const totalPages = Math.max(1, Math.ceil(total / limit));
   const page = Math.min(requestedPage, totalPages);
   const start = (page - 1) * limit;
+  const pageItems = allItems.slice(start, start + limit);
 
   const value = {
     today: todayStart,
@@ -212,7 +220,7 @@ function getBlindBoxAnalysis(context, options = {}) {
     view,
     sort,
     direction,
-    items: allItems.slice(start, start + limit),
+    items: view === 'records' ? pageItems.map(projectBlindBoxRecord) : pageItems,
     ...(filteredRows.some((row) => row.archived) ? {
       hasArchivedDetails: true,
       archiveTimeZones: [...new Set(filteredRows.filter(row => row.archived).map(row => row.archiveTimeZone))],
@@ -275,19 +283,28 @@ function summarizeBlindBoxRows(rows) {
   return result;
 }
 
-function buildBlindBoxAnalysisItems(rows, view) {
+function projectBlindBoxRecord({ row, userName }) {
+  return {
+    id: Number(row.id),
+    giftName: cleanText(row.gift_name) || '未知礼物',
+    userName,
+    uid: cleanText(row.uid),
+    boxName: cleanText(row.blind_box_name) || '未知盲盒',
+    num: RECORD_SORT_VALUES.num(row),
+    cost: RECORD_SORT_VALUES.cost(row),
+    value: RECORD_SORT_VALUES.value(row),
+    profit: RECORD_SORT_VALUES.profit(row),
+    createdAt: row.created_at,
+  };
+}
+
+function buildBlindBoxAnalysisItems(rows, view, sort) {
   if (view === 'records') {
+    const sortValue = RECORD_SORT_VALUES[sort];
     return rows.filter((row) => !row.archived).map((row) => ({
-      id: Number(row.id),
-      giftName: cleanText(row.gift_name) || '未知礼物',
+      row,
+      [sort]: sortValue(row),
       userName: cleanText(row.user_name) || '观众',
-      uid: cleanText(row.uid),
-      boxName: cleanText(row.blind_box_name) || '未知盲盒',
-      num: normalizePositiveInteger(row.num) || 1,
-      cost: normalizeMoney(row.blind_box_price),
-      value: normalizeMoney(row.total_price),
-      profit: normalizeSignedMoney(row.blind_profit),
-      createdAt: row.created_at,
     }));
   }
 

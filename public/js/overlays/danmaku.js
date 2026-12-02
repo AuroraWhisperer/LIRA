@@ -40,7 +40,7 @@ const previewOptions = previewMode
     : previewHistory.danmakuStyleOptions || {}
   : {};
 
-let items = [];
+let itemsByKey = new Map();
 let socketController = null;
 let feed = null;
 let feedNeedsRender = true;
@@ -252,34 +252,39 @@ async function loadTwitterRoomProfile({ signal }) {
 }
 
 function applyItems(nextItems) {
-  const seen = new Set();
-  const normalizedItems = (Array.isArray(nextItems) ? nextItems : [])
-    .filter((item) => {
-      const key = itemKey(item);
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    })
-    .slice(-MAX_ITEMS);
-  // items already includes queued increments; leave their animation frame intact.
-  if (!feedNeedsRender && JSON.stringify(normalizedItems) === JSON.stringify(items)) return;
-  if (legacySource && !feedNeedsRender && normalizedItems.length > items.length
-    && items.every((item, index) => JSON.stringify(item) === JSON.stringify(normalizedItems[index]))) {
-    normalizedItems.slice(items.length).forEach(appendItem);
-    return;
+  let nextByKey = new Map();
+  for (const item of Array.isArray(nextItems) ? nextItems : []) {
+    const key = itemKey(item);
+    if (!nextByKey.has(key)) nextByKey.set(key, item);
+  }
+  if (nextByKey.size > MAX_ITEMS) nextByKey = new Map([...nextByKey].slice(-MAX_ITEMS));
+  const normalizedItems = [...nextByKey.values()];
+  if (!feedNeedsRender) {
+    // The retained window includes queued increments; keep their frame for a matching snapshot.
+    const items = [...itemsByKey.values()];
+    if (JSON.stringify(normalizedItems) === JSON.stringify(items)) return;
+    if (legacySource && normalizedItems.length > items.length
+      && items.every((item, index) => JSON.stringify(item) === JSON.stringify(normalizedItems[index]))) {
+      normalizedItems.slice(items.length).forEach(appendItem);
+      return;
+    }
   }
   if (renderFrame !== null) cancelAnimationFrame(renderFrame);
   pendingItems = [];
   renderFrame = null;
-  items = normalizedItems;
-  render();
+  itemsByKey = nextByKey;
+  feed.render(normalizedItems);
+  feedNeedsRender = false;
+  renderMessageCount();
 }
 
 function appendItem(item) {
   const key = itemKey(item);
-  if (items.some((current) => itemKey(current) === key)) return;
-  items = [...items, item].slice(-MAX_ITEMS);
-  pendingItems = [...pendingItems, item].slice(-MAX_ITEMS);
+  if (itemsByKey.has(key)) return;
+  if (itemsByKey.size === MAX_ITEMS) itemsByKey.delete(itemsByKey.keys().next().value);
+  itemsByKey.set(key, item);
+  if (pendingItems.length === MAX_ITEMS) pendingItems.shift();
+  pendingItems.push(item);
   if (renderFrame === null) renderFrame = requestAnimationFrame(flushPendingItems);
 }
 
@@ -288,7 +293,9 @@ function removeSuperChats(messageIds) {
   const deleted = new Set(messageIds);
   const matches = (item) => item.kind === 'superchat' && deleted.has(item.messageId);
   const visibleIds = feed?.getRenderedItems?.().filter(matches).map(item => item.id);
-  items = items.filter((item) => !matches(item));
+  for (const [key, item] of itemsByKey) {
+    if (matches(item)) itemsByKey.delete(key);
+  }
   pendingItems = pendingItems.filter((item) => !matches(item));
   if (visibleIds?.length) feed.remove(visibleIds);
   renderMessageCount();
@@ -303,14 +310,8 @@ function flushPendingItems() {
   renderMessageCount();
 }
 
-function render() {
-  feed.render(items);
-  feedNeedsRender = false;
-  renderMessageCount();
-}
-
 function renderMessageCount() {
-  document.getElementById('danmakuMessageCount').textContent = String(items.length).padStart(2, '0');
+  document.getElementById('danmakuMessageCount').textContent = String(itemsByKey.size).padStart(2, '0');
 }
 
 function createOverlayFeed(style, durationSeconds) {

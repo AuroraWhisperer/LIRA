@@ -130,7 +130,7 @@ const SHOTS = [
   {
     id: 'B13b',
     file: 'desktop-lyric-stroke',
-    title: '桌面歌词描边与阴影',
+    title: '基础歌词描边与阴影',
     main: 'liveComponentsPage', feature: 'desktopLyricPage',
     setup: (page) => openLyricGroup(page, '#desktopLyricStrokeEnabled'),
   },
@@ -152,14 +152,24 @@ const SHOTS = [
   {
     id: 'B13e',
     file: 'desktop-lyric-rendering',
-    title: '桌面歌词背景与整体透明度',
+    title: '基础歌词背景与整体透明度',
     main: 'liveComponentsPage', feature: 'desktopLyricPage',
     setup: (page) => openLyricGroup(page, '#desktopLyricGlobalOpacity'),
   },
   {
+    id: 'B13f',
+    file: 'floating-lyrics-settings',
+    title: '桌面歌词外观与窗口控制',
+    main: 'liveComponentsPage', feature: 'desktopLyricPage',
+    license: { state: 'authorized' },
+    click: '#desktopLyricFloatingTab',
+    wait: '#floatingLyricWindowStatus[data-open="true"]',
+    size: [1440, 1040],
+  },
+  {
     id: 'C1',
     file: 'playback-platform-tabs',
-    title: '三个音乐平台与登录入口（未登录）',
+    title: '四个音乐平台与登录入口（未登录）',
     main: 'playbackAssistantPage',
   },
   {
@@ -197,7 +207,7 @@ const SHOTS = [
   {
     id: 'C7',
     file: 'playback-desktop-lyric-preview',
-    title: '桌面歌词预览与浏览器源（等待播放）',
+    title: '基础歌词预览与浏览器源（等待播放）',
     main: 'liveComponentsPage', feature: 'desktopLyricPage',
     clip: '#desktopLyricLivePreview',
   },

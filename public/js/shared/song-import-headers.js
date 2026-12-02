@@ -16,6 +16,28 @@ export const SONG_IMPORT_ALIASES = {
 const labels = new Set(Object.values(SONG_IMPORT_ALIASES).flat());
 const enabledCells = new Set(['是', '可点', '启用', 'true', 'yes', 'y', '1', '否', '不可点', '停用', 'false', 'no', 'n', '0']);
 
+export function resolveRepeatedSongColumns(header, rows) {
+  const columns = new Map();
+  header.forEach((label, index) => {
+    if (!labels.has(label) || SONG_PRICE_HEADERS.includes(label)) return;
+    if (!columns.has(label)) columns.set(label, []);
+    columns.get(label).push(index);
+  });
+  const repeated = [...columns.values()].filter(indexes => indexes.length > 1);
+  if (!repeated.length) return rows;
+
+  return rows.map(row => {
+    const cells = row.slice();
+    for (const indexes of repeated) {
+      const filled = indexes.filter(index => row[index]?.trim());
+      if (filled.length === 1) {
+        for (const index of indexes) cells[index] = row[filled[0]];
+      }
+    }
+    return cells;
+  });
+}
+
 export function hasSongImportHeader(row, table) {
   const isName = (cell) => SONG_IMPORT_ALIASES.name.includes(cell);
   // Extra fields cannot disambiguate the ten positional song columns. Keep a

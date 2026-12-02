@@ -93,9 +93,10 @@ function buildReminders(profile, records, states, now = Date.now(), settings = {
             data.name,
             '手动纪念日',
             data.advanceDays,
+            { recordId: record.id },
           );
         }
-      } else add(`anniversary:${record.id}`, data.date, data.name, '手动纪念日', data.advanceDays);
+      } else add(`anniversary:${record.id}`, data.date, data.name, '手动纪念日', data.advanceDays, { recordId: record.id });
     }
     if (['followup', 'caution'].includes(record.kind) && record.data.reviewDate && !record.data.completed) {
       add(

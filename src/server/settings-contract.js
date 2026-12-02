@@ -1,6 +1,7 @@
 'use strict';
 
 const { cleanText } = require('../shared/utils');
+const { isAccountAvatar } = require('../../public/js/shared/account-avatar.js');
 const { normalizeRoomInput } = require('../bilibili/room-input');
 const {
   INTERACTION_APPEARANCE_DEFAULTS,
@@ -18,6 +19,7 @@ const {
   normalizeGiftBlindBoxCustomConfigV2,
 } = require('../bilibili/gift/blind-box-config');
 const { normalizeOpeningStyle, normalizeOpeningTrackMotion } = require('./opening-contract');
+const { BUNNY_SETTING_FIELDS } = require('../../public/js/shared/opening-settings.js');
 const { normalizeWeSingCachePath, normalizeWeSingLyricOffsetMs } = require('../music/wesing-cache');
 const { CLOCK_SETTING_KEYS, normalizeClockSettingValue } = require('./clock-contract');
 const { NOW_PLAYING_SETTING, normalizeNowPlayingSetting } = require('./now-playing-settings');
@@ -46,6 +48,7 @@ const GUARD_THANKS_SETTING_KEYS = new Set(['guardThanksEnabled', 'guardThanksTex
 const DANMAKU_OVERLAY_STYLES = new Set(['bubble', 'signal', 'minimal', 'ranked', 'transparent', 'identity', 'outline']);
 
 function normalizeSettingValue(key, rawValue) {
+  if (key === 'accountAvatar') return isAccountAvatar(rawValue) ? rawValue : null;
   if (Object.hasOwn(SHARED_SCENE_SETTING_DEFAULTS, key)) {
     const [type, fields] = Object.entries(SHARED_SCENE_SETTING_FIELDS).find(([, fields]) => Object.values(fields).includes(key));
     const field = Object.keys(fields).find(field => fields[field] === key);
@@ -123,6 +126,14 @@ function normalizeSettingValue(key, rawValue) {
   }
   if (key === 'openingTrackMotion') return normalizeOpeningTrackMotion(rawValue);
   if (key === 'openingStyle') return normalizeOpeningStyle(rawValue);
+  // Upload and clear commit the selected file and its display name together.
+  if (/^openingBunny(?:Logo|Pet)(?:File|Name)$/.test(key)) return null;
+  if (Object.hasOwn(BUNNY_SETTING_FIELDS, key)) {
+    const field = BUNNY_SETTING_FIELDS[key];
+    if (typeof rawValue === 'string' && !rawValue.trim()) return null;
+    try { return String(normalizeSceneExtraConfig('opening', { [field]: rawValue })[field]); }
+    catch { return null; }
+  }
   if (key === 'openingPixelQuality') return ['normal', 'high', 'low'].includes(rawValue) ? rawValue : null;
   if (['openingPixelShowNotes', 'openingPixelShowEq'].includes(key)) {
     return [true, false, 'true', 'false'].includes(rawValue) ? String(rawValue) : null;

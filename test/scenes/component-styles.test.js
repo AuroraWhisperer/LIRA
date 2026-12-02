@@ -387,6 +387,66 @@ test('media config rejects foreign paths, inappropriate component types and inva
   assert.throws(() => normalizeMediaStyle('browser', input));
   assert.throws(() => normalizeMediaStyle('clock', { ...input, src: 'file:///private' }));
   assert.throws(() => normalizeMediaStyle('clock', { ...input, content: { x: 80, y: 0, width: 30, height: 100 } }));
+  assert.throws(() => normalizeMediaStyle('clock', { ...input, giftFrameLayout: 'floral-medallion' }));
+  assert.throws(() => normalizeMediaStyle('gift-frame', { ...input, giftFrameLayout: 'unknown' }));
+});
+
+test('gift frame package installs a caption layout and a library-only portrait sample', async t => {
+  const f = await fixture(t);
+  const example = { userName: '示例花客', giftName: '花束', num: 3, totalPriceCents: 4810, avatar: 'portrait.png' };
+  const member = { type: 'gift-frame', name: '花环', file: 'border.png', width: 640, height: 360,
+    giftFrameLayout: 'floral-medallion', giftPreview: example };
+  const inspect = () => f.request('inspect?target=gift-frame', zip([['lira-pack.json', JSON.stringify({
+    schemaVersion: 1, id: 'test.medallion', name: '花环', version: '1.0.0', styles: [member] })],
+  ['border.png', png], ['portrait.png', png]]));
+  const result = await inspect();
+  assert.equal(result.status, 200, result.error);
+  const installed = await f.request('install', { id: result.data.id, target: 'gift-frame' });
+  const style = installed.data.styles[0];
+  assert.equal(style.config.mediaStyle.giftFrameLayout, 'floral-medallion');
+  assert.equal(style.giftPreview.totalPriceCents, 4810);
+  assert.match(style.giftPreview.avatar, /^[a-f0-9]{64}\.png$/);
+  assert.ok(!JSON.stringify(style.config).includes(example.userName));
+  // Pre-layout clients accepted these exact ZIP bytes and stored only the fallback.
+  const store = createComponentStyleStore(f.dataDir);
+  const index = store.read();
+  const legacy = index.packages[0].styles[0];
+  delete legacy.giftPreview;
+  delete legacy.config.mediaStyle.giftFrameLayout;
+  const { createComponentStyleIndex } = require('../../src/storage/component-style-index');
+  createComponentStyleIndex(store.root).write(index);
+  const again = await inspect();
+  const upgraded = await f.request('install', { id: again.data.id, target: 'gift-frame' });
+  assert.equal(upgraded.data.styles[0].id, style.id);
+  assert.equal(upgraded.data.styles[0].config.mediaStyle.src, style.config.mediaStyle.src);
+  assert.equal(upgraded.data.styles[0].giftPreview.userName, example.userName);
+  example.avatar = '../missing.png';
+  assert.equal((await inspect()).status, 400);
+});
+
+test('editable medallion saves only appearance fields and projects the same ink into previously published layers', async t => {
+  const f = await fixture(t);
+  const { readSceneSharedAppearances } = require('../../src/server/scene-shared-appearance');
+  const description = { type: 'gift-frame', name: '花环', filename: 'frame.png', width: 640, height: 360,
+    giftFrameLayout: 'floral-medallion', giftCaption: { inscription: '初见', inscriptionColor: '#884455', amountColor: '#874552', palette: 'original' } };
+  const added = await f.request(`add?description=${encodeURIComponent(JSON.stringify(description))}`, png);
+  const style = added.data.styles[0];
+  const saved = await f.request('config', { id: style.id, patch: { inscription: '', palette: 'jade' } });
+  assert.equal(saved.status, 200, saved.error);
+  assert.equal((await f.request('config', { id: style.id, patch: { src: 'other', palette: 'blue' } })).status, 400);
+  const ctx = { system: { dataDir: f.dataDir }, settings: { get: () => ({}) } };
+  const frame = { id: 'frame', type: style.type, appearance: { config: style.config } };
+  const legacy = structuredClone(frame);
+  legacy.id = 'legacy';
+  delete legacy.appearance.config.mediaStyle.giftFrameLayout;
+  delete legacy.appearance.config.mediaStyle.giftCaption;
+  for (const layers of [[frame, legacy], [legacy, frame]]) {
+    const output = readSceneSharedAppearances(ctx, layers);
+    assert.equal(output.frame.mediaStyle.giftCaption.inscription, '');
+    assert.equal(output.frame.mediaStyle.giftCaption.palette, 'jade');
+    assert.equal(Object.hasOwn(output.frame, 'thresholdRmb'), false);
+    assert.equal(output.legacy.mediaStyle, undefined);
+  }
 });
 
 test('exported Moonlit ZIP installs eight native styles, validates resources and retains immutable references', async t => {

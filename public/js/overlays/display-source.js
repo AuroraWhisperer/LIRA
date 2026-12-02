@@ -3,6 +3,7 @@ const CHECK_INTERVAL = 5000;
 const MIN_READ_INTERVAL = 100;
 const REQUEST_TIMEOUT = 8000;
 const HEARTBEAT_TIMEOUT = 5000;
+const STALE_OUTPUT_TIMEOUT = 30000;
 const MAX_RECONNECT_DELAY = 15000;
 const MAX_EVENT_SIZE = 4096;
 const REVOKED_STATUSES = new Set([401, 403, 404, 423]);
@@ -52,6 +53,14 @@ export function createDisplaySource({ outputPath, eventsPath, query, token, rend
   let reconnectTimer = null;
   let reconnectDelay = POLL_INTERVAL;
   let dataVersions = {};
+  let visibilityTimer = null;
+
+  // An already disconnected browser source may miss the explicit account revocation.
+  // Keep brief network interruptions smooth, then clear cached private scene layers.
+  function renewVisibleOutput() {
+    clearTimeout(visibilityTimer);
+    visibilityTimer = setTimeout(revoke, STALE_OUTPUT_TIMEOUT);
+  }
 
   function options(controller) {
     return { headers: { Authorization: `Bearer ${token}` }, credentials: 'omit', cache: 'no-store', signal: controller.signal };
@@ -89,6 +98,8 @@ export function createDisplaySource({ outputPath, eventsPath, query, token, rend
     reconnect();
   }
   function revoke() {
+    clearTimeout(visibilityTimer);
+    visibilityTimer = null;
     dataVersions = {};
     generation += 1;
     dirty = false;
@@ -123,6 +134,7 @@ export function createDisplaySource({ outputPath, eventsPath, query, token, rend
       if (!isCurrent()) return;
       if (current.controller.signal.aborted || !response.ok || !payload.ok) throw new Error('Display unavailable');
       renderer.update(payload.data);
+      renewVisibleOutput();
       if (conditionalData) dataVersions = payload.data.dataVersions || {};
       const cloud = getCursor(payload.data);
       if (cloud) { epoch = cloud.epoch; cursor = cloud.nextCursor; }
@@ -167,7 +179,10 @@ export function createDisplaySource({ outputPath, eventsPath, query, token, rend
           reconnectDelay = POLL_INTERVAL;
           requestRead();
         } else if (notification === 'change' && current.ready) requestRead();
-      }, () => deadline(HEARTBEAT_TIMEOUT));
+      }, () => {
+        deadline(HEARTBEAT_TIMEOUT);
+        if (current.ready && visibilityTimer !== null) renewVisibleOutput();
+      });
     } catch {
       // An absent or saturated events route must not revoke otherwise healthy output.
       streamFailed(current);
@@ -195,6 +210,7 @@ export function createDisplaySource({ outputPath, eventsPath, query, token, rend
       if (stopped) return;
       stopped = true;
       generation += 1;
+      clearTimeout(visibilityTimer);
       clearTimeout(readTimer); clearTimeout(reconnectTimer); clearTimeout(request?.timer);
       request?.controller.abort();
       closeStream();

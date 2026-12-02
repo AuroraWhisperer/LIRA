@@ -1,12 +1,12 @@
 'use strict';
 
 const { sendJson } = require('../http-utils');
-const { readNowPlayingConfig, saveNowPlayingConfig, patchNowPlayingConfig } = require('../now-playing-settings');
+const { NOW_PLAYING_SETTING, readNowPlayingConfig, saveNowPlayingConfig, patchNowPlayingConfig } = require('../now-playing-settings');
 
 const prefixes = ['/api/now-playing'];
 const routes = {
   'GET /api/now-playing/config'(context, _request, res) {
-    sendJson(res, 200, { ok: true, data: readNowPlayingConfig(context.settings.get()) });
+    sendJson(res, 200, { ok: true, data: readNowPlayingConfig(context.settings.get([NOW_PLAYING_SETTING])) });
   },
   async 'POST /api/now-playing/config'(context, request, res) {
     const body = await request.body();

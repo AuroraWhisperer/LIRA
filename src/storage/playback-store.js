@@ -409,32 +409,30 @@ function createPlaybackStore(db) {
 
       db.exec('BEGIN');
       try {
+        let insertTrack;
         for (const track of list) {
           const fields = normalizeTrackFields(track);
           if (!fields.title && !fields.trackId) continue;
           order += 1;
-          const result = db
-            .prepare(
-              `
+          insertTrack ??= db.prepare(`
             INSERT OR IGNORE INTO playlist_tracks (
               playlist_id, track_key, source, track_id, title, artists, album,
               cover_url, duration_ms, sort_order, created_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `,
-            )
-            .run(
-              playlistId,
-              trackKeyOf(track),
-              fields.source,
-              fields.trackId,
-              fields.title,
-              fields.artists,
-              fields.album,
-              fields.coverUrl,
-              fields.durationMs,
-              order,
-              now(),
-            );
+          `);
+          const result = insertTrack.run(
+            playlistId,
+            trackKeyOf(track),
+            fields.source,
+            fields.trackId,
+            fields.title,
+            fields.artists,
+            fields.album,
+            fields.coverUrl,
+            fields.durationMs,
+            order,
+            now(),
+          );
           if (Number(result.changes) > 0) added += 1;
         }
         db.prepare('UPDATE playlists SET updated_at = ? WHERE id = ?').run(now(), playlistId);

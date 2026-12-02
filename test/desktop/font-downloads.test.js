@@ -177,6 +177,55 @@ test('closing cancels downloads, settles HTTP waiters and leaves no partial font
   assert.equal((await library.initialize()).status, 'idle');
 });
 
+test('a progressing direct font download does not start over at the next mirror', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(AbortSignal, 'timeout', ms => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), ms);
+    return controller.signal;
+  });
+  const content = bytes('slow');
+  const font = entry('slow', content);
+  font.sources.push({ ...font.sources[0], url: 'https://github.com/test/mirror' });
+  let requests = 0;
+  const fetch = async () => {
+    if (++requests > 1) return new Response(content);
+    return { ok: true, headers: new Headers(), body: (async function* () {
+      t.mock.timers.tick(200_000); yield content.subarray(0, 8);
+      t.mock.timers.tick(200_000); yield content.subarray(8);
+    })() };
+  };
+  assert.deepEqual(await downloadFont(font, { fetch, signal: new AbortController().signal }), content);
+  assert.equal(requests, 1);
+});
+
+test('slow local ZIP extraction uses one download and still honors caller cancellation', async t => {
+  const yauzl = require('yauzl');
+  const { createStoredStyleZip } = require('../../scripts/component-style-zip');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const content = bytes('local-zip');
+  const font = entry('local-zip', content);
+  const zipEntry = 'one.woff2';
+  const archive = createStoredStyleZip(new Map([[zipEntry, content]]));
+  const source = { ...font.sources[0], zipEntry, downloadSize: archive.length, archiveSha256: sha256(archive) };
+  font.sources = [source, { ...source, url: 'https://github.com/test/mirror' }];
+  const open = yauzl.fromBufferPromise;
+  const caller = new AbortController();
+  let cancel = false;
+  t.mock.method(yauzl, 'fromBufferPromise', (...args) => {
+    if (requests === 1 || cancel) t.mock.timers.tick(300_001);
+    if (cancel) caller.abort();
+    return open(...args);
+  });
+  let requests = 0;
+  const fetch = async () => { requests++; return new Response(archive); };
+  assert.deepEqual(await downloadFont(font, { fetch, signal: caller.signal }), content);
+  assert.equal(requests, 1);
+  cancel = true;
+  await assert.rejects(downloadFont(font, { fetch, signal: caller.signal }), { name: 'AbortError' });
+  assert.equal(requests, 2);
+});
+
 test('download rejects corrupt bytes, oversize and private redirects; approved mirror can recover', async () => {
   const font = entry('one');
   const signal = new AbortController().signal;

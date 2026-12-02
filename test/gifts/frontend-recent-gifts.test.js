@@ -47,6 +47,12 @@ test('recent gifts build six visible rows and recover the latest records across 
   assert.equal(renders.length, 22);
   giftRecent.setVisible(true);
   assert.equal(renders.at(-1).at(-1), '20-11');
+  giftRecent.setVisible(false);
+  giftRecent.renderGiftRecentList(records(21));
+  giftRecent.renderGiftRecentList([]);
+  giftRecent.refreshArtwork();
+  giftRecent.setVisible(true);
+  assert.deepEqual(renders.at(-1), []);
   assert.deepEqual(requests, ['/api/overtime/gifts/catalog']);
 });
 
@@ -298,6 +304,7 @@ test('recent blind-box combo batch renders cards in first-seen ascending id orde
     document: { getElementById: () => list },
   });
   const comboTime = '2026-11-28T06:10:41.000Z';
+  giftRecent.setVisible(false);
   giftRecent.renderGiftRecentList([
     {
       id: 200,
@@ -367,6 +374,7 @@ test('recent blind-box combo batch renders cards in first-seen ascending id orde
       created_at: '2026-11-28T05:53:21.000Z',
     },
   ]);
+  giftRecent.setVisible(true);
   const titles = [...list.innerHTML.matchAll(/<div class="gift-name"[^>]*>([^<]+)<\/div>/g)].map((m) => m[1]);
   assert.deepEqual(titles, [
     '粉丝团灯牌 x4',

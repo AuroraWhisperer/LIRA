@@ -15,7 +15,10 @@ const { createGiftSource, makeProcessedGiftEvent } = require('../helpers/process
 test('progress creates pending, disable ignores it, and old epochs never reopen it', () => {
   const fixture = createFixture();
   const updates = [];
-  const service = fixture.createService({ onUpdate: (update) => updates.push(update) });
+  const service = fixture.createService({ onUpdate(update) {
+    updates.push(update);
+    if (update.state.status === 'disabled') fixture.clock.advance(750);
+  } });
   const consumer = createOvertimeConsumer({ service });
 
   try {
@@ -28,10 +31,13 @@ test('progress creates pending, disable ignores it, and old epochs never reopen 
     consumer.handle(progress);
     assert.equal(fixture.getSettlement(progress.giftEventId).status, 'pending');
 
-    service.act('disable');
+    const disabled = service.act('disable');
     assert.equal(fixture.getSettlement(progress.giftEventId).status, 'ignored');
     assert.equal(updates.at(-1).state.pendingCount, 0);
     assert.equal(updates.at(-1).state.settlements[0].giftEventId, progress.giftEventId);
+    assert.equal(disabled.serverNowMs, updates.at(-1).state.serverNowMs + 750);
+    updates.at(-1).state.settlements[0].status = 'changed by listener';
+    assert.equal(disabled.settlements[0].status, 'ignored');
     service.act('enable');
     fixture.finalizeGift(progress.giftEventId);
     consumer.handle({ ...progress, phase: 'final' });
@@ -42,6 +48,25 @@ test('progress creates pending, disable ignores it, and old epochs never reopen 
     service.dispose();
     fixture.close();
   }
+});
+
+test('the disable response observes gift ledger cleanup during its broadcast', t => {
+  const f = createFixture();
+  t.after(() => f.close());
+  const sourceId = createGiftSource(f.db.giftDb);
+  let broadcastCount;
+  const service = f.createService({ onUpdate({ state }) {
+    if (state.status !== 'disabled') return;
+    broadcastCount = state.settlements.length;
+    assert.equal(clearGiftData(f.db.giftDb, { sourceId }).overtimeSettlements, 1);
+  } });
+  t.after(() => service.dispose());
+  service.act('enable');
+  const event = f.insertProgressGift({ overtimeEpoch: service.getCurrentEpoch() });
+  f.db.giftDb.prepare('UPDATE gift_events SET source_id = ? WHERE id = ?').run(sourceId, event.giftEventId);
+  service.observeGift(event);
+  assert.equal(service.act('disable').settlements.length, 0);
+  assert.equal(broadcastCount, 1);
 });
 
 test('recent settlements follow completion order with a frozen or corrected clock and after reload', (t) => {

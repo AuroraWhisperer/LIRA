@@ -94,8 +94,8 @@ async function createPlaybackApp(initialState, options = {}) {
       async login(platform) {
         return options.login?.(platform);
       },
-      async logout() {
-        return { ok: true };
+      async logout(platform) {
+        return options.logout?.(platform) ?? { ok: true };
       },
       async getAuthState(platform) {
         return typeof options.authState === 'function' ? options.authState(platform)
@@ -151,7 +151,8 @@ async function createPlaybackApp(initialState, options = {}) {
       return response({
         ok: true,
         data: {
-          tracks: [track('searched', '新点的歌')],
+          tracks: appOptions.searchTracks
+            ? await appOptions.searchTracks(JSON.parse(options.body)) : [track('searched', '新点的歌')],
         },
       });
     }

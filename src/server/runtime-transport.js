@@ -34,6 +34,7 @@ function createRuntimeTransport({
   beginPlaybackSnapshotSession,
   getClientTheme,
   getClientFont,
+  isLicenseAuthorized,
   getWebSocketHub,
   getState,
   getSettings,
@@ -55,6 +56,7 @@ function createRuntimeTransport({
   function broadcastSnapshot(reason) {
     const baseUrl = `http://${getHost()}:${getStartedPort() || defaultPort}`;
     getWebSocketHub()?.broadcastSnapshot(getWebSocketContext(baseUrl), reason);
+    if (reason === 'settings:account-avatar') return;
     notifySceneOutput?.({ types: snapshotSceneTypes(reason),
       ...(reason === 'gift:wishes' ? { invalidateTypes: ['gift-wishes'] }
         : reason === 'gift:heart-box-collection' ? { invalidateTypes: ['heart-box-collection'] }
@@ -106,14 +108,14 @@ function createRuntimeTransport({
 
   async function publishGiftEffect(input, isCurrent) {
     const event = normalizeGiftEffectEvent(input);
-    if (!event || !isCurrent() || getSettings()?.giftEffectDanmakuEnabled !== 'true') return false;
+    if (!event || !isCurrent() || getSettings(['giftEffectDanmakuEnabled'])?.giftEffectDanmakuEnabled !== 'true') return false;
     let effect;
     try {
       effect = await resolveGiftEffect(Number(event.giftId));
     } catch {
       return false;
     }
-    if (!effect || !isCurrent() || getSettings()?.giftEffectDanmakuEnabled !== 'true') return false;
+    if (!effect || !isCurrent() || getSettings(['giftEffectDanmakuEnabled'])?.giftEffectDanmakuEnabled !== 'true') return false;
     getWebSocketHub()?.broadcast({ ...event, giftId: Number(event.giftId), effect });
     return true;
   }
@@ -149,7 +151,9 @@ function createRuntimeTransport({
   async function servePageOrAsset(req, res, requestUrl) {
     if (await serveResourceAsset(getResourceLibrary?.(), req, res, requestUrl)) return;
     if (await serveFontAsset(getFontLibrary?.(), req, res, requestUrl)) return;
-    return pageAssets.servePageOrAsset(publicDir, req, res, requestUrl, getSessionToken(), beginPlaybackSnapshotSession, getClientTheme, Boolean(getFontLibrary?.()), getClientFont);
+    return pageAssets.servePageOrAsset(publicDir, req, res, requestUrl, getSessionToken(), beginPlaybackSnapshotSession, {
+      getClientTheme, getClientFont, isLicenseAuthorized, fontLibraryEnabled: Boolean(getFontLibrary?.()),
+    });
   }
 
   return {

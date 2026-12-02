@@ -241,13 +241,7 @@ internal sealed class AudioSession : IDisposable
         DeviceSource ? inputDevice : null, source == "loopback", settings.InputChannels, outputBackend);
       engine = created;
       activePid = external ? app!.Pid : null;
-      created.Stopped += error => dispatch(() => {
-        if (engine != created) return;
-        bool playerExited = route?.PlayerExited == true;
-        Stop();
-        if (error != null && !playerExited) status = $"音频已停止：{error.Message}\n{status}";
-        Changed?.Invoke();
-      });
+      created.Stopped += error => dispatch(() => HandleEngineStopped(created, error));
       PrepareSeparation(settings.Strength, original);
       ApplyControls();
       await created.Start(cancellation.Token);
@@ -257,6 +251,16 @@ internal sealed class AudioSession : IDisposable
     catch (OperationCanceledException) { Stop(); }
     catch (Exception error) { Fail(error); throw; }
     finally { startup = null; starting = false; if (!disposed) Changed?.Invoke(); }
+  }
+
+  internal void HandleEngineStopped(AudioEngine stopped, Exception? error)
+  {
+    if (engine != stopped) return;
+    bool playerExited = route?.PlayerExited == true;
+    Stop();
+    if (error == null || playerExited) return;
+    status = $"音频已停止：{error.Message}\n{status}";
+    Changed?.Invoke();
   }
 
   public void Stop()

@@ -21,6 +21,8 @@ export class StateService {
     this.readSongFilters = () => ({});
     this.stateReloadVersion = 0;
     this.pendingStateReload = null;
+    this.liveStatusRequest = 0;
+    this.liveStatusConnectionVersion = 0;
     this.realtimeVersion = 0;
     this.realtimeFields = new Map();
     this.shuttingDown = false;
@@ -65,12 +67,18 @@ export class StateService {
         this.setShuttingDown(true);
       } else if (payload.type === 'snapshot' || payload.type === 'snapshot:patch') {
         if (!isStateSnapshot(payload.state)) return;
+        const connectionSnapshot = payload.type === 'snapshot' && payload.reason === 'connect';
         this.realtimeVersion += 1;
+        if (connectionSnapshot) {
+          this.liveStatusRequest += 1;
+          this.liveStatusConnectionVersion = this.realtimeVersion;
+        }
         for (const key of Object.keys(payload.state)) {
+          if (key === 'liveStatus' && !connectionSnapshot && !this.acceptLiveStatus(payload.state.liveStatus)) continue;
           this.realtimeFields.set(key, this.realtimeVersion);
         }
         this.applySnapshot(payload.type === 'snapshot:patch' ? { ...this.appState, ...payload.state } : payload.state,
-          Infinity, payload.type === 'snapshot' && payload.reason === 'connect');
+          Infinity, connectionSnapshot);
         const reasons = Array.isArray(payload.reasons) ? payload.reasons : [payload.reason];
         const giftReason = reasons.findLast(isGiftSnapshotReason);
         if (giftReason) {
@@ -167,7 +175,7 @@ export class StateService {
     const requestVersion = ++this.stateReloadVersion;
     const startedAtVersion = this.realtimeVersion;
     this.pendingStateReload = (async () => {
-      const response = await fetch('/api/state');
+      const response = await fetch('/api/state', { headers: { 'X-Lira-Snapshot': 'music-events-v1' } });
       const payload = await response.json();
       if (requestVersion !== this.stateReloadVersion) return this.pendingStateReload;
       if (!payload?.ok) throw new Error(payload?.error || '读取状态失败');
@@ -182,6 +190,29 @@ export class StateService {
     this.realtimeFields.set(key, ++this.realtimeVersion);
     this.appState = this.appState || {};
     this.appState[key] = state;
+  }
+
+  beginLiveStatusRefresh() {
+    const request = ++this.liveStatusRequest;
+    const startedAt = this.realtimeVersion;
+    return (liveStatus) => {
+      if (!this.acceptLiveStatus(liveStatus, startedAt, request)) return;
+      this.realtimeFields.set('liveStatus', ++this.realtimeVersion);
+      this.applySnapshot({ ...this.appState, liveStatus });
+    };
+  }
+
+  acceptLiveStatus(next, startedAt = Infinity, request = this.liveStatusRequest) {
+    if (startedAt < this.liveStatusConnectionVersion) return false;
+    const current = this.appState?.liveStatus;
+    if (Number.isSafeInteger(next?.revision) && Number.isSafeInteger(current?.revision)) {
+      return next.revision >= current.revision;
+    }
+    // Legacy socket frames are ordered even when the server clock moves back.
+    if (startedAt === Infinity) return true;
+    if (request !== this.liveStatusRequest || (this.realtimeFields.get('liveStatus') ?? 0) > startedAt) return false;
+    const order = Date.parse(next?.updatedAt) - Date.parse(current?.updatedAt);
+    return Number.isNaN(order) || order >= 0;
   }
 
   applyOvertimeUpdate(payload) {
@@ -213,7 +244,10 @@ export class StateService {
     // HTTP hydrates untouched fields but cannot undo realtime work received
     // after that request started, including partial lyric/WeSing updates.
     for (const [key, version] of this.realtimeFields) {
-      if (version > startedAtVersion) next[key] = previous[key];
+      if (key !== 'liveStatus' && version > startedAtVersion) next[key] = previous[key];
+    }
+    if (!isConnectionSnapshot && !this.acceptLiveStatus(next.liveStatus, startedAtVersion)) {
+      next.liveStatus = previous.liveStatus;
     }
     if (!this.acceptLyricState(next.lyricState) && previous.lyricState) {
       next.lyricState = previous.lyricState;

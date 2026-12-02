@@ -11,7 +11,9 @@ import { addStyleToCanvas } from './component-style-client.js';
 import { saveComponentWithFeedback } from './component-save-feedback.js';
 import { bindComponentAutosave } from './settings-autosave.js';
 
-const SOURCE_LABELS = { internal: '内置播放器', 'qq-client': 'QQ 音乐', 'netease-client': '网易云音乐', wesing: '全民 K 歌' };
+const SOURCE_LABELS = {
+  internal: '内置播放器', 'qq-client': 'QQ 音乐', 'netease-client': '网易云音乐', 'kugou-client': '酷狗音乐', wesing: '全民 K 歌',
+};
 const SAMPLE = { source: 'internal', trackTitle: '把此刻唱成一首歌', artists: ['示例歌手'], coverUrl: '', playing: true };
 let initialized = false;
 

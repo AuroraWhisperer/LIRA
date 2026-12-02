@@ -13,7 +13,7 @@ const { normalizeAiConfig, isAiReady } = require('../../src/ai/config');
 test('opening just the AI tab starts account polling and leaving it stops polling', async () => {
   const f = await createAiSettingsFixture({ aiTabHidden: true,
     config: { modelProvider: 'openai', modelAuthMode: 'subscription' } });
-  const reads = () => f.calls.filter(call => call.url === '/api/ai/chatgpt/status').length;
+  const reads = () => f.calls.filter(call => call.url.endsWith('/status')).length;
   await f.advance(3000);
   assert.equal(reads(), 0);
   await f.setVisibility({ aiTabHidden: false });
@@ -349,13 +349,53 @@ test('Doubao login and logout use existing authenticated API without sending cre
   assert.ok(writes.every(call => call.options.body === undefined));
 });
 
+test('returning to AI applies the fresh config without restoring a Doubao session after logout', async () => {
+  const configRead = Promise.withResolvers();
+  const poll = Promise.withResolvers();
+  const loggedIn = { available: true, loggedIn: true, encryptionAvailable: true };
+  let returning = false;
+  const f = await createAiSettingsFixture({ config: { modelProvider: 'doubao' }, request(url) {
+    if (url === '/api/ai/config' && returning) return configRead.promise;
+    if (url === '/api/ai/status') return aiResponse({ doubao: loggedIn });
+    if (url === '/api/ai/doubao/status') return poll.promise;
+    if (url === '/api/ai/doubao/logout') return aiResponse({ ...loggedIn, loggedIn: false });
+  } });
+  await f.setVisibility({ pageActive: false });
+  returning = true;
+  await f.setVisibility({ pageActive: true });
+  await f.advance(3000);
+  const logout = f.elements.get('xiaomiAiDoubaoLogout');
+  await f.fire(logout.id, 'click');
+  configRead.resolve(aiResponse({ ...f.publicConfig, userCooldownSeconds: 17 }));
+  await flushAiTasks();
+  const afterConfig = logout.hidden;
+  poll.resolve(aiResponse(loggedIn));
+  await flushAiTasks();
+  assert.deepEqual([afterConfig, logout.hidden], [true, true]);
+  assert.equal(f.elements.get('xiaomiAiUserCooldown').value, '17');
+});
+
+test('a rejected Doubao login cannot discard a pending logout confirmation', async () => {
+  const logout = Promise.withResolvers();
+  const f = await createAiSettingsFixture({ config: { modelProvider: 'doubao' }, request(url) {
+    if (url === '/api/ai/status') return aiResponse({ doubao: { available: true, loggedIn: true } });
+    if (url === '/api/ai/doubao/logout') return logout.promise;
+    if (url === '/api/ai/doubao/login') throw new Error('login unavailable during logout');
+  } });
+  const leaving = f.fire('xiaomiAiDoubaoLogout', 'click');
+  await f.fire('xiaomiAiDoubaoLogin', 'click');
+  logout.resolve(aiResponse({ available: true, loggedIn: false }));
+  await leaving;
+  assert.equal(f.elements.get('xiaomiAiDoubaoLogout').hidden, true);
+});
+
 test('account status polling follows panel, main page and document visibility and stops on pagehide', async () => {
   const status = { available: true, pending: true, profiles: [] };
   const f = await createAiSettingsFixture({ visible: false,
     config: { modelProvider: 'openai', modelAuthMode: 'subscription' },
     request: (url) => url.endsWith('/status') ? aiResponse({ ...status, chatgpt: status }) : undefined,
   });
-  const statusReads = () => f.calls.filter(({ url }) => /\/api\/ai\/(chatgpt|doubao)\/status$/.test(url)).length;
+  const statusReads = () => f.calls.filter(({ url }) => url.endsWith('/status')).length;
   await f.advance(3000);
   assert.equal(statusReads(), 0, 'initially hidden settings do not poll');
   await f.setVisibility({ panelHidden: false });
@@ -382,16 +422,16 @@ test('account status polling follows panel, main page and document visibility an
   await f.setVisibility({ panelHidden: true });
   await f.advance(3000);
   assert.equal(statusReads(), 5, 'a hidden panel also suspends Doubao reads');
-  const shown = f.setVisibility({ panelHidden: false });
-  await Promise.all([shown, f.api.refresh()]);
-  assert.equal(statusReads(), 5, 'navigation already reads account status in the full refresh');
+  await f.setVisibility({ panelHidden: false });
+  assert.equal(statusReads(), 6, 'the full refresh supplies account status on return');
+  assert.equal(f.calls.at(-1).url, '/api/ai/status');
   await f.advance(3000);
-  assert.equal(statusReads(), 6);
+  assert.equal(statusReads(), 7);
   f.pagehide();
   await f.setVisibility({ panelHidden: true, documentHidden: true });
   await f.setVisibility({ panelHidden: false, documentHidden: false });
   await f.advance(3000);
-  assert.equal(statusReads(), 6, 'late visibility notifications cannot restart a closed page');
+  assert.equal(statusReads(), 7, 'late visibility notifications cannot restart a closed page');
   assert.equal(f.timers.size, 0);
 });
 
@@ -807,15 +847,21 @@ test('a late settings read during provider save preserves queued subscription ac
 });
 
 test('Doubao logout discards the session even when a draft cannot be saved', async () => {
+  const logout = Promise.withResolvers();
   const f = await createAiSettingsFixture({ config: { modelProvider: 'doubao' }, request(url, options) {
+    if (url === '/api/ai/status') return aiResponse({ doubao: { available: true, loggedIn: true } });
     if (url === '/api/ai/config' && options.method === 'PUT') throw new Error('save failed');
-    if (url === '/api/ai/doubao/logout') return aiResponse({ loggedIn: false });
+    if (url === '/api/ai/doubao/logout') return logout.promise;
   } });
   f.input('xiaomiAiTrigger', 'draft');
   await f.advance(700);
-  await f.fire('xiaomiAiDoubaoLogout', 'click');
-  assert.equal(f.calls.filter(call => call.url === '/api/ai/doubao/logout').length, 1);
+  const leaving = f.fire('xiaomiAiDoubaoLogout', 'click');
   assert.equal(f.saves().length, 1);
+  await f.fire('xiaomiAiDoubaoLogin', 'click');
+  logout.resolve(aiResponse({ available: true, loggedIn: false }));
+  await leaving;
+  assert.deepEqual(f.calls.filter(c => c.options.method === 'POST').map(c => c.url), ['/api/ai/doubao/logout']);
+  assert.equal(f.elements.get('xiaomiAiDoubaoLogout').hidden, true);
 });
 
 test('failed settings flush restores the active subscription selection before logout', async () => {

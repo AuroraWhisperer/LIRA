@@ -104,7 +104,7 @@
 
 ### 09. Windows 强制签名与上传前验签
 
-- **原文**：[签名文档](../reference/engineering/code-signing.md)当前状态及第五节；[旧治理计划](../../specs/plans/archive/2026-08-17-existing-code-governance-remediation.md)Deliverable 5.1。
+- **原文**：[签名文档](https://github.com/AuroraWhisperer/LIRA/blob/v6.4.3/docs/reference/engineering/code-signing.md)当前状态及第五节；[旧治理计划](../../specs/plans/archive/2026-08-17-existing-code-governance-remediation.md)Deliverable 5.1。
 - **剩余范围**：明确并落实项目强制签名策略，以及在任何上传之前拒绝无效、无签名或发布者不匹配的产物。
 - **实现依据**：[sign-windows.js](../../scripts/sign-windows.js)和[verify-windows-release.js](../../scripts/verify-windows-release.js)已经存在；[package.json](../../package.json)未接入相应签名钩子/发布者配置，[publish-release.js](../../scripts/publish-release.js)仍调用 builder 的发布流程，没有串入该验签脚本。
 - **边界**：现有 SHA/远端资产一致性核验不是发布者认证；builder 可能从外部环境取得签名配置，因此本报告不声称所有现有安装包都未签名，也不推断用户是否已有证书。能确认缺少的是仓库入口的强制/上传前验签门禁，本次不执行签名或发布。

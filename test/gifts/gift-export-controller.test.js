@@ -406,13 +406,14 @@ test('export resizes each PNG to its rendered quantity width and rejects invalid
   }
 });
 
-test('export transfers the fixed catalog once across separate images', async (t) => {
+test('separate images reuse the catalog and unchanged viewport in their render window', async (t) => {
   const { controller, windows } = fixture(t);
   const task = await controller.prepare({});
   await controller.configure({ id: task.id, mode: 'separate', background: 'transparent' });
   const result = await controller.save({ id: task.id });
   assert.equal(result.ok, true);
   assert.equal(result.saved, 2);
+  assert.deepEqual(windows[0].sizes, [{ width: 856, height: 144 }]);
   assert.equal(windows[0].payloads.reduce((count, payload) => count + (payload.catalog?.length || 0), 0), 1);
 });
 

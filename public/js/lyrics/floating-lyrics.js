@@ -1,0 +1,154 @@
+import { withMultilingualFallback } from '../shared/font-family.js';
+import { LyricWordRenderer } from '../shared/lyric-word-renderer.js';
+import { JOINED_TEXT, LyricWordAnimator } from '../shared/lyric-word-animator.js';
+import { FLOATING_LYRIC_DEFAULTS, normalizeFloatingLyricAppearance } from './floating-lyric-appearance.js';
+import { FloatingLyricPlayback } from './floating-lyric-playback.js';
+
+const bridge = window.floatingLyricView;
+const playback = new FloatingLyricPlayback();
+const sheet = document.querySelector('.sheet');
+const notice = sheet.querySelector('.notice');
+const lanes = Array.from(sheet.querySelectorAll('.lane'), element => ({
+  element,
+  phrase: element.querySelector('.phrase'),
+  translation: element.querySelector('.translation > span'),
+  animator: new LyricWordAnimator({ wordClass: 'floating-word', highlightClass: 'floating-word-ink' }),
+}));
+let appearance = FLOATING_LYRIC_DEFAULTS;
+let open = true;
+let forceSync = false;
+
+const renderer = new LyricWordRenderer({
+  onFrame: ({ currentMs }) => paint(currentMs),
+  onVisibilityChange: visible => {
+    if (!visible) {
+      const position = renderer.getPosition();
+      for (const lane of lanes) lane.animator.sync(position, { playing: false });
+    }
+  },
+});
+
+// Preserve punctuation, spacing and any untimed tail alongside the timed words.
+function mountWords(lane, text, words, vertical) {
+  const gaps = [];
+  let offset = 0;
+  for (const word of words) {
+    const start = text.indexOf(word.text, offset);
+    if (start < 0) return false;
+    gaps.push(text.slice(offset, start));
+    offset = start + word.text.length;
+  }
+  lane.animator.mount(lane.phrase, words, { vertical });
+  const spans = Array.from(lane.phrase.children);
+  gaps.forEach((gap, i) => { if (gap) spans[i].before(gap); });
+  if (offset < text.length) lane.phrase.append(text.slice(offset));
+  return true;
+}
+
+function renderLane(lane, line, role) {
+  const vertical = appearance.orientation === 'vertical';
+  if (lane.line === line && lane.role === role && lane.vertical === vertical) return;
+  const words = role === 'current' && line?.words?.length && !JOINED_TEXT.test(line.text) ? line.words : null;
+  if (lane.line?.text !== line?.text || lane.words !== words || (words && lane.vertical !== vertical)) {
+    lane.animator.clear();
+    lane.phrase.replaceChildren();
+    const timed = words && mountWords(lane, line.text, words, vertical);
+    if (!timed) lane.phrase.textContent = line?.text || '';
+    lane.element.dataset.timed = String(Boolean(timed));
+  }
+  lane.element.dataset.role = role;
+  lane.translation.textContent = line?.translation || '';
+  lane.line = line;
+  lane.words = words;
+  lane.role = role;
+  lane.vertical = vertical;
+}
+
+function paint(ms) {
+  const frame = !sheet.hidden && playback.frame(ms);
+  const double = appearance.layout === 'double';
+  const firstSlot = double && frame ? frame.index % 2 : 0;
+  lanes.forEach((lane, i) => {
+    const first = i === firstSlot;
+    const line = first ? frame?.first : double ? frame?.next : null;
+    const role = first ? (frame?.active ? 'current' : 'cue') : 'next';
+    renderLane(lane, line, role);
+    if (role === 'current' && lane.words) {
+      lane.animator.sync({ currentMs: ms }, {
+        playing: playback.state.playing && renderer.isVisible(),
+        playbackRate: playback.state.playbackRate, force: forceSync,
+      });
+    }
+  });
+  forceSync = false;
+  const status = playback.awaitingState ? 'loading' : playback.state?.status || 'idle';
+  const message = { idle: '等待播放', empty: '暂无歌词', loading: '正在同步歌词' }[status] || '';
+  if (notice.textContent !== message) notice.textContent = message;
+  notice.hidden = !message;
+}
+
+// ResizeObserver sees the untransformed sizes when the text, window or loaded
+// typeface changes. A playback tick never measures or reflows either lane.
+const fit = new ResizeObserver(() => {
+  const vertical = appearance.orientation === 'vertical';
+  for (const lane of lanes) {
+    const available = vertical ? lane.element.clientHeight : lane.element.clientWidth;
+    if (!available) continue;
+    for (const text of [lane.phrase, lane.translation]) {
+      const length = vertical ? text.offsetHeight : text.offsetWidth;
+      text.style.setProperty('--fit', Math.min(1, available / (length || 1)));
+    }
+  }
+});
+for (const lane of lanes) {
+  fit.observe(lane.element);
+  fit.observe(lane.phrase);
+  fit.observe(lane.translation);
+}
+
+function style(value) {
+  appearance = normalizeFloatingLyricAppearance(value);
+  const a = appearance;
+  Object.assign(document.body.dataset, {
+    orientation: a.orientation, layout: a.layout, align: a.alignment, dimNext: a.dimNextLine,
+    translation: a.showTranslation, shadow: a.shadow,
+  });
+  const properties = {
+    '--family': withMultilingualFallback(a.fontFamily === 'system' ? '"Microsoft YaHei UI"' : a.fontFamily),
+    '--size': `${a.fontSize}px`, '--weight': a.fontWeight, '--sung': a.sungColor,
+    '--unsung': a.unsungColor, '--stroke': a.strokeColor, '--stroke-width': `${a.strokeWidth}px`,
+    '--opacity': a.opacity,
+  };
+  for (const [name, value] of Object.entries(properties)) sheet.style.setProperty(name, value);
+}
+
+function refresh() {
+  const paused = playback.state?.status === 'ready' && !playback.state.playing;
+  sheet.hidden = !open || (appearance.hideOnPause && paused);
+  renderer.setEnabled(!sheet.hidden && !playback.awaitingState && playback.state?.status === 'ready'
+    && Boolean(playback.lines.length || playback.sample));
+  paint(renderer.getPosition().currentMs);
+}
+
+style(appearance);
+refresh();
+const unsubscribe = bridge.onUpdate(({ kind, value }) => {
+  if (kind === 'state') {
+    const previous = playback.state;
+    if (!playback.setState(value)) return;
+    forceSync = value.discontinuity === true || value.generation !== previous?.generation
+      || value.trackTitle !== previous?.trackTitle || previous?.artists?.join('\n') !== value.artists?.join('\n');
+    renderer.setState({ ...value, discontinuity: forceSync });
+  } else if (kind === 'timeline') playback.setTimeline(value);
+  else if (kind === 'appearance') style(value);
+  else if (kind === 'status') open = value.open === true;
+  else return;
+  refresh();
+});
+
+window.addEventListener('pagehide', () => {
+  unsubscribe();
+  renderer.dispose();
+  fit.disconnect();
+  for (const lane of lanes) lane.animator.dispose();
+}, { once: true });

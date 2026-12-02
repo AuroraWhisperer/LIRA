@@ -1,6 +1,6 @@
 'use strict';
 
-import { getQueueTrackKey } from '../utils.js';
+import { getHomeTrackId, getQueueTrackKey } from '../utils.js';
 
 // Source occurrences count up within each song. Added copies count down so that
 // neither shuffling nor inserting a duplicate changes a source row's identity.
@@ -38,7 +38,7 @@ export function matchesLegacyDailyTracks(playlist, visible) {
   const source = playlist.filter(isSourcePlaylistEntry);
   if (source.length !== visible.length) return false;
   const savedIds = source.map(track => track.id).sort();
-  const visibleIds = visible.map(track => track.id).sort();
+  const visibleIds = visible.map(getHomeTrackId).sort();
   return savedIds.every((id, index) => id === visibleIds[index]);
 }
 

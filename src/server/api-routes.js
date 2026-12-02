@@ -68,6 +68,37 @@ function createBodyReader(req, maxBodyBytes, authorize) {
   };
 }
 
+function applyOverlayCors(req, res, requestedMethod) {
+  res.setHeader('Access-Control-Allow-Origin', 'null');
+  res.setHeader('Vary', 'Origin');
+  if (req.method !== 'OPTIONS') return false;
+  const headers = String(req.headers['access-control-request-headers'] || '')
+    .toLowerCase().split(',').map(value => value.trim()).filter(Boolean);
+  if (headers.some(value => !['authorization', 'content-type'].includes(value))) {
+    sendJson(res, 403, { ok: false, error: 'Request headers not allowed.' });
+  } else {
+    res.writeHead(204, {
+      'Access-Control-Allow-Methods': requestedMethod,
+      'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+      'Access-Control-Max-Age': '600',
+    });
+    res.end();
+  }
+  return true;
+}
+
+// A sandboxed opening source can read the lock status even if it missed the socket shutdown.
+function prepareLockedOpeningResponse(getSessionToken, req, res, requestUrl) {
+  if (req.headers.origin !== 'null' || requestUrl.pathname !== '/api/opening/config') return false;
+  const principal = resolveRequestPrincipal({ sessionToken: getSessionToken?.() }, req, requestUrl);
+  if (principal && principal.scope !== 'opening') return false;
+  if (req.method === 'OPTIONS' && req.headers['access-control-request-method'] === 'GET') {
+    return applyOverlayCors(req, res, 'GET');
+  }
+  if (req.method === 'GET' && principal?.scope === 'opening') applyOverlayCors(req, res, 'GET');
+  return false;
+}
+
 async function handleApi(context, req, res, requestUrl) {
   const method = req.method || 'GET';
   const pathName = requestUrl.pathname;
@@ -90,25 +121,7 @@ async function handleApi(context, req, res, requestUrl) {
     if (!isOverlayRoute(requestedMethod, pathName) || principal?.type === 'admin') {
       return sendJson(res, 403, { ok: false, error: 'Origin not allowed.' });
     }
-    res.setHeader('Access-Control-Allow-Origin', 'null');
-    res.setHeader('Vary', 'Origin');
-    if (method === 'OPTIONS') {
-      const headers = String(req.headers['access-control-request-headers'] || '')
-        .toLowerCase()
-        .split(',')
-        .map((value) => value.trim())
-        .filter(Boolean);
-      if (headers.some((value) => !['authorization', 'content-type'].includes(value))) {
-        return sendJson(res, 403, { ok: false, error: 'Request headers not allowed.' });
-      }
-      res.writeHead(204, {
-        'Access-Control-Allow-Methods': requestedMethod,
-        'Access-Control-Allow-Headers': 'Authorization, Content-Type',
-        'Access-Control-Max-Age': '600',
-      });
-      res.end();
-      return;
-    }
+    if (applyOverlayCors(req, res, requestedMethod)) return;
   }
   if (!(method === 'GET' && pathName === '/api/health') && !principal) {
     sendJson(res, 401, {
@@ -157,4 +170,4 @@ async function handleApi(context, req, res, requestUrl) {
   await handler(context, request, res);
 }
 
-module.exports = { handleApi };
+module.exports = { handleApi, prepareLockedOpeningResponse };

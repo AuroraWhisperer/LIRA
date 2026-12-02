@@ -6,10 +6,11 @@ import { syncComponentFieldValue } from './component-preview-panel.js';
 import { createBrowserSourcePreview } from './browser-source-preview.js';
 import { createTextBoxPreview } from './text-box-preview.js';
 import { mountComponentStyleInspector } from './component-style-inspector.js';
+import { giftFrameLayoutKey } from '../shared/component-media-style.js';
 import { componentSaveMessage } from './component-config-controller.js';
 import { sharedControllerAppearance } from '../shared/scene-shared-appearance.js';
 
-export function mountSceneEditorInspector(host, { model, components, getSelection, report, requestStyles, sharedAppearance, rejectedTextEdits, onValidityChange }) {
+export function mountSceneEditorInspector(host, { model, components, getSelection, report, requestStyles, onImportTarget, sharedAppearance, rejectedTextEdits, onValidityChange }) {
   let key = '';
   let panel = null;
   let stylePanel = null;
@@ -56,7 +57,8 @@ export function mountSceneEditorInspector(host, { model, components, getSelectio
     const document = model.getSnapshot();
     const selected = document.items.filter((item) => getSelection().has(item.id));
     const item = selected.length === 1 ? selected[0] : null;
-    const nextKey = item ? `${document.id}:${item.id}:${item.type}:${item.appearance.mode}:${item.locked}:${item.appearance.config?.cssStyle?.id || item.appearance.config?.mediaStyle?.id || item.appearance.config?.resourceStyle?.id || ''}` : `count:${selected.length}`;
+    const config = item?.appearance.config;
+    const nextKey = item ? `${document.id}:${item.id}:${item.type}:${item.appearance.mode}:${item.locked}:${config?.cssStyle?.id || config?.mediaStyle?.id || config?.resourceStyle?.id || ''}:${giftFrameLayoutKey(config?.mediaStyle)}` : `count:${selected.length}`;
     if (key !== nextKey) {
       key = nextKey;
       clear();
@@ -89,7 +91,7 @@ export function mountSceneEditorInspector(host, { model, components, getSelectio
       const controller = item.appearance.mode === 'shared' ? component.controller
         : createSceneItemController(model, item.id, component.controller, sharedAppearance);
       host.append(geometry, target, parameters);
-      stylePanel = mountComponentStyleInspector(parameters, { item, model, component, request: requestStyles, report });
+      stylePanel = mountComponentStyleInspector(parameters, { item, model, component, controller, request: requestStyles, onImportTarget, report });
       panel = component.createPanel(parameters, controller, item.type === 'text-box'
         ? { rejectedEdits: rejectedTextEdits.forScene(document.id), itemId: item.id, onValidityChange } : report);
       autoSavesAppearance = Boolean(sharedAppearance?.getState(item));
@@ -129,7 +131,8 @@ export function mountSceneEditorInspector(host, { model, components, getSelectio
     fields.height.max = String(canvas.height);
     target.textContent = item.appearance.mode === 'shared'
       ? '样式与尺寸和默认组件共用；保存并应用后，原单组件地址同步更新。'
-      : autoSavesAppearance ? '公共参数自动保存并同步到客户端；布局需“保存并应用”。'
+      : item.appearance.config?.mediaStyle?.giftCaption ? '触发设置自动保存。题词与配色点“保存外观”，布局点“保存并应用”。'
+        : autoSavesAppearance ? '公共参数自动保存并同步到客户端；布局需“保存并应用”。'
         : hasSharedAppearance ? '公共参数与客户端及同样式组件共用，随“保存并应用”生效；位置、尺寸和图层保存在当前场景。'
         : '参数和布局保存在当前场景中。';
     target.hidden = false;

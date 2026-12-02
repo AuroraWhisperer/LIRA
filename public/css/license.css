@@ -156,17 +156,18 @@ body {
   min-height: 0;
   margin: 0 auto;
   padding: 24px 32px 32px;
-  overflow: hidden;
+  overflow-y: auto;
+  scroll-padding-block: 16px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--license-muted) transparent;
 }
 .license-stage {
   container-type: inline-size;
   display: grid;
   flex: 0 0 auto;
   grid-template-columns: 0.94fr 1fr;
-  grid-template-rows: minmax(0, 1fr);
   width: 100%;
-  height: min(660px, 100%);
-  min-height: 0;
+  min-height: min(660px, 100%);
   margin-block: auto;
   overflow: hidden;
   border: 1px solid var(--license-border);
@@ -196,19 +197,11 @@ body {
   text-indent: -0.5em;
 }
 .license-card {
+  --license-field-height: clamp(2.75rem, 4.2cqw, 3rem);
   align-self: center;
   width: 100%;
   min-width: 0;
-  max-height: 100%;
   padding: 24px clamp(28px, 3.5cqw, 40px);
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scroll-padding-block: 24px;
-  scrollbar-width: none;
-}
-.license-card::-webkit-scrollbar {
-  display: none;
 }
 .license-card-heading {
   margin-bottom: 20px;
@@ -285,22 +278,19 @@ body {
 }
 .license-field {
   display: grid;
-  gap: 8px;
-  margin-top: 20px;
+  align-content: start;
+  gap: 6px;
   color: var(--license-text);
   font-size: clamp(13px, 1.25cqw, 15px);
   font-weight: 500;
 }
-.license-field:first-child {
-  margin-top: 0;
-}
-.license-field input {
+.license-field input,
+.license-field select {
   width: 100%;
-  min-height: clamp(44px, 4.5cqw, 52px);
-  padding: 12px 14px;
+  padding: 8px 14px;
   border: 1px solid var(--license-input-border);
   border-radius: var(--radius-md);
-  background: var(--license-input-bg);
+  background-color: var(--license-input-bg);
   color: var(--license-text);
   font-size: clamp(14px, 1.4cqw, 16px);
   font-weight: 400;
@@ -309,19 +299,38 @@ body {
     border-color 140ms ease,
     box-shadow 140ms ease;
 }
+.license-field input,
+.license-field select,
+.license-field .lira-select-trigger {
+  height: var(--license-field-height);
+  min-height: var(--license-field-height);
+}
+.license-field .lira-select-trigger {
+  font-size: clamp(14px, 1.4cqw, 16px);
+}
 .license-field input::placeholder {
   color: var(--license-placeholder);
 }
-.license-field input:hover:not(:focus) {
+.license-field select {
+  appearance: auto;
+  background-image: none;
+}
+.license-field input:hover:not(:focus),
+.license-field select:hover:not(:focus) {
   border-color: var(--license-muted);
 }
-.license-field input:focus {
+.license-field input:focus,
+.license-field select:focus {
   border-color: var(--license-primary);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--license-primary) 12%, transparent);
 }
 #licenseActivationCode {
   font-family: 'Cascadia Mono', Consolas, monospace;
   letter-spacing: 0.06em;
+}
+#licenseActivationCode::placeholder {
+  font-family: var(--font-ui);
+  letter-spacing: normal;
 }
 .license-password-control {
   position: relative;
@@ -382,7 +391,8 @@ body {
   outline: 2px solid var(--license-primary);
   outline-offset: 1px;
 }
-.license-field small {
+.license-field small,
+.license-code-meta small {
   color: var(--license-muted);
   font-size: clamp(12px, 1.15cqw, 14px);
   font-weight: 400;
@@ -403,6 +413,14 @@ body {
 }
 .license-status.loading {
   color: var(--license-primary);
+}
+#licenseStatus {
+  flex: none;
+  min-height: 0;
+  overflow-wrap: anywhere;
+}
+#licenseStatus:empty {
+  margin: 0 0 12px;
 }
 .license-submit,
 .license-retry {
@@ -532,8 +550,7 @@ body {
   }
   .license-stage {
     grid-template-columns: 1fr;
-    grid-template-rows: auto minmax(0, 1fr);
-    min-height: 0;
+    grid-template-rows: auto 1fr;
   }
   .license-intro {
     display: block;

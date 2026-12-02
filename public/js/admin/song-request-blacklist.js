@@ -7,6 +7,7 @@ export function createSongRequestBlacklist({ documentRef, getState }) {
   const count = documentRef.getElementById('songRequestBlacklistCount');
   const addButton = documentRef.getElementById('songRequestBlacklistAdd');
   let inputs = [];
+  let renderedValue;
 
   function updateLabels() {
     empty.hidden = inputs.length > 0;
@@ -18,6 +19,7 @@ export function createSongRequestBlacklist({ documentRef, getState }) {
   }
 
   function updateDraft() {
+    renderedValue = undefined;
     field.value = inputs.map((input) => input.value).join('\n');
     field.dataset.preserveDirty = 'true';
     field.dataset.dirty = 'true';
@@ -64,10 +66,15 @@ export function createSongRequestBlacklist({ documentRef, getState }) {
   }
 
   function render(rawValue = '') {
-    if (field.dataset.dirty === 'true') return;
+    if (field.dataset.dirty === 'true' || renderedValue === rawValue) return;
+    if (field.value !== rawValue) field.value = rawValue;
+    if (inputs.includes(documentRef.activeElement)) {
+      // The field is current, but the focused word still needs reconciliation after editing.
+      renderedValue = undefined;
+      return;
+    }
     const words = rawValue.split('\n').filter(Boolean);
-    field.value = rawValue;
-    if (inputs.includes(documentRef.activeElement)) return;
+    renderedValue = rawValue;
     if (words.length === inputs.length && words.every((word, index) => word === inputs[index].value)) return;
     inputs = [];
     list.replaceChildren();

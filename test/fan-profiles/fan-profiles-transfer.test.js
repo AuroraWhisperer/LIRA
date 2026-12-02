@@ -65,6 +65,19 @@ test('suppression-only file restore previews its effect and keep preserves a loc
   assert.equal(f.run('list').profiles.length, 0, 'a restored profile still receives its own backup suppression');
 });
 
+test('reimporting a draft matches the file ID as stored in SQLite', t => {
+  const f = fanFixture(t);
+  f.create({ identity: null });
+  const backup = f.run('backup');
+  const id = 'draft-\uD800';
+  backup.profiles[0].id = id;
+  f.run('restore', { backup, ...f.run('preview-restore', { backup }), conflicts: 'keep' });
+  const plan = f.run('preview-restore', { backup });
+  assert.equal(plan.conflicts[0]?.incomingId, id);
+  assert.equal(plan.conflicts[0]?.existingId, 'draft-\uFFFD');
+  assert.equal(f.run('restore', { backup, ...plan, conflicts: 'keep' }).added, 0);
+});
+
 test('birthday CSV retains solar, lunar and leap-month identity', t => {
   const f = fanFixture(t);
   for (const birthday of [{ calendar: 'solar' }, { calendar: 'lunar' }, { calendar: 'lunar', leapMonth: true }])
@@ -174,6 +187,9 @@ for (const version of [1, 2]) test(`version ${version} pre-merge backups keep so
   }
   f.run('restore', { backup, ...f.run('preview-restore', { backup }), conflicts: 'keep' });
   f.record(source.id, 'song', song);
+  const fresh = f.run('backup');
+  f.run('delete', { id: source.id, confirm: true, suppress: false });
+  f.run('restore', { backup: fresh, ...f.run('preview-restore', { backup: fresh }), conflicts: 'keep' });
   assert.equal(merge().profile.songs[0].data.count, 4, 'a fresh summary UUID still contributes');
   f.run('restore', { backup, ...f.run('preview-restore', { backup }), conflicts: 'replace' });
   assert.equal(merge().profile.songs[0].data.count, 3, 'explicit replacement restores the original ownership');
@@ -184,6 +200,38 @@ for (const version of [1, 2]) test(`version ${version} pre-merge backups keep so
   assert.equal(f.detail(target.id).songs[0].data.count, 3);
   assert.equal(f.detail(source.id).songs[0].data.count, 2);
   assert.deepEqual(f.run('snapshots'), snapshots);
+});
+
+test('keep rolls back a newer draft contribution even if a merged target has enough requests of its own', t => {
+  const f = fanFixture(t);
+  const draft = f.create({ identity: null });
+  const target = f.create();
+  const song = { songName: '同一首歌' };
+  f.record(draft.id, 'song', song);
+  const oldBackup = f.run('backup');
+  f.setNow('2026-09-19T04:00:00Z');
+  f.record(draft.id, 'song', song);
+  const newBackup = f.run('backup');
+  const restore = (backup, conflicts) => f.run('restore', { backup, ...f.run('preview-restore', { backup }), conflicts });
+  for (const extra of ['none', 'before', 'after']) {
+    restore(oldBackup, 'replace');
+    if (extra === 'before') f.record(target.id, 'song', song);
+    f.run('merge', { id: draft.id, revision: f.detail(draft.id).revision, targetId: target.id,
+      targetRevision: f.detail(target.id).revision, prefer: 'target' });
+    if (extra === 'after') f.record(target.id, 'song', song);
+    const before = f.store.exportScope(SCOPE);
+    const snapshots = f.run('snapshots');
+    assert.throws(() => restore(newBackup, 'keep'), error => Boolean(error.publicMessage));
+    f.restart();
+    assert.deepEqual(f.store.exportScope(SCOPE), before);
+    assert.deepEqual(f.run('snapshots'), snapshots);
+    restore(oldBackup, 'keep');
+    assert.equal(f.detail(draft.id).songs.length, 0);
+    assert.equal(f.detail(target.id).songs[0].data.count, extra === 'none' ? 1 : 2);
+    restore(newBackup, 'replace');
+    assert.equal(f.detail(target.id).songs.length, 0);
+    assert.equal(f.detail(draft.id).songs[0].data.count, 2);
+  }
 });
 
 test('an older v1 file with a different representative keeps the absorbed request after restart', t => {
@@ -247,12 +295,17 @@ test('a tracked merge with only the old representative refuses uncertain v1 owne
   const restore = (backup, conflicts) => f.run('restore', { backup, ...f.run('preview-restore', { backup }), conflicts });
   restore(older, 'replace');
   const converted = f.run('backup');
+  const oldConversion = structuredClone(converted);
+  delete oldConversion.profiles.find(p => p.id === draft.id).records[0].data.mergedRecordIds;
+  restore(oldConversion, 'replace');
+  f.record(draft.id, 'song', song);
+  const extendedOldConversion = f.run('backup');
   restore(originals, 'replace');
   f.run('merge', { id: draft.id, revision: f.detail(draft.id).revision, targetId: target.id,
     targetRevision: f.detail(target.id).revision, prefer: 'target' });
   f.restart();
   const points = f.run('snapshots');
-  for (const file of [older, converted]) {
+  for (const file of [older, converted, oldConversion, extendedOldConversion]) {
     assert.throws(() => restore(file, 'keep'), error => Boolean(error.publicMessage));
     f.restart();
     assert.equal(f.store.get(SCOPE, draft.id), null);
@@ -265,33 +318,53 @@ test('a tracked merge with only the old representative refuses uncertain v1 owne
   assert.deepEqual(f.detail(draft.id).songs.map(r => [r.data.artist, r.data.count]), [['乙', 1]]);
 });
 
-test('pre-upgrade merges recover song ownership from retained history even after snapshots have been pruned', t => {
+test('a pre-upgrade merge needs its source snapshot to distinguish two earlier files of the same draft', t => {
   const f = fanFixture(t);
   const source = f.create({ identity: null });
   const target = f.create();
-  for (const id of [target.id, source.id, source.id]) f.record(id, 'song', { songName: '旧汇总' });
+  const song = { songName: '旧汇总' };
+  for (const id of [target.id, source.id, source.id]) f.record(id, 'song', song);
   const backup = f.run('backup');
+  f.setNow('2026-09-18T04:30:00Z');
+  f.record(source.id, 'song', song);
+  const newer = f.run('backup');
+  f.record(source.id, 'song', song);
+  const larger = f.run('backup');
+  // All files predate the merge. The draft grows to match, then exceed, the merged target's total.
+  for (const file of [backup, newer, larger]) for (const profile of file.profiles)
+    delete profile.records[0].data.contributionVersion;
+  const restore = (file, conflicts) => f.run('restore', { backup: file, ...f.run('preview-restore', { backup: file }), conflicts });
+  restore(backup, 'replace');
   f.setNow('2026-09-18T05:00:00Z');
   const result = f.run('merge', { id: source.id, revision: source.revision,
     targetId: target.id, targetRevision: target.revision, prefer: 'target' });
   // Reproduce the persisted shape written before merge lineage was retained.
-  f.db.songDb.prepare("UPDATE fan_records SET data = json_remove(data, '$.mergedRecordIds') WHERE scope = ?").run(SCOPE);
+  f.db.songDb.prepare("UPDATE fan_records SET data = json_remove(data, '$.mergedRecordIds', '$.contributionVersion') WHERE scope = ?").run(SCOPE);
   const legacy = f.store.get(SCOPE, target.id);
   legacy.merges = legacy.merges.map(({ songsTracked, ...merge }) => merge);
   f.store.save(SCOPE, legacy, JSON.stringify(['bilibili', 'uid', IDENTITY.value]), NOW);
-  for (let index = 0; index < 2; index++) f.store.snapshot(SCOPE, f.run('backup'), '2026-09-18T06:00:00Z');
-  assert.equal(f.run('snapshots').some(snapshot => snapshot.id === result.snapshotId), false);
-  f.restart();
-  f.run('restore', { backup, ...f.run('preview-restore', { backup }), conflicts: 'keep' });
+  const rejectKeep = file => {
+    const before = f.store.exportScope(SCOPE);
+    const snapshots = f.run('snapshots');
+    assert.throws(() => restore(file, 'keep'), error => Boolean(error.publicMessage));
+    assert.deepEqual(f.store.exportScope(SCOPE), before);
+    assert.deepEqual(f.run('snapshots'), snapshots);
+  };
+  rejectKeep(newer);
+  rejectKeep(larger);
+  // Even an exact source snapshot cannot account for two requests in a target that contains just one.
+  const mergedSong = f.detail(target.id).songs[0];
+  const setTargetSong = f.db.songDb.prepare('UPDATE fan_records SET data = ? WHERE scope = ? AND id = ?');
+  setTargetSong.run(JSON.stringify(backup.profiles.find(p => p.id === target.id).records[0].data), SCOPE, mergedSong.id);
+  rejectKeep(backup);
+  setTargetSong.run(JSON.stringify(mergedSong.data), SCOPE, mergedSong.id);
+  restore(backup, 'keep');
   assert.equal(f.detail(source.id).songs.length, 0);
   assert.equal(f.run('merge', { id: source.id, revision: f.detail(source.id).revision,
     targetId: target.id, targetRevision: f.detail(target.id).revision, prefer: 'target' }).profile.songs[0].data.count, 3);
-  const ambiguous = { ...backup, exportedAt: '2026-09-18T06:00:00Z' };
-  const before = f.store.exportScope(SCOPE);
-  const snapshots = f.run('snapshots');
-  assert.throws(() => f.run('restore', { backup: ambiguous, ...f.run('preview-restore', { backup: ambiguous }), conflicts: 'keep' }));
-  assert.deepEqual(f.store.exportScope(SCOPE), before);
-  assert.deepEqual(f.run('snapshots'), snapshots);
+  assert.equal(f.run('snapshots').some(snapshot => snapshot.id === result.snapshotId), false);
+  f.restart();
+  rejectKeep(backup);
 });
 
 test('merged song identities survive a second merge and reject partial overlap atomically', t => {
@@ -590,6 +663,7 @@ test('A29: restore requires matching origin/account, complete format and unchang
   const f = fanFixture(t);
   const p = f.create({ notes: '仍要保留' });
   const backup = f.run('backup');
+  backup.profiles[0].id = 'other-file-id';
   assert.throws(
     () =>
       f.run('preview-restore', {
@@ -606,14 +680,16 @@ test('A29: restore requires matching origin/account, complete format and unchang
   );
   assert.throws(() => f.run('preview-restore', { backup: f.run('export-list') }), /备份格式无效/);
   const plan = f.run('preview-restore', { backup });
-  assert.equal(plan.conflicts[0].existingId, p.id);
-  f.run('save', { id: p.id, revision: p.revision, notes: '预览后有了新内容' });
+  assert.deepEqual(plan.conflicts, [{ incomingId: 'other-file-id', existingId: p.id, name: p.alias, revision: p.revision }]);
+  const edited = f.run('save', { id: p.id, revision: p.revision, alias: '新称呼', notes: '预览后有了新内容' });
   assert.throws(
     () => f.run('restore', { backup, digest: plan.digest, currentDigest: plan.currentDigest, conflicts: 'replace' }),
     /预览已变化/,
   );
   assert.equal(f.detail(p.id).notes, '预览后有了新内容');
   const currentPlan = f.run('preview-restore', { backup });
+  assert.equal(currentPlan.conflicts[0].name, edited.alias);
+  assert.equal(currentPlan.conflicts[0].revision, edited.revision);
   f.run('restore', { backup, ...currentPlan, conflicts: 'keep' });
   assert.equal(f.detail(p.id).notes, '预览后有了新内容');
 });

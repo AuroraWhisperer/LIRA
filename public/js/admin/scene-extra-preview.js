@@ -7,7 +7,7 @@ import { COMPONENT_RESOURCE_PRESETS, isExternalComponentStyle } from '../shared/
 import { BACKGROUND_FIELDS } from '../shared/background-appearance.js';
 import { getRibbonDecorationStyle } from '../shared/gift-wish-ribbon-appearance.js';
 import { mountBackgroundParameters } from './background-parameter-view.js';
-import { openingAppearanceFields } from '../shared/opening-appearance.js';
+import { BUNNY_OPENING_FIELDS, openingAppearanceFields } from '../shared/opening-appearance.js';
 import { mountOpeningCanvasSettings } from './opening-canvas-settings.js';
 import { SONG_BOARD_THEME_FIELDS } from '../shared/song-board-theme-fields.js';
 import { enhanceColorControls } from '../shared/color-control.js';
@@ -16,6 +16,7 @@ import { appendSceneParameterControl, groupSceneExtraParameters } from './scene-
 import { ensureSavedFontOption, registerFontSelect } from '../shared/font-library.js';
 import { RANKING_FLAGS, rankingSelection, singleRankingId } from '../shared/live-rankings.js';
 import { mountGiftMotionCanvasSettings } from './gift-motion-canvas-settings.js';
+import { mountMedallionCanvasTrigger } from './gift-medallion-settings.js';
 import { mountAdvancedLyricCanvasSettings } from './advanced-lyric-canvas-settings.js';
 import { NOW_PLAYING_PART_FIELDS, nowPlayingSize } from '../shared/now-playing-appearance.js';
 import { hasInstalledAppearance } from '../shared/scene-shared-appearance.js';
@@ -86,6 +87,11 @@ export function createSceneExtraPreview(type, { controller, startPreviewData, op
   const previewValues = Object.fromEntries(Object.entries(previewFields).map(([key, field]) => [key, field.default]));
   const previewListeners = new Set();
   const previewPanels = new Set();
+  let bunnyPreview;
+  function previewBunny(draft) {
+    bunnyPreview = draft;
+    for (const refresh of previewListeners) refresh();
+  }
   let previousPreviewInput;
   if (!controller) {
     const draft = createSceneExtraDefaults(type);
@@ -97,6 +103,14 @@ export function createSceneExtraPreview(type, { controller, startPreviewData, op
     size: config => type === 'now-playing' ? nowPlayingSize(config)
       : definition.variants.find(variant => variant.value === config?.[definition.variantKey])?.size || definition.size,
     projectConfig: config => {
+      if (type === 'opening' && startPreviewData && !hasInstalledAppearance(config)) {
+        // The opening data profile supplies both shared settings and unsaved preview edits.
+        return Object.fromEntries(Object.entries(config).filter(([key]) => !Object.hasOwn(BUNNY_OPENING_FIELDS, key)));
+      }
+      if (type === 'gift-frame' && config.mediaStyle?.giftCaption) {
+        const { enabled, thresholdRmb, ...appearance } = config;
+        return appearance;
+      }
       if (type !== 'lyrics') return config;
       const { advancedLyricSavedPresets: _presets, ...appearance } = config;
       return { ...appearance, desktopLyricHideOnPause: 'false', advancedLyricHideOnPause: 'false',
@@ -110,8 +124,8 @@ export function createSceneExtraPreview(type, { controller, startPreviewData, op
       const receive = (value) => {
         display = value;
         let source = display?.previewData?.[type] || sample;
-        if (type === 'opening') source = { ...source, enabled: true, preview: true,
-          ...(!source?.enabled ? { audio: 'none' } : {}) };
+        if (type === 'opening') source = { ...source, enabled: true, preview: true, previewMuted: !display?.previewData?.opening?.enabled,
+          ...(bunnyPreview ? { styles: { ...source.styles, 'bunny-loading': bunnyPreview } } : {}) };
         if (type === 'songlist' && source.preview) {
           const category = target.getState().draft.category;
           if (category) source = { ...source, songs: source.songs.map(song => ({ ...song, category_name: category })) };
@@ -143,6 +157,7 @@ export function createSceneExtraPreview(type, { controller, startPreviewData, op
       const disposeFontPickers = [];
       const grid = previewElement('div', 'scene-extra-parameters');
       const initialConfig = target.getState().draft;
+      if (type === 'gift-frame' && initialConfig.mediaStyle?.giftCaption) return mountMedallionCanvasTrigger(host, target);
       const nativeSettings = !hasInstalledAppearance(initialConfig);
       let rankingInput; let rankingLabel; let legacyRanking;
       let blindboxStyleButtons = null; let blindboxStyleDesc = null;
@@ -165,6 +180,7 @@ export function createSceneExtraPreview(type, { controller, startPreviewData, op
       const openingFields = type === 'opening' ? openingAppearanceFields(
         initialConfig.resourceStyle?.preset === 'moonlit-opening' ? 'moonlit-fan' : initialConfig.style) : {};
       for (const [key, field] of Object.entries({ ...definition.fields, ...openingFields, ...previewFields })) {
+        if (type === 'opening' && Object.hasOwn(BUNNY_OPENING_FIELDS, key)) continue;
         if (fieldKeys && !fieldKeys.includes(key)) continue;
         if (type === 'live-rankings' && (Object.values(RANKING_FLAGS).includes(key) || ['nearby', 'pageSize', 'pageSeconds'].includes(key))) continue;
         if (hideStyleControl && key === 'style') continue;
@@ -279,7 +295,7 @@ export function createSceneExtraPreview(type, { controller, startPreviewData, op
       initParameterRanges(grid);
       const backgroundPanel = type === 'background' ? mountBackgroundParameters(host, target) : null;
       const openingPanel = type === 'opening' && openingSettings && !initialConfig.resourceStyle && !initialConfig.mediaStyle
-        ? mountOpeningCanvasSettings(host, { target, request: openingSettings, startPreviewData }) : null;
+        ? mountOpeningCanvasSettings(host, { target, request: openingSettings, startPreviewData, onBunnyPreview: previewBunny }) : null;
       if (type === 'live-rankings') host.append(previewElement('p', 'hint', '完整榜可手动滚动，投屏时在浏览器源的交互窗口中操作；附近模式围绕本房间展开。'));
       const giftMotionPanel = type === 'gift-frame' ? mountGiftMotionCanvasSettings(host, target) : null;
       const advancedLyricPanel = type === 'lyrics' ? mountAdvancedLyricCanvasSettings(host, target) : null;

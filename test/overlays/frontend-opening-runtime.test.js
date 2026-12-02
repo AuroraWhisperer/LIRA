@@ -150,11 +150,12 @@ test('opening canvas receives media only from its parent and pauses on disconnec
   const receive = (type, values = {}, source = dom.window.parent) => dom.window.dispatch('message', {
     source, origin: 'null', data: { type: `component-preview:${type}`, ...values },
   });
-  await receive('init', { config: {} });
+  await receive('init', { config: { style: 'classic' } });
   assert.equal(messages.at(-1).type, 'component-preview:prepared');
   await receive('data', { data: savedConfig() }, {});
   assert.ok(dom.stage.classList.contains('is-disabled'));
-  await receive('data', { data: savedConfig({ characterUrl: '/opening-character/upload.png' }) });
+  const classic = savedConfig({ style: 'classic', characterUrl: '/opening-character/upload.png' });
+  await receive('data', { data: { enabled: true, style: 'bunny-loading', audio: 'none', audioUrl: '', styles: { classic } } });
   const audio = dom.document.getElementById('openingAudio');
   assert.equal(audio.src, '/opening-media/sample.ogg');
   assert.equal(dom.document.getElementById('openingAvatar').src, '/opening-character/upload.png');
@@ -258,6 +259,20 @@ test('opening polling retains the last config on failure and honors explicit URL
   await dom.tick(1000);
   assert.equal(dom.document.getElementById('openingTitle').textContent, 'URL');
   assert.equal(dom.document.getElementById('openingSubtitle').textContent, '已恢复');
+});
+
+test('opening clears private text and browser audio on denied access and only resumes on authorized configuration', async () => {
+  const dom = createDom();
+  let allowed = true;
+  await loadOverlay(dom, async () => allowed ? reply(savedConfig({ name: 'previous owner' })) : { ok: false, status: 423 });
+  allowed = false;
+  await dom.tick(1000);
+  assert.equal(dom.stage.classList.contains('is-disabled'), true);
+  assert.equal(dom.document.getElementById('openingName').textContent, '');
+  assert.equal(dom.document.getElementById('openingAudio').getAttribute('src'), null);
+  allowed = true;
+  await dom.tick(1000);
+  assert.equal(dom.stage.classList.contains('is-disabled'), false);
 });
 
 test('opening fetch is single-flight, bounded, and discarded after pagehide', async () => {
@@ -614,18 +629,23 @@ test('opening style selection saves while retaining classic-only settings', asyn
   const preview = dom.document.getElementById('openingPreview');
   const module = await loadModuleExports(entry('admin', 'start-animation.js'), dom.globals(async (_url, options = {}) => {
     if (options.method === 'POST') writes.push(JSON.parse(options.body));
-    return reply(savedConfig({ style: 'classic', title: '保留的标题', characterUrl: '/opening-character/custom.png' }));
+    return reply(savedConfig({ style: 'bunny-loading', styles: {
+      classic: savedConfig({ title: '保留的标题', characterUrl: '/opening-character/custom.png', characterName: '舞台人物.png' }),
+      'pixel-cassette': savedConfig({ pixelCharacterName: '像素大头贴.webp' }),
+    } }));
   }));
   module.initStartAnimation();
   await flush();
   const style = dom.document.getElementById('openingStyle');
   style.value = 'pixel-cassette';
   await dom.document.getElementById('openingAnimationForm').dispatch('change', { target: style });
+  assert.equal(dom.document.getElementById('openingCharacterName').textContent, '像素大头贴.webp');
   await dom.tick(220);
   assert.deepEqual(writes[0], { openingStyle: 'pixel-cassette' });
   style.value = 'classic';
   await dom.document.getElementById('openingAnimationForm').dispatch('change', { target: style });
   assert.equal(dom.document.getElementById('openingTitle').value, '保留的标题');
+  assert.equal(dom.document.getElementById('openingCharacterName').textContent, '舞台人物.png');
   assert.equal(preview.srcWrites, 0);
 });
 

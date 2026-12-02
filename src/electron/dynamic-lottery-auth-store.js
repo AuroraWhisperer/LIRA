@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { writeAtomicFile } = require('./atomic-file');
 const { normalizeRemoteRootOrigin } = require('../shared/remote-url-policy');
+const { lotteryAccountScope } = require('../shared/account-scope');
 
 const API_URL = 'https://api.bilibili.com/';
 const { BILIBILI_AUTH_COOKIES: KEY_COOKIES } = require('../shared/bilibili-auth-cookies');
@@ -44,12 +45,6 @@ function normalizeCookie(cookie) {
       ? { sameSite: cookie.sameSite }
       : {}),
   };
-}
-
-function lotteryAccountScope(serverOrigin, streamerId) {
-  const origin = normalizeRemoteRootOrigin(serverOrigin);
-  if (!origin || typeof streamerId !== 'string' || !streamerId) throw new TypeError('Lottery account scope is required.');
-  return `lottery-v2:${crypto.createHash('sha256').update(JSON.stringify([origin, streamerId])).digest('hex')}`;
 }
 
 function createLotteryAuthStore({ session, safeStorage, dataDir, streamerId, serverOrigin }) {

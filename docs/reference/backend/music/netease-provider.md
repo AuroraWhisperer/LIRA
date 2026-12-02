@@ -179,7 +179,7 @@ GET https://music.163.com/api/personalized/newsong?limit=100
 
 1. 读取当前完整 Cookie 定位加载会话，再通过 `getLoginCookieHeader` 校验登录态和起始凭据。即使省略 `loadingSession`，检测到 Cookie 变化也会清除旧账号的分页快照。
 2. `getLikedPlaylistId()` 使用起始凭据，先经 `getUserProfile()`（§7.12）拿到 `userId`，再调 `getUserPlaylists(userId, { limit: 50 })` 定位标题含「喜欢」的歌单；未找到则提示重新登录。
-3. 随后沿用同一起始凭据调用 `getPlaylistTracks` 拉取索引、分页详情和缺失封面；凭据一致性校验与换号丢弃规则见 §7.9。
+3. 随后沿用同一起始凭据读取歌单索引和分页详情。`getLikedTrackPage()` 返回 `{ tracks, nextOffset }`，按原始 `trackIds` 位置推进。上游只提供内嵌 `tracks` 时，按内嵌行的位置推进。缺标题的行占一个位置，末页即使刚好填满也返回 `nextOffset: null`。直接调用 `getLikedTracks()` 仍取得曲目数组。补封面及凭据一致性校验见 §7.9。
 
 `limit` clamp 1-5000 默认 200;`offset` clamp 0-200000。
 
@@ -214,7 +214,7 @@ GET https://music.163.com/api/song/detail?ids=<当前页曲目ID JSON数组，�
 - 单个普通歌单最多并发请求 2 批详情（仅在有空闲名额时启动第 2 批）；单个 Provider 实例内，歌单索引、详情和无索引封面补查共享 6 个并发名额（与目录服务成员检测并发数一致）。「我喜欢」已缓存完整曲目与封面时直接命中返回，未命中分页及成员检测回退均按单批串行拉取。每批完成后校验 ID 完整度并立即释放名额；任一批失败或缺歌时，等待另一批在途请求结束后整体报错。
 - **Cookie 一致性校验**：普通歌单在确定 ID 后记录当前完整 Cookie，「我喜欢」沿用 §7.7 起始 Cookie。索引、详情和补图请求在获得名额后、发出前、收到响应后及交付缓存页前均复核凭据一致性；一旦检测到 Cookie 变化（含换号或退出，即使同账号刷新或随后恢复原 Cookie），旧调用立即终止并丢弃迟到结果，提示重新打开歌单。
 - 响应不含 `trackIds[]` 时，仅当 `tracks[]` 数量已覆盖声明的总曲目数才允许本地切片；索引不足、ID 无效或所需详情缺失一律报错，不返回不完整的分页。
-- **成员检测** `playlistContainsTrack(playlistId, track)`（[netease-provider.js](../../../../src/music/providers/netease-provider.js)）：调用同一端点（`n=0&s=0`）拉取轻量 `data.playlist.trackIds[]`（每项 `item.id || item`）比对 ID。若缺少 `trackIds`，当响应中的 `tracks` 数量已覆盖明确返回的非负总数时，直接在前 5000 首内比对以省去详情和封面请求；总数未知、列表缺失或截断时沿用本次凭据重新完整读取歌单并校验完整性。该结果用于收藏和去重标注。
+- **成员检测** `playlistContainsTrack(playlistId, track)` 用同一端点（`n=0&s=0`）读取 `playlist.trackIds[]`，按 `item.id ?? item` 比对。找到目标 ID 即标为「已添加」。未找到且上游声明的非负总数和索引长度不符时，选择器标为「检查失败」。缺少 `trackIds` 时，若 `tracks` 已覆盖声明的非负总数，则直接在前 5000 首内比对。总数未知、列表缺失或截断时沿用本次凭据重新读取并校验歌单。[成员检测实现](../../../../src/music/providers/netease-provider.js)
 
 ### 7.10 最近播放([netease-provider.js](../../../../src/music/providers/netease-provider.js))
 

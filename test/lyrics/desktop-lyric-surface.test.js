@@ -39,9 +39,9 @@ function createElement() {
   };
 }
 
-async function loadLyricWindow({ protocol = 'http:' } = {}) {
+async function loadLyricWindow(t, { protocol = 'http:' } = {}) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const sockets = [];
-  const timers = [];
   const warnings = [];
   const listeners = new Map();
   const card = createElement();
@@ -67,7 +67,7 @@ async function loadLyricWindow({ protocol = 'http:' } = {}) {
       this.closed += 1;
     }
 
-    emit(type, event = {}) {
+    emit(type, event = { type, timeStamp: Date.now() }) {
       this.listeners.get(type)?.(event);
     }
   }
@@ -81,8 +81,8 @@ async function loadLyricWindow({ protocol = 'http:' } = {}) {
     performance: { now: () => 0 },
     requestAnimationFrame: () => 0,
     cancelAnimationFrame() {},
-    setTimeout: (callback, delay) => timers.push({ callback, delay }),
-    clearTimeout() {},
+    setTimeout,
+    clearTimeout,
     document: {
       body,
       head: createElement(),
@@ -96,11 +96,11 @@ async function loadLyricWindow({ protocol = 'http:' } = {}) {
     },
   });
   listeners.get('DOMContentLoaded')();
-  return { sockets, timers, warnings, card, status, body };
+  return { sockets, warnings, card, status, body };
 }
 
-test('lyrics browser source applies snapshot, state and timeline messages from its WebSocket', async () => {
-  const { sockets, warnings, card, status } = await loadLyricWindow();
+test('lyrics browser source applies snapshot, state and timeline messages from its WebSocket', async (t) => {
+  const { sockets, warnings, card, status } = await loadLyricWindow(t);
   assert.equal(sockets.length, 1);
   assert.equal(sockets[0].url, 'ws://127.0.0.1:4100/ws');
   const message = (payload) => sockets[0].emit('message', { data: JSON.stringify(payload) });
@@ -139,26 +139,28 @@ test('lyrics browser source applies snapshot, state and timeline messages from i
   assert.equal(card.classes.has('is-paused-hidden'), false, 'unknown message types are ignored');
 });
 
-test('lyrics browser source reconnects with capped backoff and resets after a successful open', async () => {
-  const { sockets, timers, body } = await loadLyricWindow({ protocol: 'https:' });
+test('lyrics browser source keeps its capped backoff until a connection stays open for 30 seconds', async (t) => {
+  const { sockets, body } = await loadLyricWindow(t, { protocol: 'https:' });
   assert.equal(sockets[0].url, 'wss://127.0.0.1:4100/ws');
 
   sockets[0].emit('error');
   assert.equal(sockets[0].closed, 1, 'socket errors close the socket so the close path reconnects');
 
-  const delays = [];
-  for (let attempt = 0; attempt < 6; attempt += 1) {
+  function reconnectAfter(delay) {
     sockets.at(-1).emit('close');
     assert.equal(body.classes.has('is-disconnected'), true);
-    const timer = timers.at(-1);
-    delays.push(timer.delay);
-    timer.callback();
+    const count = sockets.length;
+    t.mock.timers.tick(delay - 1);
+    assert.equal(sockets.length, count);
+    t.mock.timers.tick(1);
+    assert.equal(sockets.length, count + 1);
+    sockets.at(-1).emit('open');
+    assert.equal(body.classes.has('is-disconnected'), false);
   }
-  assert.deepEqual(delays, [1000, 2000, 4000, 8000, 15000, 15000]);
-  assert.equal(sockets.length, 7);
 
-  sockets.at(-1).emit('open');
-  assert.equal(body.classes.has('is-disconnected'), false);
-  sockets.at(-1).emit('close');
-  assert.equal(timers.at(-1).delay, 1000, 'a successful open resets the backoff');
+  for (const delay of [1000, 2000, 4000, 8000, 15000, 15000]) reconnectAfter(delay);
+  t.mock.timers.tick(29999);
+  reconnectAfter(15000);
+  t.mock.timers.tick(30000);
+  reconnectAfter(1000);
 });

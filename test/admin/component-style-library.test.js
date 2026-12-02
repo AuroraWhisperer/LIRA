@@ -78,16 +78,58 @@ async function setup(t) {
   return { fixture, context, page, errors, media, request, dataDir };
 }
 
+test('returning to a style library consumes older invalidations but not a change during the return read', async t => {
+  const { fixture, page } = await setup(t);
+  const url = `${fixture.origin}/preview-test-host`;
+  assert.equal((await fetch(url)).status, 200);
+  await page.goto(url);
+  const now = new Date('2026-12-01T00:00:00Z');
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(new Date(now.getTime() + 1000));
+  await page.evaluate(async () => {
+    const { mountComponentStyleLibrary, observeComponentStyleChanges } = await import('/js/admin/component-style-library.js');
+    const host = document.createElement('section');
+    host.hidden = true;
+    document.body.append(host);
+    window.listReads = 0;
+    const library = mountComponentStyleLibrary(host, { type: 'clock', request: async () => {
+      window.listReads++;
+      if (window.listReads === 2) await new Promise(resolve => { window.finishReturnRead = resolve; });
+      return [];
+    } });
+    observeComponentStyleChanges([{ library, visible: () => !host.hidden }]);
+    window.showLibrary = visible => { host.hidden = !visible; };
+    window.notifyStyles = () => window.dispatchEvent(new Event('component-styles:changed'));
+    window.notifyStyles();
+    window.showLibrary(true);
+  });
+  await page.clock.runFor(100);
+  assert.equal(await page.evaluate(() => window.listReads), 1);
+  await page.evaluate(() => window.showLibrary(false));
+  await page.evaluate(() => window.showLibrary(true));
+  await page.evaluate(() => window.notifyStyles());
+  await page.clock.runFor(100);
+  assert.equal(await page.evaluate(() => window.listReads), 3, 'a newer change needs its own read');
+  await page.evaluate(() => window.finishReturnRead());
+});
+
 test('canvas management restores a backup and refreshes presets without replacing the current draft', async t => {
   const { fixture, context, page, media, request, dataDir, errors } = await setup(t);
   const desktop = await context.newPage();
   const url = await openCanvasDesktop(desktop, fixture);
-  const pack = await request(`add?description=${encodeURIComponent(JSON.stringify({ type: 'background', filename: 'frame.webp', name: '备份背景', width: 640, height: 400 }))}`, media.buffer);
+  const { createStoredStyleZip } = require('../../scripts/component-style-zip');
+  const manifest = { schemaVersion: 1, id: 'test.restored-suite', version: '1.0.0', name: '测试组合',
+    styles: ['clock', 'background'].map(type => ({ type, name: type, file: media.name, width: 640, height: 400 })) };
+  const authorZip = version => createStoredStyleZip(new Map([
+    ['lira-pack.json', Buffer.from(JSON.stringify({ ...manifest, version }))], [media.name, media.buffer],
+  ]));
+  const preview = await request('inspect?target=suite', authorZip('1.0.0'));
+  const pack = await request('install', { id: preview.id, target: 'suite' });
   assert.equal((await fetch(url)).status, 200); await page.goto(url);
   const original = await page.locator('select[aria-label="场景"]').inputValue();
   await page.getByRole('button', { name: '素材管理', exact: true }).click();
   const manager = page.getByRole('dialog', { name: '素材管理', exact: true });
-  await manager.getByText('背景 · 1 个样式', { exact: true }).waitFor();
+  await manager.getByText('套装 · 2 个样式', { exact: true }).waitFor();
   const downloaded = page.waitForEvent('download');
   await manager.getByRole('button', { name: '导出素材与场景备份', exact: true }).click();
   const backup = path.join(dataDir, 'canvas-backup.zip'); await (await downloaded).saveAs(backup);
@@ -112,6 +154,20 @@ test('canvas management restores a backup and refreshes presets without replacin
   assert.equal(await page.locator('select[aria-label="场景"] option').count(), 2);
   assert.equal(await page.locator('select[aria-label="场景"]').inputValue(), original);
   assert.deepEqual((await request('list')).map(entry => entry.id).includes(pack.id), true);
+  await manager.getByRole('button', { name: '关闭', exact: true }).click();
+  await page.getByRole('button', { name: '添加组件', exact: true }).click();
+  const picker = page.getByRole('dialog', { name: '添加组件' });
+  await picker.getByRole('button', { name: '套装', exact: true }).click();
+  const copy = picker.getByRole('region', { name: '测试组合（备份） 1.0.0' });
+  await copy.getByRole('button', { name: '删除套装' }).waitFor();
+  assert.equal(await copy.getByRole('button', { name: '更新套装' }).count(), 0);
+  const updateChooser = page.waitForEvent('filechooser');
+  await picker.getByRole('button', { name: '导入套装', exact: true }).click();
+  await (await updateChooser).setFiles({ name: 'suite-v2.zip', mimeType: 'application/zip', buffer: authorZip('2.0.0') });
+  await page.getByRole('dialog', { name: '确认导入套装' }).getByRole('button', { name: '替换套装' }).click();
+  await picker.getByRole('region', { name: '测试组合 2.0.0' }).getByRole('button', { name: '更新套装' }).waitFor();
+  await copy.getByRole('button', { name: /添加到画布/ }).first().click();
+  await desktop.waitForFunction(() => window.controllers.canvas.getState().draft.document.items.length === 1);
   assert.deepEqual(errors, []);
 });
 
@@ -129,6 +185,104 @@ async function pickImportFile(page, host, file) {
   return source;
 }
 
+test('redirecting a layer replacement to another category adds the imported component alongside the original', async t => {
+  const { fixture, context, page, media } = await setup(t);
+  const preset = fixture.service.create({ title: '跨分类', canvas: { width: 1920, height: 1080 } });
+  const clock = { id: crypto.randomUUID(), type: 'clock', name: '原时钟', x: 0, y: 0, width: 200, height: 100,
+    visible: true, locked: false, appearance: { mode: 'shared' } };
+  fixture.service.save({ id: preset.document.id, expectedRevision: preset.revision, document: { ...preset.document, items: [clock] } });
+  const desktop = await context.newPage();
+  const url = await openCanvasDesktop(desktop, fixture);
+  assert.equal((await fetch(url)).status, 200); await page.goto(url);
+  await page.locator('.preview-canvas-layer-select').click();
+  await page.getByRole('button', { name: '更换样式 / 添加素材', exact: true }).click();
+  const manifest = { schemaVersion: 1, id: 'test.redirect-layer', version: '1.0.0', name: '背景包',
+    styles: [{ type: 'background', name: '新背景', file: media.name, width: 640, height: 400 }] };
+  const { createStoredStyleZip } = require('../../scripts/component-style-zip');
+  const library = page.getByRole('dialog', { name: '时钟底图样式' });
+  await pickImportFile(page, library, { name: 'background.zip', mimeType: 'application/zip', buffer: createStoredStyleZip(new Map([
+    ['lira-pack.json', Buffer.from(JSON.stringify(manifest))], [media.name, media.buffer],
+  ])) });
+  await library.getByRole('button', { name: '前往「背景」导入' }).click();
+  await page.getByRole('dialog', { name: '确认添加样式' }).getByRole('button', { name: '添加样式' }).click();
+  await desktop.waitForFunction(() => window.controllers.canvas.getState().draft.document.items.length === 2);
+  const items = await desktop.evaluate(() => window.controllers.canvas.getState().draft.document.items);
+  assert.equal(items.find(item => item.id === clock.id).type, 'clock');
+  assert.equal(items.find(item => item.id !== clock.id).type, 'background');
+});
+
+test('an imported gift card keeps edits made after submission through its broadcast and HTTP acknowledgement', async t => {
+  const { fixture, page, media, request } = await setup(t);
+  const description = { type: 'gift-frame', filename: media.name, name: '礼物卡片', width: 640, height: 400 };
+  const [style] = (await request(`add?description=${encodeURIComponent(JSON.stringify(description))}`, media.buffer)).styles;
+  const url = `${fixture.origin}/preview-test-host`;
+  assert.equal((await fetch(url)).status, 200); await page.goto(url);
+  await page.evaluate(async ({ markup, token }) => {
+    window.__API_TOKEN__ = token;
+    document.body.append(new DOMParser().parseFromString(markup, 'text/html').getElementById('giftEffectList'));
+    const { initGiftFrameStyles, renderGiftFrameStyles } = await import('/js/admin/gift-frame-styles.js');
+    const { mountComponentStyleLibrary } = await import('/js/admin/component-style-library.js');
+    initGiftFrameStyles();
+    const host = document.createElement('div'); document.body.append(host);
+    await mountComponentStyleLibrary(host, { type: 'gift-frame', renderList: renderGiftFrameStyles }).refresh();
+  }, { markup: fs.readFileSync(path.resolve(__dirname, '../../public/pages/admin/toolbox/gift.html'), 'utf8'), token: fixture.token });
+  const card = page.locator(`[data-gift-frame-style-id="${style.id}"]`);
+  const enabled = card.getByRole('checkbox');
+  const amount = card.getByRole('spinbutton', { name: '触发金额（元及以上）' });
+  const save = card.getByRole('button', { name: '保存设置' });
+  assert.equal(await save.isDisabled(), true);
+  const started = Promise.withResolvers(); const finish = Promise.withResolvers();
+  t.after(() => finish.resolve());
+  const writes = [];
+  await page.route('**/api/component-styles/gift-trigger', async route => {
+    writes.push(route.request().postDataJSON().patch);
+    if (writes.length === 1) { started.resolve(); await finish.promise; }
+    await route.continue();
+  });
+  await enabled.check(); await amount.fill('25'); await save.click(); await started.promise;
+  await enabled.uncheck(); await amount.fill('20');
+  await page.evaluate(id => window.dispatchEvent(new CustomEvent('app:settings-state', { detail: {
+    giftFrameStyleTriggers: JSON.stringify({ [id]: { enabled: 'true', thresholdRmb: '25' } }),
+  } })), style.id);
+  finish.resolve();
+  await card.locator('[role="status"][data-state="pending"]').waitFor();
+  assert.equal(await enabled.isChecked(), false);
+  assert.equal(await amount.inputValue(), '20');
+  await save.click(); await card.locator('[role="status"][data-state="success"]').waitFor();
+  assert.deepEqual(writes.map(({ enabled, thresholdRmb }) => [enabled, Number(thresholdRmb)]), [[true, 25], [false, 20]]);
+});
+
+test('reselecting an upgraded medallion rebuilds the selected layer editor and opens a compatible color picker', async t => {
+  const { fixture, context, page, media, request } = await setup(t);
+  const description = { type: 'gift-frame', filename: media.name, name: '花环', width: 640, height: 400,
+    giftFrameLayout: 'floral-medallion', giftCaption: { palette: 'original', inscription: '初见',
+      amountColor: '#884455', inscriptionColor: '#884455' } };
+  const [style] = (await request(`add?description=${encodeURIComponent(JSON.stringify(description))}`, media.buffer)).styles;
+  const legacy = structuredClone(style.config);
+  delete legacy.mediaStyle.giftFrameLayout; delete legacy.mediaStyle.giftCaption;
+  const preset = fixture.service.create({ title: '旧版花环', canvas: { width: 1920, height: 1080 } });
+  const layer = { id: crypto.randomUUID(), type: style.type, name: style.name, x: 0, y: 0, width: 640, height: 400,
+    visible: true, locked: false, appearance: { mode: 'independent', config: legacy } };
+  fixture.service.save({ id: preset.document.id, expectedRevision: preset.revision, document: { ...preset.document, items: [layer] } });
+  const desktop = await context.newPage();
+  const url = await openCanvasDesktop(desktop, fixture);
+  assert.equal((await fetch(url)).status, 200); await page.goto(url);
+  await page.locator('.preview-canvas-layer-select').click();
+  await page.getByRole('button', { name: '更换样式 / 添加素材', exact: true }).click();
+  await page.locator(`[data-custom-style-id="${style.id}"] .component-style-select`).click();
+  await page.getByText('题词与配色', { exact: true }).click();
+  await page.getByRole('checkbox', { name: '启用礼物特效' }).waitFor();
+  await page.locator('[data-medallion-field="amountColor"]').click();
+  const picker = page.getByRole('dialog', { name: '颜色', exact: true });
+  await picker.waitFor();
+  assert.equal(await picker.getByRole('slider', { name: '不透明度滑块' }).isVisible(), false);
+  await picker.getByLabel('十六进制颜色').fill('#123456');
+  await picker.getByRole('button', { name: '完成' }).click();
+  await page.getByRole('button', { name: '保存外观' }).click();
+  await page.getByText('外观已保存。', { exact: true }).waitFor();
+  assert.equal((await request('list'))[0].styles[0].config.mediaStyle.giftCaption.amountColor, '#123456');
+});
+
 // The suite header imports a ZIP through its own button, which drives the same
 // archive handler that the source dialog reaches for a selected .zip file.
 async function importArchive(page, host, file) {
@@ -136,6 +290,62 @@ async function importArchive(page, host, file) {
   await host.getByRole('button', { name: '导入套装', exact: true }).click();
   await (await chooser).setFiles(file);
 }
+
+test('a full canvas keeps duplicate ZIPs in the picker and selects restored layers', { timeout: 45000 }, async t => {
+  const { fixture, context, page, media, request, errors } = await setup(t);
+  const { MAX_NON_TEXT_BOX_SCENE_ITEMS: limit } = await import('../../public/js/admin/scene-template.js');
+  const preset = fixture.service.create({ title: '单样式导入', canvas: { width: 1920, height: 1080 } });
+  const items = Array.from({ length: limit - 1 }, (_, index) => ({ id: crypto.randomUUID(), type: 'clock',
+    name: `时钟 ${index + 1}`, x: 0, y: 0, width: 200, height: 100, visible: false, locked: false, appearance: { mode: 'shared' } }));
+  fixture.service.save({ id: preset.document.id, expectedRevision: preset.revision, document: { ...preset.document, items } });
+  const { createStoredStyleZip } = require('../../scripts/component-style-zip');
+  const manifest = { schemaVersion: 1, id: 'test.single-clock', version: '1.0.0', name: '时钟包',
+    styles: [{ type: 'clock', name: '导入时钟', file: media.name, width: 640, height: 400 }] };
+  const archive = { name: 'clock.zip', mimeType: 'application/zip', buffer: createStoredStyleZip(new Map([
+    ['lira-pack.json', Buffer.from(JSON.stringify(manifest))], [media.name, media.buffer],
+  ])) };
+  const desktop = await context.newPage();
+  const url = await openCanvasDesktop(desktop, fixture);
+  assert.equal((await fetch(url)).status, 200);
+  await page.goto(url);
+  const add = page.getByRole('button', { name: '添加组件', exact: true });
+  const picker = page.getByRole('dialog', { name: '添加组件', exact: true });
+  const layers = page.locator('.preview-canvas-layer-select');
+  const selected = page.locator('.preview-canvas-layer-select[aria-pressed="true"]');
+  async function importClockZip() {
+    await pickImportFile(page, picker, archive);
+    await page.getByRole('dialog', { name: '确认添加样式', exact: true }).getByRole('button', { name: '添加样式', exact: true }).click();
+  }
+  await add.click();
+  await picker.locator('[data-category="clock"]').click();
+  await importClockZip();
+  await picker.waitFor({ state: 'hidden' });
+  assert.equal(await layers.count(), limit);
+  const id = await selected.getAttribute('data-item-id');
+  await page.getByRole('button', { name: '锁定', exact: true }).click();
+  await page.getByRole('button', { name: '画布设置', exact: true }).click();
+
+  await add.click();
+  await importClockZip();
+  await picker.getByRole('status').filter({ hasText: '已经导入' }).waitFor();
+  assert.equal(await selected.count(), 0);
+  const [installed] = await request('list');
+  await request('remove', { id: installed.styles[0].id });
+  await importClockZip();
+  await picker.waitFor({ state: 'hidden' });
+  assert.equal(await selected.getAttribute('data-item-id'), id);
+  assert.equal(await page.getByRole('button', { name: '更换样式 / 添加素材', exact: true }).isDisabled(), true);
+
+  await add.click();
+  await pickImportFile(page, picker, media);
+  const editor = page.getByRole('dialog', { name: '添加时钟底图', exact: true });
+  await editor.getByLabel('样式名称').fill('满额时钟');
+  await editor.getByRole('button', { name: '添加样式', exact: true }).click();
+  await picker.getByRole('status').filter({ hasText: '最多添加' }).waitFor();
+  await picker.getByRole('button', { name: '添加到画布：满额时钟', exact: true }).waitFor();
+  assert.equal(await layers.count(), limit);
+  assert.deepEqual(errors, []);
+});
 
 test('style libraries send each entry as the import target and keep rejected imports unpending', async t => {
   const { fixture, page, errors } = await setup(t);
@@ -316,11 +526,9 @@ test('imported danmaku styles keep edits through reload and confirm library remo
   const editor = page.getByRole('dialog', { name: '添加弹幕装饰', exact: true });
   await editor.getByLabel('样式名称').fill('测试弹幕样式');
   await editor.getByRole('button', { name: '添加样式', exact: true }).click();
-  await editor.waitFor({ state: 'hidden' });
+  await picker.waitFor({ state: 'hidden' });
   const imported = (await request('list'))[0].styles[0];
   const custom = picker.locator(`[data-custom-style-id="${imported.id}"]`);
-  await custom.waitFor();
-  await custom.getByRole('button', { name: '添加到画布：测试弹幕样式', exact: true }).click();
   await page.locator('[data-media-field="fontSize"]').fill('42');
   await page.locator('[data-media-field="fontSize"]').press('Tab');
   await page.getByRole('button', { name: '保存并应用', exact: true }).click();
@@ -375,26 +583,32 @@ test('local styles import, replace in place, publish and survive library removal
   await page.mouse.move(resize.x - 20, resize.y - 20, { steps: 3 });
   await page.mouse.up();
   await editor.getByRole('button', { name: '添加样式', exact: true }).click();
-  await editor.waitFor({ state: 'hidden' });
+  await picker.waitFor({ state: 'hidden' });
   const imported = (await request('list'))[0].styles[0];
   assert.ok(imported.config.mediaStyle.content.x > 11);
   assert.ok(imported.config.mediaStyle.content.width < 80);
-  await picker.getByRole('button', { name: '添加到画布：我的时钟', exact: true }).click();
-  await page.locator('.scene-editor-item').waitFor();
-  await desktop.waitForFunction(() => window.controllers.canvas.getState().draft.document.items.length === 1);
-  const original = await desktop.evaluate(() => window.controllers.canvas.getState().draft.document.items[0]);
+  const x = page.getByRole('spinbutton', { name: 'X', exact: true });
+  await x.fill('45');
+  await x.press('Tab');
+  await desktop.waitForFunction(() => window.controllers.canvas.getState().draft.document.items[0]?.x === 45);
   const getItem = () => desktop.evaluate(() => window.controllers.canvas.getState().draft.document.items[0]);
+  const original = await getItem();
+  assert.equal(original.appearance.config.mediaStyle.id, imported.id);
   await page.getByRole('button', { name: '更换样式 / 添加素材', exact: true }).click();
   const library = page.getByRole('dialog', { name: '时钟底图样式', exact: true });
   await pickImportFile(page, library, { ...media, name: 'replacement.webp' });
   await editor.getByLabel('样式名称').fill('替换时钟');
   await editor.getByRole('button', { name: '添加样式', exact: true }).click();
-  await editor.waitFor({ state: 'hidden' });
-  await library.getByRole('button', { name: '更换「我的时钟」的样式：替换时钟', exact: true }).click();
+  await library.waitFor({ state: 'hidden' });
   await desktop.waitForFunction(id => window.controllers.canvas.getState().draft.document.items[0].appearance.config.mediaStyle.id !== id, imported.id);
   const replaced = await getItem();
   for (const key of ['id', 'type', 'name', 'x', 'y', 'width', 'height', 'locked', 'visible']) assert.deepEqual(replaced[key], original[key], key);
   assert.equal(await page.locator('.scene-editor-item').count(), 1);
+  const waitForStyle = id => desktop.waitForFunction(id => window.controllers.canvas.getState().draft.document.items[0].appearance.config.mediaStyle.id === id, id);
+  await page.getByRole('button', { name: '撤销', exact: true }).click();
+  await waitForStyle(imported.id);
+  await page.getByRole('button', { name: '重做', exact: true }).click();
+  await waitForStyle(replaced.appearance.config.mediaStyle.id);
   await page.locator('[data-media-field="fontSize"]').fill('48');
   await page.locator('[data-media-field="fontSize"]').press('Tab');
   await page.getByRole('button', { name: '更换样式 / 添加素材', exact: true }).focus();
@@ -544,6 +758,50 @@ test('custom media consumes gift events once and keeps opening/video lifecycle',
     await frame.locator('.component-media-playback').waitFor({ state: 'visible' });
     await send({ reset: true, events: [] });
     await frame.locator('.component-media-playback').waitFor({ state: 'hidden' });
+  }
+  {
+    const description = { type: 'gift-frame', filename: 'frame.webm', name: '花环', width: 640, height: 400,
+      giftFrameLayout: 'floral-medallion', giftCaption: { palette: 'original', inscription: '初见',
+        amountColor: '#884455', inscriptionColor: '#884455' } };
+    const bytes = fs.readFileSync(path.resolve(__dirname, '../fixtures/gift-effect-alpha.webm'));
+    const { config } = (await request(`add?description=${encodeURIComponent(JSON.stringify(description))}`, bytes)).styles[0];
+    const frame = await mount('/gift-effects?giftComponent=frame', config);
+    await page.evaluate(config => {
+      const child = document.querySelector('iframe').contentWindow;
+      window.giftPlays = [];
+      window.addEventListener('message', event => {
+        if (event.source !== child || event.data.type !== 'test:gift-playing') return;
+        window.giftPlays.push(event.data.play);
+        if (window.giftPlays.length === 1) {
+          config.mediaStyle.giftCaption.inscription = '再会';
+          child.postMessage({ type: 'component-preview:config', config }, '*');
+        }
+      });
+    }, config);
+    await frame.locator('video.component-media-art').evaluate(media => {
+      window.verseStarts = [];
+      document.addEventListener('animationstart', event => {
+        if (event.animationName === 'gift-medallion-verse') {
+          window.verseStarts.push(document.querySelector('.gift-medallion-sender')?.textContent);
+        }
+      });
+      document.addEventListener('playing', ({ target }) => {
+        const caption = document.querySelector('.gift-medallion-inscription');
+        window.parent.postMessage({ type: 'test:gift-playing', play: {
+          sender: document.querySelector('.gift-medallion-sender').textContent, sameMedia: target === media,
+          verse: caption.textContent, duration: target.duration, verseMs: parseFloat(caption.style.animationDuration),
+        } }, '*');
+      }, true);
+    });
+    const gift = { type: 'gift:frame', num: 1, giftName: '花', themeId: 'imported', totalPriceCents: 2000,
+      styleIds: [config.mediaStyle.id] };
+    await send({ events: ['A', 'B'].map(id => ({ ...gift, eventId: id, userName: id })) });
+    await page.waitForFunction(() => window.giftPlays.length >= 2);
+    await frame.locator('.component-media-playback').waitFor({ state: 'hidden' });
+    const plays = await page.evaluate(() => window.giftPlays);
+    assert.deepEqual(plays.map(play => [play.sender, play.verse]), [['A', '初见'], ['B', '再会']]);
+    assert.ok(plays.every(play => play.sameMedia && play.duration < 2 && Math.abs(play.verseMs - play.duration * 1000) < 1));
+    assert.deepEqual(await frame.locator('body').evaluate(() => window.verseStarts), ['A', 'B']);
   }
   const opening = await mount('/opening', await makeStyle('opening'));
   await send({ enabled: true });

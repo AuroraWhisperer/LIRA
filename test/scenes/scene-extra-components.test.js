@@ -382,7 +382,7 @@ test('background color processing preserves old non-neutral values and defaults 
 
 test('opening appearances preserve client-following, built-in and suite styles', () => {
   assert.deepEqual(normalizeSceneConfig('opening', {}), { style: 'original' });
-  for (const style of ['classic', 'pixel-cassette', 'moonlit-fan']) {
+  for (const style of ['classic', 'pixel-cassette', 'bunny-loading', 'moonlit-fan']) {
     assert.deepEqual(normalizeSceneConfig('opening', { style }), { style });
   }
   assert.throws(() => normalizeSceneConfig('opening', { style: 'unknown' }), { code: 'INVALID_SCENE_CONFIG' });
@@ -528,7 +528,7 @@ test('extra display projection excludes game secrets, keeps lyrics separate from
 });
 
 test('targeted display invalidation refreshes configuration immediately and an older pending read cannot replace the new cache', async () => {
-  let label = '原许愿';
+  let giftName = '原礼物';
   let reads = 0;
   let release;
   const displayPorts = {
@@ -536,18 +536,18 @@ test('targeted display invalidation refreshes configuration immediately and an o
     giftWishes: { getSnapshot() {
       reads++;
       if (reads === 1) return new Promise(resolve => { release = resolve; });
-      return { items: [{ label }] };
+      return { items: [{ giftName }] };
     } },
   };
   const display = createSceneExtraDisplay({ displayPorts, getOwner: () => ({ scope: 'owner', epoch: 1 }) });
   const pending = display('gift-wishes');
   await Promise.resolve();
-  label = '更新后许愿';
+  giftName = '新礼物';
   display.invalidate(['gift-wishes']);
-  assert.deepEqual(await display('gift-wishes'), { items: [{ label }] });
-  release({ items: [{ label: '原许愿' }] });
+  assert.deepEqual(await display('gift-wishes'), { items: [{ giftName }] });
+  release({ items: [{ giftName: '原礼物' }] });
   await pending;
-  assert.deepEqual(await display('gift-wishes'), { items: [{ label }] });
+  assert.deepEqual(await display('gift-wishes'), { items: [{ giftName }] });
   assert.equal(reads, 2);
   display.invalidate(['gift-feed']);
   await display('gift-wishes');

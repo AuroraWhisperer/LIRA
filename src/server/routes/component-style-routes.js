@@ -5,6 +5,7 @@ const { Readable } = require('node:stream');
 const { readJsonBody, sendJson, validateOrigin } = require('../http-utils');
 const { resolveRequestPrincipal } = require('../access-policy');
 const { createComponentStyleLibrary } = require('../component-style-library');
+const { patchGiftFrameStyleTrigger } = require('../gift-frame-style-triggers');
 const { createComponentWebLibrary } = require('../component-web-library');
 const { readWebUpload } = require('../component-web-files');
 const { createComponentLibraryMaintenance } = require('../component-library-maintenance');
@@ -80,6 +81,11 @@ async function handleStyles(context, req, res, url, canvas = false) {
         return;
       }
       data = selected ? await createComponentWebLibrary(context.system.dataDir).add(selected.files, { ...body.description, entry: selected.entry }, authorize) : null;
+    } else if (action === 'gift-trigger') {
+      const body = await readJsonBody(req, 4096);
+      authorize();
+      data = patchGiftFrameStyleTrigger(context, body?.id, body?.patch);
+      context.broadcastSnapshot('settings');
     } else if (action === 'add') {
       const description = JSON.parse(url.searchParams.get('description') || '{}');
       data = await library.add(req, description, authorize);
@@ -105,7 +111,7 @@ async function handleStyles(context, req, res, url, canvas = false) {
 }
 
 const actions = ['list', 'add', 'web', 'pick-web', 'inspect', 'install', 'remove', 'remove-pack', 'cancel', 'config', 'inventory', 'cleanup', 'backup', 'inspect-backup', 'restore-backup'];
-const routes = Object.fromEntries(actions.map(action => [`${action === 'list' ? 'GET' : 'POST'} /api/component-styles/${action}`,
+const routes = Object.fromEntries([...actions, 'gift-trigger'].map(action => [`${action === 'list' ? 'GET' : 'POST'} /api/component-styles/${action}`,
   (context, request, res) => handleStyles(context, request.req, res, new URL(request.req.url, `http://${request.req.headers.host}`))]));
 const publicRoutes = Object.fromEntries(actions.map(action => [`${action === 'list' ? 'GET' : 'POST'} /api/component-preview/styles/${action}`,
   (context, req, res, url) => handleStyles(context, req, res, url, true)]));

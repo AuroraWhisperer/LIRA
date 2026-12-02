@@ -76,7 +76,10 @@ test('snapshots preserve editable drafts and selection until successful save rel
   input.focus();
   input.selectionStart = 1;
   input.selectionEnd = 2;
+  editor.render('来自另一窗口的词');
+  assert.equal(field.value, '来自另一窗口的词');
   editor.render('78');
+  assert.equal(field.value, '78', 'a reverted snapshot must also restore the hidden field during focus');
   assert.equal(list.children[0].children[0], input);
   input.value = '  修改中的词条  ';
   input.fire('input');

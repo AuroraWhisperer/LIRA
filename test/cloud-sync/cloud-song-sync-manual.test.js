@@ -182,6 +182,28 @@ test('stopped manual work rejects and cannot acknowledge pending songs', async (
   assert.deepEqual(acknowledgements, []);
 });
 
+test('a rejected song count still requires a valid receipt even if the cloud contents match', async (t) => {
+  const { manager, remote } = createHarness({ identity: { deviceId: 'd', publicKeyPem: 'public' } });
+  t.after(() => manager.dispose());
+  await manager.bootstrap();
+  let pending = { mutationId: 1, songs: [{ name: 'Matching song' }] }, writes = 0;
+  remote.syncSongs = async () => ({ ok: true, count: ++writes === 1 ? 0 : 1, revision: 3 });
+  const f = createFixture({ licenseManager: {
+    syncSongs: manager.syncSongs,
+    getCloudSongs: async () => ({ revision: 3, songs: [{ title: 'Matching song' }] }),
+  }, runtime: {
+    getPendingCloudSongs: () => pending, hasPendingCloudSongs: () => Boolean(pending),
+    acknowledgePendingCloudSongs() { pending = null; },
+  } });
+  t.after(() => f.controller.dispose());
+  await f.controller.start();
+  assert.equal(pending.mutationId, 1);
+  assert.equal(writes, 1);
+  await f.controller.syncNow();
+  assert.equal(writes, 2);
+  assert.equal(pending, null);
+});
+
 test('manual sync respects Retry-After before the queued automatic retry', async (t) => {
   let now = 1000;
   let attempts = 0;
@@ -197,10 +219,11 @@ test('manual sync respects Retry-After before the queued automatic retry', async
   });
   t.after(() => f.controller.dispose());
   await assert.rejects(f.controller.syncCurrentSongs(), error);
+  now += 30_000;
   await assert.rejects(f.controller.syncCurrentSongs(), error);
   assert.equal(await f.controller.syncNow(), false);
   assert.equal(attempts, 1);
-  now += error.retryAfterMs;
+  now = 1000 + error.retryAfterMs;
   await f.controller.syncNow();
   assert.equal(attempts, 2);
   assert.equal(f.calls.some(([op]) => op === 'apply-songs'), false);

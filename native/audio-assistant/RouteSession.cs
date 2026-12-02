@@ -101,6 +101,20 @@ internal sealed class RouteSession : IDisposable
     finally { helper.Dispose(); }
   }
 
+  internal static void TakeOverAvailableEndpoint(int playerPid, IEnumerable<(int Pid, bool Active)> sessions, Action takeOver)
+  {
+    foreach (var session in sessions)
+    {
+      if (!session.Active || session.Pid == playerPid) continue;
+      string name;
+      try { using var owner = Process.GetProcessById(session.Pid); name = owner.ProcessName; }
+      catch (Exception error) when (error is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+      { name = $"PID {session.Pid}"; }
+      throw new InvalidOperationException($"原声通道正被 {name} 使用，请选择一个空闲的独立通道。");
+    }
+    takeOver();
+  }
+
   public static void RunGuard(int pid, string endpointId, WaitHandle installationExit)
   {
     string? path = null;
@@ -114,30 +128,31 @@ internal sealed class RouteSession : IDisposable
       ownership = new Ownership(executable);
       endpointOwnership = new Ownership("endpoint:" + endpointId);
       if (HasPendingEndpoint(endpointId)) throw new InvalidOperationException("原声通道仍有待恢复状态，请先恢复原声。");
-      var occupied = AudioDevices.Apps().FirstOrDefault(app => app.Pid != pid && app.ActiveEndpoints.Contains(endpointId));
-      if (occupied != null) throw new InvalidOperationException($"原声通道正被 {occupied.Name} 使用，请选择一个空闲的独立通道。");
       using var devices = new MMDeviceEnumerator();
       using var endpoint = devices.GetDevice(endpointId);
-      using var current = Process.GetCurrentProcess();
-      using var policy = new AppAudioRoute();
       if (installationExit.WaitOne(0)) return;
-      record = new RouteRecord {
-        Pid = pid, Started = process.StartTime.ToUniversalTime().Ticks, Executable = executable,
-        GuardPid = Environment.ProcessId, GuardStarted = current.StartTime.ToUniversalTime().Ticks,
-        Endpoint = AppAudioRoute.Encode(endpointId),
-        Previous = Enumerable.Range(0, 3).Select(role => policy.Get(pid, role)).ToArray(),
-        MutedEndpoint = endpointId, PreviousMute = endpoint.AudioEndpointVolume.Mute,
-      };
-      Directory.CreateDirectory(DirectoryPath);
-      path = Path.Combine(DirectoryPath, $"{Guid.NewGuid():N}.json");
-      Save(path, record); // Durable undo information must precede every Windows mutation.
-      // Process loopback is before endpoint master mute. Silence the raw endpoint,
-      // not the player's session, so virtual-device forwarding cannot bypass DSP.
-      endpoint.AudioEndpointVolume.Mute = true;
-      if (!endpoint.AudioEndpointVolume.Mute) throw new InvalidOperationException("无法关闭原声通道直通，已取消接管。");
-      for (int role = 0; role < 3; role++) policy.Set(pid, role, record.Endpoint);
-      for (int role = 0; role < 3; role++)
-        if (!Same(policy.Get(pid, role), record.Endpoint)) throw new InvalidOperationException("Windows 未应用播放器隔离路由。");
+      // Endpoint mute affects every shared stream, including helpers hidden from the player selector.
+      TakeOverAvailableEndpoint(pid, AudioDevices.EndpointSessions(endpoint), () => {
+        using var current = Process.GetCurrentProcess();
+        using var policy = new AppAudioRoute();
+        record = new RouteRecord {
+          Pid = pid, Started = process.StartTime.ToUniversalTime().Ticks, Executable = executable,
+          GuardPid = Environment.ProcessId, GuardStarted = current.StartTime.ToUniversalTime().Ticks,
+          Endpoint = AppAudioRoute.Encode(endpointId),
+          Previous = Enumerable.Range(0, 3).Select(role => policy.Get(pid, role)).ToArray(),
+          MutedEndpoint = endpointId, PreviousMute = endpoint.AudioEndpointVolume.Mute,
+        };
+        Directory.CreateDirectory(DirectoryPath);
+        path = Path.Combine(DirectoryPath, $"{Guid.NewGuid():N}.json");
+        Save(path, record); // Durable undo information must precede every Windows mutation.
+        // Process loopback is before endpoint master mute. Silence the raw endpoint,
+        // not the player's session, so virtual-device forwarding cannot bypass DSP.
+        endpoint.AudioEndpointVolume.Mute = true;
+        if (!endpoint.AudioEndpointVolume.Mute) throw new InvalidOperationException("无法关闭原声通道直通，已取消接管。");
+        for (int role = 0; role < 3; role++) policy.Set(pid, role, record.Endpoint);
+        for (int role = 0; role < 3; role++)
+          if (!Same(policy.Get(pid, role), record.Endpoint)) throw new InvalidOperationException("Windows 未应用播放器隔离路由。");
+      });
       Console.WriteLine("ready");
       Console.Out.Flush();
       // Restore even if the player exits before the UI notices. EOF also covers UI crashes.

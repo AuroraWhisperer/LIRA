@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createNumberBombState, guessNumber, publicNumberBombState } = require('../../src/games/number-bomb');
 const { createGomokuState, parseCoordinate, placeStone } = require('../../src/games/gomoku');
+const { DEFAULT_WORDS } = require('../../src/games/draw-guess-words');
 const {
   applyDrawOperation,
   chooseDrawGuessWord,
@@ -37,6 +38,7 @@ test('draw guess waits for a private host choice before drawing, scoring or star
   t.after(() => service.dispose());
   const started = service.start({ game: 'draw-guess', categoryIds: ['nature'], roundDurationSeconds: 30 });
   assert.equal(started.state.phase, 'choosing');
+  assert.equal(service.getHostState().sessionId, started.sessionId);
   assert.equal(service.getHostState().word, '');
   assert.deepEqual(service.getHostState().choices, [{ word: '月亮', categoryId: 'nature', category: '自然' }]);
   now += 600000;
@@ -262,6 +264,25 @@ test('draw guess only selects words from requested categories and rejects invali
   assert.throws(() => createDrawGuessState({ categoryIds: ['unknown'] }));
 });
 
+test('draw guess snapshots mutable built-in aliases separately for each game', (t) => {
+  const source = DEFAULT_WORDS.find((entry) => entry.aliases?.length);
+  const original = [...source.aliases];
+  t.after(() => source.aliases.splice(0, source.aliases.length, ...original));
+  const first = createDrawGuessState({ categoryIds: [source.categoryId] });
+  source.aliases.push('  新别名  ');
+  const second = createDrawGuessState();
+  first.words.find((entry) => entry.word === source.word).aliases.push('首场专用');
+
+  const choose = (state) => chooseDrawGuessWord(state, source.word).state;
+  const guess = (state, message) => submitGuess(state, { uid: '1', message }).accepted;
+  const a = choose(first);
+  const b = choose(second);
+  assert.equal(guess(a, '新别名'), false);
+  assert.equal(guess(a, '首场专用'), true);
+  assert.equal(guess(b, '新别名'), true);
+  assert.equal(guess(b, '首场专用'), false);
+});
+
 test('draw guess awards 10, 7, 5, then 3 points and scores each uid once per round', () => {
   let state = createDrawingState({
     words: [{ word: '冰淇淋', category: '食物', aliases: ['冰激凌'] }],
@@ -291,6 +312,15 @@ test('draw guess awards 10, 7, 5, then 3 points and scores each uid once per rou
     state.scores.map((item) => item.score),
     expectedPoints,
   );
+});
+
+test('editing a returned draw-guess award cannot change who won the round', () => {
+  const state = createDrawingState({ words: [{ word: '苹果', category: '水果' }] });
+  const first = submitGuess(state, { uid: '1', message: '苹果' });
+  first.award.uid = '2';
+  assert.equal(submitGuess(first.state, { uid: '1', message: '苹果' }).accepted, false);
+  const second = submitGuess(first.state, { uid: '2', message: '苹果' });
+  assert.deepEqual(second.state.correct.map(winner => winner.uid), ['1', '2']);
 });
 
 test('draw guess completes after the configured number of rounds and ranks total scores', () => {

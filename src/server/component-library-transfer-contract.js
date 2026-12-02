@@ -6,6 +6,7 @@ const { normalizeSceneDocument } = require('../scenes/scene-contract');
 const { transferId } = require('../scenes/scene-transfer');
 const { normalizeSceneConfig } = require('./scene-components');
 const { SCENE_TYPES } = require('../shared/scene-component-types');
+const { isGiftFramePreview } = require('../../public/js/shared/component-media-style.js');
 const { invalidBackup, backupFileName } = require('./component-library-archive');
 
 function checkBackupDocumentCount(documents) {
@@ -68,7 +69,10 @@ function backupDependencies(documents) {
     files: dependencies.files,
     uses: pack => dependencies.packages.has(pack.id),
     include(pack) {
-      for (const style of pack.styles) mapActiveReferences(style.type, style.config, dependencies);
+      for (const style of pack.styles) {
+        mapActiveReferences(style.type, style.config, dependencies);
+        if (style.giftPreview) dependencies.files.add(backupFileName(`packages/${pack.id}/${style.giftPreview.avatar}`));
+      }
     },
   };
 }
@@ -81,7 +85,7 @@ function portableDocuments(entries) {
       if (item.type === 'browser' && !item.appearance.config.url.startsWith('/component-web/')) {
         warnings.add('外部浏览器源未包含在备份中，恢复后需重新添加。'); return false;
       }
-      if (item.type === 'overtime' && item.appearance.config.path) {
+      if (item.type === 'overtime' && item.appearance.config?.path) {
         item.appearance.config.path = ''; warnings.add('加班机的电脑本地背景路径已移除，恢复后需重新选择。');
       }
       return true;
@@ -119,7 +123,8 @@ function validateBackupManifest(manifest, files) {
         || style.category !== undefined && !SCENE_TYPES.includes(style.category)
         || typeof style.name !== 'string' || !style.name.trim() || style.name.length > 80
         || style.removed !== undefined && typeof style.removed !== 'boolean'
-        || Object.keys(style).some(key => !['id', 'type', 'category', 'name', 'config', 'removed'].includes(key))) throw invalidBackup();
+        || style.giftPreview !== undefined && (!style.config?.mediaStyle?.giftFrameLayout || !isGiftFramePreview(style.giftPreview))
+        || Object.keys(style).some(key => !['id', 'type', 'category', 'name', 'config', 'removed', 'giftPreview'].includes(key))) throw invalidBackup();
       styleIds.add(style.id);
       normalizeSceneConfig(style.type, style.config);
       if (style.type === 'browser' && !style.config.url.startsWith('/component-web/')) throw invalidBackup();
@@ -134,7 +139,7 @@ function validateBackupManifest(manifest, files) {
     names.add(key);
     const document = normalizeSceneDocument(entry.document, { normalizeConfig: normalizeSceneConfig });
     if (document.items.some(item => item.type === 'browser' && !item.appearance.config.url.startsWith('/component-web/')
-      || item.type === 'overtime' && item.appearance.config.path)) throw invalidBackup();
+      || item.type === 'overtime' && item.appearance.config?.path)) throw invalidBackup();
     for (const item of document.items) {
       const config = item.appearance.config;
       const installed = config?.resourceStyle || config?.mediaStyle || config?.cssStyle;

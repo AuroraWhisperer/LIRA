@@ -20,7 +20,7 @@ const RETRY_CHALLENGE_CODES = new Set([
 ]);
 
 async function requestDeviceActivation(options = {}) {
-  const pending = options.keyStore.prepareActivation();
+  const pending = options.pending || options.keyStore.prepareActivation();
   const { keyPair } = pending;
 
   const proof = await collectDeviceProof(options);
@@ -41,6 +41,9 @@ async function requestDeviceActivation(options = {}) {
     fingerprint,
   });
   pending.stage();
+  const activationSignature = keyPair.signCanonical
+    ? await keyPair.signCanonical(canonical) : signPayload(canonical, keyPair.privateKeyPem);
+  if (!options.isActive()) return null;
   const result = await options.remote.activate({
     protocolVersion: PROTOCOL_VERSION,
     code: options.validated.activationCode,
@@ -51,16 +54,18 @@ async function requestDeviceActivation(options = {}) {
     appVersion: build.appVersion,
     buildId: build.buildId,
     publicKey: keyPair.publicKeyPem,
-    activationSignature: signPayload(canonical, keyPair.privateKeyPem),
+    activationSignature,
     keyProtection: keyPair.keyProtection,
     integrityStatus: build.integrityStatus,
     fingerprint,
+    ...options.enrollment,
   });
-  if (!options.isActive()) return null;
+  // A staged caller owns an already redeemed enrollment, even if its UI was cancelled.
+  if (!options.staging && !options.isActive()) return null;
   if (!result?.deviceId)
     throw new RemoteLicenseError('INVALID_RESPONSE', undefined, { retryable: true });
 
-  pending.commit();
+  if (!options.staging) pending.commit();
   return {
     keyPair,
     result,
@@ -92,12 +97,13 @@ async function collectDeviceProof({ fingerprintProvider, buildInfoProvider, isAc
 async function requestDeviceAuthentication({
   identity, privateKeyPem, runtimeId, renewalSessionId, virtualization,
   remote, fingerprintProvider, buildInfoProvider, isActive, attempt = 0,
+  signCanonical, loginChallenge, verifyLogin, onDiscard,
 }) {
   if (!isActive()) return null;
   const proof = await collectDeviceProof({ fingerprintProvider, buildInfoProvider, isActive });
   if (!proof || !isActive()) return null;
   const { fingerprint, build } = proof;
-  const challenge = await remote.challenge({
+  const challenge = loginChallenge || await remote.challenge({
     deviceId: identity.deviceId,
   });
   if (!isActive()) return null;
@@ -115,12 +121,14 @@ async function requestDeviceAuthentication({
   });
   let result;
   try {
-    result = await remote.verify({
+    const signature = signCanonical ? await signCanonical(canonical) : signPayload(canonical, privateKeyPem);
+    if (!isActive()) return null;
+    result = await (verifyLogin || remote.verify)({
       protocolVersion: PROTOCOL_VERSION,
       deviceId: identity.deviceId,
       challengeId: challenge.challengeId,
       nonce: challenge.nonce,
-      signature: signPayload(canonical, privateKeyPem),
+      signature,
       runtimeId,
       appVersion: build.appVersion,
       buildId: build.buildId,
@@ -130,23 +138,32 @@ async function requestDeviceAuthentication({
       ...(renewalSessionId ? { renewalSessionId } : {}),
     });
   } catch (error) {
-    if (RETRY_CHALLENGE_CODES.has(getErrorCode(error)) && attempt < 1) {
+    if (!loginChallenge && RETRY_CHALLENGE_CODES.has(getErrorCode(error)) && attempt < 1) {
       return requestDeviceAuthentication({
         identity, privateKeyPem, runtimeId, renewalSessionId, virtualization,
-        remote, fingerprintProvider, buildInfoProvider, isActive, attempt: attempt + 1,
+        remote, fingerprintProvider, buildInfoProvider, isActive, signCanonical, onDiscard, attempt: attempt + 1,
       });
     }
     throw error;
   }
-  return isActive() ? result : null;
+  if (isActive()) return result;
+  onDiscard?.(result);
+  return null;
 }
 
 function createDeviceAuthEndpoints({ request }) {
   return {
+    getDeviceCapabilities: () => request('GET', '/api/device/capabilities', undefined, undefined, { expectedStatus: 200, maxResponseBytes: 4096 }),
     activate: (body) => request('POST', '/api/device/activate', body),
     challenge: (body) => request('POST', '/api/device/challenge', body),
     verify: (body) => request('POST', '/api/device/verify', body),
     heartbeat: (token) => request('POST', '/api/device/heartbeat', {}, token),
+    loginStart: body => request('POST', '/api/device/login/start', body),
+    loginVerify: body => request('POST', '/api/device/login/verify', body),
+    rememberedStart: body => request('POST', '/api/device/login/remembered/start', body),
+    rememberedVerify: body => request('POST', '/api/device/login/remembered/verify', body),
+    enrollmentStart: body => request('POST', '/api/device/key-enrollment/start', body),
+    revokeDesktopCredential: body => request('POST', '/api/device/login/revoke', body),
   };
 }
 

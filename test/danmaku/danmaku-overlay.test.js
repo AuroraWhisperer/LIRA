@@ -61,7 +61,7 @@ test('fixed danmaku overlay subscribes with the encoded token and renders snapsh
   ready();
   assert.deepEqual(sockets.map((socket) => socket.url), ['ws://127.0.0.1:3000/ws?token=synthetic%20token%261&topic=danmaku&snapshot=danmaku-events-v1']);
   const emoteUrl = 'https://i0.hdslb.com/bfs/live/emote.png';
-  sockets[0].listeners.open();
+  sockets[0].listeners.open(new Event('open'));
   sockets[0].listeners.message({ data: JSON.stringify({ type: 'snapshot', state: {
     danmakuFeed: [{ id: '1', name: '观众', message: '你好[星]', timestamp: 1, emotes: [{ text: '[星]', url: emoteUrl, kind: 'inline' }] }],
     settings: { danmakuOverlayStyle: 'signal' },

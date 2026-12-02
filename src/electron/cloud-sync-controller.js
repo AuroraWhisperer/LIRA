@@ -1,6 +1,8 @@
 'use strict';
 
+const { isDeepStrictEqual } = require('node:util');
 const { createCancellableDelay } = require('../shared/cancellable-delay');
+const { isRetryableAuthError } = require('./license/license-response-utils');
 const { createCloudSettingsSyncController } = require('./cloud-settings-sync-controller');
 const { createCloudSongSyncController } = require('./cloud-song-sync-controller');
 const { createCloudBilibiliSyncController } = require('./cloud-bilibili-sync-controller');
@@ -29,12 +31,16 @@ function createCloudSyncController(options = {}) {
   let songUpdatedAt = null;
   const dirty = new Set();
   const dirtyGenerations = { settings: 0, songs: 0, bilibili: 0 };
+  const uncertainWrites = { settings: new Map(), songs: new Map(), bilibili: new Map() };
   const settingsSync = createCloudSettingsSyncController({
     runtime,
     licenseManager,
     isCurrent,
     shouldApply,
+    writeScope,
+    readCloudState,
     seedScope,
+    queueMenuUpload: () => markDirty('settings'),
     getDirtyGeneration: () => dirtyGenerations.settings,
     getRevision: () => revisions.settings,
     recordRevision: (revision) => { revisions.settings = revision; },
@@ -45,6 +51,7 @@ function createCloudSyncController(options = {}) {
     licenseManager,
     isCurrent,
     shouldApply,
+    writeScope,
     seedScope,
   });
   const bilibiliSync = createCloudBilibiliSyncController({
@@ -53,6 +60,7 @@ function createCloudSyncController(options = {}) {
     bilibiliAuth,
     isCurrent,
     shouldApply,
+    writeScope,
     recordRevision: (revision) => { revisions.bilibili = revision; },
   });
   let timer = null;
@@ -65,6 +73,7 @@ function createCloudSyncController(options = {}) {
   let pendingSync = null;
   let streamAbortController = null;
   let streamOpen = false;
+  let readBeforeStreamOpen = false;
   let reconciled = false;
   const streamReconnect = createCancellableDelay(timers);
   let streamRetryMs = STREAM_RETRY_MIN_MS;
@@ -95,25 +104,18 @@ function createCloudSyncController(options = {}) {
   });
 
   async function writeGiftInteraction(work, intent) {
+    const value = Object.hasOwn(intent, 'value') ? intent.value : intent.enabled;
     try {
       if (!isCurrent(work)) throw Object.assign(new Error(), { code: 'CLOUD_SETTINGS_CHANGED' });
       if (retryNotBefore > now()) throw retryError;
-      const dirtyGeneration = dirtyGenerations.settings;
-      const pending = settingsSync.getPending(work.accountKey);
       // Omit the untouched flag: the server preserves its current value.
-      const result = await settingsSync.upload(
-        { ...settingsSync.uploadValues(pending, work.accountKey), [intent.key]: Object.hasOwn(intent, 'value') ? intent.value : intent.enabled },
-        pending, dirtyGeneration, work,
-      );
-      if (!isCurrent(work)) return null;
-      assertGiftInteractionResult(result);
-      await settingsSync.acceptUpload(result, pending, dirtyGeneration, work);
-      if (!isCurrent(work)) return null;
-      if (dirtyGeneration === dirtyGenerations.settings && !settingsSync.getPending(work.accountKey)) {
-        dirty.delete('settings');
+      const patch = { [intent.key]: value };
+      let result = await flushSettings(work, patch);
+      if (isCurrent(work) && result && !isDeepStrictEqual(result.values[intent.key], value)) {
+        // Readback settled an earlier settings mutation. Send the explicit change with its confirmed IDs.
+        result = await flushSettings(work, patch);
       }
-      revisions.settings = Number(result.revision) || revisions.settings;
-      return result.values;
+      return isCurrent(work) ? result.values : null;
     } catch (error) {
       if (isCurrent(work) && retryNotBefore <= now()) rememberRetry(error);
       throw error;
@@ -212,8 +214,9 @@ function createCloudSyncController(options = {}) {
   function schedule() {
     clearTimer();
     if (!active || !isAuthorized()) return;
-    timer = timers.setTimeout(
+    const scheduled = timers.setTimeout(
       () => {
+        if (timer !== scheduled) return;
         timer = null;
         syncNow().catch((error) => {
           void error;
@@ -221,6 +224,7 @@ function createCloudSyncController(options = {}) {
       },
       Math.min(2 ** 31 - 1, Math.max(intervalMs, retryNotBefore - now())),
     );
+    timer = scheduled;
     timer.unref?.();
   }
 
@@ -241,12 +245,7 @@ function createCloudSyncController(options = {}) {
     });
   }
 
-  function scheduleStreamReconnect(retryAfterMs = 0) {
-    clearStreamReconnectTimer();
-    if (!active || !isAuthorized()) return;
-    const delay = Math.max(streamRetryMs, retryAfterMs);
-    streamRetryNotBefore = now() + delay;
-    streamRetryMs = Math.min(STREAM_RETRY_MAX_MS, streamRetryMs * 2);
+  function waitForStreamReconnect(delay) {
     streamReconnect.schedule(() => {
       streamRetryNotBefore = 0;
       startEventStream({ reconnect: true });
@@ -264,20 +263,22 @@ function createCloudSyncController(options = {}) {
       return;
     }
     if (streamRetryNotBefore > now()) {
-      scheduleStreamReconnect(streamRetryNotBefore - now());
+      waitForStreamReconnect(streamRetryNotBefore - now());
       return;
     }
     const controller = new AbortController();
     streamAbortController = controller;
     let retryAfterMs = 0;
+    let openedAt = null;
     licenseManager
       .watchCloudStateChangesInternal({
         signal: controller.signal,
         onOpen() {
           if (streamAbortController !== controller || controller.signal.aborted) return;
           streamOpen = true;
-          streamRetryMs = STREAM_RETRY_MIN_MS;
-          if (reconnect) {
+          openedAt = now();
+          if (reconnect || readBeforeStreamOpen) {
+            readBeforeStreamOpen = false;
             syncNow().catch((error) => {
               void error;
             });
@@ -303,56 +304,112 @@ function createCloudSyncController(options = {}) {
         if (streamAbortController !== controller) return;
         streamOpen = false;
         streamAbortController = null;
-        if (!controller.signal.aborted) scheduleStreamReconnect(retryAfterMs);
+        if (controller.signal.aborted || !active || !isAuthorized()) return;
+        // A successful handshake followed by immediate EOF is still a failed stream.
+        if (openedAt !== null && now() - openedAt >= STREAM_RETRY_MAX_MS) streamRetryMs = STREAM_RETRY_MIN_MS;
+        const delay = Math.max(streamRetryMs, retryAfterMs);
+        streamRetryNotBefore = now() + delay;
+        streamRetryMs = Math.min(STREAM_RETRY_MAX_MS, streamRetryMs * 2);
+        waitForStreamReconnect(delay);
       });
   }
 
   function stopEventStream() {
     streamOpen = false;
+    readBeforeStreamOpen = false;
     clearStreamReconnectTimer();
     streamAbortController?.abort();
     streamAbortController = null;
     streamRetryMs = STREAM_RETRY_MIN_MS;
   }
 
-  async function flushScope(scope, work) {
-    if (!dirty.has(scope) || !isCurrent(work)) return false;
-    const dirtyGeneration = dirtyGenerations[scope];
-    let result;
-    let pendingSettings;
-    if (scope === 'settings') {
-      pendingSettings = settingsSync.getPending(work.accountKey);
-      result = await settingsSync.upload(settingsSync.uploadValues(pendingSettings, work.accountKey), pendingSettings, dirtyGeneration, work);
-    } else if (scope === 'songs') {
-      result = await songSync.upload(work);
-    } else {
-      result = await bilibiliSync.upload(work);
+  // A dropped reply can follow a committed write. Verify that owner's current
+  // content before replaying. An SSE echo alone must never drive another write.
+  async function writeScope(scope, work, mutationId, send, readBack, stillWanted, readbackData) {
+    const alreadyAttempted = work.attempted?.has(scope);
+    work.attempted?.add(scope);
+    const uncertain = uncertainWrites[scope];
+    const previous = uncertain.get(work.accountKey);
+    function confirmedResult(result) {
+      // Settings finish in flushSettings, after assigned draft IDs reach local storage.
+      if (scope !== 'settings' && isCurrent(work)) uncertain.delete(work.accountKey);
+      return result;
     }
-    if (!isCurrent(work)) return false;
-    if (scope === 'settings' && result?.values) giftInteraction.confirmState(result.values);
-    if (scope === 'settings') {
-      await settingsSync.acceptUpload(result, pendingSettings, dirtyGeneration, work);
+    if (previous) {
+      if (previous.mutationId === mutationId) {
+        const generation = dirtyGenerations[scope];
+        const confirmed = await readBack(previous.errorCode, previous.readbackData);
+        if (!isCurrent(work) || generation !== dirtyGenerations[scope] || !stillWanted()) return false;
+        if (confirmed) return confirmedResult(confirmed);
+      }
+      if (work.notificationOnly || alreadyAttempted) return false;
+    }
+    work.cloudState = null;
+    const attempt = { mutationId, readbackData };
+    uncertain.set(work.accountKey, attempt);
+    try {
+      return confirmedResult(await send());
+    } catch (error) {
+      attempt.errorCode = error?.code;
+      if (isCurrent(work) && error?.code !== 'INVALID_RESPONSE' && !isRetryableAuthError(error)) {
+        uncertain.delete(work.accountKey);
+      }
+      throw error;
+    }
+  }
+
+  async function flushSettings(work, giftPatch) {
+    const previous = uncertainWrites.settings.get(work.accountKey);
+    if (previous) {
+      // Resolve IDs from the prior write before taking the next mutation's wire snapshot.
+      await settingsSync.recoverSupersededDraftIds(previous, work);
       if (!isCurrent(work)) return false;
     }
-    if (scope === 'songs' && Number.isSafeInteger(result?.revision) && result.revision >= 0) {
-      recordSongSnapshot(result);
-    } else {
-      revisions[scope] = Number(result?.revision) || revisions[scope];
+    const generation = dirtyGenerations.settings;
+    const pending = settingsSync.getPending(work.accountKey);
+    const values = settingsSync.uploadValues(pending, work.accountKey);
+    const result = await settingsSync.upload(values, pending, generation, work, giftPatch);
+    if (!isCurrent(work)) return false;
+    if (giftPatch) assertGiftInteractionResult(result);
+    if (!result) return false;
+    if (!giftPatch) giftInteraction.confirmState(result.values);
+    await settingsSync.acceptUpload(result, pending, generation, work, values);
+    if (!isCurrent(work)) return false;
+    uncertainWrites.settings.delete(work.accountKey);
+    revisions.settings = result.revision;
+    if (generation === dirtyGenerations.settings && !settingsSync.getPending(work.accountKey)) {
+      dirty.delete('settings');
+    }
+    return result;
+  }
+
+  async function flushScope(scope, work) {
+    if (!dirty.has(scope) || !isCurrent(work)) return false;
+    if (scope === 'settings') return flushSettings(work);
+    const dirtyGeneration = dirtyGenerations[scope];
+    const result = scope === 'songs' ? await songSync.upload(work) : await bilibiliSync.upload(work);
+    if (!result || !isCurrent(work)) return false;
+    if (Number.isSafeInteger(result.revision) && result.revision >= 0) {
+      if (scope === 'songs') recordSongSnapshot(result);
+      else revisions[scope] = result.revision;
     }
     if (dirtyGenerations[scope] === dirtyGeneration
-      && (scope !== 'settings' || !settingsSync.getPending(work.accountKey))
       && (scope !== 'songs' || !songSync.hasPending(work.accountKey))
       && (scope !== 'bilibili' || !bilibiliSync.getPendingLogout(work.accountKey)))
       dirty.delete(scope);
     return result;
   }
 
-  async function flushDirty(work) {
+  async function flushDirty(work, verifyUncertain = false) {
     let conflict = null;
     let acknowledged = true;
     for (const scope of VALID_SCOPES) {
       if (!isCurrent(work)) return;
       if (!dirty.has(scope)) continue;
+      if (uncertainWrites[scope].has(work.accountKey) !== verifyUncertain) {
+        acknowledged = false;
+        continue;
+      }
       try {
         const result = await flushScope(scope, work);
         if (!Number.isSafeInteger(result?.revision) || result.revision < 0 || (scope === 'settings' && !result.values))
@@ -372,7 +429,7 @@ function createCloudSyncController(options = {}) {
   }
 
   async function seedScope(scope, work) {
-    if (!isCurrent(work)) return;
+    if (!isCurrent(work) || work.attempted.has(scope)) return;
     markScopeDirty(scope);
     try {
       await flushScope(scope, work);
@@ -409,15 +466,37 @@ function createCloudSyncController(options = {}) {
     dirty.add(scope);
   }
 
+  async function readCloudState(work) {
+    if (!streamOpen) readBeforeStreamOpen = true;
+    const state = await licenseManager.getCloudState({ signal: work.signal });
+    if (!isCurrent(work)) return null;
+    for (const scope of VALID_SCOPES) {
+      const snapshot = state?.[scope];
+      if (
+        !snapshot ||
+        Array.isArray(snapshot) ||
+        typeof snapshot.initialized !== 'boolean' ||
+        !Number.isSafeInteger(snapshot.revision) ||
+        snapshot.revision < 0 ||
+        (scope === 'settings' &&
+          snapshot.initialized &&
+          (!snapshot.values || typeof snapshot.values !== 'object' || Array.isArray(snapshot.values)))
+      ) {
+        throw Object.assign(new Error('Invalid cloud state snapshot.'), { code: 'INVALID_RESPONSE' });
+      }
+    }
+    return state;
+  }
+
   async function runSync(work, localOnly) {
     if (!isCurrent(work)) return false;
     if (retryNotBefore > now()) {
-      schedule();
+      if (!timer) schedule();
       return false;
     }
     // An upload may skip its own read, but must never postpone the periodic recovery read.
     const uploadOnly = localOnly && streamOpen && reconciled && timer !== null;
-    if (!uploadOnly) clearTimer();
+    if (!uploadOnly && !work.notificationOnly) clearTimer();
     try {
       if (settingsSync.getPending(work.accountKey) && !dirty.has('settings')) markScopeDirty('settings');
       if (songSync.hasPending(work.accountKey) && !dirty.has('songs')) markScopeDirty('songs');
@@ -425,28 +504,21 @@ function createCloudSyncController(options = {}) {
       const acknowledged = await flushDirty(work);
       if (!isCurrent(work)) return false;
       if (uploadOnly && streamOpen && acknowledged && !dirty.size) return true;
-      const state = await licenseManager.getCloudState({ signal: work.signal });
+      let state = await readCloudState(work);
       if (!isCurrent(work)) return false;
-      for (const scope of VALID_SCOPES) {
-        const snapshot = state?.[scope];
-        if (
-          !snapshot ||
-          Array.isArray(snapshot) ||
-          typeof snapshot.initialized !== 'boolean' ||
-          !Number.isSafeInteger(snapshot.revision) ||
-          snapshot.revision < 0 ||
-          (scope === 'settings' &&
-            snapshot.initialized &&
-            (!snapshot.values || typeof snapshot.values !== 'object' || Array.isArray(snapshot.values)))
-        ) {
-          throw Object.assign(new Error('Invalid cloud state snapshot.'), { code: 'INVALID_RESPONSE' });
-        }
+      if (dirty.size) {
+        work.cloudState = state;
+        await flushDirty(work, true);
+        if (!isCurrent(work)) return false;
+        // A replay after readback may have advanced the summary we just read.
+        if (!work.cloudState) state = await readCloudState(work);
+        if (!isCurrent(work)) return false;
       }
       await settingsSync.reconcile(state?.settings, work);
       let songError;
       try {
         const songSnapshot = await songSync.reconcile(state.songs, work);
-        if (songSnapshot) recordSongSnapshot(songSnapshot);
+        if (songSnapshot && isCurrent(work)) recordSongSnapshot(songSnapshot);
       } catch (error) {
         if (!isCurrent(work) || error?.retryAfterMs > 0) throw error;
         // Report the song failure after the independent Bilibili scope has had its turn.
@@ -465,7 +537,7 @@ function createCloudSyncController(options = {}) {
       if (isCurrent(work)) giftInteraction.fail(error);
       throw error;
     } finally {
-      if (isCurrent(work) && (!uploadOnly || !timer)) schedule();
+      if (isCurrent(work) && (!timer || retryNotBefore > now())) schedule();
     }
   }
 
@@ -495,6 +567,8 @@ function createCloudSyncController(options = {}) {
       if (pendingSync === pending) pendingSync = null;
       // An earlier upload/read may already have consumed this SSE revision.
       if (!pending.force && !hasNewCloudRevision(pending)) return false;
+      work.notificationOnly = !pending.force;
+      work.attempted = new Set();
       return runSync(work, pending.localOnly);
     });
     return pending.promise;
@@ -604,16 +678,16 @@ function createCloudSyncController(options = {}) {
       markScopeDirty('songs');
     }
     return enqueue(async () => {
+      if (!isCurrent(work)) throw Object.assign(new Error(), { code: 'CLOUD_SONGS_CHANGED' });
+      if (retryNotBefore > now()) throw retryError;
       try {
-        if (!isCurrent(work)) throw Object.assign(new Error(), { code: 'CLOUD_SONGS_CHANGED' });
-        if (retryNotBefore > now()) throw retryError;
         // Earlier queued work may have flushed this scope. Read a fresh snapshot
         // here, after confirmation and after that work has finished.
         if (currentLibrary) markScopeDirty('songs');
         const result = currentLibrary
           ? await flushScope('songs', work)
           : await licenseManager.syncSongs(songs, { signal: work.signal });
-        if (!isCurrent(work)) throw Object.assign(new Error(), { code: 'CLOUD_SONGS_CHANGED' });
+        if (!result || !isCurrent(work)) throw Object.assign(new Error(), { code: 'CLOUD_SONGS_CHANGED' });
         return result;
       } catch (error) {
         if (isCurrent(work)) rememberRetry(error);

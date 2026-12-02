@@ -3,12 +3,14 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
+const { randomUUID } = require('node:crypto');
 const test = require('node:test');
 const { DatabaseSync } = require('node:sqlite');
 const { SONG_SCHEMA } = require('../../src/storage/schema');
 const { createSettingsStore } = require('../../src/storage/settings-store');
 const { createSongStore } = require('../../src/storage/song-store');
 const { createCloudSongSyncStore } = require('../../src/storage/cloud-song-sync-store');
+const { createOverlayToken } = require('../../src/server/access-policy');
 const songService = require('../../src/music/song-service');
 const { listenHttpServer } = require('../helpers/transport-fixtures');
 const { postJson } = require('../helpers/local-api-client');
@@ -51,13 +53,13 @@ async function fixture(t) {
     revoke() { authorized = false; },
     renew() { owner = { ...owner }; },
     post: (route, body) => postJson(origin, context.sessionToken, route, body),
-    async pendingBody(route, body, method = 'POST', contentType = 'application/json') {
+    async pendingBody(route, body, method = 'POST', contentType = 'application/json', token = context.sessionToken) {
       admission = Promise.withResolvers();
       const bytes = Buffer.isBuffer(body) ? body : JSON.stringify(body);
       let request;
       const response = new Promise((resolve, reject) => {
         request = http.request(origin + route, { method, headers: {
-          Authorization: `Bearer ${context.sessionToken}`, 'Content-Type': contentType,
+          Authorization: `Bearer ${token}`, 'Content-Type': contentType,
           'Content-Length': Buffer.byteLength(bytes),
         } }, res => {
           let payload = '';
@@ -75,6 +77,33 @@ async function fixture(t) {
     },
   };
 }
+
+test('a locked opening source can read the denial without exposing a configuration or management route', async t => {
+  const token = 'synthetic-locked-runtime';
+  const { origin } = await listenHttpServer(t, {
+    isLicenseAuthorized: () => false,
+    getSessionToken: () => token,
+  });
+  const route = '/api/opening/config';
+  const preflight = await fetch(origin + route, { method: 'OPTIONS', headers: {
+    Origin: 'null', 'Access-Control-Request-Method': 'GET', 'Access-Control-Request-Headers': 'Authorization',
+  } });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('access-control-allow-origin'), 'null');
+  for (const [path, bearer, readable] of [
+    [route, createOverlayToken(token, 'opening'), true],
+    [route, createOverlayToken(token, 'clock'), false],
+    [route, token, false],
+    ['/api/settings', createOverlayToken(token, 'opening'), false],
+  ]) {
+    const response = await fetch(origin + path, { headers: { Origin: 'null', Authorization: `Bearer ${bearer}` } });
+    assert.equal(response.status, 423);
+    assert.equal(response.headers.get('access-control-allow-origin'), readable ? 'null' : null);
+    const payload = await response.json();
+    assert.equal(payload.error, 'LICENSE_REQUIRED');
+    assert.equal(payload.data, undefined);
+  }
+});
 
 test('HTTP writes keep their admitted account and authorization generation through body delivery', async t => {
   for (const change of ['switch', 'switch-back', 'revoke']) {
@@ -134,6 +163,7 @@ test('raw media and preview handlers reject an upload admitted by an earlier aut
   for (const [route, body, contentType] of [
     ['/api/scenes/text-image', png, 'image/png'],
     ['/api/opening/character', multipart, 'multipart/form-data; boundary=account-test'],
+    ['/api/component-preview/opening/character', multipart, 'multipart/form-data; boundary=account-test'],
     ['/api/component-styles/config', { id: 'old-style', patch: {} }],
     ['/api/component-preview', { action: 'open', type: 'queue', config: {} }],
   ]) {
@@ -141,7 +171,18 @@ test('raw media and preview handlers reject an upload admitted by an earlier aut
       const f = await fixture(t);
       const dataDir = createScratchDirectory('http-account-upload-', t);
       f.context.system.dataDir = dataDir;
-      const finish = await f.pendingBody(route, body, 'POST', contentType);
+      let query = '';
+      let token;
+      if (route === '/api/component-preview/opening/character') {
+        const { payload: { data: session } } = await f.post('/api/component-preview', { action: 'open', component: 'canvas',
+          state: { draft: { document: {} }, saved: { document: {} }, generation: 0, loaded: true } });
+        const attachmentId = randomUUID();
+        token = session.token;
+        const attached = await postJson(f.origin, token, '/api/component-preview', { action: 'attach', id: session.id, attachmentId, previousAttachmentId: null });
+        assert.equal(attached.response.status, 200);
+        query = `?id=${session.id}&attachmentId=${attachmentId}&style=bunny-loading&slot=pet`;
+      }
+      const finish = await f.pendingBody(route + query, body, 'POST', contentType, token);
       const filesBefore = fs.readdirSync(dataDir, { recursive: true });
       f.revoke();
       const response = await finish();

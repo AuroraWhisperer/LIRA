@@ -4,12 +4,14 @@ const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { createGiftSaleCatalogService } = require('../src/bilibili/gift/sale-catalog');
 const { DEFAULT_SETTINGS } = require('../src/storage/settings-store');
+const { hasAccountWorkspaceLayout } = require('../src/storage/account-workspace-migration-device');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 
 async function main() {
   const options = parseArguments(process.argv.slice(2));
   const dataDir = path.resolve(options.dataDir || path.join(ROOT_DIR, 'data'));
+  if (hasAccountWorkspaceLayout(dataDir)) throw new Error('请使用 --data-dir 指定该账号工作区的 data 目录。');
   const roomId = options.roomId || readConfiguredRoomId(dataDir);
   const blindBoxConfig = readConfiguredBlindBoxConfig(dataDir);
   const service = createGiftSaleCatalogService({

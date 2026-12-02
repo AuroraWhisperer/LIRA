@@ -202,6 +202,45 @@ for (const [style, direction, scale] of [
   });
 }
 
+test('horizontal charm keeps text in the faded edge until the message exits', async t => {
+  const page = await preview(t, 'up', 1, 'horizontal-charm', 'horizontal');
+  const result = await page.evaluate(async () => {
+    const chat = { name: '观众', message: '晚上好' };
+    const settle = async () => {
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      await Promise.all(root.getAnimations({ subtree: true }).filter(a => a.effect.getTiming().iterations !== Infinity)
+        .map(a => a.finished.catch(() => {})));
+      await new Promise(requestAnimationFrame);
+    };
+    feed.render([]);
+    feed.append(chat);
+    feed.append(chat);
+    await document.fonts.ready;
+    await settle();
+    const first = root.firstElementChild;
+    const text = document.createRange();
+    text.selectNodeContents(first.querySelector('.charm-copy'));
+    const card = first.getBoundingClientRect();
+    const textInset = card.right - text.getBoundingClientRect().right;
+    const styles = getComputedStyle(root);
+    const gap = parseFloat(styles.columnGap);
+    const leftPad = parseFloat(styles.paddingLeft);
+    // Choose a width from the rendered font so part of the text lands in the left padding.
+    root.parentElement.style.width = `${Math.ceil(2 * (card.width + gap) + parseFloat(styles.paddingRight)
+      + (leftPad + textInset) / 2)}px`;
+    await settle();
+    feed.append(chat);
+    await settle();
+    const visibleRight = text.getBoundingClientRect().right - root.getBoundingClientRect().left;
+    feed.append(chat);
+    await settle();
+    return { visibleRight, leftPad, released: !first.isConnected };
+  });
+  assert.ok(result.visibleRight > 0 && result.visibleRight < result.leftPad, 'the edge still contains original text');
+  assert.ok(result.released, 'another arrival moves the original message completely offscreen');
+});
+
 test('top-aligned messages keep new content visible when the feed fills', { timeout: 15000 }, async t => {
   const page = await preview(t, 'up', 1, 'stargazer');
   await page.evaluate(async () => {
@@ -306,6 +345,19 @@ for (const style of ['starlight', 'notebook', 'christmas', 'stargazer', 'dark-mo
     await page.evaluate(() => feed.destroy());
   });
 }
+
+test('christmas letter uses compact entrances for consecutive live chats', async t => {
+  const page = await preview(t, 'up', 1, 'christmas-letter');
+  const density = await page.evaluate(() => {
+    const chat = { name: '观众', message: '晚上好' };
+    feed.render([chat]);
+    return Array.from({ length: 5 }, () => {
+      feed.append(chat);
+      return root.lastElementChild.dataset.letterDensity;
+    });
+  });
+  assert.deepEqual(density, ['full', 'compact', 'compact', 'compact', 'compact']);
+});
 
 for (const [direction, scale] of [['up', 1], ['down', 0.63]]) {
   test(`moonlit ${direction} at ${scale} preserves visible rows and interrupted spacing`, { timeout: 15000 }, async t => {

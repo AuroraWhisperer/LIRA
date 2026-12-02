@@ -84,7 +84,7 @@ function recoverToolboxInitialization(error) {
 let flushWeeklySchedule = () => true;
 const toolbox = createToolboxLifecycle({
   loaders: {
-    otherGamesFeature: () => import('./games.js').then((module) => module.initGames),
+    otherGamesFeature: () => import('./games.js').then((module) => () => module.initGames(stateService.getAppState())),
     otherPkScoreFeature: () => import('./pk-score-calculator.js').then((module) => module.initPkScoreCalculator),
     otherWeeklyScheduleFeature: () => import('./weekly-schedule.js').then(module => {
       flushWeeklySchedule = module.flushWeeklySchedule;
@@ -291,17 +291,13 @@ async function initializeApp() {
     interactiveTour.open();
   }
 
-  // 渲染主题预设
+  // 渲染展示板主题预设
   {
     const {
-      classicThemePresets,
-      classicPresetLabels,
-      classicPresetSwatches,
       songBoardThemePresets,
       songBoardPresetLabels,
       songBoardPresetSwatches,
     } = Theme.theme;
-    theme.renderPresetCards('classicPresets', classicThemePresets, classicPresetLabels, classicPresetSwatches);
     theme.renderPresetCards('songBoardPresets', songBoardThemePresets, songBoardPresetLabels, songBoardPresetSwatches);
   }
 

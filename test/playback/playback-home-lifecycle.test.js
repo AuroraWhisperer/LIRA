@@ -122,6 +122,43 @@ test('recent local playback remains available without signing in to the selected
   assert.equal(app.resolveStreamRequestCount(), 0);
 });
 
+test('switching to KuGou keeps late provider login out of view and replays history from its original source', async () => {
+  const auth = Promise.withResolvers();
+  const accountReads = [];
+  const streams = [];
+  const song = { id: 'netease:456', source: 'netease', title: '网易云历史歌曲', artists: [] };
+  const app = await createPlaybackApp({
+    selectedSource: 'qq', displayHistory: [song], mode: 'sequence', volume: 0.75,
+  }, {
+    sourceTabs: ['qq', 'kugou'], homeAction: 'recent',
+    authState(platform) {
+      accountReads.push(platform);
+      return platform === 'qq' ? auth.promise : { platform, loggedIn: false };
+    },
+    providerHealth(platform) { accountReads.push(platform); return { ok: true }; },
+    resolveStream(_count, { track }) {
+      streams.push(track.source);
+      return { url: 'https://example.test/netease.mp3' };
+    },
+  });
+  await app.init();
+  await flushAsyncWork();
+  await app.emit('source-tab-kugou', 'click');
+  auth.resolve({ platform: 'qq', loggedIn: true });
+  await flushAsyncWork();
+  assert.equal(app.element('playbackSourceStatus').hidden, true);
+  assert.deepEqual(accountReads, ['qq', 'qq', 'kugou', 'kugou']);
+
+  await app.emitHomeAction();
+  await app.emit('playbackDrawerBody', 'click', {
+    target: closestTarget({ playbackHomeTrackAction: 'play', playbackHomeTrackIndex: '0' }, 'playback-home-track-action'),
+  });
+  await flushAsyncWork();
+  assert.deepEqual(streams, ['netease']);
+  assert.equal(app.audioPlayCalls(), 1);
+  assert.equal(app.savedState().queueSourceKey, 'local:recent');
+});
+
 test('restored mixed history retains local files through queueing and bulk playback', async () => {
   const local = { id: 'local:history', source: 'local', title: '本地历史歌曲', artists: [],
     filePath: 'D:\\music-fixture\\history.mp3', fileName: 'history.mp3' };
@@ -337,6 +374,119 @@ test('account invalidation stops liked pagination after the outstanding page', a
   assert.equal((await pending).stale, true);
   assert.equal(requests, 1);
   assert.equal(cache.size, 0);
+});
+
+test('KuGou liked waits for each authorized read, including after a cached account is denied', async () => {
+  const key = 'playbackCache:v2:kugou:liked';
+  const old = JSON.stringify({ timestamp: Date.now(), data: { items: [{ id: 'old', title: 'Old favorite' }], itemType: 'track' } });
+  const storage = new Map([[key, old], ['playbackCache:v2:netease:liked', old]]);
+  let reply = Promise.withResolvers();
+  const app = await createPlaybackApp({ selectedSource: 'kugou', mode: 'sequence', volume: 0.75 }, {
+    storage, homeAction: 'liked', authState: { platform: 'kugou', loggedIn: true }, loadHome: () => reply.promise,
+  });
+  await app.init();
+  await flushAsyncWork();
+  await app.emitHomeAction();
+  await flushAsyncWork();
+  const body = app.element('playbackDrawerBody');
+  assert.doesNotMatch(body.innerHTML, /Old favorite/);
+  reply.resolve({ tracks: [{ id: 'favorite', title: 'Current favorite', source: 'kugou' }], nextOffset: null });
+  await flushAsyncWork();
+  assert.match(body.innerHTML, /Current favorite/);
+  assert.equal(storage.has(key), false);
+  assert.equal(storage.get('playbackCache:v2:netease:liked'), old);
+
+  reply = Promise.withResolvers();
+  await app.emitHomeAction();
+  await flushAsyncWork();
+  assert.doesNotMatch(body.innerHTML, /Current favorite/);
+  reply.reject(Object.assign(new Error('Session expired'), { status: 401 }));
+  await flushAsyncWork();
+  assert.match(body.innerHTML, /Session expired/);
+  assert.doesNotMatch(body.innerHTML, /favorite/);
+});
+
+test('returning from a KuGou detail rereads the directory and a denied refresh removes private drawer metadata', async () => {
+  let account = 'A';
+  let denied = false;
+  let pendingDetail;
+  const app = await createPlaybackApp({ selectedSource: 'kugou', mode: 'sequence', volume: 0.75 }, {
+    homeAction: 'collected-playlists', authState: { platform: 'kugou', loggedIn: true },
+    loadHome({ action }) {
+      if (denied) throw Object.assign(new Error('Access denied'), { status: 403 });
+      if (action === 'playlist-tracks' && pendingDetail) return pendingDetail.promise;
+      if (action === 'playlist-tracks') return { tracks: [{ id: 'song', source: 'kugou', title: `Track ${account}` }] };
+      return { playlists: [{ id: `list-${account}`, title: `Collection ${account}` }] };
+    },
+  });
+  const detail = async () => {
+    await app.emit('playbackDrawerBody', 'click', { target: closestTarget({ playbackPlaylistIndex: '0' }, 'playback-playlist-index') });
+    await flushAsyncWork();
+  };
+  await app.init();
+  await flushAsyncWork();
+  await app.emitHomeAction();
+  await flushAsyncWork();
+  await detail();
+  const body = app.element('playbackDrawerBody');
+  assert.match(body.innerHTML, /Track A/);
+  account = 'B';
+  await app.emit('playbackDrawerBack', 'click');
+  await flushAsyncWork();
+  assert.match(body.innerHTML, /Collection B/);
+  await detail();
+  denied = true;
+  await app.emit('playbackDrawerRefresh', 'click');
+  await flushAsyncWork();
+  assert.match(body.innerHTML, /Access denied/);
+  assert.doesNotMatch(body.innerHTML, /Track B/);
+  assert.doesNotMatch(app.element('playbackDrawerTitle').textContent, /Collection B/);
+  assert.equal(app.element('playbackDrawerSubtitle').textContent, '');
+  assert.equal(app.element('playbackDrawerBack').style.display, 'none');
+
+  denied = false;
+  await app.emitHomeAction();
+  await flushAsyncWork();
+  pendingDetail = Promise.withResolvers();
+  await detail();
+  await app.emit('playbackDrawerClose', 'click');
+  pendingDetail.reject(Object.assign(new Error('Late refusal'), { status: 409 }));
+  await flushAsyncWork();
+  assert.equal(app.element('playbackDrawer').classList.contains('open'), false);
+  assert.doesNotMatch(body.innerHTML, /Late refusal/);
+});
+
+test('KuGou reopens issue independent reads and late account responses cannot replace the current drawer or continue liked pagination', async () => {
+  const replies = [];
+  const root = path.join(ROOT_DIR, 'public/js/playback');
+  const [{ HomeService }, { ContentLoader }] = await loadModuleExports(
+    ['services/home-service.js', 'content/loader.js'].map(file => path.join(root, file)),
+    { fetch() { const reply = Promise.withResolvers(); replies.push(reply); return reply.promise; } },
+  );
+  const state = { selectedSource: 'kugou' };
+  const loader = new ContentLoader({ state });
+  const home = new HomeService({ state, contentLoader: loader });
+  const oldSuccess = home.loadContent('liked');
+  const oldRefusal = home.loadContent('liked');
+  loader.invalidatePlatform('kugou');
+  home.clearHomeState();
+  const current = home.loadContent('liked');
+  assert.equal(replies.length, 3);
+  replies[2].resolve(Response.json({ ok: true, data: { tracks: [{ id: 'B' }], nextOffset: 1 } }));
+  await flushAsyncWork();
+  assert.equal(replies.length, 4);
+  replies[3].resolve(Response.json({ ok: true, data: { tracks: [{ id: 'B2' }], nextOffset: null } }));
+  await current;
+  replies[0].resolve(Response.json({ ok: true, data: { tracks: [{ id: 'A' }], nextOffset: 1 } }));
+  replies[1].resolve(Response.json({ ok: false, error: 'Account changed' }, { status: 409 }));
+  assert.equal((await oldSuccess).stale, true);
+  assert.equal((await oldRefusal).stale, true);
+  assert.equal(replies.length, 4);
+  assert.deepEqual(Array.from(home.getHomeState().items, item => item.id), ['B', 'B2']);
+  const refresh = home.refreshContent();
+  replies[4].resolve(Response.json({ ok: false, error: 'Account changed' }, { status: 409 }));
+  await assert.rejects(refresh, { status: 409 });
+  assert.equal(home.getItemByIndex(0), null);
 });
 
 test('playlist refresh bypasses old backend entries and caches an empty result after removal', async (t) => {
@@ -559,6 +709,113 @@ test('NetEase personalized refresh shows the whole stable recommendation pool be
   assert.deepEqual(batches, [ids.slice(0, 12), ids.slice(12, 24), ids.slice(24), ids.slice(0, 12)]);
 });
 
+test('KuGou personalized rereads page two after a detail and continues to page three', async () => {
+  const pool = Array.from({ length: 30 }, (_, i) => ({ id: String(i + 1), title: `Playlist ${i + 1}` }));
+  const reads = [];
+  const registry = { get: () => ({
+    getSafeCookieHeader: async () => '',
+    getPersonalizedPlaylists({ page, limit }) {
+      reads.push([page, limit]);
+      return pool.slice((page - 1) * limit, page * limit);
+    },
+    getPlaylistTracks(id) {
+      reads.push(['detail', id]);
+      return [{ id: 'track', source: 'kugou', title: `Track from playlist ${id}` }];
+    },
+  }) };
+  const service = createMusicCatalogService();
+  const app = await createPlaybackApp({ selectedSource: 'kugou', mode: 'sequence', volume: 0.75 }, {
+    homeAction: 'personalized', authState: { platform: 'kugou', loggedIn: true },
+    loadHome(request) {
+      assert.equal(request.platform, 'kugou');
+      if (request.action === 'personalized') assert.equal(request.refresh, true);
+      return service.getMusicHomeContent(registry, request);
+    },
+  });
+  await app.init();
+  await flushAsyncWork();
+  await app.emitHomeAction();
+  await flushAsyncWork();
+  const body = app.element('playbackDrawerBody');
+  assert.match(body.innerHTML, /Playlist 12</);
+  assert.doesNotMatch(body.innerHTML, /Playlist 13</);
+  await app.emit('playbackDrawerRefresh', 'click');
+  await flushAsyncWork();
+  assert.match(body.innerHTML, /Playlist 13</);
+  assert.doesNotMatch(body.innerHTML, /Playlist 12</);
+  await app.emit('playbackDrawerBody', 'click', {
+    target: closestTarget({ playbackPlaylistIndex: '0' }, 'playback-playlist-index'),
+  });
+  await flushAsyncWork();
+  assert.match(body.innerHTML, /Track from playlist 13</);
+  pool[12] = { ...pool[12], title: 'Updated playlist 13' };
+  await app.emit('playbackDrawerBack', 'click');
+  await flushAsyncWork();
+  assert.match(body.innerHTML, /Updated playlist 13</);
+  await app.emit('playbackDrawerRefresh', 'click');
+  await flushAsyncWork();
+  assert.match(body.innerHTML, /Playlist 25</);
+  assert.deepEqual(reads, [[1, 12], [2, 12], ['detail', '13'], [2, 12], [3, 12]]);
+});
+
+test('KuGou personalized refresh wraps a populated last page to the first page in the drawer and catalogue', async () => {
+  const pages = [];
+  const registry = { get: () => ({
+    getPersonalizedPlaylists({ page }) {
+      pages.push(page);
+      return [{ id: `page-${page}` }];
+    },
+  }) };
+  const service = createMusicCatalogService();
+  const root = path.join(ROOT_DIR, 'public/js/playback');
+  const [{ HomeService }, { ContentLoader }] = await loadModuleExports(
+    ['services/home-service.js', 'content/loader.js'].map(file => path.join(root, file)),
+    { async fetch(_url, options) {
+      return Response.json({ ok: true, data: await service.getMusicHomeContent(registry, JSON.parse(options.body)) });
+    } },
+  );
+  const state = { selectedSource: 'kugou' };
+  const home = new HomeService({ state, contentLoader: new ContentLoader({ state }) });
+  await home.loadContent('personalized', 49);
+  assert.equal((await home.refreshContent()).page, 50);
+  const first = await home.refreshContent();
+  assert.equal(first.page, 1);
+  assert.equal(first.items[0].id, 'page-1');
+  assert.deepEqual(pages, [49, 50, 1]);
+});
+
+test('a saved KuGou daily page rereads its track window and a late restore cannot replace recent history', async () => {
+  const reads = [];
+  let pending;
+  const root = path.join(ROOT_DIR, 'public/js/playback');
+  const [{ HomeService }, { ContentLoader }] = await loadModuleExports(
+    ['services/home-service.js', 'content/loader.js'].map(file => path.join(root, file)),
+    { async fetch(_url, options) {
+      const { page = 1, limit } = JSON.parse(options.body);
+      reads.push([page, limit]);
+      if (pending) await pending.promise;
+      return Response.json({ ok: true, data: { tracks: [{ id: `track-${(page - 1) * limit + 1}` }] } });
+    } },
+  );
+  const state = { selectedSource: 'kugou' };
+  const loader = new ContentLoader({ state });
+  const home = new HomeService({ state, contentLoader: loader });
+  home.pushHistory({ action: 'daily', page: 2 });
+  const previous = home.goBack();
+  const restored = await home.loadContent(previous.action, previous.page);
+  assert.equal(restored.items[0].id, 'track-101');
+  assert.equal((await home.refreshContent()).items[0].id, 'track-201');
+  assert.deepEqual(reads, [[2, 100], [3, 100]]);
+
+  pending = Promise.withResolvers();
+  const late = home.loadContent(previous.action, previous.page);
+  loader.invalidatePlatform('kugou');
+  home.loadLocalRecentHistory();
+  pending.resolve();
+  assert.equal((await late).stale, true);
+  assert.equal(home.getHomeState().action, 'recent');
+});
+
 test('personalized backend cache follows authorization across account changes and service restarts', async (t) => {
   const apiCacheDir = createScratchDirectory('personalized-account-cache-', t);
   let cookie = 'fixture-credential-A';
@@ -591,6 +848,40 @@ test('personalized backend cache follows authorization across account changes an
   assert.doesNotMatch(disk, /fixture-credential-/);
 });
 
+test('concurrent personalized readers share only their account and cacheable first page', async (t) => {
+  const apiCacheDir = createScratchDirectory('personalized-shared-', t);
+  const service = createMusicCatalogService({ apiCacheDir });
+  const pending = Promise.withResolvers();
+  let cookie = 'fixture-a';
+  let requests = 0;
+  const provider = {
+    getSafeCookieHeader: async () => cookie,
+    async getPersonalizedPlaylists({ expectedCookie = cookie }) {
+      requests++;
+      await pending.promise;
+      return [{ id: expectedCookie === 'fixture-a' ? 'a' : 'b' }];
+    },
+  };
+  const registry = { get: () => provider };
+  const read = extra => service.getMusicHomeContent(registry, { platform: 'qq', ...extra });
+  const first = read();
+  const joined = read();
+  const refresh = read({ refresh: true });
+  const nextPage = read({ page: 2 });
+  await new Promise(setImmediate);
+  cookie = 'fixture-b';
+  const separate = read();
+  pending.resolve();
+  const [a, duplicate, , , b] = await Promise.all([first, joined, refresh, nextPage, separate]);
+  assert.equal(requests, 4);
+  a.playlists[0].id = 'edited';
+  assert.equal(duplicate.playlists[0].id, 'a');
+  assert.equal(b.playlists[0].id, 'b');
+  assert.equal((await read()).cached, true);
+  cookie = 'fixture-a';
+  assert.equal((await read()).cached, undefined);
+});
+
 test('an account change during personalized retrieval cannot populate either account cache', async (t) => {
   const apiCacheDir = createScratchDirectory('personalized-pending-cache-', t);
   const service = createMusicCatalogService({ apiCacheDir });
@@ -618,6 +909,23 @@ test('an account change during personalized retrieval cannot populate either acc
   cookie = 'old-credential';
   assert.equal((await read()).playlists[0].id, 'old-fresh');
   assert.equal(calls, 3);
+});
+
+test('a failed shared personalized request releases its key for retry', async t => {
+  const service = createMusicCatalogService({ apiCacheDir: createScratchDirectory('personalized-retry-', t) });
+  const pending = Promise.withResolvers();
+  let calls = 0;
+  const provider = { getSafeCookieHeader: () => '', getPersonalizedPlaylists() {
+    return ++calls === 1 ? pending.promise : [{ id: 'retried' }];
+  } };
+  const registry = { get: () => provider };
+  const read = () => service.getMusicHomeContent(registry, {});
+  const first = Promise.allSettled([read(), read()]);
+  await new Promise(setImmediate);
+  pending.reject(new Error('fixture unavailable'));
+  assert.deepEqual((await first).map(result => result.status), ['rejected', 'rejected']);
+  assert.equal((await read()).playlists[0].id, 'retried');
+  assert.equal(calls, 2);
 });
 
 test('cached readers share refresh work without invalidating its cache write', async () => {

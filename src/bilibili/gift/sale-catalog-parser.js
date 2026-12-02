@@ -71,6 +71,12 @@ function expandBlindBoxSaleIds(panelSaleIds, configById, rawConfig) {
   const blindBoxes = parseBlindBoxConfig(rawConfig);
   if (blindBoxes.length === 0) return saleIds;
 
+  const panelGiftNames = new Set(
+    [...panelSaleIds].map((id) => normalizeGiftName(configById.get(id)?.name)).filter(Boolean),
+  );
+  const saleBoxes = blindBoxes.filter((box) => panelGiftNames.has(box.name));
+  if (saleBoxes.length === 0) return saleIds;
+
   const giftsByName = new Map();
   for (const gift of configById.values()) {
     const name = normalizeGiftName(gift.name);
@@ -82,11 +88,7 @@ function expandBlindBoxSaleIds(panelSaleIds, configById, rawConfig) {
     candidates.sort((left, right) => Number(left.bagGift) - Number(right.bagGift) || left.id - right.id);
   }
 
-  const panelGiftNames = new Set(
-    [...panelSaleIds].map((id) => normalizeGiftName(configById.get(id)?.name)).filter(Boolean),
-  );
-  for (const box of blindBoxes) {
-    if (!panelGiftNames.has(box.name)) continue;
+  for (const box of saleBoxes) {
     for (const output of box.outputs) {
       const candidates = giftsByName.get(output.name) || [];
       const gift = output.rmb === null ? candidates[0] : candidates.find((item) => item.rmb === output.rmb);

@@ -1,0 +1,76 @@
+.floating-lyric-panel {
+  display: grid;
+  container: floating-lyric / inline-size;
+}
+
+.floating-lyric-window {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 24px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.floating-lyric-window h4 {
+  margin: 0;
+  color: var(--text);
+  font-family: var(--font-display);
+  font-size: var(--type-size-section-title);
+}
+
+.floating-lyric-window p {
+  margin: 4px 0 0;
+  font-size: var(--type-size-control);
+}
+
+.floating-lyric-window p::before {
+  display: inline-block;
+  width: 0.55em;
+  height: 0.55em;
+  margin-inline-end: 0.5em;
+  border-radius: 50%;
+  background: var(--muted);
+  vertical-align: 0.08em;
+  content: '';
+}
+
+.floating-lyric-window p[data-open='true']::before {
+  background: var(--color-accent);
+}
+
+.floating-lyric-window-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.floating-lyric-window-actions [aria-pressed='true'] .lock-open,
+.floating-lyric-window-actions [aria-pressed='false'] .lock-closed {
+  display: none;
+}
+
+.floating-lyric-groups {
+  align-items: start;
+}
+
+.floating-lyric-groups .desktop-lyric-control {
+  grid-template-columns: minmax(5em, 1fr) minmax(0, 2fr);
+  gap: 12px;
+}
+
+.floating-lyric-groups .range-row {
+  grid-template-columns: minmax(0, 1fr) 76px;
+}
+
+.floating-lyric-groups .range-row > .lira-number-field {
+  --number-field-unit-space: 26px;
+}
+
+@container floating-lyric (min-width: 46rem) {
+  .floating-lyric-groups {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

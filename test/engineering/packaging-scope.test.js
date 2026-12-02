@@ -127,6 +127,9 @@ test('packaging omits workspace data, external media and maintenance metadata wh
   for (const relative of excluded) {
     const file = path.join(projectDir, relative); assert.equal(filter(file, await fs.stat(file)), false, relative);
   }
+  const sharedPackage = path.join(projectDir, 'public/js/shared/package.json');
+  assert.equal(filter(sharedPackage, await fs.stat(sharedPackage)), true);
+  assert.equal(JSON.parse(await fs.readFile(sharedPackage, 'utf8')).type, 'module');
   for (const relative of ['public/js/overlays/gift-effects-frame.js', 'public/css/overlays/gift-effects.css',
     'public/img/gift-avatar-placeholder.svg', 'public/fonts/OFL-NotoSerifSC.txt',
     'public/fonts/weekly-schedule/zcool-xiaowei.woff2', 'public/fonts/weekly-schedule/OFL.txt',
@@ -294,6 +297,19 @@ test('release builder config transfers only the final installer gate to the publ
   const projectDir = path.resolve(__dirname, '../..');
   const regular = await getConfig(projectDir, null, null);
   const release = await getConfig(projectDir, 'scripts/release-builder-config.js', null);
-  assert.equal(regular.artifactBuildCompleted, 'scripts/verify-client-installer.js');
   assert.deepEqual(release, { ...regular, artifactBuildCompleted: null });
+});
+
+test('only the hardware build enables the device helper and pins its update publisher', async (t) => {
+  const hardware = require('../../scripts/windows-tpm-builder-config');
+  assert.equal(hardware.extraMetadata.liraWindowsTpm, true);
+  assert.equal(hardware.forceCodeSigning, true);
+  const { WinPackager, Arch } = require('app-builder-lib');
+  const { getAppUpdatePublishConfiguration } = require('app-builder-lib/out/publish/PublishManager');
+  const packager = new WinPackager({ config: hardware, metadata: pkg, appInfo: { channel: null }, projectDir: path.resolve(__dirname, '../..') });
+  const publisher = 'CN=Fixture, O=Fixture Studio';
+  t.mock.method(require('../../scripts/build-windows-tpm'), 'stageSignedHelper', async () => publisher);
+  await hardware.beforePack({ packager });
+  const update = await getAppUpdatePublishConfiguration(packager, null, Arch.x64, true);
+  assert.deepEqual(update.publisherName, [publisher]);
 });

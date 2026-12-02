@@ -4,6 +4,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const { isIP } = require('node:net');
+const { createDownloadIdleTimeout } = require('../shared/download-idle-timeout');
 const { createResourcePackages, packagePath } = require('./resource-packages');
 
 const DEFAULT_CDN_ORIGIN = 'https://assets.lirahub.cn';
@@ -94,16 +95,23 @@ function objectName(file) {
 }
 
 async function downloadResource(file, { origin, directory, fetch, signal, onProgress, timeoutMs = 300000 }) {
-  const attempt = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
+  const attempt = createDownloadIdleTimeout(signal, timeoutMs);
   const source = (file.sourcePath || `objects/${objectName(file)}`).split('/').map(encodeURIComponent).join('/');
-  const response = await fetch(`${origin}/client/resources/${source}`, {
-    signal: attempt, credentials: 'omit', redirect: 'error',
-  });
-  if (!response.ok || Number(response.headers.get('content-length')) > file.size) {
-    await response.body?.cancel();
-    throw new Error('RESOURCE_DOWNLOAD_FAILED');
+  try {
+    const response = await fetch(`${origin}/client/resources/${source}`, {
+      signal: attempt.signal, credentials: 'omit', redirect: 'error',
+    });
+    if (!response.ok || Number(response.headers.get('content-length')) > file.size) {
+      await response.body?.cancel();
+      throw new Error('RESOURCE_DOWNLOAD_FAILED');
+    }
+    return await writeResource(file, response.body, {
+      directory, signal: attempt.signal, temporaryOnly: true,
+      onProgress(size) { attempt.progress(size); onProgress?.(size); },
+    });
+  } finally {
+    attempt.close();
   }
-  return writeResource(file, response.body, { directory, signal: attempt, onProgress, temporaryOnly: true });
 }
 
 async function writeResource(file, stream, { directory, signal, onProgress = () => {}, temporaryOnly = false }) {

@@ -169,6 +169,7 @@ export function createGiftDropWorld({ width = 1920, height = 1080, random = Math
           body.extent = body.half * (Math.abs(body.cosine) + Math.abs(body.sine));
           if (body.y + body.extent > 0) body.entered = true;
         }
+        if (!collidable.length) continue;
         for (let iteration = 0; iteration < 5; iteration++) {
           const candidates = pairs(collidable, 240);
           for (let index = 0; index < candidates.length; index += 2) {

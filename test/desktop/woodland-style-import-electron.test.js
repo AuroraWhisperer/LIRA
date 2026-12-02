@@ -9,7 +9,7 @@ const { launchElectron } = require('../helpers/shared-electron');
 const { createScratchDirectory, removeScratchDirectory } = require('../helpers/scratch-directory');
 const { createWoodlandGiftZip } = require('../../scripts/package-woodland-gift-frame');
 
-test('woodland ZIP imports through desktop styles and retains native layout, settings and canvas geometry', { timeout: 90000 }, async t => {
+test('woodland import opens the draft, duplicate import preserves it and the card recovers its layer', { timeout: 90000 }, async t => {
   const root = path.resolve(__dirname, '../..');
   const directory = createScratchDirectory('woodland-import-electron-');
   const archive = path.join(directory, '林间花信-1.0.0.zip');
@@ -19,12 +19,18 @@ test('woodland ZIP imports through desktop styles and retains native layout, set
   app = await launchElectron({ cwd: root, args: ['test/fixtures/danmaku-canvas-editor.cjs', directory], timeout: 20000 });
   const page = await app.firstWindow(); page.setDefaultTimeout(10000);
   const errors = []; page.on('pageerror', error => errors.push(error.message));
+  let canvasFocuses = 0;
+  page.on('request', request => {
+    if (request.url().endsWith('/api/component-preview') && request.postDataJSON()?.action === 'focus') canvasFocuses++;
+  });
   await page.locator('#danmakuStyleChip').filter({ hasText: '已应用' }).waitFor();
+  await page.addStyleTag({ url: '/css/admin/toolbox/gift-effects.css' });
   await page.evaluate(async ({ gift, components }) => {
     const source = new DOMParser().parseFromString(gift, 'text/html');
+    document.body.append(Object.assign(document.createElement('div'), { id: 'toast', className: 'toast-stack' }));
     document.body.prepend(new DOMParser().parseFromString(components, 'text/html').querySelector('.live-components-help'));
     const feature = source.getElementById('otherGiftFeature');
-    feature.hidden = false; feature.style.display = 'block'; document.body.append(feature);
+    feature.hidden = false; feature.style.display = 'block'; document.getElementById('liveComponentsPage').append(feature);
     await import('/js/admin/contextual-help.js');
     const { initGiftFrame, renderGiftFrame } = await import('/js/admin/gift-frame.js');
     initGiftFrame(); renderGiftFrame({ giftFrameEnabled: 'false', giftFrameThresholdRmb: '20' });
@@ -51,8 +57,9 @@ test('woodland ZIP imports through desktop styles and retains native layout, set
     window.importTargetCheck.dispose(); delete window.importTargetCheck;
     document.getElementById('importTargetCheck').remove();
   });
+  const addRow = panel.locator('#giftFrameAddStyle');
   async function importArchive() {
-    await panel.getByRole('button', { name: '＋ 添加样式', exact: true }).click();
+    await addRow.click({ position: { x: 6, y: 6 } });
     await app.evaluate(({ dialog }, selected) => {
       const original = dialog.showOpenDialog;
       dialog.showOpenDialog = async () => {
@@ -64,9 +71,12 @@ test('woodland ZIP imports through desktop styles and retains native layout, set
     const confirm = page.getByRole('dialog', { name: '确认添加样式', exact: true });
     await confirm.getByRole('button', { name: '添加样式', exact: true }).click();
     await confirm.waitFor({ state: 'detached' });
-    await panel.getByRole('button', { name: '添加到画布：林间花信', exact: true }).waitFor();
   }
+  await addRow.locator('.gift-effect-add-hint').waitFor();
   await importArchive();
+  await panel.getByRole('button', { name: '移除样式：林间花信', exact: true }).waitFor();
+  assert.equal(await addRow.locator('.gift-effect-add-hint').isVisible(), false);
+  assert.equal(await addRow.getByRole('status').count(), 0);
   assert.equal(await page.locator('#giftFrameThresholdRmb').inputValue(), '20');
   assert.equal(await page.locator('#giftFrameEnabled').isChecked(), false);
   const effectSaved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/settings'
@@ -74,17 +84,6 @@ test('woodland ZIP imports through desktop styles and retains native layout, set
   await page.locator('#giftFrameThresholdRmb').fill('35');
   await page.locator('label').filter({ has: page.locator('#giftFrameEnabled') }).click();
   await effectSaved;
-  await importArchive();
-  assert.equal(Number(await page.locator('#giftFrameThresholdRmb').inputValue()), 35);
-  assert.equal(await page.locator('#giftFrameEnabled').isChecked(), true);
-  assert.deepEqual(await app.evaluate(() => [global.canvasTest.openingSettings.giftFrameThresholdRmb,
-    global.canvasTest.openingSettings.giftFrameEnabled]), ['35', 'true']);
-  assert.equal(await panel.locator('[data-custom-style-id]').count(), 1);
-  await panel.getByRole('button', { name: '添加到画布：林间花信', exact: true }).click();
-  await page.waitForFunction(async () => {
-    const { prepareComponentPreviews } = await import('/js/admin/component-preview-registry.js');
-    return (await prepareComponentPreviews()).find(entry => entry.id === 'canvas')?.controller.getState().draft.document.items.length === 1;
-  });
   let canvasUrl;
   await assert.doesNotReject(async () => {
     for (let attempt = 0; attempt < 50; attempt++) {
@@ -100,29 +99,55 @@ test('woodland ZIP imports through desktop styles and retains native layout, set
   canvas.setDefaultTimeout(10000); canvas.on('pageerror', error => errors.push(error.message));
   await canvas.goto(canvasUrl);
   const frame = canvas.frameLocator('.scene-editor-item[data-component="gift-frame"] iframe');
-  await frame.locator('#giftFrame.is-playing').waitFor({ state: 'visible' });
-  assert.equal(await frame.locator('#giftFrame video').evaluate(video => new URL(video.currentSrc).pathname.startsWith('/component-media/')), true);
+  const selectedLayer = canvas.locator('.preview-canvas-layer-select[aria-pressed="true"]');
+  const placedId = await selectedLayer.getAttribute('data-item-id');
+  await frame.locator('#giftFrame').waitFor({ state: 'attached' });
+  assert.equal(await frame.locator('#giftFrame.is-playing').count(), 0);
+  assert.equal(await app.evaluate(() => global.canvasTest.scene().publishedVersion), 0);
   assert.equal(await canvas.getByRole('spinbutton', { name: '宽度', exact: true }).inputValue(), '1920');
   assert.equal(await canvas.getByRole('spinbutton', { name: '高度', exact: true }).inputValue(), '1080');
   await canvas.getByRole('spinbutton', { name: '宽度', exact: true }).fill('960');
   await canvas.getByRole('spinbutton', { name: '宽度', exact: true }).press('Tab');
   await canvas.getByRole('spinbutton', { name: '高度', exact: true }).fill('540');
   await canvas.getByRole('spinbutton', { name: '高度', exact: true }).press('Tab');
+  const focusesBeforeDuplicate = canvasFocuses;
+  await importArchive();
+  await page.locator('#toast .toast-message').filter({ hasText: '已经导入' }).waitFor();
+  assert.equal(canvasFocuses, focusesBeforeDuplicate);
+  assert.equal(await selectedLayer.getAttribute('data-item-id'), placedId);
+  assert.equal(Number(await page.locator('#giftFrameThresholdRmb').inputValue()), 35);
+  assert.equal(await page.locator('#giftFrameEnabled').isChecked(), true);
+  assert.deepEqual(await app.evaluate(() => [global.canvasTest.openingSettings.giftFrameThresholdRmb,
+    global.canvasTest.openingSettings.giftFrameEnabled]), ['35', 'true']);
+  assert.equal(await panel.locator('[data-custom-style-id]').count(), 1);
   await canvas.getByRole('button', { name: '保存并应用', exact: true }).click();
   await canvas.locator('.preview-canvas-status').filter({ hasText: '已保存并应用' }).waitFor();
   const saved = await app.evaluate(() => global.canvasTest.scene().document.items);
   assert.equal(saved.length, 1);
+  assert.equal(saved[0].id, placedId);
   assert.deepEqual([saved[0].width, saved[0].height], [960, 540]);
   assert.equal(saved[0].appearance.config.resourceStyle.preset, 'woodland-gift-frame');
   await page.locator('#giftFramePreviewGift').fill('导入后礼物');
   await page.locator('#giftFramePreviewNum').fill('9');
   await page.locator('#giftFramePreviewBtn').click();
   await frame.locator('#giftInfoName').filter({ hasText: '导入后礼物' }).waitFor({ state: 'visible' });
+  assert.equal(await frame.locator('#giftFrame video').evaluate(video => new URL(video.currentSrc).pathname.startsWith('/component-media/')), true);
   assert.equal(await canvas.locator('.scene-editor-item[data-component="gift-frame"]').count(), 1);
   assert.equal(await canvas.getByRole('spinbutton', { name: '宽度', exact: true }).inputValue(), '960');
   await canvas.reload();
   await frame.locator('#giftFrame.is-playing').waitFor({ state: 'visible' });
   assert.equal(await canvas.getByRole('spinbutton', { name: '高度', exact: true }).inputValue(), '540');
+  await canvas.getByRole('button', { name: '移除组件', exact: true }).click();
+  await selectedLayer.waitFor({ state: 'detached' });
+  await page.locator('#giftFramePreviewBtn').click();
+  await frame.locator('#giftInfoName').filter({ hasText: '导入后礼物' }).waitFor({ state: 'visible' });
+  const recovered = await page.evaluate(async () => {
+    const { prepareComponentPreviews } = await import('/js/admin/component-preview-registry.js');
+    return (await prepareComponentPreviews()).find(entry => entry.id === 'canvas').controller.getState().draft.document.items;
+  });
+  assert.equal(recovered.length, 1);
+  assert.notEqual(recovered[0].id, placedId);
+  assert.deepEqual(recovered[0].appearance.config.resourceStyle, store.list()[0].styles[0].config.resourceStyle);
   await page.getByRole('button', { name: '素材管理', exact: true }).click();
   const manager = page.getByRole('dialog', { name: '素材管理', exact: true });
   await manager.getByRole('button', { name: '移除整包', exact: true }).click();

@@ -18,7 +18,7 @@ function setup(t, options = {}) {
     local: { getSnapshot: () => ({ gifts: [] }), refresh: async () => null },
     remoteCatalog: { getRevision: () => '1', getSnapshot: () => ({ gifts: options.gifts || [gift] }), refresh: async () => null } });
   t.after(async () => { catalog.dispose(); await cache.dispose(); });
-  return { dataDir, cache, resources: catalog.imageResources };
+  return { dataDir, cache, catalog, resources: catalog.imageResources };
 }
 
 test('scene image requests share catalog downloads and reuse disk bytes offline after restart', async t => {
@@ -47,6 +47,25 @@ test('scene image requests share catalog downloads and reuse disk bytes offline 
   assert.equal(restarted.resources.resolveSource(gift.sourceUrl), imagePath);
   assert.equal(await restarted.resources.ensureImage(imagePath), imagePath);
   assert.equal(calls, 1, 'warm disk cache requires no upstream request after restart');
+});
+
+test('motion artwork can fill a missing variant on display using its own catalog cache file', async t => {
+  const variant = { ...gift, id: '13', variantId: `gv_${'b'.repeat(64)}` };
+  const requests = [];
+  const { cache, catalog, resources } = setup(t, { gifts: [gift, variant], fetch: async url => {
+    requests.push(url);
+    return new Response(PNG);
+  } });
+  const resolve = catalog.getArtworkResolver();
+  const imagePath = resolve(variant.variantId, { onDemand: true });
+  assert.equal(imagePath, cache.getSourceImagePath(variant.sourceUrl, variant),
+    'gifts sharing an original URL still use the cache file for the selected variant');
+  assert.equal(resolve(variant.variantId), '', 'a cache-only reader still sees the missing image');
+  assert.equal(requests.length, 0, 'settling a gift does not download its image');
+  const [displayed] = await Promise.all([resources.ensureImage(imagePath), cache.cacheGiftImage(variant)]);
+  assert.equal(displayed, imagePath);
+  assert.equal(catalog.getArtworkResolver()(variant.variantId), imagePath);
+  assert.deepEqual(requests, [variant.sourceUrl]);
 });
 
 test('unregistered requests cannot download and failed sources cool down before recovering', async t => {
@@ -91,6 +110,7 @@ test('failed artwork updates redirect to the last good variant without freezing 
   const ambiguous = setup(t, { dataDir, gifts: [gift, { ...gift, id: '13', variantId: `gv_${'b'.repeat(64)}` }],
     fetch: async () => { throw new Error('offline'); } });
   const ambiguousPath = ambiguous.resources.resolveSource(gift.sourceUrl);
+  assert.equal(ambiguous.resources.resolveGift(gift), ambiguousPath);
   assert.equal(await ambiguous.resources.ensureImage(ambiguousPath), '',
-    'a shared current URL does not identify which variant owns the older fallback');
+    'registering the exact gift must not expose its older fallback to a source-only reader');
 });

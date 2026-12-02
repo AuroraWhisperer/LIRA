@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const { RemoteLicenseError } = require('../../src/electron/license/remote-license-error');
 const { GiftSyncState, createRemoteGiftController } = require('../../src/electron/remote-gift-controller');
 const {
   capabilityPage,
@@ -95,12 +96,15 @@ test('retention staging invalidates a pending SSE reconnect and honors its remai
   assert.equal(controller.getStatus().state, GiftSyncState.BOOTSTRAPPING);
   assert.equal(controller.getCursor(), 10);
 
+  const validatedBeforeActivation = f.runtimeState.lastValidatedAt;
+  const readsBeforeActivation = f.pullCalls.length;
   time += 10_000;
   lastPage.resolve({ ...current, revision: 2 });
   await controller.whenIdle();
   assert.equal(activations, 1);
   assert.equal(f.streamSignals.length, 1);
-  assert.equal(f.runtimeState.lastValidatedAt, f.options.now());
+  assert.equal(f.pullCalls.length, readsBeforeActivation);
+  assert.equal(f.runtimeState.lastValidatedAt, validatedBeforeActivation);
   const remainingRetry = f.scheduledTimers.at(-1);
   assert.equal(remainingRetry.delay, 50_000);
   time += remainingRetry.delay;
@@ -108,6 +112,7 @@ test('retention staging invalidates a pending SSE reconnect and honors its remai
   await controller.whenIdle();
   assert.equal(f.streamSignals.length, 2);
   assert.equal(controller.getStatus().state, GiftSyncState.LIVE);
+  assert.equal(f.pullCalls.length, readsBeforeActivation + 1);
   assert.equal(f.runtimeState.lastValidatedAt, f.options.now());
 });
 
@@ -302,43 +307,212 @@ test('repeated transient recovery failures back off and stop invalidates the ret
   controller.dispose();
 });
 
-test('retryable silent-stream pull uses reconnect backoff and cancels stale polling', async () => {
-  let catchUpCalls = 0;
-  const fixture = createFixture({
-    getGiftEventsPage(input) {
-      if (!Object.hasOwn(input, 'after')) return capabilityPage({ latestCursor: 10 });
-      catchUpCalls += 1;
-      if (catchUpCalls === 2) {
-        throw Object.assign(new Error('REQUEST_TIMEOUT'), { retryable: true });
+test('a timed-out live pull retries the durable cursor on the same stream and recovers missing finals once', async (t) => {
+  const f = createFixture();
+  const controller = createRemoteGiftController(f.options);
+  t.after(() => controller.dispose());
+  await controller.start();
+  const pulls = [];
+  const missed = makeEvent('missed', 11);
+  const notified = makeEvent('notified', 12);
+  f.options.licenseManager.getGiftEventsInternal = async ({ after }) => {
+    pulls.push(after);
+    if (pulls.length === 1) throw new RemoteLicenseError('REQUEST_TIMEOUT', undefined, { retryable: true });
+    return capabilityPage({ events: [missed, notified], latestCursor: 12 });
+  };
+  const poll = f.scheduledTimers.at(-1);
+  poll.callback();
+  await controller.whenIdle();
+  assert.equal(controller.getStatus().state, GiftSyncState.CATCHING_UP);
+  assert.equal(f.activeContexts.at(-1).partial, true);
+  assert.equal(f.streamSignals[0].aborted, false);
+  const retry = f.scheduledTimers.at(-1);
+  assert.equal(retry.delay, 1_000);
+  f.stream.onEvent(notified);
+  poll.callback();
+  await controller.whenIdle();
+  assert.deepEqual(pulls, [10]);
+  retry.callback();
+  await controller.whenIdle();
+  f.stream.onEvent(notified);
+  assert.deepEqual(pulls, [10, 10]);
+  assert.deepEqual(f.liveImports, ['missed', 'notified']);
+  assert.equal(f.streamSignals.length, 1);
+  assert.equal(controller.getCursor(), 12);
+  assert.equal(controller.getStatus().state, GiftSyncState.LIVE);
+  assert.equal(f.scheduledTimers.at(-1).delay, 10_000);
+});
+
+test('a second failed cursor read escalates to full recovery on the existing backoff', async (t) => {
+  let failures = 0;
+  const f = createFixture({
+    getGiftEventsPage() {
+      if (failures > 0) {
+        failures--;
+        throw new RemoteLicenseError('NETWORK_UNAVAILABLE', undefined, { retryable: true });
       }
-      return capabilityPage({ nextCursor: 10, latestCursor: 10 });
+      return capabilityPage();
     },
   });
-  const controller = createRemoteGiftController(fixture.options);
-
+  const controller = createRemoteGiftController(f.options);
+  t.after(() => controller.dispose());
   await controller.start();
+  failures = 2;
+  f.scheduledTimers.at(-1).callback();
   await controller.whenIdle();
-  const reconcileTimer = fixture.scheduledTimers.find((timer) => timer.delay === 10_000);
-  assert.ok(reconcileTimer);
-
-  reconcileTimer.callback();
+  f.scheduledTimers.at(-1).callback();
   await controller.whenIdle();
-
   assert.equal(controller.getStatus().state, GiftSyncState.ERROR);
-  const reconnectTimer = fixture.scheduledTimers.find((timer) => timer.delay === 1_000 && !timer.cleared);
-  assert.ok(reconnectTimer);
-  const pullCount = fixture.pullCalls.length;
-  reconcileTimer.callback();
+  assert.equal(f.streamSignals[0].aborted, true);
+  const recovery = f.scheduledTimers.at(-1);
+  assert.equal(recovery.delay, 2_000);
+  recovery.callback();
   await controller.whenIdle();
-  assert.equal(fixture.pullCalls.length, pullCount);
-
-  reconnectTimer.callback();
-  await controller.whenIdle();
-
-  assert.equal(catchUpCalls, 3);
+  assert.deepEqual(f.pullCalls, [null, 10, 10, 10, null, 10]);
+  assert.equal(f.streamSignals.length, 2);
   assert.equal(controller.getStatus().state, GiftSyncState.LIVE);
-  assert.deepEqual(fixture.timerDelays, [10_000, 1_000, 10_000]);
-  controller.dispose();
+});
+
+for (const timing of ['before', 'after']) {
+  test(`a pull failing ${timing} SSE reopens leaves recovery to the replacement stream`, async (t) => {
+    const pull = createDeferred();
+    const close = createDeferred();
+    const f = createFixture({
+      getGiftEventsPage() {
+        return f.pullCalls.length === 3 ? pull.promise : capabilityPage();
+      },
+    });
+    const { licenseManager } = f.options;
+    const watch = licenseManager.watchGiftEventsInternal;
+    licenseManager.watchGiftEventsInternal = options => {
+      const stream = watch(options);
+      return f.streamSignals.length === 1 ? Promise.race([stream, close.promise]) : stream;
+    };
+    const controller = createRemoteGiftController(f.options);
+    t.after(() => controller.dispose());
+    await controller.start();
+    f.scheduledTimers.at(-1).callback();
+    await waitFor(() => f.pullCalls.length === 3);
+    close.reject(new RemoteLicenseError('HTTP_503', undefined, { retryable: true, retryAfterMs: 60_000 }));
+    await waitFor(() => controller.getStatus().state === GiftSyncState.OFFLINE);
+    const reconnect = f.scheduledTimers.at(-1);
+    assert.equal(reconnect.delay, 60_000);
+    if (timing === 'after') reconnect.callback();
+    pull.reject(new RemoteLicenseError('REQUEST_TIMEOUT', undefined, { retryable: true }));
+    await controller.whenIdle();
+    if (timing === 'before') {
+      assert.equal(reconnect.cleared, undefined);
+      assert.equal(controller.getStatus().state, GiftSyncState.OFFLINE);
+      reconnect.callback();
+      await controller.whenIdle();
+    }
+    assert.deepEqual(f.pullCalls, [null, 10, 10, 10]);
+    assert.equal(f.streamSignals.length, 2);
+    assert.equal(controller.getStatus().state, GiftSyncState.LIVE);
+  });
+}
+
+test('an in-flight HTTP failure cannot shorten the same source stream retry deadline', async (t) => {
+  const pull = createDeferred();
+  const disconnected = createDeferred();
+  const f = createFixture();
+  let time = Date.parse(f.options.now());
+  f.options.now = () => new Date(time).toISOString();
+  const watch = f.options.licenseManager.watchGiftEventsInternal;
+  f.options.licenseManager.watchGiftEventsInternal = options => Promise.race([watch(options), disconnected.promise]);
+  const controller = createRemoteGiftController(f.options);
+  t.after(() => controller.dispose());
+  await controller.start();
+  const read = f.options.licenseManager.getGiftEventsInternal;
+  f.options.licenseManager.getGiftEventsInternal = () => pull.promise;
+  f.scheduledTimers.at(-1).callback();
+  await waitFor(() => controller.getStatus().state === GiftSyncState.CATCHING_UP);
+  disconnected.reject(new RemoteLicenseError('HTTP_503', undefined, { status: 503, retryable: true, retryAfterMs: 60_000 }));
+  await waitFor(() => controller.getStatus().state === GiftSyncState.OFFLINE);
+  time += 15_000;
+  pull.reject(new RemoteLicenseError('HTTP_502', undefined, { status: 502, retryable: true }));
+  await controller.whenIdle();
+  const retry = f.scheduledTimers.at(-1);
+  assert.equal(retry.delay, 45_000);
+  f.options.licenseManager.watchGiftEventsInternal = watch;
+  f.options.licenseManager.getGiftEventsInternal = read;
+  time += retry.delay;
+  retry.callback();
+  await controller.whenIdle();
+  assert.equal(f.streamSignals.length, 2);
+  assert.equal(controller.getStatus().state, GiftSyncState.LIVE);
+});
+
+test('an expired in-flight cursor defers its single rebuild until the stream retry deadline', async t => {
+  const pull = createDeferred();
+  const close = createDeferred();
+  const f = createFixture({ getGiftEventsPage: () => f.pullCalls.length === 3 ? pull.promise : capabilityPage() });
+  const { licenseManager } = f.options;
+  let time = Date.parse(f.options.now());
+  f.options.now = () => new Date(time).toISOString();
+  const watch = licenseManager.watchGiftEventsInternal;
+  licenseManager.watchGiftEventsInternal = options => {
+    const stream = watch(options);
+    return f.streamSignals.length === 1 ? Promise.race([stream, close.promise]) : stream;
+  };
+  const controller = createRemoteGiftController(f.options);
+  t.after(() => controller.dispose());
+  await controller.start();
+  f.scheduledTimers.at(-1).callback();
+  await waitFor(() => f.pullCalls.length === 3);
+  close.reject(new RemoteLicenseError('HTTP_503', undefined, { status: 503, retryable: true, retryAfterMs: 60_000 }));
+  await waitFor(() => f.scheduledTimers.at(-1).delay === 60_000);
+  const oldTimer = f.scheduledTimers.at(-1);
+  time += 15_000;
+  pull.reject(new RemoteLicenseError('CURSOR_TOO_OLD', undefined, { status: 409 }));
+  await controller.whenIdle();
+  oldTimer.callback();
+  assert.deepEqual([f.pullCalls.length, f.historyCalls.length, f.resetCalls.length], [3, 1, 0]);
+  const retry = f.scheduledTimers.at(-1);
+  assert.equal(retry.delay, 45_000);
+  time += retry.delay;
+  retry.callback();
+  await controller.whenIdle();
+  assert.deepEqual([f.pullCalls.length, f.historyCalls.length, f.resetCalls.length], [5, 2, 1]);
+  assert.equal(controller.getStatus().state, GiftSyncState.LIVE);
+});
+
+test('a late cursor page commits once and leaves the next GET to the throttled stream', async (t) => {
+  const pull = createDeferred();
+  const close = createDeferred();
+  const f = createFixture({ getGiftEventsPage() {
+    if (f.pullCalls.length === 3) return pull.promise;
+    return capabilityPage(f.pullCalls.at(-1) === 11 ? { nextCursor: 11, latestCursor: 11 } : {});
+  } });
+  const watch = f.options.licenseManager.watchGiftEventsInternal;
+  let attempts = 0;
+  f.options.licenseManager.watchGiftEventsInternal = options => {
+    attempts++;
+    if (attempts === 2) {
+      throw new RemoteLicenseError('HTTP_503', undefined, { status: 503, retryable: true, retryAfterMs: 60_000 });
+    }
+    const stream = watch(options);
+    return attempts === 1 ? Promise.race([stream, close.promise]) : stream;
+  };
+  const controller = createRemoteGiftController(f.options);
+  t.after(() => controller.dispose());
+  await controller.start();
+  f.scheduledTimers.at(-1).callback();
+  await waitFor(() => f.pullCalls.length === 3);
+  close.resolve();
+  await waitFor(() => controller.getStatus().state === GiftSyncState.OFFLINE);
+  f.scheduledTimers.at(-1).callback();
+  await waitFor(() => f.scheduledTimers.at(-1).delay === 60_000);
+  const retry = f.scheduledTimers.at(-1);
+  pull.resolve(capabilityPage({ events: [makeEvent('late', 11)], nextCursor: 11, latestCursor: 11 }));
+  await controller.whenIdle();
+  assert.deepEqual(f.pullCalls, [null, 10, 10]);
+  assert.deepEqual(f.liveImports, ['late']);
+  assert.equal(controller.getCursor(), 11);
+  retry.callback();
+  await controller.whenIdle();
+  assert.deepEqual(f.pullCalls, [null, 10, 10, 11]);
+  assert.equal(controller.getStatus().state, GiftSyncState.LIVE);
 });
 
 test('catch-up keeps an invalidation that arrives during its pending pull', async () => {

@@ -15,6 +15,7 @@ let serverGiftCache = []; // 累积的服务器礼物
 let disposed = false;
 let reconnectTimer = null;
 let fallbackTimer = null;
+let fallbackRequest = null;
 
 function mergeServerGifts(gifts) {
   const cachedIds = new Set(serverGiftCache.map((gift) => gift.id));
@@ -40,6 +41,7 @@ function connectWs() {
     try {
       const msg = JSON.parse(event.data);
       if (msg.type === 'snapshot' && msg.state) {
+        fallbackRequest?.abort();
         renderConnBar(msg.state);
         // 自动更新服务器礼物缓存
         if (msg.state.gifts && Array.isArray(msg.state.gifts.recent)) {
@@ -67,6 +69,7 @@ function disposeGiftAudit() {
   reconnectTimer = null;
   clearInterval(fallbackTimer);
   fallbackTimer = null;
+  fallbackRequest?.abort();
   if (!ws) return;
   ws.onclose = null;
   ws.onerror = null;
@@ -75,11 +78,20 @@ function disposeGiftAudit() {
 }
 
 async function fetchConnBar() {
+  if (disposed || fallbackRequest) return;
+  const controller = new AbortController();
+  fallbackRequest = controller;
+  const timeout = setTimeout(() => controller.abort(), 8000);
   try {
-    const resp = await fetch('/api/state');
+    const resp = await fetch('/api/state', { signal: controller.signal });
     const json = await resp.json();
-    if (json.ok) renderConnBar(json.data);
-  } catch (e) {}
+    if (!controller.signal.aborted && json.ok) renderConnBar(json.data);
+  } catch {
+    // The next disconnected tick will request a fresh snapshot.
+  } finally {
+    clearTimeout(timeout);
+    fallbackRequest = null;
+  }
 }
 
 // ── 时间工具 ──

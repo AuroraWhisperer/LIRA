@@ -142,15 +142,9 @@ export class SongVirtualScroller {
     this.isScrollable = false;
     if (this.records.length === 0) return;
 
-    const anchorIndex = this.resolveAnchorIndex(anchor);
-    if (!this.probeOverflow(anchorIndex)) {
-      this.content.replaceChildren();
-      for (let index = 0; index < this.records.length; index += 1) {
-        this.content.append(this.createRecordNode(index));
-      }
-      return;
-    }
+    if (!this.probeOverflow()) return;
 
+    const anchorIndex = this.resolveAnchorIndex(anchor);
     this.content.replaceChildren(this.createRecordNode(anchorIndex));
     const viewportHeight = Math.max(1, this.viewport.clientHeight);
     const [beforeBuffer] = bufferPixels(viewportHeight, this.beforeViewports, this.afterViewports);
@@ -181,10 +175,10 @@ export class SongVirtualScroller {
     this.fillAt = this.content.scrollHeight - height * (1 + this.afterViewports);
   }
 
-  probeOverflow(startIndex) {
+  probeOverflow() {
     const viewportHeight = Math.max(1, this.viewport.clientHeight);
-    for (let offset = 0; offset < this.records.length; offset += 1) {
-      const index = wrapIndex(startIndex + offset, this.records.length);
+    // If every record fits, these measured rows are already the final list.
+    for (let index = 0; index < this.records.length; index += 1) {
       this.content.append(this.createRecordNode(index));
       if (this.content.scrollHeight > viewportHeight + 1) return true;
     }

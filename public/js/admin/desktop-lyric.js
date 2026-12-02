@@ -15,6 +15,7 @@ import { createLyricSourceControls } from './lyric-source-controls.js';
 import { syncDesktopLyricKaraokeColorControls } from './desktop-lyric-controls.js';
 import { groupDesktopLyricParameters } from './desktop-lyric-parameter-layout.js';
 import { createAdvancedLyricEditor } from './advanced-lyric-editor.js';
+import { createFloatingLyricEditor } from './floating-lyric-editor.js';
 import { createComponentConfigController } from './component-config-controller.js';
 import { saveComponentSettings, confirmComponentSettings } from './component-settings-save.js';
 import { renderSaveStatus } from '../shared/save-status.js';
@@ -30,6 +31,7 @@ export function createDesktopLyric({
   const AUTOSAVE_DELAY_MS = 500;
   const { setValue, api, dangerConfirm } = utils;
   const lyricSourceControls = createLyricSourceControls({ api, state });
+  let initialized = false;
   let syncParameterLayout = () => {};
   let advancedEditor = null;
   let syncEditorMode = () => {};
@@ -82,8 +84,12 @@ export function createDesktopLyric({
   ];
   function initDesktopLyricForm() {
     const form = document.getElementById('desktopLyricForm');
-    if (!form) return;
+    if (!form || initialized) return;
+    initialized = true;
     advancedEditor = createAdvancedLyricEditor(document.getElementById('advancedLyricEditor'));
+    const floatingEditor = createFloatingLyricEditor(document.getElementById('desktopLyricFloatingPanel'), state);
+    const page = document.getElementById('desktopLyricPage');
+    const autosaveState = document.getElementById('desktopLyricAutosaveState');
     let editorMode = 'basic';
     let positioning = false;
     const modeTabs = [...document.querySelectorAll('#desktopLyricForm [data-lyric-editor]')];
@@ -95,12 +101,19 @@ export function createDesktopLyric({
         document.getElementById(tab.getAttribute('aria-controls')).hidden = !active;
       }
       if (editorMode === 'advanced') advancedEditor.activate();
-      const page = document.getElementById('desktopLyricPage');
-      const advanced = editorMode === 'advanced';
-      page?.classList.toggle('is-advanced', advanced);
-      preview.setPreviewLayer?.(editorMode);
+      const floating = editorMode === 'floating';
+      if (autosaveState) autosaveState.hidden = floating;
+      if (!floating) {
+        page?.classList.toggle('is-advanced', editorMode === 'advanced');
+        preview.setPreviewLayer?.(editorMode);
+      }
     };
-    bindTabNavigation(modeTabs, tab => { editorMode = tab.dataset.lyricEditor; syncEditorMode(); });
+    bindTabNavigation(modeTabs, tab => {
+      if (editorMode === tab.dataset.lyricEditor) return;
+      editorMode = tab.dataset.lyricEditor;
+      syncEditorMode();
+      if (editorMode === 'floating') void floatingEditor?.open();
+    });
     const groups = document.getElementById('desktopLyricSettingGroups');
     if (groups) {
       const fields = new Map();
@@ -132,7 +145,6 @@ export function createDesktopLyric({
       });
     }
 
-    const autosaveState = document.getElementById('desktopLyricAutosaveState');
     let autosaveTimer = null;
     let pendingInput = false;
     let pendingSave = false;
@@ -238,6 +250,7 @@ export function createDesktopLyric({
       window.removeEventListener('app:settings-state', receiveSettings);
       releaseFonts?.();
       advancedEditor?.dispose();
+      floatingEditor?.dispose();
     }, { once: true });
   }
 

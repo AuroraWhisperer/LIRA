@@ -135,18 +135,19 @@ export function mountPreviewPresets(host, { controller, connection, beforeChange
         select.append(option);
       }
     }
-    select.value = state.draft.document.id;
+    const selectedId = state.presets.length ? state.draft.document.id : '';
+    if (select.value !== selectedId) select.value = selectedId;
     const active = state.presets.find(preset => preset.id === state.activeSceneId);
     const liveTitle = state.activeSceneTitle || active?.title;
     live.textContent = !state.presets.length ? '无场景输出' : !active ? '尚未应用' : `当前输出：${liveTitle}`;
     live.title = active ? '最后一次保存并应用的场景。未保存修改尚未应用；此标记不代表 OBS 或直播姬正在显示。' : '当前没有已应用的场景';
     const blocked = disabled || busy || state.saving || !state.loaded;
-    select.disabled = blocked || !state.presets.length;
-    if (!state.presets.length) select.value = '';
+    const disableSelect = blocked || !state.presets.length;
+    if (select.disabled !== disableSelect) select.disabled = disableSelect;
     for (const node of buttons) node.disabled = blocked || !state.presets.length && node !== more && node !== createButton;
     if (blocked) closeMenu();
-    enhanceSelects();
   }
   render();
+  enhanceSelects(select);
   return { render, dispose() { disposed = true; closeMenu(); window.removeEventListener('resize', closeMenu); bar.remove(); } };
 }

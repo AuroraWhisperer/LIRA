@@ -88,6 +88,7 @@ export function initLotteryWorkflow(root, { notify = toast, copy = copyText } = 
   let generation = 0;
   let resultPage = 0;
   let resultRoundId = null;
+  let visibleHistory = [];
   let visibleWinners = [];
   let scanViewKey = '';
   let lastNotice = '';
@@ -179,23 +180,35 @@ export function initLotteryWorkflow(root, { notify = toast, copy = copyText } = 
     find('activity').hidden = loadingHistory || (!hasTask && !working && !data.error);
     find('task-details').hidden = !hasTask;
     if (loadingHistory) resultPanel.hidden = true;
-    history.disabled = !canRead || working || data.tasks.length === 0 || (busy && !loadingHistory);
+    const disableHistory = !canRead || working || data.tasks.length === 0 || (busy && !loadingHistory);
+    if (history.disabled !== disableHistory) history.disabled = disableHistory;
     return { task, result, working, hasTask, legacy };
+  }
+
+  function renderHistory(tasks, taskId) {
+    const empty = tasks.length === 0;
+    if (history.hidden !== empty) history.hidden = empty;
+    find('history-empty').hidden = !empty;
+    let selectedIndex = creating || empty ? -1 : 0;
+    for (const [index, entry] of tasks.entries()) {
+      if (!creating && entry.id === taskId) selectedIndex = index;
+      const previous = visibleHistory[index];
+      const title = entry.description.slice(0, 45);
+      if (previous && previous.id === entry.id && previous.createdAtMs === entry.createdAtMs &&
+          previous.status === entry.status && previous.description.slice(0, 45) === title) continue;
+      const option = history.children[index] || document.createElement('option');
+      option.value = entry.id;
+      option.textContent = `${new Date(entry.createdAtMs).toLocaleString()} · ${title} · ${STATUSES[entry.status] || entry.status}`;
+      if (!previous) history.append(option);
+    }
+    while (history.children.length > tasks.length) history.removeChild(history.lastElementChild);
+    visibleHistory = tasks;
+    if (history.selectedIndex !== selectedIndex) history.selectedIndex = selectedIndex;
   }
 
   function render() {
     const { task, result, working, hasTask, legacy } = renderControls();
-    history.hidden = data.tasks.length === 0;
-    find('history-empty').hidden = data.tasks.length > 0;
-    const options = data.tasks.map((entry) => {
-      const option = document.createElement('option');
-      option.value = entry.id;
-      option.textContent = `${new Date(entry.createdAtMs).toLocaleString()} · ${entry.description.slice(0, 45)} · ${STATUSES[entry.status] || entry.status}`;
-      option.selected = entry.id === task?.id;
-      return option;
-    });
-    history.replaceChildren(...options);
-    if (creating) history.selectedIndex = -1;
+    renderHistory(data.tasks, task?.id);
     fillForm(task);
     status.textContent =
       working && !data.job.taskId

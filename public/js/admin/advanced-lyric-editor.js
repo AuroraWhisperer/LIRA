@@ -19,6 +19,7 @@ const SEQUENCES = {
 };
 const DEFAULTS = Object.fromEntries(Object.entries(ADVANCED_LYRIC_FIELDS).map(([key, field]) => [key, String(field.default)]));
 const PLACEMENT_FIELDS = new Set(['advancedLyricWidth', 'advancedLyricScale', 'advancedLyricPositionX', 'advancedLyricPositionY', 'advancedLyricRotate']);
+const DIAL_FIELDS = new Set(['advancedLyricDialRadius', 'advancedLyricDialAdvance']);
 
 function element(tag, className = '', text = '') {
   const node = document.createElement(tag);
@@ -326,6 +327,7 @@ export function createAdvancedLyricEditor(root, { idPrefix = '', savedPresets = 
         input.value = values[key];
       }
       if (numberInput) { numberInput.value = values[key]; refreshParameterRange(input); }
+      if (key === 'advancedLyricTranslationScale') row.hidden = values.advancedLyricShowTranslation !== 'true';
       if (['advancedLyricStrokeColor', 'advancedLyricStrokeWidth', 'advancedLyricStrokeLayers'].includes(key)) row.hidden = values.advancedLyricStrokeEnabled === 'false';
       if (['advancedLyricShadowColor', 'advancedLyricShadowDistance', 'advancedLyricShadowAngle', 'advancedLyricShadowBlur'].includes(key)) row.hidden = values.advancedLyricShadowEnabled === 'false';
       if (['advancedLyricGlowRadius', 'advancedLyricGlowOpacity'].includes(key)) row.hidden = !glow;
@@ -346,6 +348,10 @@ export function createAdvancedLyricEditor(root, { idPrefix = '', savedPresets = 
     const layouts = values.advancedLyricRotateLayouts === 'true'
       ? ADVANCED_LYRIC_CATALOG.layouts.filter(layout => !sequence.length || sequence.includes(layout.id)) : [selected];
     const authored = layouts.every(layout => layout?.choreography);
+    const usesDial = layouts.some(layout => layout?.id === 'escapement');
+    for (const key of DIAL_FIELDS) controls.get(key).row.hidden = !usesDial;
+    controls.get('advancedLyricSubtitleGap').row.hidden = values.advancedLyricShowTranslation !== 'true'
+      || !layouts.some(layout => layout?.id === 'subtitle-pair');
     for (const key of ['advancedLyricEnter', 'advancedLyricHold', 'advancedLyricExit']) libraries.get(key).hidden = authored;
     controls.get('advancedLyricRotateMotions').row.hidden = authored;
     controls.get('advancedLyricMotionDuration').row.querySelector('strong').textContent = authored ? '词组交接时长（毫秒）' : '进出场时长（毫秒）';
@@ -516,7 +522,7 @@ export function createAdvancedLyricEditor(root, { idPrefix = '', savedPresets = 
     const target = (key, field) => {
       if (key === 'advancedLyricPositionX' || key === 'advancedLyricPositionY') return position;
       if (PLACEMENT_FIELDS.has(key)) return size;
-      if (key === 'advancedLyricLayout') return composition;
+      if (key === 'advancedLyricLayout' || DIAL_FIELDS.has(key)) return composition;
       if (motionCards[key]) return motionCards[key];
       if (key === 'advancedLyricMotionDuration' || key === 'advancedLyricMotionAmount') return rhythm;
       if (rotations.has(key)) return rotations.get(key);

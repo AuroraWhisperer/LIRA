@@ -212,7 +212,7 @@ function createFanProfileStore(db) {
     if (!get(scope, from) || !get(scope, to)) throw createPublicError('待合并档案不存在。');
     const songs = records.list(scope, from).filter((record) => record.kind === 'song');
     db.prepare("DELETE FROM fan_records WHERE scope = ? AND profile_id = ? AND kind = 'song'").run(scope, from);
-    for (const song of songs) records.insert(scope, to, song, at);
+    for (const song of songs) records.moveSong(scope, to, song, at);
     db.prepare('UPDATE fan_records SET profile_id = ? WHERE scope = ? AND profile_id = ?').run(to, scope, from);
   }
 
@@ -229,10 +229,15 @@ function createFanProfileStore(db) {
       }));
   }
 
-  function getSnapshot(scope, id) {
+  function findSnapshot(scope, id) {
     const row = db.prepare('SELECT data FROM fan_restore_snapshots WHERE scope = ? AND id = ?').get(scope, id);
-    if (!row) throw createPublicError('恢复点不存在或不属于当前账号。');
-    return JSON.parse(row.data);
+    return row ? JSON.parse(row.data) : null;
+  }
+
+  function getSnapshot(scope, id) {
+    const snapshot = findSnapshot(scope, id);
+    if (!snapshot) throw createPublicError('恢复点不存在或不属于当前账号。');
+    return snapshot;
   }
 
   function legacy(scope, identityValue, from, to) {
@@ -297,6 +302,7 @@ function createFanProfileStore(db) {
     claimRequest,
     moveRecords,
     snapshots,
+    findSnapshot,
     getSnapshot,
     suppressions,
     suppressed: (scope, key) =>

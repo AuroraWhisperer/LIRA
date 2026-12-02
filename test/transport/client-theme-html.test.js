@@ -18,7 +18,7 @@ function request(pathname, { theme = () => 'classic', font = () => 'wenkai', aut
       end(body) { resolve({ status: this.status, headers: this.headers, body: String(body || '') }); } };
     const url = new URL(pathname, 'http://127.0.0.1:3000');
     if (transport) transport.servePageOrAsset(req, res, url);
-    else servePageOrAsset(publicDir, req, res, url, token, undefined, theme, false, font);
+    else servePageOrAsset(publicDir, req, res, url, token, undefined, { getClientTheme: theme, getClientFont: font });
   });
 }
 
@@ -70,4 +70,20 @@ test('each HTML request reads current committed theme, including cached admin co
   assert.match((await request('/admin', { transport: standalone })).body, new RegExp(`data-client-theme="${DEFAULT_CLIENT_THEME_ID}"`));
   const invalid = await request('/admin', { font: () => 'untrusted"' });
   assert.match(invalid.body, /data-client-font="system"/);
+});
+
+test('the account switch page uses the active workspace appearance only while the workspace is authorized', async () => {
+  let authorized = true;
+  const transport = createRuntimeTransport({
+    publicDir, getSessionToken: () => token, isLicenseAuthorized: () => authorized,
+    getClientTheme: () => 'abyss-cyan', getClientFont: () => 'kaiti',
+  });
+  const openSwitcher = () => request('/license?view=switch', { authorized: false, transport });
+  const switched = await openSwitcher();
+  assert.match(switched.body, /<html[^>]*data-client-theme="abyss-cyan"[^>]*data-client-theme-mode="dark"[^>]*data-client-theme-surface="gradient"[^>]*data-client-font="kaiti"/);
+  assert.doesNotMatch((await request('/license', { transport })).body, /data-client-theme=/);
+  authorized = false;
+  const signedOut = await openSwitcher();
+  assert.equal(signedOut.status, 200);
+  assert.doesNotMatch(signedOut.body, /data-client-theme=|client-font-runtime\.js/);
 });

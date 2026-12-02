@@ -375,7 +375,7 @@ test('runtime state selection skips unrelated domains and preserves the complete
     assert.deepEqual(reads, []);
     const state = getState();
     assert.deepEqual(Object.keys(state).sort(), ['queue', 'superChats', 'gifts', 'giftSourceEpoch', 'giftSprint', 'giftDetection',
-      'blindBoxMapping', 'overtime', 'settings', 'categories', 'tags', 'songCount', 'liveStatus', 'roomGuard',
+      'blindBoxMapping', 'overtime', 'settings', 'categories', 'tags', 'songCount', 'enabledSongCount', 'liveStatus', 'roomGuard',
       'bilibiliDiagnostics', 'lyricState', 'lyricTimeline', 'nowPlaying', 'nowPlayingConfig', 'lyricSource', 'weSing', 'danmakuFeed'].sort());
     assert.deepEqual(reads.toSorted(), ['gifts.getDisplaySourceEpoch', 'gifts.getSnapshot', 'gifts.getSprintSnapshot',
       'queue.getSnapshot', 'songs.getMetadata', 'superChats.getSnapshot']);

@@ -95,7 +95,13 @@ for (const component of ['clock', 'queue', 'danmaku', 'overtime']) {
     const key = component === 'clock' ? 'label' : component === 'queue' ? 'overlayQueueStyle' : component === 'danmaku' ? 'styleOptions' : 'fit';
     const expected = component === 'clock' ? '网页修改' : component === 'queue' ? 'storybook' : component === 'danmaku' ? { signal: { fontSize: 36 } } : 'contain';
     if (component === 'clock') await page.locator('[data-preview-field="clockCustomLabel"]').fill(expected);
-    if (component === 'queue') await page.locator('[data-overlay-style="storybook"]').click();
+    if (component === 'queue') {
+      await page.locator('[data-preview-field="overlayTitle"]').fill('今晚的点歌');
+      await page.locator('[data-preview-field="classicPresets"] [data-theme="rose"]').click();
+      await desktop.waitForFunction(() => window.controller.getState().draft.themePrimary === '#f472b6' &&
+        window.controller.getState().draft.overlayTitle === '今晚的点歌');
+      await page.locator('[data-overlay-style="storybook"]').click();
+    }
     if (component === 'danmaku') {
       await page.locator('[data-preview-field="danmakuFontSize"]').fill('36');
       await page.locator('[data-preview-field="danmakuFontSize"]').press('Tab');

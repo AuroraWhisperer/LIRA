@@ -1,7 +1,7 @@
 'use strict';
 
 import { repeatedPriceIndexes } from '../shared/song-import-price-columns.js';
-import { SONG_IMPORT_ALIASES as aliases, hasSongImportHeader } from '../shared/song-import-headers.js';
+import { SONG_IMPORT_ALIASES as aliases, hasSongImportHeader, resolveRepeatedSongColumns } from '../shared/song-import-headers.js';
 
 export function parseTable(text, { preserveMissing = false, delimiter } = {}) {
   const withoutBom = text.replace(/^﻿/, '');
@@ -11,7 +11,7 @@ export function parseTable(text, { preserveMissing = false, delimiter } = {}) {
 
   const header = rows[0].map((cell) => cell.trim());
   const hasHeader = hasSongImportHeader(header, rows);
-  const bodyRows = hasHeader ? rows.slice(1) : rows;
+  const bodyRows = hasHeader ? resolveRepeatedSongColumns(header, rows.slice(1)) : rows;
   const repeatedPrices = hasHeader ? repeatedPriceIndexes(header) : [];
 
   const indexes = {

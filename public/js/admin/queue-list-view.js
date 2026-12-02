@@ -48,15 +48,80 @@ export function bindQueueWheel(list) {
   return () => panel.removeEventListener('wheel', onWheel);
 }
 
-export function bindQueueCopyButtons(list, successMessage) {
-  list.querySelectorAll('[data-copy]').forEach((button) => {
-    button.addEventListener('click', async () => {
-      try {
-        await copyText(button.dataset.copy);
-        toast(successMessage);
-      } catch (_) {
-        toast('复制失败，请重试');
-      }
-    });
+const listViews = new WeakMap();
+
+export function renderQueueRows(list, items, createRow, emptyHtml) {
+  const previous = listViews.get(list);
+  if (!items.length) {
+    if (previous?.emptyHtml !== emptyHtml) list.innerHTML = emptyHtml;
+    listViews.set(list, { emptyHtml });
+    return;
+  }
+  if (!previous?.rows) list.replaceChildren();
+  const rows = previous?.rows ?? new Map();
+  let orderChanged = rows.size !== items.length;
+  items.forEach((item, index) => {
+    let row = rows.get(item.id);
+    if (!row) {
+      row = createRow(item.id);
+      rows.set(item.id, row);
+    }
+    const moved = row.index !== index;
+    if (moved) orderChanged = true;
+    const signature = JSON.stringify(item);
+    if (moved || row.signature !== signature) {
+      row.update(item, index);
+      row.signature = signature;
+      row.index = index;
+    }
   });
+  if (!orderChanged) return;
+  for (const [id, row] of rows) {
+    if (items[row.index]?.id === id) continue;
+    row.element.remove();
+    rows.delete(id);
+  }
+  for (const [index, item] of items.entries()) {
+    const { element } = rows.get(item.id);
+    const before = list.children[index] ?? null;
+    if (element === before) continue;
+    if (element.parentNode === list) list.moveBefore(element, before);
+    else list.insertBefore(element, before);
+  }
+  listViews.set(list, { rows });
+}
+
+export function queueButton(title, text, onClick) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'icon';
+  button.title = title;
+  button.textContent = text;
+  button.addEventListener('click', () => onClick(button));
+  return button;
+}
+
+export function createQueueRow(copyTitle, successMessage) {
+  const element = document.createElement('div');
+  const info = document.createElement('div');
+  const song = document.createElement('div');
+  const meta = document.createElement('div');
+  const actions = document.createElement('div');
+  song.className = 'song';
+  meta.className = 'meta';
+  actions.className = 'queue-actions';
+  const copy = queueButton(copyTitle, '', async button => {
+    try {
+      await copyText(button.dataset.copy);
+      toast(successMessage);
+    } catch {
+      toast('复制失败，请重试');
+    }
+  });
+  copy.setAttribute('aria-label', copyTitle);
+  copy.innerHTML = '<svg class="queue-action-icon" aria-hidden="true"><use href="/img/admin/workbench-icons.svg#copy"></use></svg>';
+  actions.append(copy);
+  info.append(song, meta);
+  element.append(info, actions);
+  return { element, song, meta, actions, copy };
 }

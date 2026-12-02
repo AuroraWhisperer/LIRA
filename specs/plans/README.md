@@ -8,6 +8,12 @@
 
 | 计划 | 状态 | 尚需处理 |
 | --- | --- | --- |
+| [客户端双审 35 项修复](2026-12-02-client-audit-repair.md) | Awaiting Verification | 35 项已实现。剩真实音频端点、隔离 Windows 自然结束会话及实体高 DPI 鼠标验收。 |
+| [两仓工作区审查修复](2026-12-02-workspace-review-fixes.md) | Awaiting Verification | 两仓专项修复及双模型复核追加的 9 项已处理。待专用包的实体 TPM 验收及真实平台账号和直播采集验收。 |
+| [酷狗播放与桌面歌词](2026-12-01-kugou-playback-lyrics.md) | Awaiting Verification | 共用播放页、整曲与试听、推荐与公开歌单、Windows 客户端歌词已实测。待本人扫码核对私人歌单、账号推荐及会员音源。 |
+| [桌面和服务端短时断线恢复核查](2026-12-01-network-recovery-audit.md) | Awaiting Verification | 源码回归与同版双评审通过，待两个版本发布后复核原用户线路。 |
+| [礼物补拉遇到短时断线](2026-12-01-gift-cursor-network-retry.md) | Awaiting Verification | 75 项定向回归通过，待客户端发布后复核原线路体验。 |
+| [桌面多账号与原机登录](2026-12-01-desktop-account-workspaces.md) | Awaiting Verification | 两端设备协议、账号隔离、旧版迁移和降级阻断已接入。硬件登录专用包待部署信任根及实体双机验收。 |
 | [2026-11-24-performance-followup](2026-11-24-performance-followup.md) | Awaiting Verification | 画布通知、快照范围、资料与队列恢复已复测，追加审计的 20 项已按调用次数、字节或实际播放复验。真实直播账号、播放器与外接声卡，以及 OBS 和哔哩哔哩直播姬的整场性能待现场验收。 |
 | [2026-11-19-gift-export-avatars](2026-11-19-gift-export-avatars.md) | Awaiting Verification | 已核实两笔历史订单的头像在服务端为空，B 站可返回当前头像。服务端补查及回归通过，待部署后在 6.3.4 重新导出同一批流水。 |
 | [2026-11-12-gift-restore-validation](2026-11-12-gift-restore-validation.md) | Awaiting Verification | 已修历史页重复 wire 校验、恢复后的首页展示和刷新；64 项相关回归、文档与语法检查通过。当前运行安装版未替换，待新安装版及原账号恢复验收。 |
@@ -46,7 +52,7 @@
 | [2026-09-18-fan-profiles](2026-09-18-fan-profiles.md) | Needs Review | 首发功能和隔离桌面验收已有记录；需复核两仓收尾门禁及部署材料。原文所列并行门禁失败是当时结果，本次未证明其仍存在，也未把规格升级为 Implemented。 |
 | [2026-09-25-audit-followup](2026-09-25-audit-followup.md) | Awaiting Evidence | 代码及隔离检查已有记录；生产认证 SSE 持续交付、完整恢复与独立备份材料仍缺证据。 |
 | [2026-09-25-resource-runtime-secret-audit](2026-09-25-resource-runtime-secret-audit.md) | Blocked | 资源与生产运行时审计已有记录；仅剩历史会话失效/撤销的持有人确认，不探测会话或复制秘密。 |
-| [2026-09-26-client-resource-integrity](2026-09-26-client-resource-integrity.md) | Awaiting Verification | 实现和自动化已有记录；正式签名安装包验收尚未完成，依赖签名接入。 |
+| [2026-09-26-client-resource-integrity](2026-09-26-client-resource-integrity.md) | Awaiting Verification | 实现和自动化已有记录；待在隔离安装环境验收离线资源检查和桌面交互。 |
 | [games-poll-rating](games-poll-rating.md) | Awaiting Verification | 功能代码和隔离界面验证已有记录；C0 真实直播间 UID/时间/计数及端到端验收待补。 |
 
 ## 当前不执行的延期与暂停记录
@@ -60,7 +66,6 @@
 | [2026-08-29-license-p1-hardening](2026-08-29-license-p1-hardening.md) | Deferred | 实现和自动化已有历史记录；真实 HTTP stub E2E 为延期验证，原手工离线续期、配对及同步确认仍未补齐证据。 |
 | [2026-09-17-audit-remediation](2026-09-17-audit-remediation.md) | Paused | 保留用户暂停产品修复及规则/兼容裁决的决定；本次仅整理文档，不恢复任何暂停项。 |
 | [2026-09-21-client-server-reuse-modularity](2026-09-21-client-server-reuse-modularity.md) | Deferred | 18 项已有完成记录；F07 消息渲染核心已在 10 月 10 日优化中完成，公共样式规则与 S04 仍延期。 |
-| [windows-code-signing](windows-code-signing.md) | Deferred | 2026-11-11 用户确认暂无证书，保留为发布前待办；接入仍需发布者、证书来源与执行策略确认。 |
 
 2026-10-09 已依据后续完整验证关闭三项旧验收阻塞，见[完成摘要](archive/README.md#2026-10-09-补齐的历史验收)。9 月文档分层过程仍见[原整理记录](archive/2026-09-28-documentation-consolidation.md)。
 

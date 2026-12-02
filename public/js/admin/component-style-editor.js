@@ -21,10 +21,13 @@ export function mountMediaStyleFields(host, initial, change, type) {
     return input;
   }
   const event = ['opening', 'gift-frame', 'guard-thanks'].includes(type);
+  const fixedCaption = Boolean(value.giftFrameLayout);
   if (event) {
-    field('显示感谢文字', 'showText', 'checkbox');
-    field('感谢文案', 'textTemplate', 'text').maxLength = 160;
-    host.append(previewElement('p', 'hint', '可用：{name} 观众、{gift} 礼物、{count} 数量、{tier} 舰长等级。'));
+    field(fixedCaption ? '显示送礼人和礼物信息' : '显示感谢文字', 'showText', 'checkbox');
+    if (!fixedCaption) {
+      field('感谢文案', 'textTemplate', 'text').maxLength = 160;
+      host.append(previewElement('p', 'hint', '可用：{name} 观众、{gift} 礼物、{count} 数量、{tier} 舰长等级。'));
+    }
   }
   if (type !== 'background') {
     field('文字颜色', 'textColor', 'color');
@@ -34,7 +37,7 @@ export function mountMediaStyleFields(host, initial, change, type) {
   details.append(previewElement('summary', '', '位置与播放设置'));
   const grid = previewElement('div', 'component-style-fields'); details.append(grid); host.append(details);
   const areas = {};
-  if (type !== 'background') {
+  if (type !== 'background' && !fixedCaption) {
     for (const [key, label] of [['x', '左边距 %'], ['y', '上边距 %'], ['width', '内容宽度 %'], ['height', '内容高度 %']]) {
       const wrapper = previewElement('label', '', label); const input = previewElement('input');
       input.type = 'number'; input.min = key === 'x' || key === 'y' ? 0 : 5; input.max = 100; input.step = 0.1;
@@ -150,7 +153,7 @@ export function editComponentMediaFile(file, type, { request, onSaved, onError }
     try {
       const value = editor.read(); const { width, height, kind, ...appearance } = value;
       const pack = await request('add', { file, description: { type, filename: file.name, name: name.value.trim(), width, height, media: appearance }, signal: requests.signal });
-      if (!disposed) { onSaved(pack); dialog.close(); }
+      if (!disposed) { await onSaved(pack); dialog.close(); }
     } catch (error) { if (!disposed) { status.textContent = error.message; onError?.(error); } }
     finally { busy = false; save.disabled = false; }
   });

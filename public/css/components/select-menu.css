@@ -75,6 +75,10 @@
   pointer-events: none !important;
 }
 
+.lira-select:has(> select[hidden]) {
+  display: none;
+}
+
 .lira-select-trigger {
   display: flex;
   align-items: center;
@@ -132,6 +136,14 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.lira-account-select-avatar {
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  object-fit: cover;
 }
 
 .lira-select-chevron {

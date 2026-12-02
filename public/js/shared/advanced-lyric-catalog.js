@@ -43,6 +43,11 @@ export const ADVANCED_LYRIC_CATALOG = Object.freeze({
     ['orbit', '环绕构图', '文字围绕中心排列'],
     ['bracket', '括号诗行', '大括号包裹一组诗行'],
     ['magazine', '杂志标题', '大标题与小字形成版式层次'],
+    // Empty rotation sequences follow catalogue order, so append new layouts here.
+    ['ink-sweep', '反色字板', '字板沿词组横扫，字色在板边翻转，能看清唱到了哪里', true],
+    ['word-rail', '长句跟唱', '短句居中显示，有逐字时间的长句放不下时，歌词随歌声横移', true],
+    ['escapement', '半圆时计', '歌词沿半圆从下方转到指针处，唱过后移向上方。可按整句或词组换位。', true],
+    ['subtitle-pair', '双语字幕', '原文在上，译文在下，两行居中对齐。只有原文时，歌词回到画面中央'],
   ]),
   materials: entries([
     ['solid', '纯色', '清晰的实心文字'], ['gradient', '双色渐变', '主色与强调色自然过渡'],
@@ -135,5 +140,30 @@ export const ADVANCED_LYRIC_CATALOG = Object.freeze({
     preset('chalk-note', '黑板小调', { Layout: 'postcard', Material: 'chalk', Enter: 'rotate', WordMotion: 'fill', Decoration: 'underline', TextColor: '#fff9e9', AccentColor: '#667d71', StrokeEnabled: false }),
     preset('metal-stair', '金属阶梯', { Layout: 'staircase', Material: 'metallic', Enter: 'stretch', WordMotion: 'pop', ExtrudeEnabled: true, EmbossEnabled: true, AccentColor: '#d4b98a' }),
     preset('orbit-song', '环绕旋律', { Layout: 'orbit', Material: 'gradient', Enter: 'scatter', Hold: 'sway', Exit: 'scatter', WordMotion: 'glow', Decoration: 'stars', AccentColor: '#accde0', SecondaryColor: '#e4c2df' }),
+    { ...preset('ink-sweep', '反色字板', {
+      Layout: 'ink-sweep', RotateLayouts: false, HideUnsung: false, Material: 'solid', WordMotion: 'none', HighlightOpacity: 0,
+      FontFamily: 'Lira Smiley', FontWeight: 400, TextColor: '#fff6e8', AccentColor: '#ffa477', SecondaryColor: '#bbd2f3',
+      StrokeWidth: 1, MotionDuration: 350, MotionAmount: 0.8,
+    }), description: '米白色的得意黑先亮出歌词，杏橙和雾蓝字板依次扫过，覆盖到的笔画随之反色。' },
+    { ...preset('word-rail', '长句跟唱', {
+      Layout: 'word-rail', RotateLayouts: false, HideUnsung: false, Material: 'solid', WordMotion: 'fill', WordProgress: true,
+      FontFamily: 'Lira Maiyuan', FontWeight: 400, FontSize: 64, TextColor: '#e3edf5', AccentColor: '#79e2b8', SecondaryColor: '#94abc4',
+      StrokeWidth: 1.5, MotionDuration: 400, MotionAmount: 0.65,
+    }), description: '薄荷绿在当前词里向前填色，后面的词提前可读，适合字多、换气短的段落。' },
+    { ...preset('escapement', '半圆时计', {
+      Layout: 'escapement', DialAdvance: 'line', RotateLayouts: false, HideUnsung: false, Material: 'solid', WordMotion: 'soft-fill', WordProgress: true,
+      FontFamily: 'Lira Sea Breeze Serif', FontWeight: 400, LetterSpacing: 0.05, TextColor: '#fff3dc', AccentColor: '#e8ba73', SecondaryColor: '#94b8b1',
+      StrokeWidth: 1, MotionDuration: 500, MotionAmount: 0.8,
+    }), description: '上下几句沿黄铜轮缘排开，唱到的一句转到指针旁，以放大的宋体随演唱填色。' },
+    { ...preset('clear-singalong', '清透跟唱', {
+      Layout: 'center', RotateLayouts: false, HideUnsung: false, Material: 'solid', WordMotion: 'sustain', WordProgress: true,
+      Enter: 'fade', Hold: 'still', Exit: 'fade', FontFamily: 'Lira Yozai', FontWeight: 500,
+      TextColor: '#eff5fa', AccentColor: '#73cefa', SecondaryColor: '#adbcd4', StrokeWidth: 1.5, MotionDuration: 300, MotionAmount: 0.5,
+    }), description: '整句居中，方便提前看词。水蓝色随音长在字内铺开，拖长的字轻轻抬起。' },
+    { ...preset('subtitle-pair', '双语字幕', {
+      Layout: 'subtitle-pair', RotateLayouts: false, ShowTranslation: true, HideUnsung: false, Material: 'solid', WordMotion: 'none',
+      Enter: 'fade', Hold: 'still', Exit: 'fade', Decoration: 'none', FontFamily: 'Lira Yozai', FontWeight: 500,
+      TextColor: '#f8faf9', AccentColor: '#bed9e8', SecondaryColor: '#c5d1db', StrokeColor: '#202b36', StrokeWidth: 1.5, ShadowDistance: 0.5, MotionDuration: 250,
+    }), description: '整句原文可提前读，译文用下方的小字轻轻衬出。细描边让两行字幕在明亮的画面上也好读。' },
   ],
 });

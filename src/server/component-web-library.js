@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { createComponentStyleStore } = require('../storage/component-style-store');
+const { installedPackage } = require('../storage/component-style-package');
 const { installComponentStyle } = require('./component-style-install');
 const { saveWebFiles, webFilePath, webResourceUrl } = require('./component-web-files');
 const { normalizeSceneConfig } = require('./scene-components');
@@ -27,10 +28,10 @@ function cssBaseConfig(type) {
   return createSceneExtraDefaults(type);
 }
 
-function checkReferences(directory, entry, visited = new Set(), documentEntry = entry, css = []) {
+function checkReferences(directory, entry, { source, visited = new Set(), documentEntry = entry, css = [] } = {}) {
   if (visited.has(`${entry}:${documentEntry}`) || !/\.(?:html?|css|m?js)$/i.test(entry)) return css;
   visited.add(`${entry}:${documentEntry}`);
-  const source = fs.readFileSync(path.join(directory, entry), 'utf8');
+  source ??= fs.readFileSync(path.join(directory, entry), 'utf8');
   if (source.includes('\u0000')) fail('网页或 CSS 文件包含无效的文本内容。');
   if (/\.css$/i.test(entry)) css.push(stripWebComments(source, '/*', '*/'));
   for (const { reference, documentEntry: base } of webFileReferences(source, entry, documentEntry)) {
@@ -45,7 +46,7 @@ function checkReferences(directory, entry, visited = new Set(), documentEntry = 
     try { target = webFilePath(path.posix.join(path.posix.dirname(entry), decodeURIComponent(value))); }
     catch { fail(`素材引用了文件夹之外的资源：${value.slice(0, 90)}`); }
     if (!fs.existsSync(path.join(directory, target))) fail(`缺少配套资源：${target.slice(0, 100)}。请选整套素材文件夹，保留原目录结构。`);
-    checkReferences(directory, target, visited, base, css);
+    checkReferences(directory, target, { visited, documentEntry: base, css });
   }
   return css;
 }
@@ -69,8 +70,8 @@ function createComponentWebLibrary(dataDir) {
         const { bytes } = await saveWebFiles(directory, files);
         const filename = path.join(directory, entry);
         if (!fs.existsSync(filename)) fail('未找到选中的 HTML / CSS 文件。');
-        const stylesheets = checkReferences(directory, entry);
         const text = fs.readFileSync(filename, 'utf8');
+        const stylesheets = checkReferences(directory, entry, { source: text });
         if (!text.trim() || (html && !/<[a-z!]/i.test(text.slice(0, text.lastIndexOf('>'))))) fail('文件内容不是有效的 HTML / CSS。');
         const styleId = randomUUID();
         const src = webResourceUrl(id, entry);
@@ -86,7 +87,7 @@ function createComponentWebLibrary(dataDir) {
         }
         authorize();
         const style = { id: styleId, type: html ? 'browser' : description.type, category: description.type, name: name.trim(), config };
-        store.stage({ id, name: style.name, createdAt: Date.now(), styles: [style], bytes });
+        store.stage(installedPackage({ id, name: style.name, styles: [style] }, bytes));
         return await installComponentStyle(store, id, authorize);
       } finally { store.endPending(id); store.removePending(id); }
     },

@@ -2,99 +2,9 @@
 
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
-const fs = require('node:fs');
-const path = require('node:path');
 const test = require('node:test');
-const vm = require('node:vm');
-
-function createFixture({ loadPending = false, getAuthState = async () => ({ loggedIn: false }),
-  getSessionState = getAuthState } = {}) {
-  const timers = new Set();
-  const asyncErrors = [];
-  const external = [];
-  const logs = [];
-  let window;
-  let finishLoad;
-  const load = loadPending ? new Promise((resolve) => (finishLoad = resolve)) : Promise.resolve();
-  class BrowserWindow extends EventEmitter {
-    constructor() {
-      super();
-      window = this;
-      this.destroyed = false;
-      this.webContents = new EventEmitter();
-      this.webContents.session = { cookies: new EventEmitter(), setPermissionRequestHandler() {} };
-      this.webContents.setWindowOpenHandler = () => {};
-    }
-    isDestroyed() {
-      return this.destroyed;
-    }
-    loadURL() {
-      return load;
-    }
-    close() {
-      this.destroy();
-    }
-    destroy() {
-      if (this.destroyed) return;
-      this.destroyed = true;
-      for (const listener of this.rawListeners('closed')) {
-        Promise.resolve(listener.call(this)).catch((error) => asyncErrors.push(error));
-      }
-    }
-  }
-  const module = { exports: {} };
-  const addTimer = (callback) => {
-    timers.add(callback);
-    return callback;
-  };
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../src/electron/music-login-window.js'), 'utf8'), {
-    module,
-    console: { log() {} },
-    setInterval: addTimer,
-    setTimeout: addTimer,
-    clearInterval: (timer) => timers.delete(timer),
-    clearTimeout: (timer) => timers.delete(timer),
-    require(name) {
-      if (name === 'electron') return { BrowserWindow, shell: { openExternal: async (url) => external.push(url) } };
-      if (name === './music-auth-manager') {
-        return {
-          MUSIC_LOGIN_CONFIG: {
-            qq: { name: 'QQ音乐', partition: 'test', loginUrl: 'https://y.qq.com/', allowedHosts: ['y.qq.com'] },
-          },
-          normalizeMusicPlatform: (value) => value,
-          persistMusicCookieSnapshot: async () => ({ cookieCount: 0 }),
-          getMusicAuthState: getAuthState,
-          getMusicSessionState: getSessionState,
-        };
-      }
-      if (name === './external-url-policy') return require('../../src/electron/external-url-policy');
-      if (name === './login-window') {
-        const shared = { exports: {} };
-        vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../src/electron/login-window.js'), 'utf8'), {
-          module: shared,
-          setInterval: addTimer,
-          setTimeout: addTimer,
-          clearInterval: (timer) => timers.delete(timer),
-          clearTimeout: (timer) => timers.delete(timer),
-          require: require('node:module').createRequire(path.join(__dirname, '../../src/electron/login-window.js')),
-        });
-        return shared.exports;
-      }
-      return require(name);
-    },
-  });
-  return {
-    open: () => module.exports.loginMusicAccount(null, 'qq', 'synthetic-data', { writeLog: (...args) => logs.push(args) }),
-    logs,
-    get window() {
-      return window;
-    },
-    timers,
-    asyncErrors,
-    external,
-    finishLoad: () => finishLoad(),
-  };
-}
+const { KUGOU_LOGIN_CONFIG } = require('../../src/electron/kugou-music-auth');
+const { createMusicLoginFixture: createFixture } = require('../helpers/music-login-window');
 
 test('music login closed before the first page finishes still settles and releases timers', async () => {
   const fixture = createFixture({ loadPending: true });
@@ -172,6 +82,70 @@ test('music login rejects off-provider redirects without opening an external bro
   } finally {
     fixture.window.close();
     await completion;
+  }
+});
+
+test('Kugou confines the official QR callback and closes the login window with its owner', async () => {
+  const fixture = createFixture();
+  const parent = new EventEmitter();
+  const completion = fixture.open('kugou', parent);
+  await new Promise(setImmediate);
+  const { webContents, popup } = fixture.window;
+  const login = 'https://login-user.kugou.com';
+  const callback = 'https://staticssl.kugou.com/common/html/login/regok.html?callback=UsLoginCallback';
+  const initiator = { origin: login, parent: null };
+  try {
+    for (const [url, source, allowed] of [
+      [callback, initiator, true],
+      [callback, { origin: 'https://example.invalid', parent: null }, false],
+      [callback, { origin: login, parent: initiator }, false],
+      [`${callback}&return_to=elsewhere`, initiator, false],
+      ['https://www.kugou.com/song/', initiator, false],
+    ]) {
+      let prevented = false;
+      const event = { url, frame: { origin: 'null' }, initiator: source, isMainFrame: true, preventDefault() { prevented = true; } };
+      webContents.emit('will-frame-navigate', event);
+      assert.equal(prevented, !allowed);
+    }
+    assert.equal(popup({ url: KUGOU_LOGIN_CONFIG.loginUrl }).action, 'deny');
+    const outside = 'https://elsewhere.example/';
+    let prevented = false;
+    webContents.emit('will-navigate', { preventDefault() { prevented = true; } }, outside);
+    assert.ok(prevented);
+    assert.deepEqual(fixture.external, []);
+  } finally {
+    parent.emit('closed');
+    await completion;
+  }
+  assert.ok(fixture.window.isDestroyed());
+  assert.equal(webContents.session.listenerCount('will-download'), 0);
+  assert.equal(fixture.timers.size, 0);
+});
+
+test('only a normal Kugou window close can release its anonymous reservation', async () => {
+  for (const close of ['normal', 'owner', 'renderer', 'load failure', 'abort', 'failed session read']) {
+    let released = false;
+    let disposed = false;
+    const reservation = { dispose() { disposed = true; }, cancelAnonymous() { if (!disposed) released = true; } };
+    const fixture = createFixture({ reservation,
+      getSessionState: async () => { throw new Error('fixture session unavailable'); },
+      persistMusicCookieSnapshot: async (_platform, _dir, cancelAnonymous) => { await cancelAnonymous?.(); return null; },
+    });
+    const parent = new EventEmitter();
+    const controller = new AbortController();
+    const completion = fixture.open('kugou', parent, controller.signal);
+    await new Promise(setImmediate);
+    if (close === 'owner') parent.emit('closed');
+    else if (close === 'renderer') fixture.window.webContents.emit('render-process-gone');
+    else if (close === 'load failure') fixture.window.webContents.emit('did-fail-load', {}, -105, 'fixture', '', true);
+    else if (close === 'abort') controller.abort();
+    else {
+      if (close === 'failed session read') await [...fixture.timers][0]();
+      fixture.window.close();
+    }
+    await completion;
+    assert.equal(released, close === 'normal', close);
+    assert.equal(disposed, true, close);
   }
 });
 

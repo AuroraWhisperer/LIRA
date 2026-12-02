@@ -264,11 +264,11 @@ function setPreviewLayer(layer) {
   const caption = document.getElementById('desktopLyricPreviewCaption');
   if (caption) caption.textContent = previewLayer === 'advanced' ? '推流范围 · 悬停可拖动位置' : '推流范围 · 按实际比例模拟换行';
   syncLayerPreviewSize();
-  const label = previewLayer === 'advanced' ? '高级歌词地址' : '基础歌词地址';
   const button = document.getElementById('desktopLyricCopyUrlBtn');
   if (button) {
-    button.textContent = `复制${label}`;
-    button.title = desktopLyricUrl();
+    const action = `复制${previewLayer === 'advanced' ? '高级' : '基础'}样式的浏览器源地址`;
+    button.setAttribute('aria-label', action);
+    button.title = `${action}\n${desktopLyricUrl()}`;
   }
 }
 
@@ -280,9 +280,9 @@ async function copyDesktopLyricUrl() {
   const url = desktopLyricUrl();
   try {
     await copyText(url);
-    toast('直播歌词浏览器源地址已复制');
+    toast('已复制歌词浏览器源地址');
   } catch (error) {
-    prompt('复制以下直播歌词浏览器源地址：', url);
+    prompt('请手动复制歌词浏览器源地址', url);
   }
 }
 

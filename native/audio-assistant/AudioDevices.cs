@@ -148,6 +148,16 @@ internal static class AudioDevices
     return found.ToArray();
   }
 
+  public static IEnumerable<(int Pid, bool Active)> EndpointSessions(MMDevice device)
+  {
+    var sessions = device.AudioSessionManager.Sessions;
+    for (int i = 0; i < sessions.Count; i++)
+    {
+      using var session = sessions[i];
+      yield return ((int)session.GetProcessID, session.State == AudioSessionState.AudioSessionStateActive);
+    }
+  }
+
   public static async Task<bool> WaitForIsolation(int pid, string endpointId, CancellationToken cancellation)
   {
     using var process = Process.GetProcessById(pid);

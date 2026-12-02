@@ -6,6 +6,7 @@ const path = require('node:path');
 const { launchElectron } = require('../helpers/shared-electron');
 const { createScratchDirectory, removeScratchDirectory } = require('../helpers/scratch-directory');
 const { installResourceStyles, mountResourceStylePage } = require('../helpers/resource-style-fixture');
+const { readAdminFragmentHtml } = require('../helpers/admin-html');
 const { createComponentStyleLibrary } = require('../../src/server/component-style-library');
 
 test('desktop resource styles edit native parameters, retain drafts and save independent defaults', { timeout: 90000 }, async t => {
@@ -81,6 +82,46 @@ test('desktop resource styles edit native parameters, retain drafts and save ind
   assert.equal(await reopened.getByLabel('显示观众头像', { exact: true }).isChecked(), false);
   assert.equal(await reopened.getByLabel('昵称字号', { exact: true }).inputValue(), '60');
   assert.deepEqual(errors, []);
+});
+
+test('opening picker selects installed HTML for settings and sends a pasted URL directly to the draft', { timeout: 30000 }, async t => {
+  const directory = createScratchDirectory('opening-style-entry-');
+  let app;
+  t.after(async () => { await app?.close(); removeScratchDirectory(directory); });
+  app = await launchElectron({ cwd: path.resolve(__dirname, '../..'),
+    args: ['test/fixtures/danmaku-canvas-editor.cjs', directory], timeout: 15000 });
+  const page = await app.firstWindow(); page.setDefaultTimeout(8000);
+  await page.locator('#danmakuStyleChip').filter({ hasText: '已应用' }).waitFor();
+  await page.evaluate(async markup => {
+    const feature = new DOMParser().parseFromString(markup, 'text/html').body.firstElementChild;
+    feature.hidden = false; feature.style.display = 'block'; document.body.append(feature);
+    const { initStartAnimation } = await import('/js/admin/start-animation.js');
+    initStartAnimation();
+  }, readAdminFragmentHtml('pages/admin/toolbox/start-animation.html'));
+  const options = page.locator('#openingStyleOptions');
+  async function paste(value) {
+    await options.locator('.component-style-add').click();
+    const dialog = page.getByRole('dialog', { name: '添加第三方样式' });
+    await dialog.getByText('粘贴网址或代码', { exact: true }).click();
+    await dialog.locator('textarea').fill(value);
+    await dialog.getByRole('button', { name: '添加样式', exact: true }).click();
+    await dialog.waitFor({ state: 'detached' });
+  }
+  await paste('<p>开播画面</p>');
+  const library = createComponentStyleLibrary(directory);
+  const [installed] = library.list()[0].styles;
+  const card = options.getByRole('button', { name: `选择样式：${installed.name}`, exact: true });
+  await card.click();
+  assert.equal(await card.getAttribute('aria-pressed'), 'true');
+  const remote = 'https://example.test/opening';
+  await paste(remote);
+  const urls = await page.evaluate(async () => {
+    const { prepareComponentPreviews } = await import('/js/admin/component-preview-registry.js');
+    const canvas = (await prepareComponentPreviews()).find(entry => entry.id === 'canvas');
+    return canvas.controller.getState().draft.document.items.map(item => item.appearance.config.url);
+  });
+  assert.deepEqual(urls, [installed.config.url, remote]);
+  assert.equal(library.list().length, 1);
 });
 
 test('resource settings stay idle until a hidden page returns and reconcile without losing edits', { timeout: 30000 }, async t => {

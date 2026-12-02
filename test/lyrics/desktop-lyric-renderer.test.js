@@ -261,6 +261,26 @@ test('settings updates cannot restart spring scrolling on a hidden lyric surface
   assert.equal(frames.size, 1, 'revealing the surface restores following');
 });
 
+test('a hidden preview announces line changes and reveals the latest paused fallback on its first visible frame', async t => {
+  const { renderer, elements, frames, setVisible, state } = await createLiveRenderer();
+  t.after(() => renderer.dispose());
+  renderer.updateLyricState(state);
+  setVisible(false);
+  renderer.updateLyricTimeline({ status: 'ready', trackTitle: 'Next', truncatedAtMs: 500, lines: [] });
+  const next = { ...state, trackTitle: 'Next', generation: 2, lineText: 'new', currentMs: 8000,
+    playing: false, words: [{ text: 'new', startMs: 7000, endMs: 9000 }] };
+  renderer.updateLyricState(next);
+  renderer.updateLyricState({ ...next, sequence: 2, currentMs: 6500, discontinuity: true, translation: 'updated',
+    words: [{ text: 'new', startMs: 6000, endMs: 6800 }] });
+  assert.equal(elements.get('desktopLyricPreviewPlayback').textContent, 'new');
+  assert.equal(frames.size, 0);
+  setVisible(true);
+  const row = elements.get('desktopLyricPreviewTimeline').children[0];
+  assert.equal(row.classList.contains('is-active'), true);
+  assert.equal(row.querySelector('.desktop-lyric-preview-row-translation').textContent, 'updated');
+  assert.equal(frames.size, 0, 'the paused frame is current without waiting for playback');
+});
+
 test('display switches release inactive rows and stop frame work without changing playback', async () => {
   const { renderer, elements, animations, frames, advance, state } = await createLiveRenderer();
   renderer.updateLyricState(state);

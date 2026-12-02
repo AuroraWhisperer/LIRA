@@ -1,5 +1,5 @@
 import { BACKGROUND_FIELDS } from './background-appearance.js';
-import { OPENING_APPEARANCE_FIELDS } from './opening-appearance.js';
+import { BUNNY_OPENING_FIELDS, OPENING_APPEARANCE_FIELDS } from './opening-appearance.js';
 import { GIFT_BANNER_TAILS, GIFT_BANNER_TEXTURES, DEFAULT_GIFT_BANNER_APPEARANCE } from './gift-banner-styles.js';
 import { NOW_PLAYING_FIELDS } from './now-playing-appearance.js';
 import { GIFT_WISH_RIBBON_FIELDS } from './gift-wish-ribbon-appearance.js';
@@ -35,10 +35,12 @@ export const SCENE_EXTRA_COMPONENTS = Object.freeze({
   opening: {
     title: '开播动画', size: [1920, 1080], path: '/opening', variantKey: 'style',
     variants: [{ ...variant('classic', '经典舞台'), image: '/img/component-previews/opening-default.webp' },
-      variant('pixel-cassette', '像素卡带')],
+      variant('pixel-cassette', '像素卡带'),
+      { ...variant('bunny-loading', '兔耳开播'), image: '/img/component-previews/opening-bunny-loading.webp' }],
     fields: { style: select('展示样式', 'original', { original: '跟随客户端', classic: '经典舞台',
-      'pixel-cassette': '像素卡带', 'moonlit-fan': '月渡花汀' }),
-      ...Object.fromEntries(Object.entries(OPENING_APPEARANCE_FIELDS).map(([key, field]) => [key, { ...field, optional: true }])) },
+      'pixel-cassette': '像素卡带', 'bunny-loading': '兔耳开播', 'moonlit-fan': '月渡花汀' }),
+      ...Object.fromEntries(Object.entries({ ...OPENING_APPEARANCE_FIELDS, ...BUNNY_OPENING_FIELDS })
+        .map(([key, field]) => [key, { ...field, optional: true }])) },
   },
   songlist: {
     title: '展示板', size: [480, 800], path: '/songlist',
@@ -69,7 +71,7 @@ export const SCENE_EXTRA_COMPONENTS = Object.freeze({
     fields: NOW_PLAYING_FIELDS,
   },
   lyrics: {
-    title: '直播歌词', size: [960, 360], path: '/lyrics', variantKey: 'style',
+    title: '歌词组件', size: [960, 360], path: '/lyrics', variantKey: 'style',
     variants: [variant('default', '直播歌词', '逐字歌词')],
     fields: {
       lyricLayer: select('歌词显示层', 'both', { both: '基础与高级', basic: '仅基础', advanced: '仅高级' }),

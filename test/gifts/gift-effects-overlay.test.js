@@ -201,7 +201,8 @@ test('standalone motion links filter other gift effects while the combined sourc
   }
 });
 
-test('gift effects overlay keeps its own reconnect policy and stops the connection on pagehide', async () => {
+test('gift effects overlay keeps its own reconnect policy and stops the connection on pagehide', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   function createOverlayNode(id = '') {
     const node = {
       id,
@@ -232,10 +233,9 @@ test('gift effects overlay keeps its own reconnect policy and stops the connecti
   }
 
   const sockets = [];
-  const timers = new Map();
+  const timers = new Set();
   const windowListeners = new Map();
   const elements = new Map();
-  let sequence = 0;
   class Socket {
     constructor(url) {
       this.url = url;
@@ -248,7 +248,7 @@ test('gift effects overlay keeps its own reconnect policy and stops the connecti
       this.listeners[name] = handler;
     }
 
-    emit(name, value) {
+    emit(name, value = { type: name, timeStamp: Date.now() }) {
       this.listeners[name]?.(value);
     }
 
@@ -268,8 +268,18 @@ test('gift effects overlay keeps its own reconnect policy and stops the connecti
     removeEventListener(name) { windowListeners.delete(name); },
     matchMedia: () => ({ matches: false }),
   };
-  const setTimeoutFn = (callback, delay) => { const id = ++sequence; timers.set(id, { callback, delay }); return id; };
-  const clearTimeoutFn = (id) => timers.delete(id);
+  const setTimeoutFn = (callback, delay) => {
+    const id = setTimeout(() => {
+      timers.delete(id);
+      callback();
+    }, delay);
+    timers.add(id);
+    return id;
+  };
+  const clearTimeoutFn = (id) => {
+    clearTimeout(id);
+    timers.delete(id);
+  };
   await loadModuleExports(path.join(ROOT_DIR, 'public/js/overlays/gift-effects.js'), {
     document: {
       defaultView: windowRef,
@@ -298,6 +308,7 @@ test('gift effects overlay keeps its own reconnect policy and stops the connecti
 
   assert.equal(sockets.length, 1);
   assert.equal(sockets[0].url, 'ws://127.0.0.1:3000/ws?token=overlay%20token');
+  sockets[0].emit('open');
 
   const effect = {
     type: 'gift:effect', source: 'danmaku', eventId: 'synthetic-effect',
@@ -313,10 +324,11 @@ test('gift effects overlay keeps its own reconnect policy and stops the connecti
   for (const expected of [1000, 2000, 4000, 8000, 16000, 30000, 30000]) {
     sockets.at(-1).emit('close');
     assert.equal(element('video').src, '', 'disconnect stops command playback');
-    const [timer] = [...timers.values()];
-    assert.equal(timer.delay, expected);
-    timers.clear();
-    timer.callback();
+    const count = sockets.length;
+    t.mock.timers.tick(expected - 1);
+    assert.equal(sockets.length, count);
+    t.mock.timers.tick(1);
+    assert.equal(sockets.length, count + 1);
   }
   assert.equal(sockets.length, 8, 'every reconnect opens exactly one socket');
 

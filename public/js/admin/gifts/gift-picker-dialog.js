@@ -370,8 +370,6 @@ export function createGiftPickerDialog({
       return;
     }
 
-    syncAvailableFilters();
-
     const query = searchInput.value.trim().toLocaleLowerCase();
     const matchesQuery = (gift) =>
       !query ||
@@ -456,6 +454,11 @@ export function createGiftPickerDialog({
 
   function handleSelect(gift) {
     onSelect?.(gift);
+  }
+
+  function renderCatalog() {
+    if (!stateMessage) syncAvailableFilters();
+    renderItems();
   }
 
   searchInput.addEventListener('input', () => {
@@ -557,9 +560,9 @@ export function createGiftPickerDialog({
       stateMessage = message;
       stateTone = tone;
       emptyMessage = empty;
-      renderItems();
+      renderCatalog();
     },
-    render: renderItems,
+    render: renderCatalog,
     dispose() {
       clearTimeout(searchTimer);
       if (dialog.open) dialog.close();

@@ -188,6 +188,7 @@ test('audit refuses zero parsed gifts and failed record fetches but accepts a re
     await loadModuleExports(path.resolve('public/js/gift-audit/index.js'), {
       document: documentRef,
       window: windowRef,
+      AbortController,
       ...clock,
       location: { protocol: 'http:', host: 'local.test' },
       WebSocket: class {

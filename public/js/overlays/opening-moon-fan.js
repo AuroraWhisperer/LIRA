@@ -32,6 +32,7 @@ function createMoonFanOpening(canvas) {
   let elapsed = 0;
   let previousTime = null;
   let lastPaint = -Infinity;
+  const fonts = document.fonts;
 
   const draw = () => {
     if (!assets || disposed) return;
@@ -43,6 +44,11 @@ function createMoonFanOpening(canvas) {
     ctx.setTransform(width / WIDTH, 0, 0, width / WIDTH, 0, 0);
     paintMoonFan(ctx, assets, materials, elapsed / 1000, config);
   };
+  const fontsLoaded = () => {
+    materials?.textLayouts.clear();
+    if (config.active && !config.paused && config.reducedMotion) draw();
+  };
+  fonts?.addEventListener('loadingdone', fontsLoaded);
   const stop = () => {
     if (request !== null) cancelAnimationFrame(request);
     request = null;
@@ -118,6 +124,7 @@ function createMoonFanOpening(canvas) {
     dispose() {
       disposed = true;
       stop();
+      fonts?.removeEventListener('loadingdone', fontsLoaded);
       assets = materials = null;
     },
   };

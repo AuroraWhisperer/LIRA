@@ -34,7 +34,7 @@
   - 冰青蓝调：沧渊 · 冰青（`abyss-cyan`，与晴岚 · 冰青成对的深海青蓝渐变）、曜蓝 · 星夜（`midnight-cobalt`）。
   - 玫瑰梅紫：梅雾 · 深色（`rose-plum-dark`）、紫岚 · 深色（`lotus-violet-dark`）。
 
-[desktop/palettes.css](../../../public/css/desktop/palettes.css) 采用纯令牌三层结构（Tier 0 默认值与重置、Tier 1 `data-client-theme-mode='dark'` 共享暗色与 `data-client-theme-surface='gradient'` 共享双停渐变基类、Tier 2 单主题覆写，不含任何 `.lira-select` 等组件 DOM 选择器），选项小样通过 `data-client-theme-preview` 与 `data-client-theme-mode` 在自身作用域完整隔离解析；独立工具仅加载色板，不加载拖拽等桌面壳规则。登录页、直播浏览器源、观众点歌页、歌词内容不接入客户端色板；盲盒与加班机专属内容保持独立配色，场景编辑器检查底色固定。点选保存与主题切换状态机见 [app.md](app.md#2-公共框架shared)，白名单与首帧底色见 [server-core.md](../backend/server-core.md) 与 [desktop/main.md](../desktop/main.md)。
+[desktop/palettes.css](../../../public/css/desktop/palettes.css) 采用纯令牌三层结构（Tier 0 默认值与重置、Tier 1 `data-client-theme-mode='dark'` 共享暗色与 `data-client-theme-surface='gradient'` 共享双停渐变基类、Tier 2 单主题覆写，不含任何 `.lira-select` 等组件 DOM 选择器），选项小样通过 `data-client-theme-preview` 与 `data-client-theme-mode` 在自身作用域完整隔离解析；独立工具仅加载色板，不加载拖拽等桌面壳规则。从设置打开的切换账号页使用当前客户端色板和字体。首次注册、退出后的普通登录、直播浏览器源、观众点歌页和歌词内容各自保留原配色；盲盒与加班机专属内容保持独立配色，场景编辑器检查底色固定。点选保存与主题切换状态机见 [app.md](app.md#2-公共框架shared)，白名单与首帧底色见 [server-core.md](../backend/server-core.md) 与 [desktop/main.md](../desktop/main.md)。
 
 ## 1. 技术选型
 
@@ -71,7 +71,7 @@
 
 「组件」通过 [live-components.css](../../../public/css/admin/live-components.css) 有序加载工作区样式，由 [live-components/workspace.css](../../../public/css/admin/live-components/workspace.css) 读取并局部细化上述语义令牌；适用于组件设置页，不改变 OBS / 哔哩哔哩直播姬中的输出字号、素材比例或用户配置。侧栏负责标识当前页，右侧直接呈现操作与设置，不重复页名或功能介绍。
 
-桌面双栏布局中，左侧「组件」标题与底部「打开画布」「素材管理」「使用指南」固定在侧栏两端，仅中间组件列表独立滚动并隐藏滚动条（「使用指南」定位到第 5 章「场景与素材」开头）。百宝箱双栏工作区由 [toolbox/shell.css](../../../public/css/admin/toolbox/shell.css) 维护布局（上/左/右外边距与栏间距均为 4px，侧栏隐藏滚动条，窄窗口沿用单栏）。
+桌面双栏布局中，左侧「组件」标题与底部「打开画布」「素材管理」「使用指南」固定在侧栏两端，仅中间组件列表独立滚动并隐藏滚动条（「使用指南」定位到第 5 章「场景与素材」开头）。百宝箱双栏工作区由 [toolbox/shell.css](../../../public/css/admin/toolbox/shell.css) 维护布局（上/左/右外边距与栏间距均为 4px，侧栏隐藏滚动条，窄窗口沿用单栏）。两页右侧详情面板的四角半径均为 8px，与工作区上、右、下边缘各留 4px。
 
 顶部入口命名为「组件」（悬停说明「组件 · 弹幕、礼物与直播画面设置」），图标 `nav-components.webp` / `nav-components-active.webp`（64×64 显示为 20×20，180ms 淡入淡出，开启「减弱动态效果」时取消过渡）。
 
@@ -201,6 +201,7 @@ bindCopyUrl(button);
 | 礼物特效叠加层 | [pages/overlays/gift-effects.html](../../../public/pages/overlays/gift-effects.html) | ES Module（`js/overlays/gift-effects.js`） | 礼物掉落/摇摇乐、林间花信边框、官方特效及大航海感谢（见 [Overlay 模块边界](overlays.md#overlay-模块边界)） |
 | 礼物冲刺/许愿/心动收集 | `overlays/gift-sprint.html` / `gift-wishes.html` / `heart-box-collection.html` | ES Module | 月底冲刺横幅、三周期礼物许愿（含月渡花汀与文字版）及每周心动盲盒收集任务 |
 | 直播歌词页 | [pages/overlays/lyric-window.html](../../../public/pages/overlays/lyric-window.html) | ES Module（`js/overlays/lyric-window.js`） | 完整时间轴、当前行高亮、逐字进度、翻译/罗马音与自动跟随 |
+| 桌面悬浮歌词 | [pages/desktop/floating-lyrics.html](../../../public/pages/desktop/floating-lyrics.html) | ES Module（`js/lyrics/floating-lyrics.js`） | 透明窗口支持横排或竖排，可显示单句或双句轮唱。桌面上直接拖动，客户端负责设置、锁定与关闭 |
 | 弹幕姬叠加层 | [pages/overlays/danmaku.html](../../../public/pages/overlays/danmaku.html) | ES Module（`js/overlays/danmaku.js`） | 多样式弹幕叠加层，固定/随机/横栏样式与 B 站表情渲染 |
 | 投票与评分叠加层 | [pages/overlays/interactions.html](../../../public/pages/overlays/interactions.html) | ES Module（`js/overlays/interactions.js`） | 弹幕投票与观众评分只读叠加层 |
 | 游戏叠加层 | [pages/overlays/games.html](../../../public/pages/overlays/games.html) | ES Module（`js/overlays/games.js`） | 数字炸弹/五子棋/你画我猜共享会话与绘画弹幕气泡 |
@@ -232,7 +233,7 @@ bindCopyUrl(button);
 | `state-renderer.js` | 按快照变化调度视图、回填普通设置；独立表单草稿由所属控制器维护 | [app.md](app.md) §2 |
 | `component-preview-elements.js` / `component-preview-surface.js` | 分别负责预览基础 DOM/SVG 工具与 iframe 生命周期，调用方按需导入 | [app.md](app.md) §2 |
 | `songs.js` | 歌库表格、筛选（曲风/语言/歌手/标签）、编辑/入队/删除 | [app.md](app.md) §4 |
-| `settings.js` | 设置表单、Bilibili 登录、清库、盲盒映射、退出/重连；账号中心只读展示账号与设备 | [app.md](app.md) §4 |
+| `settings.js` | 设置表单、Bilibili 登录、清库与盲盒映射。账号与连接页显示当前账号和设备，提供更换本机头像、切换账号、退出和忘记密码说明 | [app.md](app.md) §4 |
 | `theme.js` / `display.js` | 点歌板主题（六套样式、预设与一键美化）与展示板（歌单板）配置 | [app.md](app.md) §4 |
 | `forms.js` | 通用 `range` ↔ `number` 绑定、参数滑块刷新和选项卡 | [app.md](app.md) §2 |
 | [player-workspace.js](../../../public/js/admin/player-workspace.js) | `PlayerWorkspace`：播放器全屏、dock 展开/收起、快捷键、焦点与联动关闭 | [app.md](app.md) §2 |
@@ -246,7 +247,7 @@ bindCopyUrl(button);
 | `overtime.js` | 加班机控制台、初始时间、礼物规则与背景；礼物选择与图片 key 内聚于 `overtime-gift-picker.js` | [app.md](app.md) §6 |
 | `streamer-planner.js` / `streamer-planner-view.js` | 主播工作台的本机存储、日程和提醒。页头与日历按同一日期刷新。日程写入成功后才更新视图并同步系统提醒 | [app.md](app.md) §6 |
 | `toolbox-navigation.js` | 组件与百宝箱共用导航（独立实例与记忆项，不承载业务） | [app.md](app.md) §6 |
-| `desktop-lyric.js` / `desktop-lyric-preview.js` / `advanced-lyric-editor.js` / `now-playing.js` | 音乐展示：直播歌词基础/高级设置、实时预览与歌曲信息设置 | [app.md](app.md#6-组件与百宝箱) |
+| `desktop-lyric.js` / `desktop-lyric-preview.js` / `advanced-lyric-editor.js` / `now-playing.js` | 音乐展示：基础/高级直播歌词、独立桌面悬浮歌词与歌曲信息设置 | [app.md](app.md#6-组件与百宝箱) |
 | `live-rankings.js` / `interactions.js` | 实时四榜查看与画布入口；弹幕投票与观众评分编辑器（复用 `shared/interaction-rules.js`、`interaction-client.js`、`interaction-view.js`） | [app.md](app.md#6-组件与百宝箱) |
 | `start-animation.js` / `clock-card.js` | 开播动画与时钟固定地址、样式设置与预览 | [app.md](app.md) §6 |
 | `fans/` / `audio-assistant.js` / `weekly-schedule.js` / `world-clock/` / `pk-score-calculator.js` | 粉丝搜索与分类复用有效到期徽标。周表保留本机字体名，默认目录不可用时可另选导出位置。世界地图按本机整点更新天气，城市按钮支持读屏，8K 日图失败时使用随包日图。PK 算分接受三位分组金额。电音助手按需加载 | [粉丝档案](../../../specs/fan-profiles.md)、[周表](app.md#周表生成器)、[世界地图](app.md#世界地图)、[PK 算分](app.md#61-pk-算分) |
@@ -302,7 +303,7 @@ bindCopyUrl(button);
 
 ## 5. CSS 清单
 
-管理主窗口在 `shell-start.html` 引入 `components/drawer.css`。礼物和播放抽屉组合 `.ui-drawer` 系列类，共用几何与过渡，各自控制尺寸、层级和遮罩。`styles-base.css` 和可单独加载的弹幕预览都引入 `shared/visually-hidden.css` 的完整 `.sr-only` 规则。基础样式提供菜单入场及 `ui-spin`。原生 dialog 的遮罩由 `admin/layout.css` 读取主题的 `--color-bg-overlay-light`。`admin/toasts/system.css` 提供统一图标徽章、自适应尺寸与右侧竖线分隔操作区，富信息业务 Toast 自动获配语义图标并可按需覆盖 `--toast-icon`。播放歌单选择器使用 `div[role="dialog"]`，布局归 `playback/playlist-picker.css`。独立桌面歌词窗口直接加载 `playback/desktop-lyric.css`，管理端富文本工具栏经 `styles-admin.css` 统一加载。
+管理主窗口在 `shell-start.html` 引入 `components/drawer.css`。礼物和播放抽屉组合 `.ui-drawer` 系列类，共用几何与过渡，各自控制尺寸、层级和遮罩。`styles-base.css` 和可单独加载的弹幕预览都引入 `shared/visually-hidden.css` 的完整 `.sr-only` 规则。基础样式提供菜单入场及 `ui-spin`。原生 dialog 的遮罩由 `admin/layout.css` 读取主题的 `--color-bg-overlay-light`。`admin/toasts/system.css` 提供统一图标徽章、自适应尺寸与右侧竖线分隔操作区，富信息业务 Toast 自动获配语义图标并可按需覆盖 `--toast-icon`。播放歌单选择器使用 `div[role="dialog"]`，布局归 `playback/playlist-picker.css`。歌词浏览器源直接加载 `playback/desktop-lyric.css`，本机悬浮窗有独立的透明布局，管理端富文本工具栏经 `styles-admin.css` 统一加载。
 
 - `css/admin/gift-display.css` 按序加载 `gift-display/common.css`、`history.css`、`export.css`、`settings.css`。
 - `css/admin/live-components.css` 按序加载 `live-components/workspace.css`、`controls.css`、`danmaku-settings.css`、`danmaku-library.css`、`panels.css`、`clock.css`。

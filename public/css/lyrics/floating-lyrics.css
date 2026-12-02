@@ -1,0 +1,120 @@
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+html, body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: transparent;
+}
+
+body {
+  font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+  user-select: none;
+  -webkit-app-region: drag;
+}
+
+.sheet {
+  position: absolute;
+  inset: 5px clamp(12px, 2.4vw, 32px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  opacity: var(--opacity);
+  font-family: var(--family);
+  font-weight: var(--weight);
+}
+
+body[data-orientation="vertical"] .sheet {
+  writing-mode: vertical-rl;
+  inset: clamp(12px, 2.4vh, 32px) 5px;
+}
+
+.lane {
+  --align: center;
+  --edge: 50%;
+  min-inline-size: 0;
+  container-type: size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+}
+
+body[data-align="left"] .lane,
+body[data-layout="double"][data-align="stagger"] .lane:first-child { --align: flex-start; --edge: 0%; }
+body[data-align="right"] .lane,
+body[data-layout="double"][data-align="stagger"] .lane:nth-child(2) { --align: flex-end; --edge: 100%; }
+body[data-layout="single"] .sheet { grid-template-rows: minmax(0, 1fr); }
+body[data-layout="single"] .lane:nth-child(2),
+body[data-translation="false"] .translation,
+.translation:has(> span:empty) { display: none; }
+
+.line, .translation {
+  display: flex;
+  justify-content: var(--align);
+  color: var(--unsung);
+  -webkit-text-stroke: var(--stroke-width) var(--stroke);
+  paint-order: stroke fill;
+  white-space: pre;
+}
+
+.line {
+  font-size: min(var(--size), 82cqb);
+  line-height: 1.2;
+}
+
+body[data-translation="true"] .lane:has(.translation > span:not(:empty)) .line {
+  font-size: min(var(--size), calc((100cqb - 2px) / 1.68));
+}
+.lane[data-role="current"] .phrase { color: var(--sung); }
+.lane[data-timed="true"] .phrase { color: var(--unsung); }
+body[data-dim-next="true"] .lane[data-role="next"] { opacity: .65; }
+.phrase, .translation > span {
+  flex: none;
+  transform: scale(var(--fit, 1));
+  transform-origin: var(--edge) center;
+}
+body[data-orientation="vertical"] :is(.phrase, .translation > span) {
+  transform-origin: center var(--edge);
+}
+
+body[data-shadow="true"] .line,
+body[data-shadow="true"] .translation { text-shadow: 0 1px 2px #111922d9, 0 3px 6px #111922a8; }
+
+.floating-word {
+  position: relative;
+  display: inline-block;
+}
+
+.floating-word-ink {
+  position: absolute;
+  inset: 0;
+  color: var(--sung);
+  -webkit-text-stroke: 0;
+  text-shadow: none;
+  clip-path: inset(0 100% 0 0);
+}
+
+.translation {
+  min-block-size: 1.2em;
+  margin-block-start: 2px;
+  font-size: min(calc(var(--size) * .4), 23cqb);
+  font-weight: 600;
+  line-height: 1.2;
+  -webkit-text-stroke-width: calc(var(--stroke-width) * .6);
+}
+
+.notice {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  color: #f1f2ed;
+  font: 600 17px/1.5 "Microsoft YaHei UI", sans-serif;
+  letter-spacing: .06em;
+  -webkit-text-stroke: 1.5px #29323c;
+  paint-order: stroke fill;
+  text-shadow: 0 1px 4px #10151eaa;
+}

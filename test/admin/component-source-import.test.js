@@ -84,19 +84,18 @@ async function changeNumber(page, name, value) {
 }
 
 test('an imported queue CSS retries after a title edit and renders the same border in the published source', async t => {
-  const { page, fixture, context, listStyles } = await setup(t);
+  const { page, fixture, context } = await setup(t);
   const { picker, dialog } = await openImport(page, 'queue');
   const chooser = page.waitForEvent('filechooser');
   await dialog.getByRole('button', { name: '选择文件', exact: true }).click();
   await (await chooser).setFiles({ name: 'queue.css', mimeType: 'text/css',
     buffer: Buffer.from('#queueContent { border-top: 13px solid rgb(9, 78, 101) !important; }') });
-  await saveStyle(dialog, '测试点歌板');
-  const [style] = await listStyles();
   let requests = 0;
-  await page.route(`${fixture.origin}${style.config.cssStyle.src}`, route => ++requests === 1
+  await page.route(`${fixture.origin}/component-web/*/queue.css`, route => ++requests === 1
     ? route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*', 'cache-control': 'no-store' } })
     : route.continue());
-  await picker.getByRole('button', { name: '添加到画布：测试点歌板', exact: true }).click();
+  await saveStyle(dialog, '测试点歌板');
+  await picker.waitFor({ state: 'hidden' });
   const status = page.locator('.scene-editor-item .component-preview-load-state');
   await status.filter({ hasText: 'CSS 无法加载' }).waitFor();
   const frame = await (await page.locator('.scene-editor-item iframe').elementHandle()).contentFrame();
@@ -125,7 +124,7 @@ test('file CSS and bundled HTML import, replace in place and survive publication
   const native = (await listStyles())[0];
   assert.equal(native.type, 'clock');
   assert.equal(native.config.cssStyle.engine, 'native');
-  await picker.getByRole('button', { name: '添加到画布：合成 CSS 时钟', exact: true }).click();
+  await picker.waitFor({ state: 'hidden' });
   const clock = page.frameLocator('.scene-editor-item iframe');
   await clock.locator('.clock-time').waitFor();
   await changeNumber(page, 'X', 96);
@@ -167,8 +166,7 @@ test('file CSS and bundled HTML import, replace in place and survive publication
   assert.equal(imported.type, 'browser');
   assert.equal(imported.category, 'clock');
   assert.match(imported.config.url, /\/widgets\/index\.html$/);
-  assert.equal(await library.locator('iframe').count(), 0, 'Library cards do not execute third-party HTML.');
-  await library.getByRole('button', { name: '更换「合成 CSS 时钟」的样式：合成 HTML 时钟', exact: true }).click();
+  await library.waitFor({ state: 'hidden' });
   await clock.locator('#clock').filter({ hasText: '配套时钟 12:34:56' }).waitFor();
   await desktop.waitForFunction(() => window.controllers.canvas.getState().draft.document.items[0].type === 'browser');
   const replaced = (await readItems())[0];
@@ -211,12 +209,15 @@ test('file CSS and bundled HTML import, replace in place and survive publication
     buffer: Buffer.from('<!doctype html><h1 id="replacement"></h1><script>document.querySelector("#replacement").textContent = "第二套 HTML 时钟";</script>'),
   });
   await saveStyle(replacementImport.dialog, '第二套 HTML 时钟');
-  await replacementImport.picker.getByRole('button', { name: '添加到画布：第二套 HTML 时钟', exact: true }).waitFor();
-  await replacementImport.picker.getByRole('button', { name: '关闭', exact: true }).click();
+  await replacementImport.picker.waitFor({ state: 'hidden' });
+  await page.frameLocator('.scene-editor-item iframe[src$="/replacement.html"]').getByText('第二套 HTML 时钟', { exact: true }).waitFor();
+  await page.getByRole('button', { name: '移除组件', exact: true }).click();
+  await page.locator(`.preview-canvas-layer[data-item-id="${original.id}"] .preview-canvas-layer-select`).click();
   const beforeSecondReplacement = (await readItems())[0];
   await page.getByRole('button', { name: '更换样式', exact: true }).click();
   const browserLibrary = page.getByRole('dialog', { name: '浏览器源样式', exact: true });
   await browserLibrary.getByRole('button', { name: '更换「合成 CSS 时钟」的样式：合成 HTML 时钟', exact: true }).waitFor();
+  assert.equal(await browserLibrary.locator('iframe').count(), 0, 'Library cards do not execute third-party HTML.');
   await browserLibrary.getByRole('button', { name: '更换「合成 CSS 时钟」的样式：第二套 HTML 时钟', exact: true }).click();
   await clock.getByText('第二套 HTML 时钟', { exact: true }).waitFor();
   await desktop.waitForFunction(() => window.controllers.canvas.getState().draft.document.items[0].appearance.config.url.endsWith('/replacement.html'));
@@ -239,13 +240,13 @@ test('pasted blivechat and selected BLC CSS style real scene danmaku after reloa
   await pasted.dialog.getByLabel('作者提供的网址或代码', { exact: true }).fill('yt-live-chat-text-message-renderer { background-image: url("images/frame.webp"); } yt-live-chat-text-message-renderer #message { color: rgb(140, 26, 91) !important; }');
   await pasted.dialog.locator('input[webkitdirectory]').setInputFiles(resources);
   await saveStyle(pasted.dialog, '合成 blivechat 弹幕');
-  await pasted.picker.getByRole('button', { name: '添加到画布：合成 blivechat 弹幕', exact: true }).click();
+  await pasted.picker.waitFor({ state: 'hidden' });
   const selected = await openImport(page, 'danmaku');
   await selected.dialog.locator('input[type="file"]:not([webkitdirectory])').setInputFiles({
     name: 'chat.css', mimeType: 'text/css', buffer: Buffer.from('.danmaku-message { color: rgb(19, 99, 155) !important; }'),
   });
   await saveStyle(selected.dialog, '合成 BLC 弹幕');
-  await selected.picker.getByRole('button', { name: '添加到画布：合成 BLC 弹幕', exact: true }).click();
+  await selected.picker.waitFor({ state: 'hidden' });
   assert.deepEqual((await listStyles()).map(style => style.config.cssStyle.engine).sort(), ['blc', 'blivechat']);
   assert.equal(await page.locator('.scene-editor-item').count(), 2);
   await publish(page);
@@ -303,6 +304,27 @@ test('browser source addresses imported as styles render, publish and receive no
   assert.ok(requests.length >= 2);
   assert.ok(requests.every(headers => !headers.authorization && !headers.referer), 'Third-party sources receive no desktop authorization or referrer.');
   assert.deepEqual(errors, []);
+});
+
+test('pasting a web address in the clock inspector replaces the selected layer in place', async t => {
+  const { fixture, page, context, readItems } = await setup(t);
+  const url = `${fixture.origin}/synthetic-clock`;
+  await context.route(url, route => route.fulfill({ contentType: 'text/html', body: '<p>Pasted clock</p>' }));
+  await page.getByRole('button', { name: '添加组件', exact: true }).click();
+  const picker = page.getByRole('dialog', { name: '添加组件', exact: true });
+  await picker.locator('[data-category="clock"]').click();
+  await picker.locator('[data-picker-style]').first().click();
+  await page.getByRole('button', { name: '更换样式 / 添加素材', exact: true }).click();
+  const [original] = await readItems();
+  await page.getByRole('dialog', { name: '时钟底图样式' }).locator('.component-style-add').click();
+  const dialog = page.getByRole('dialog', { name: '添加第三方样式' });
+  await dialog.getByText('粘贴网址或代码', { exact: true }).click();
+  await dialog.getByLabel('作者提供的网址或代码').fill(url);
+  await dialog.getByRole('button', { name: '添加样式', exact: true }).click();
+  await page.frameLocator('.scene-editor-item iframe').getByText('Pasted clock').waitFor();
+  const [replaced] = await readItems();
+  assert.equal(replaced.id, original.id);
+  assert.equal(replaced.appearance.config.url, url);
 });
 
 test('simple import saves nothing after cancellation or an invalid paste, then saves pasted HTML', { timeout: 30000 }, async t => {

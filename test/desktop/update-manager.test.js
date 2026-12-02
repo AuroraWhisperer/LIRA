@@ -50,6 +50,17 @@ test('packaged startup leaves the update feed to app-update.yml and enables auto
   assert.equal(updater.disableDifferentialDownload, false);
 });
 
+test('workspace relaunch suppresses installation for both an existing package and a download finishing during drain', async t => {
+  const { manager, updater } = loadUpdateManager(t);
+  updater.emit('update-downloaded', { version: '6.5.0' });
+  manager.suppressInstallForWorkspaceRelaunch();
+  assert.equal(updater.autoInstallOnAppQuit, false);
+  updater.emit('update-downloaded', { version: '6.5.0' });
+  assert.equal(updater.autoInstallOnAppQuit, false);
+  assert.equal(manager.getUpdateState().canInstall, true);
+  assert.equal((await manager.installUpdate()).status, 'downloaded');
+});
+
 test('the delayed startup check preserves a package downloaded by an earlier manual check', async t => {
   const { createDesktopUpdateController } = require('../../src/electron/desktop-update-controller');
   const { manager, updater, app } = loadUpdateManager(t);
@@ -119,6 +130,47 @@ test('download failure and retry discard the previous progress before accepting 
   assert.equal(states.at(-2).progress, null);
   assert.equal(state.status, 'error');
   assert.equal(state.progress, null);
+});
+
+test('a fresh automatic download measures speed only between its own progress events', async t => {
+  const { manager, updater } = loadUpdateManager(t);
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+  updater.checkForUpdates = async () => { updater.emit('update-available', { version: '5.2.8' }); };
+  const mib = 1024 * 1024;
+  function progress(transferred) {
+    updater.emit('download-progress', { transferred, total: 10 * mib });
+    return manager.getUpdateState().progress.speed;
+  }
+  await manager.checkForUpdates();
+  progress(mib);
+  updater.emit('error', new Error('interrupted'));
+  t.mock.timers.tick(60_000);
+  await manager.checkForUpdates();
+  assert.equal(progress(4 * mib), 0);
+  t.mock.timers.tick(2_000);
+  assert.equal(progress(5 * mib), mib / 2);
+});
+
+test('checking or downloading again during an automatic transfer preserves progress and shares its completion', async t => {
+  const { manager, updater, states } = loadUpdateManager(t);
+  const transfer = Promise.withResolvers();
+  updater.checkForUpdates = t.mock.fn(async () => {
+    updater.emit('checking-for-update');
+    updater.emit('update-available', { version: '5.2.8' });
+    return { downloadPromise: transfer.promise };
+  });
+  updater.downloadUpdate = t.mock.fn(() => transfer.promise);
+  await manager.checkForUpdates();
+  updater.emit('download-progress', { percent: 60, transferred: 600, total: 1000 });
+  const repeat = manager.downloadUpdate();
+  const checked = await manager.checkForUpdates();
+  assert.equal(checked.progress?.transferred, 600);
+  updater.emit('update-downloaded', { version: '5.2.8' });
+  transfer.resolve();
+  assert.equal((await repeat).canInstall, true);
+  assert.equal(updater.checkForUpdates.mock.callCount(), 1);
+  assert.equal(updater.downloadUpdate.mock.callCount(), 0);
+  assert.equal(states.filter(s => s.status === 'downloading').length, 1);
 });
 
 test('automatic download rejection is handled after the update check has returned', async t => {

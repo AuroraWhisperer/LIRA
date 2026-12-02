@@ -317,12 +317,10 @@ test('scrapbook PNG preserves both time glyphs beside a wrapped event label', { 
   assert.ok(visible, 'glyph pixels in each exported time slot survive the longer label');
 });
 
-test('prepare-shutdown waits for the weekly IndexedDB transaction before a single acknowledgement', async t => {
-  const { app, page } = await fixture(t);
+test('prepare-shutdown waits for a selected image and the weekly IndexedDB transaction before a single acknowledgement', async t => {
+  const { app, page, assets } = await fixture(t);
   await app.evaluate(({ ipcMain }) => {
-    global.weeklyScheduleTest.acks = 0;
     global.weeklyScheduleTest.playbackWrites = 0;
-    ipcMain.handle('playback:flush-ack', () => ++global.weeklyScheduleTest.acks);
     ipcMain.handle('playback:save-state', () => {
       ++global.weeklyScheduleTest.playbackWrites;
       return { saved: true };
@@ -344,6 +342,11 @@ test('prepare-shutdown waits for the weekly IndexedDB transaction before a singl
         return flushWeeklySchedule();
       },
     }).init();
+  });
+  assert.equal((await app.evaluate(() => global.weeklyScheduleTest.flushRenderer(true))).status, 'ack');
+
+  await page.evaluate(async () => {
+    window.startedWeeklyFlush = false;
     const db = await new Promise(resolve => {
       const open = indexedDB.open('lira.weeklySchedule');
       open.onsuccess = () => resolve(open.result);
@@ -355,34 +358,40 @@ test('prepare-shutdown waits for the weekly IndexedDB transaction before a singl
     }
     next();
     window.releaseWeeklyWrite = () => { hold = false; db.close(); };
-    const title = document.querySelector('[data-weekly-field="title"]');
-    title.value = 'pending edit';
-    title.dispatchEvent(new Event('input', { bubbles: true }));
+    const read = FileReader.prototype.readAsDataURL;
+    FileReader.prototype.readAsDataURL = function (file) {
+      window.releaseImageRead = () => read.call(this, file);
+    };
   });
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('app:prepare-shutdown'));
+  const portrait = page.locator('[data-weekly-asset="portrait"]');
+  await portrait.setInputFiles(assets.png);
+  await page.waitForFunction(() => typeof window.releaseImageRead === 'function');
+  await app.evaluate(() => { global.weeklyScheduleTest.finalFlush = global.weeklyScheduleTest.flushRenderer(); });
   try {
     await page.waitForFunction(() => window.startedWeeklyFlush);
   } finally {
     releaseRestore();
   }
-  await page.evaluate(() => window.playbackInit);
-  assert.equal(await app.evaluate(() => global.weeklyScheduleTest.acks), 0);
+  assert.equal(await app.evaluate(() => global.weeklyScheduleTest.acks), 1);
   await page.evaluate(() => {
     const title = document.querySelector('[data-weekly-field="title"]');
     title.value = 'final edit';
     title.dispatchEvent(new Event('input', { bubbles: true }));
-    window.releaseWeeklyWrite();
   });
-  await saved(page);
-  await app.evaluate(async () => {
-    const end = Date.now() + 2000;
-    while (!global.weeklyScheduleTest.acks && Date.now() < end) await new Promise(resolve => setTimeout(resolve, 10));
-  });
+  await page.evaluate(() => window.releaseImageRead());
+  await page.waitForFunction(() => !document.querySelector('[data-weekly-asset="portrait"]').disabled);
   assert.equal(await app.evaluate(() => global.weeklyScheduleTest.acks), 1);
+  await page.evaluate(() => window.releaseWeeklyWrite());
+  assert.equal((await app.evaluate(() => global.weeklyScheduleTest.finalFlush)).status, 'ack');
+  assert.equal(await app.evaluate(() => global.weeklyScheduleTest.acks), 2);
+  await page.evaluate(() => window.playbackInit);
+  await saved(page);
   assert.equal(await app.evaluate(() => global.weeklyScheduleTest.playbackWrites), 0);
   await page.reload();
   await page.locator('[data-weekly-action="export"]:enabled').waitFor();
   assert.equal(await page.locator('[data-weekly-field="title"]').inputValue(), 'final edit');
+  const restored = await page.locator('[data-weekly-upload-slot="portrait"] img').getAttribute('src');
+  assert.equal(restored, 'data:image/png;base64,' + await fs.readFile(assets.png, 'base64'));
 });
 
 test('magazine PNGs fit long program text and a wrapped badge while keeping both starting hours visible', { timeout: 45000 }, async t => {
@@ -556,6 +565,12 @@ test('WebP assets export through the real bridge and rejected SVG replacements p
   await uploadAsset(page, 'icon', { name: 'good.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(SVG) });
   const original = await page.locator('[data-weekly-upload-slot="icon"] img').getAttribute('src');
   await page.locator('.weekly-upload-details > summary').click();
+  await page.evaluate(async () => {
+    const { flushWeeklySchedule } = await import('/js/admin/weekly-schedule.js');
+    document.addEventListener('change', event => {
+      if (event.target.matches('[data-weekly-asset="icon"]')) window.iconFlush = flushWeeklySchedule();
+    });
+  });
   for (const source of [
     '<svg xmlns="http://www.w3.org/2000/svg"><script>window.svgAttack=1</script></svg>',
     '<svg xmlns="http://www.w3.org/2000/svg"><use href="https://invalid-weekly-asset.test/icon.svg#shape"/></svg>',
@@ -564,6 +579,7 @@ test('WebP assets export through the real bridge and rejected SVG replacements p
     await input.setInputFiles({ name: 'unsafe.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(source) });
     await input.locator(':scope:enabled').waitFor();
     await page.locator('[data-weekly-error]:not([hidden])').waitFor();
+    assert.equal(await page.evaluate(() => window.iconFlush), false);
     assert.equal(await page.locator('[data-weekly-upload-slot="icon"] img').getAttribute('src'), original);
   }
   assert.equal(await page.evaluate(() => window.svgAttack), undefined);

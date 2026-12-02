@@ -3,6 +3,7 @@
 const { normalizeStyleParameters } = require('../shared/component-style-parameters');
 const { normalizeClockStyleOptions } = require('./clock-contract');
 const { NOW_PLAYING_FIELDS } = require('../../public/js/shared/now-playing-appearance.js');
+const { BUNNY_OPENING_FIELDS } = require('../../public/js/shared/opening-appearance.js');
 const { LYRIC_VISUAL_DEFAULTS } = require('../../public/js/shared/advanced-lyric-appearance.js');
 
 // Page capabilities select fields, never a whole runtime object or settings prefix.
@@ -112,6 +113,7 @@ const LYRIC_TIMELINE = {
 };
 const NOW_PLAYING = { ...fields('source trackTitle coverUrl playing'), artists: [true] };
 const NOW_PLAYING_CONFIG = fields(Object.keys(NOW_PLAYING_FIELDS).join(' '));
+const BUNNY_OPENING_DISPLAY = fields([...Object.keys(BUNNY_OPENING_FIELDS), 'bunnyPetUrl', 'bunnyLogoUrl'].join(' '));
 const WHEEL = {
   entries: [fields('label weight')],
   spin: fields('id index startedAt durationMs turns'),
@@ -130,6 +132,12 @@ const GAME_STATES = {
   'number-bomb': fields('min max lastGuess turn winner'),
   gomoku: { ...fields('size turn winner'), board: [[true]] },
   'draw-guess': DRAW_STATE,
+};
+const GAME_SESSION = {
+  ...fields('game restartBlocked sessionId eventRevision'), winner: fields('uid'), danmaku: [DANMAKU_ITEM],
+};
+const GAME_PATCH = {
+  ...fields('type sessionId eventRevision round restartBlocked'), item: DANMAKU_ITEM, avatar: fields('uid avatarUrl'),
 };
 const STATE_SCHEMAS = {
   queue: { queue: { current: QUEUE_ITEM, waiting: [QUEUE_ITEM],
@@ -177,7 +185,7 @@ const RESPONSE_SCHEMAS = {
       session: fields('state stale startedAt endedAt'),
       items: [
         {
-          ...fields('id period giftId giftName giftCategory imagePath target label displayStyle textTemplate textImagePosition textImageFormat textPendingColor textReceivedColor count todayCount remaining completed progress startAt'),
+          ...fields('id period giftId giftName giftCategory imagePath target displayStyle textTemplate textImagePosition textImageFormat textPendingColor textReceivedColor count todayCount remaining completed progress startAt'),
           textRuns: [fields('text bold italic underline stroke shadow fontSize fontFamily color')],
         },
       ],
@@ -226,8 +234,12 @@ const RESPONSE_SCHEMAS = {
   opening: {
     '/api/opening/config': {
       ...fields('enabled style title subtitle name footer quality trackMotion showNotes showEq audio volume audioUrl characterUrl pixelCharacterUrl'),
-      styles: Object.fromEntries(['classic', 'pixel-cassette'].map(style => [style,
-        fields('style title subtitle name footer quality trackMotion showNotes showEq audio volume audioUrl characterUrl pixelCharacterUrl')])),
+      ...BUNNY_OPENING_DISPLAY,
+      styles: {
+        ...Object.fromEntries(['classic', 'pixel-cassette'].map(style => [style,
+          fields('style title subtitle name footer quality trackMotion showNotes showEq audio volume audioUrl characterUrl pixelCharacterUrl')])),
+        'bunny-loading': { style: true, ...BUNNY_OPENING_DISPLAY },
+      },
     },
   },
 };
@@ -302,7 +314,7 @@ function select(value, schema) {
 
 function projectGameSession(session) {
   if (!session || !Object.hasOwn(GAME_STATES, session.game)) return null;
-  const result = select(session, { ...fields('game restartBlocked sessionId eventRevision'), winner: fields('uid'), danmaku: [DANMAKU_ITEM] });
+  const result = select(session, GAME_SESSION);
   result.state = select(session.state, GAME_STATES[session.game]);
   if (session.game === 'draw-guess' && result.state) {
     if (result.state.answerRevealed !== true) result.state.revealedAnswer = '';
@@ -387,8 +399,7 @@ function projectWebSocketPayload(principal, payload) {
   }
   if (payload.type === 'game:patch') {
     if (scope !== 'games') return null;
-    const result = select(payload, { ...fields('type sessionId eventRevision round restartBlocked'),
-      item: DANMAKU_ITEM, avatar: fields('uid avatarUrl') });
+    const result = select(payload, GAME_PATCH);
     if (payload.state) {
       const { canvas, ...stateSchema } = DRAW_STATE;
       result.state = select(payload.state, stateSchema);

@@ -6,6 +6,8 @@ import { bindCopyUrl } from '../shared/copy-url.js';
 import { renderSaveStatus } from '../shared/save-status.js';
 import { openComponentPreview } from './component-preview-dialog.js';
 import { mountOpeningStylePicker } from './opening-style-picker.js';
+import { mountBunnyOpeningSettings } from './bunny-opening-settings.js';
+import { requestOpeningSettings } from './opening-settings-api.js';
 import { refreshOnPanelReturn } from './panel-visibility.js';
 import { stateService } from './state.js';
 import {
@@ -53,7 +55,7 @@ function openingSettingsPayload(config) {
   return {
     openingEnabled: config.enabled ? 'true' : 'false',
     openingStyle: style,
-    ...openingStyleSettingsPatch(style, Object.fromEntries(Object.keys(OPENING_STYLE_SETTING_KEYS[style])
+    ...openingStyleSettingsPatch(style, Object.fromEntries(Object.keys(OPENING_STYLE_SETTING_KEYS[style]).filter(key => Object.hasOwn(config, key))
       .map(key => [key, typeof config[key] === 'boolean' || key === 'volume' ? String(config[key]) : config[key]]))),
   };
 }
@@ -131,6 +133,8 @@ function initStartAnimation() {
   let receivedSettingsSignature = openingSettingsSignature(stateService.getAppState()?.settings);
   let settingsRefreshPending = false;
   let picker;
+  const bunnyHost = root.getElementById('openingBunnySettings');
+  let bunnyEditor;
 
   const setSaveState = (state) => {
     renderSaveStatus(saveStatus, state === 'auto' ? 'idle' : state);
@@ -141,9 +145,13 @@ function initStartAnimation() {
   };
 
   const updateMediaConfig = (config) => {
-    characterNames = { classic: config.characterName || '', 'pixel-cassette': config.pixelCharacterName || '' };
+    characterNames = { classic: config.styles?.classic?.characterName ?? config.characterName ?? '',
+      'pixel-cassette': config.styles?.['pixel-cassette']?.pixelCharacterName ?? config.pixelCharacterName ?? '' };
     for (const [style, value] of Object.entries(config.styles || { [config.style]: config })) {
-      styleConfigs[style] = { ...styleConfigs[style], audioName: value.audioName };
+      if (style === 'bunny-loading') {
+        styleConfigs[style] = value;
+        bunnyEditor?.receive(value);
+      } else styleConfigs[style] = { ...styleConfigs[style], audioName: value.audioName };
     }
     if (audioName) audioName.textContent = styleConfigs[activeStyle]?.audioName || '未上传音乐';
   };
@@ -151,16 +159,28 @@ function initStartAnimation() {
   const render = () => {
     const config = readStartAnimationConfig(root);
     const pixelStyle = config.style === 'pixel-cassette';
+    const bunnyStyle = config.style === 'bunny-loading';
+    if (bunnyHost) {
+      bunnyHost.hidden = !bunnyStyle;
+      const profile = styleConfigs['bunny-loading'];
+      if (bunnyStyle && profile && !bunnyEditor) {
+        bunnyEditor = mountBunnyOpeningSettings(bunnyHost, { initial: profile, request: requestOpeningSettings, inlinePreview: true });
+      }
+    }
+    for (const id of ['openingEffectsSection', 'openingMusicSection']) {
+      const section = root.getElementById(id);
+      if (section) section.hidden = bunnyStyle;
+    }
     for (const id of ['openingCopyHeading', 'openingCopyFields']) {
       const field = root.getElementById(id);
-      if (field) field.hidden = pixelStyle;
+      if (field) field.hidden = pixelStyle || bunnyStyle;
     }
     const pixelHint = root.getElementById('openingPixelHint');
     if (pixelHint) pixelHint.hidden = !pixelStyle;
     const trackField = root.getElementById('openingTrackMotionField');
     if (trackField) trackField.hidden = pixelStyle;
     const characterSection = root.getElementById('openingCharacterSection');
-    if (characterSection) characterSection.hidden = false;
+    if (characterSection) characterSection.hidden = bunnyStyle;
     if (characterName) characterName.textContent = characterNames[config.style]
       || (pixelStyle ? '未上传大头贴' : '未上传人物图');
     const characterHeading = root.getElementById('openingCharacterHeading');
@@ -222,7 +242,7 @@ function initStartAnimation() {
     const setting = field ? OPENING_STYLE_SETTING_KEYS[activeStyle][field] : controlId;
     const payload = openingSettingsPayload(config);
     if (!Object.hasOwn(payload, setting)) return;
-    styleConfigs[activeStyle] = { ...styleConfigs[activeStyle], ...config };
+    if (activeStyle !== 'bunny-loading') styleConfigs[activeStyle] = { ...styleConfigs[activeStyle], ...config };
     pendingSettings[setting] = payload[setting];
     setSaveState(saveInFlight ? 'saving' : 'pending');
     window.clearTimeout(persistTimer);
@@ -256,7 +276,7 @@ function initStartAnimation() {
       });
       const payload = await readApiResponse(response, '开播配置读取失败');
       if (!payload.data) throw new Error('开播配置读取失败');
-      activeStyle = payload.data.style === 'pixel-cassette' ? 'pixel-cassette' : 'classic';
+      activeStyle = Object.hasOwn(OPENING_STYLE_SETTING_KEYS, payload.data.style) ? payload.data.style : 'classic';
       styleConfigs = payload.data.styles || { classic: payload.data,
         'pixel-cassette': { ...OPENING_DEFAULTS, style: 'pixel-cassette' } };
       setFormConfig(root, { ...payload.data, ...styleConfigs[activeStyle], style: activeStyle });
@@ -274,7 +294,7 @@ function initStartAnimation() {
   };
 
   const handleConfigChange = (event) => {
-    if (!hydrated) return;
+    if (!hydrated || (bunnyEditor && bunnyHost.contains(event.target))) return;
     if (event?.target?.id === 'openingStyle' && event.target.value !== activeStyle) {
       const enabled = root.getElementById('openingEnabled').checked;
       activeStyle = event.target.value;
@@ -316,6 +336,7 @@ function initStartAnimation() {
     if (hydrated) void requestSettingsRefresh();
   });
   window.addEventListener('pagehide', stopFocusRefresh, { once: true });
+  window.addEventListener('pagehide', () => bunnyEditor?.dispose(), { once: true });
   window.addEventListener('app:settings-state', (event) => {
     const signature = openingSettingsSignature(event.detail);
     if (signature === receivedSettingsSignature) return;
@@ -344,7 +365,7 @@ function initStartAnimation() {
     if (!hydrated) return;
     try {
       if (picker.isImported()) await picker.useImported();
-      else if (await persist()) openComponentPreview({ id: 'opening' });
+      else if (await persist() && (!bunnyEditor || await bunnyEditor.flush())) openComponentPreview({ id: 'opening' });
     } catch (error) { toast(error.message); }
   });
 

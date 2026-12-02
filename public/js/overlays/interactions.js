@@ -46,7 +46,9 @@ const socket = createOverlaySocket({
     client.reset();
     refresh();
   },
-  onClose() {
+  onClose(_event, wasOpen) {
+    if (!wasOpen) return;
+    clearTimeout(retry);
     client.reset();
   },
   onMessage(payload) {

@@ -89,15 +89,24 @@ test('tasks are visible and actionable only by the owning streamer identity', as
   const own = seedTask(f.store, 'own-task', '42');
   const foreign = seedTask(f.store, 'foreign-task', '43');
   assert.deepEqual(f.service.getState().tasks.map((task) => task.id), [own.id]);
+  const longId = 'x'.repeat(65);
+  for (let i = 0; i < 50; i += 1) seedTask(f.store, i === 1 ? longId : `recent-${i}`, '42');
+  const history = f.service.getState({ taskId: own.id });
+  assert.equal(history.tasks.length, 50);
+  assert.ok(!history.tasks.some((task) => task.id === own.id));
+  assert.equal(history.task.id, own.id);
+  assert.equal(f.service.getState({ taskId: 'recent-0' }).task.id, 'recent-0');
   assert.throws(() => f.service.getState({ taskId: foreign.id }), { code: 'LOTTERY_TASK_NOT_FOUND' });
   for (const action of ['draw', 'resume']) {
     assert.throws(() => f.service.actOnTask({ taskId: foreign.id, action, revision: foreign.revision }),
       { code: 'LOTTERY_TASK_NOT_FOUND' });
   }
-  assert.throws(() => f.service.getState({ taskId: 'x'.repeat(65) }), { code: 'LOTTERY_TASK_NOT_FOUND' });
+  assert.throws(() => f.service.getState({ taskId: longId }), { code: 'LOTTERY_TASK_NOT_FOUND' });
   assert.equal(f.requests.length, 0, 'a foreign task never reaches the upstream account');
   f.setIdentity({ streamerId: '43', authorizationEpoch: 1 });
   assert.deepEqual(f.service.getState().tasks.map((task) => task.id), [foreign.id]);
+  f.db.prepare('UPDATE lottery_tasks SET rules_json = ? WHERE id = ?').run('{', own.id);
+  assert.throws(() => f.service.getState({ taskId: own.id }), { code: 'LOTTERY_TASK_NOT_FOUND' });
   f.setIdentity({ streamerId: '43' });
   assert.throws(() => f.service.getState(), { code: 'LOTTERY_IDENTITY_UNAVAILABLE' });
 });
@@ -173,7 +182,17 @@ test('candidate count snapshots reflect writes, rollback, other connections and 
     other.prepare('UPDATE lottery_evidence SET uid = ? WHERE scan_id = ?').run('999', task.activeScanId);
     assert.equal(count(), 0, 'another connection invalidates the snapshot without a task revision change');
 
-    f.store.beginScan({ id: 'replacement-scan', taskId: task.id, sessionEpoch: 2, sources: ['comment'], startedAtMs: 3000 });
+    // Switch the active scan on the other connection after this poll has selected its task revision.
+    const otherStore = createDynamicLotteryStore(other);
+    const getResult = f.drawStore.getResult;
+    f.drawStore.getResult = (taskId) => {
+      f.drawStore.getResult = getResult;
+      otherStore.beginScan({ id: 'replacement-scan', taskId, sessionEpoch: 2, sources: ['comment'], startedAtMs: 3000 });
+      return getResult(taskId);
+    };
+    const selected = f.service.getState({ taskId: task.id }).task;
+    assert.equal(selected.revision, task.revision);
+    assert.equal(selected.scan.status, 'completed');
     assert.equal(count(), null);
     f.store.commitPage({
       taskId: task.id, scanId: 'replacement-scan', source: 'comment', expectedCursor: null,

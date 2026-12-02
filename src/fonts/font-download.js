@@ -2,6 +2,7 @@
 
 const crypto = require('node:crypto');
 const yauzl = require('yauzl');
+const { createDownloadIdleTimeout } = require('../shared/download-idle-timeout');
 
 const DOWNLOAD_HOSTS = new Set([
   'cdn.jsdelivr.net', 'raw.githubusercontent.com', 'github.com',
@@ -18,7 +19,7 @@ function isFont(bytes, format) {
     : format === 'ttf' && bytes.readUInt32BE(0) === 0x00010000);
 }
 
-async function readLimited(stream, limit, signal) {
+async function readLimited(stream, limit, signal, onProgress) {
   const chunks = [];
   let size = 0;
   for await (const chunk of stream) {
@@ -26,11 +27,12 @@ async function readLimited(stream, limit, signal) {
     size += chunk.length;
     if (size > limit) throw new Error('FONT_SIZE_INVALID');
     chunks.push(chunk);
+    onProgress?.(size);
   }
   return Buffer.concat(chunks);
 }
 
-async function fetchSource(source, fetch, signal) {
+async function fetchSource(source, fetch, { signal, progress }) {
   let url = new URL(source.url);
   for (let redirects = 0; redirects <= 5; redirects++) {
     if (url.protocol !== 'https:' || url.username || url.password || url.port
@@ -51,7 +53,7 @@ async function fetchSource(source, fetch, signal) {
       await response.body?.cancel();
       throw new Error('FONT_SIZE_INVALID');
     }
-    const bytes = await readLimited(response.body, source.downloadSize, signal);
+    const bytes = await readLimited(response.body, source.downloadSize, signal, progress);
     if (bytes.length !== source.downloadSize) throw new Error('FONT_SIZE_INVALID');
     return bytes;
   }
@@ -77,10 +79,12 @@ async function extractFont(bytes, source, font, signal) {
 async function downloadFont(font, { fetch = globalThis.fetch, signal, timeoutMs = 300000 } = {}) {
   for (const source of font.sources) {
     signal.throwIfAborted();
-    const attempt = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
+    const attempt = createDownloadIdleTimeout(signal, timeoutMs);
     try {
-      let bytes = await fetchSource(source, fetch, attempt);
-      if (source.zipEntry) bytes = await extractFont(bytes, source, font, attempt);
+      let bytes = await fetchSource(source, fetch, attempt).finally(attempt.close);
+      attempt.signal.throwIfAborted();
+      if (source.zipEntry) bytes = await extractFont(bytes, source, font, signal);
+      signal.throwIfAborted();
       if (bytes.length !== font.size || sha256(bytes) !== font.sha256 || !isFont(bytes, font.format))
         throw new Error('FONT_HASH_INVALID');
       return bytes;

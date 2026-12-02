@@ -12,9 +12,7 @@ test('toolbox navigation and feature capabilities work without the legacy regist
   const runtime = await createToolboxRuntime();
   runtime.sandbox.window.AdminApp = {};
   const navigation = [];
-  const reconnects = [];
   let aiInits = 0;
-  let aiRefreshes = 0;
   let navigate;
   const querySelectorAll = runtime.root.querySelectorAll;
   runtime.root.querySelectorAll = (selector) =>
@@ -38,19 +36,15 @@ test('toolbox navigation and feature capabilities work without the legacy regist
     onNavigate: (page) => navigation.push(page),
     danmakuTool: {
       init: (options) => assert.equal(options.reconnectBilibili, reconnectBilibili),
-      refresh: (options) => reconnects.push(options.reconnectIfDisconnected),
     },
     aiAssistantSettings: {
       init: () => aiInits++,
-      refresh: () => aiRefreshes++,
     },
   });
   navigate();
   runtime.other.selectFeatureById('otherDanmakuFeature');
   assert.deepEqual(navigation, ['songAssistantPage', 'settingsPage']);
-  assert.deepEqual(reconnects, [true]);
   assert.equal(aiInits, 1);
-  assert.equal(aiRefreshes, 1);
 });
 
 test('explicit toolbox feature selection reopens and persists its collapsed group', async () => {

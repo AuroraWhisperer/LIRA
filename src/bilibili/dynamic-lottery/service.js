@@ -65,9 +65,9 @@ function createDynamicLotteryService({
     clock,
   });
 
-  function ownedTask(taskId, scope) {
+  function ownedTask(taskId, scope, listedTasks) {
     if (typeof taskId !== 'string' || taskId.length > 64) throw lotteryError('LOTTERY_TASK_NOT_FOUND');
-    const task = store.getTask(taskId);
+    const task = listedTasks?.find((entry) => entry.id === taskId) ?? store.getTaskForStreamer(scope.streamerId, taskId);
     if (!task || task.streamerId !== scope.streamerId) throw lotteryError('LOTTERY_TASK_NOT_FOUND');
     return task;
   }
@@ -133,9 +133,9 @@ function createDynamicLotteryService({
     const tasks = store.listTasks(scope.streamerId);
     const ownJob = active && sameIdentity(active.identity, scope) ? active : null;
     const selectedId = taskId || (ownJob ? ownJob.taskId : tasks[0]?.id);
-    const task = selectedId ? ownedTask(selectedId, scope) : null;
+    const task = selectedId ? ownedTask(selectedId, scope, tasks) : null;
     const result = task ? drawStore.getResult(task.id) : null;
-    const scan = task ? store.getActiveScan(task.id) : null;
+    const scan = task?.activeScanId ? store.getScan(task.activeScanId) : null;
     const candidateCount = getCandidateCount(task, scan, result, scope);
     return {
       tasks: tasks.map(summary),

@@ -108,6 +108,14 @@ export function mountGiftEffectComponent() {
   }
   mountSceneExtraClient(type, {
     onConfig(value) {
+      const previous = config.mediaStyle;
+      const next = value.mediaStyle;
+      if (frame && mediaPlayer && previous?.giftCaption && next?.giftCaption
+        && previous.id === next.id && previous.src === next.src) {
+        config = value;
+        mediaPlayer.configureMedallion(next);
+        return mediaPlayer.ready();
+      }
       if (mediaPlayer && !frame && config.resourceStyle?.preset === 'nautical-guard-thanks'
         && JSON.stringify(config.resourceStyle) === JSON.stringify(value.resourceStyle)) {
         config = value;

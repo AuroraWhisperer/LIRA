@@ -23,7 +23,7 @@ const track = {
 };
 const audioAt = (seconds, paused = false) => ({ currentTime: seconds, duration: 120, paused });
 
-async function fixture(t, intercept = async () => null) {
+async function fixture(t, intercept = async () => null, interceptTimeline = async () => null) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lira-lyric-recovery-'));
   const broadcasts = [];
   const runtime = buildMusicRuntime({
@@ -55,6 +55,9 @@ async function fixture(t, intercept = async () => null) {
         if (url.endsWith('/lyric-state')) {
           requests.push(body);
           const override = await intercept(body, runtime, requests.length);
+          if (override) return override;
+        } else if (url.endsWith('/lyric-timeline')) {
+          const override = await interceptTimeline();
           if (override) return override;
         }
         let status;
@@ -120,6 +123,80 @@ test('rebuilt sender recovers the same track immediately and ordinary ticks keep
   assert.equal(f.runtime.getLyricState(), state);
   assert.equal(rejected.nextGeneration, state.generation + 1);
   assert.equal(f.broadcasts.length, count, 'old packets must not be broadcast');
+});
+
+test('seek echoes share the requested generation while separate targets and transport changes publish immediately', async t => {
+  const f = await fixture(t);
+  const service = f.create();
+  await service.syncWindow(track, audioAt(0, true));
+  await service.syncWindow(track, audioAt(2, true), 'seeking');
+  await service.syncWindow(track, audioAt(2.05, true), 'seeking');
+  await service.syncWindow(track, audioAt(2.05, true), 'seeking');
+  f.tick();
+  await service.syncWindow(track, audioAt(2.05, true), 'timeupdate');
+  await service.syncWindow(track, audioAt(2.05, true), 'seeked');
+  await service.syncWindow(track, audioAt(2.05), 'transport');
+  const [first, second, resumed] = f.requests.slice(1);
+  assert.deepEqual(f.requests.slice(1).map(s => s.currentMs), [2000, 2050, 2050]);
+  assert.equal(second.generation, first.generation + 1);
+  assert.equal(resumed.generation, second.generation);
+  assert.equal(f.runtime.getLyricState().playing, true);
+});
+
+test('settling a paused seek retries a failed acknowledgement within its generation', async t => {
+  const f = await fixture(t, (_body, _runtime, count) => count === 2 ? new Response('', { status: 503 }) : null);
+  const service = f.create();
+  await service.syncWindow(track, audioAt(0, true));
+  await Promise.all([
+    service.syncWindow(track, audioAt(5, true), 'seeking'),
+    service.syncWindow(track, audioAt(5, true), 'seeked'),
+  ]);
+  assert.equal(f.requests.length, 3);
+  assert.equal(f.requests[2].generation, f.requests[1].generation);
+  assert.equal(f.runtime.getLyricState().currentMs, 5000);
+});
+
+test('a slow timeline preserves the order of different seeks on that track', async t => {
+  const timeline = Promise.withResolvers();
+  const f = await fixture(t, undefined, () => timeline.promise);
+  const service = f.create();
+  const loading = service.syncWindow(track, audioAt(0, true), 'loadedmetadata');
+  const seek = seconds => [
+    service.syncWindow(track, audioAt(seconds, true), 'seeking'),
+    service.syncWindow(track, audioAt(seconds, true), 'seeked'),
+  ];
+  const publications = [...seek(2), ...seek(2.05)];
+  timeline.resolve();
+  await Promise.all([loading, ...publications]);
+  assert.deepEqual(f.requests.map(s => s.currentMs), [2000, 2050]);
+  assert.equal(f.runtime.getLyricState().currentMs, 2050);
+});
+
+test('an acknowledged paused seek restores a failed timeline and its position without another play event', async t => {
+  let attempts = 0;
+  const f = await fixture(t, undefined, () => ++attempts === 1 ? new Response('', { status: 503 }) : null);
+  const service = f.create();
+  await service.syncWindow(track, audioAt(2, true), 'seeking');
+  await service.syncWindow(track, audioAt(2, true), 'seeked');
+  assert.equal(attempts, 2);
+  assert.equal(f.runtime.getLyricTimeline().lines.length, track.lyrics.lines.length);
+  assert.equal(f.runtime.getLyricState().currentMs, 2000);
+});
+
+test('a failed timeline from before a source handoff cannot invalidate the new publication of the same song', async t => {
+  let attempts = 0;
+  const oldTimeline = Promise.withResolvers();
+  const f = await fixture(t, undefined, () => ++attempts === 1 ? oldTimeline.promise : null);
+  const service = f.create();
+  const first = service.syncWindow(track, audioAt(0, true));
+  await new Promise(setImmediate);
+  service.suspendWindow();
+  const requested = service.syncWindow(track, audioAt(2, true), 'seeking');
+  const settled = service.syncWindow(track, audioAt(2, true), 'seeked');
+  oldTimeline.resolve(new Response('', { status: 503 }));
+  await Promise.all([first, requested, settled]);
+  assert.equal(attempts, 2);
+  assert.deepEqual(f.requests.map(s => s.currentMs), [2000]);
 });
 
 test('recovery uses the timeline fence even before that generation has any accepted state', async (t) => {

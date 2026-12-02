@@ -45,8 +45,8 @@ export class UIRenderer {
    * @param {HTMLAudioElement} audio - 音频元素
    * @param {number} restoredTime - 恢复的时间
    */
-  renderProgress(audio, restoredTime = 0, durationMs = 0) {
-    UIComponents.renderProgress(audio, restoredTime, durationMs);
+  renderProgress(audio, restoredTime, track) {
+    UIComponents.renderProgress(audio, restoredTime, track);
   }
 
   /**
@@ -63,8 +63,8 @@ export class UIRenderer {
    * 更新 Media Session 位置
    * @param {HTMLAudioElement} audio - 音频元素
    */
-  updateMediaSessionPosition(audio) {
-    UIComponents.updateMediaSessionPosition(audio);
+  updateMediaSessionPosition(audio, track) {
+    UIComponents.updateMediaSessionPosition(audio, track);
   }
 
   /**

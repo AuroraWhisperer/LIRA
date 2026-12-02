@@ -17,7 +17,29 @@ export function canImportComponentStyle(type) {
   return !['gift-feed', 'gift-wishes', 'heart-box-collection', 'gift-sprint', 'blindbox'].includes(type);
 }
 
-export function mountComponentStyleLibrary(host, { type, request = requestComponentStyles, onUse, actionLabel = '添加到画布', inline = false, suitesOnly = false, renderList, onImportTarget, initialFile, updatePack } = {}) {
+export function styleFitsCategory(style, type) {
+  return (style.category || style.type) === type || (type === 'browser' && style.type === 'browser');
+}
+
+export function observeComponentStyleChanges(libraries, clearPendingList) {
+  let timer;
+  function changed() {
+    clearPendingList?.();
+    for (const { library } of libraries) library.invalidate();
+    // Coalesce local and WS changes. A panel-return read can satisfy this change before the timer fires.
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      for (const { library, visible } of libraries) if (library.invalidated && visible()) void library.refresh();
+    }, 50);
+  }
+  window.addEventListener('component-styles:changed', changed);
+  return () => {
+    clearTimeout(timer);
+    window.removeEventListener('component-styles:changed', changed);
+  };
+}
+
+export function mountComponentStyleLibrary(host, { type, request = requestComponentStyles, onUse, onImported, actionLabel = '添加到画布', inline = false, suitesOnly = false, renderList, onImportTarget, onImportNotice, initialFile, updatePack, refreshAfterRemoval = true } = {}) {
   loadComponentStyleCss();
   const root = previewElement('section', 'component-style-library');
   root.classList.toggle('component-style-library-inline', inline);
@@ -37,14 +59,30 @@ export function mountComponentStyleLibrary(host, { type, request = requestCompon
   function redirectImport(target, file, pack) {
     if (onImportTarget) onImportTarget(target, file, pack);
     else editor = openComponentStyleLibrary({ type: target === 'suite' ? undefined : target,
-      suitesOnly: target === 'suite', request, onUse, actionLabel, initialFile: file, updatePack: pack });
+      suitesOnly: target === 'suite', request, onUse, onImported, actionLabel, initialFile: file, updatePack: pack });
   }
   function report(error) { interacted = true; status.hidden = false; status.textContent = error.message || error; }
+  async function finishImport(result, useInCanvas = Boolean(onImported), notice) {
+    await refresh();
+    if (closed) return;
+    if (useInCanvas && !result.alreadyInstalled) {
+      const [style] = result.styles;
+      try { await onImported(style); }
+      catch (error) {
+        report(`「${style.name}」已存入样式库，但未能在画布中使用。${error.message || error}`);
+        return;
+      }
+    }
+    if (notice && !closed) {
+      if (onImportNotice) onImportNotice(notice, result);
+      else report(notice);
+    }
+  }
   function openImport() {
     editor = openComponentSourceImport({ type, request,
-      onMedia: file => { editor = editComponentMediaFile(file, type, { request, onSaved: () => { void refresh(); }, onError: report }); },
+      onMedia: file => { editor = editComponentMediaFile(file, type, { request, onSaved: finishImport, onError: report }); },
       onArchive: file => { updateTarget = null; void inspectArchive(file); },
-      onSaved: () => { void refresh(); }, onUse });
+      onSaved: finishImport, onUse });
   }
   const zip = previewElement('input'); zip.type = 'file'; zip.accept = '.zip'; zip.hidden = true; root.append(zip);
   importButton.addEventListener('click', () => { updateTarget = null; zip.click(); });
@@ -68,17 +106,20 @@ export function mountComponentStyleLibrary(host, { type, request = requestCompon
       }
       const suite = isComponentSuite(pack);
       status.textContent = '';
+      status.hidden = true;
       const dialog = previewElement('dialog', 'component-style-dialog'); dialog.setAttribute('aria-label', suite ? '确认导入套装' : '确认添加样式');
       dialog.append(previewElement('h2', '', pack.name), previewElement('p', '', `版本 ${pack.version} · ${pack.styles.length} 个样式 · 解压后 ${formatBytes(pack.bytes)}`));
       const members = previewElement('ul', 'component-style-pack-list');
       for (const style of pack.styles) members.append(previewElement('li', '', `${styleTitle(style.type)}：${style.name}`));
       const replacing = pack.replaces?.length > 0;
+      const useInCanvas = Boolean(onImported && type && !target && !suite && pack.styles.length === 1);
       if (replacing) dialog.append(previewElement('p', 'component-style-replacement',
         `将替换已安装版本 ${pack.replaces.map(item => item.version).join('、')} → ${pack.version}，样式库只保留本次导入的版本。`));
-      const hint = previewElement('p', 'hint', suite
-        ? replacing ? '已有场景保留原效果。请在画布选用新版组件，再保存并应用。'
-          : '整套导入后可分别选用组件。选用并保存应用后才会改变直播。'
-        : `添加到${styleTitle(type)}的更多样式中。选用并保存应用后才会改变直播。`);
+      const hint = previewElement('p', 'hint');
+      if (useInCanvas) hint.textContent = '新导入的样式会用于当前画布草稿。点击「保存并应用」后，直播画面才会更新。';
+      else if (suite) hint.textContent = replacing ? '已有场景保留原效果。请在画布选用新版组件，再保存并应用。'
+        : '整套导入后可分别选用组件。选用并保存应用后才会改变直播。';
+      else hint.textContent = `添加到${styleTitle(type)}的更多样式中。选用并保存应用后才会改变直播。`;
       const install = previewElement('button', 'primary', replacing ? suite ? '替换套装' : '替换样式包' : suite ? '导入套装' : '添加样式'); const cancel = previewElement('button', 'secondary', '取消');
       const message = previewElement('p', 'hint'); message.setAttribute('role', 'status');
       let installed = false; let installing = false;
@@ -89,9 +130,10 @@ export function mountComponentStyleLibrary(host, { type, request = requestCompon
         try {
           const result = await request('install', { id: pack.id, target: type || 'suite', signal: requests.signal });
           installed = true; dialog.close();
-          await refresh(); report(result.alreadyInstalled ? '这个版本已经导入。' : result.replaced
+          const notice = result.alreadyInstalled ? '这个版本已经导入。' : result.replaced
             ? `已更新「${pack.name}」至 ${pack.version}，旧版已从样式库移除。已有场景保留原效果。`
-            : `已导入「${pack.name}」，可在对应组件中选择。`);
+            : useInCanvas ? '' : `已导入「${pack.name}」，可在对应组件中选择。`;
+          await finishImport(result, useInCanvas, notice);
         } catch (error) { message.textContent = error.message; }
         finally { install.disabled = cancel.disabled = installing = false; }
       });
@@ -136,7 +178,9 @@ export function mountComponentStyleLibrary(host, { type, request = requestCompon
       confirm.disabled = cancel.disabled = removing = true;
       try {
         await request(action, { id, signal: requests.signal });
-        dialog.close(); await refresh(); report(success);
+        dialog.close();
+        if (refreshAfterRemoval) await refresh();
+        report(success);
       } catch (error) { message.textContent = error.message; }
       finally { confirm.disabled = cancel.disabled = removing = false; }
     });
@@ -148,8 +192,14 @@ export function mountComponentStyleLibrary(host, { type, request = requestCompon
     editor = { dispose: () => { if (!removing) dialog.close(); } };
   }
   let renderedPacks;
+  let invalidated = false;
+  function invalidate() {
+    invalidated = true;
+    revision++;
+  }
   async function refresh() {
     const current = ++revision;
+    invalidated = false;
     try {
       const packs = await request('list', { signal: requests.signal });
       if (closed || current !== revision) return;
@@ -167,11 +217,14 @@ export function mountComponentStyleLibrary(host, { type, request = requestCompon
           const title = previewElement('div', 'component-style-suite-title');
           title.append(previewElement('h4', '', pack.name), previewElement('p', 'hint', `版本 ${pack.version} · ${pack.styles.length} 个组件样式`));
           const actions = previewElement('div', 'component-style-suite-actions');
-          const update = previewElement('button', 'secondary', '更新套装'); update.type = 'button';
-          update.addEventListener('click', () => { updateTarget = pack; zip.click(); });
+          if (pack.packageId && !pack.packageId.startsWith('backup.')) {
+            const update = previewElement('button', 'secondary', '更新套装'); update.type = 'button';
+            update.addEventListener('click', () => { updateTarget = pack; zip.click(); });
+            actions.append(update);
+          }
           const remove = previewElement('button', 'danger', '删除套装'); remove.type = 'button';
           remove.addEventListener('click', () => confirmRemovePack(pack));
-          actions.append(update, remove); heading.append(title, actions);
+          actions.append(remove); heading.append(title, actions);
           cardHost = previewElement('div', 'component-style-list');
           group.append(heading, cardHost); list.append(group);
           if (!pack.styles.length) cardHost.append(previewElement('p', 'hint', '这套的组件样式已移除，重新导入原安装包即可恢复。'));
@@ -179,7 +232,7 @@ export function mountComponentStyleLibrary(host, { type, request = requestCompon
           list.append(previewElement('h4', 'component-style-pack-heading', '单独添加的样式'));
         }
         for (const style of pack.styles) {
-        if (type && (style.category || style.type) !== type && !(type === 'browser' && style.type === 'browser')) continue;
+        if (type && !styleFitsCategory(style, type)) continue;
         const card = previewElement('div', 'component-style-card'); card.dataset.customStyleId = style.id;
         const select = previewElement('button', 'component-style-select'); select.type = 'button';
         select.setAttribute('aria-label', `${actionLabel}：${style.name}`);
@@ -207,7 +260,7 @@ export function mountComponentStyleLibrary(host, { type, request = requestCompon
         }
       }
       if (add) list.append(add);
-      renderList?.({ list, cards, add });
+      renderList?.({ list, cards, add, loaded: true });
       if (suitesOnly && !list.childElementCount) {
         const empty = previewElement('div', 'component-style-empty');
         empty.append(previewElement('h4', '', '还没有套装'), previewElement('p', 'hint', '点击「导入套装」，选择作者提供的 ZIP 安装包。'));
@@ -219,12 +272,15 @@ export function mountComponentStyleLibrary(host, { type, request = requestCompon
         status.hidden = inline;
       }
       renderedPacks = signature;
-    } catch (error) { if (!closed) { renderedPacks = undefined; report(error); } }
+    } catch (error) {
+      if (!closed && current === revision) { invalidated = true; renderedPacks = undefined; report(error); }
+    }
   }
   renderList?.({ list, cards: [], add });
   const stopRefresh = refreshOnPanelReturn(host, refresh);
   if (initialFile) void inspectArchive(initialFile);
-  return { refresh, importArchive: inspectArchive, dispose() { closed = true; stopRefresh(); requests.abort(); editor?.dispose(); add?.remove(); root.remove(); } };
+  return { refresh, invalidate, get invalidated() { return invalidated; }, importArchive: inspectArchive,
+    dispose() { closed = true; stopRefresh(); requests.abort(); editor?.dispose(); add?.remove(); root.remove(); } };
 }
 
 export function openComponentStyleLibrary(options) {
@@ -232,7 +288,10 @@ export function openComponentStyleLibrary(options) {
   const dialog = previewElement('dialog', 'component-style-dialog'); dialog.setAttribute('aria-label', options.type ? `${styleTitle(options.type)}样式` : '样式与套装');
   const close = previewElement('button', 'secondary', '关闭'); close.type = 'button'; close.addEventListener('click', () => dialog.close());
   dialog.append(close); document.body.append(dialog);
-  const library = mountComponentStyleLibrary(dialog, { ...options, onUse: async style => { await options.onUse?.(style); dialog.close(); } });
+  const useAndClose = callback => async style => { await callback?.(style); dialog.close(); };
+  const library = mountComponentStyleLibrary(dialog, { ...options,
+    onUse: useAndClose(options.onUse),
+    onImported: options.onImported && useAndClose(options.onImported) });
   dialog.addEventListener('close', () => { library.dispose(); dialog.remove(); }, { once: true }); dialog.showModal();
   return { dispose: () => dialog.close() };
 }

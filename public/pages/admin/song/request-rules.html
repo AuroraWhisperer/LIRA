@@ -29,6 +29,13 @@
               </select>
             </label>
             <label class="song-request-row">
+              <span>允许数字点歌 <lira-help label="数字点歌说明">观众发送「数字点歌 12」或「数字点歌12」，按网页歌单上的编号点歌。仅可点歌曲参与编号，停用或删除后，后面的编号向前移。</lira-help> <small id="songRequestNumberRange" class="hint" hidden></small></span>
+              <select id="songRequestNumberEnabled" data-dropdown-variant="settings" aria-label="允许数字点歌" aria-describedby="songRequestNumberRange">
+                <option value="false">关闭</option>
+                <option value="true">开启</option>
+              </select>
+            </label>
+            <label class="song-request-row">
               <span>允许观众取消点歌 <lira-help label="允许观众取消点歌说明">开启后，观众发「取消点歌」可撤回自己最后点的一首歌，发「取消点歌 歌名」可撤回指定歌曲。关闭后观众无法自行取消，主播仍可手动删除。</lira-help></span>
               <select id="songRequestCancelEnabled" data-dropdown-variant="settings" aria-label="允许观众取消点歌">
                 <option value="true">开启 · 允许取消</option>

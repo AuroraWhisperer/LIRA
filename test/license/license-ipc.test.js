@@ -7,6 +7,58 @@ const { createLicenseIpcFixture } = require('../helpers/license-ipc-fixture');
 const PUBLIC_STREAMER = { accountName: 'mlbb', displayName: 'mlbb', subdomain: '' };
 const PUBLIC_DEVICE = { id: 'd', name: '', status: '', licenseId: '' };
 
+test('account IPC confines credentials to the license main frame and forwards only public workspace errors', async () => {
+  const input = { accountName: 'fixture', password: 'only-for-this-call' };
+  const privateFields = { path: 'D:/private-test-data', password: input.password, rememberedGrant: { token: 'secret' },
+    sessionRevokeReceipt: 'private-receipt' };
+  let calls = 0;
+  let result = { ok: false, error: 'WORKSPACE_PORT_UNAVAILABLE', ...privateFields };
+  const ipc = createLicenseIpcFixture({ framePath: '/license', licenseManager: {
+    login: async () => { calls++; return result; },
+    listAccounts: () => ({ accounts: [
+      { accountName: 'fixture', accountAvatar: 'panda', current: true, remembered: false, ...privateFields },
+      { accountName: 'invalid', accountAvatar: 'https://images.invalid/private.webp' },
+    ] }),
+    forgetAccount: async () => ({ ok: true, step: 'relaunch', ...privateFields }),
+    isAuthorized: () => false,
+  } });
+  const login = ipc.handlers.get('license:login');
+  const frame = ipc.trustedEvent.senderFrame;
+  const licenseUrl = frame.url;
+  assert.equal((await login(ipc.eventFrom(licenseUrl), input)).error, 'IPC_SOURCE_INVALID');
+  frame.url = new URL('/admin', licenseUrl).href;
+  assert.equal((await ipc.invoke('license:login', input)).error, 'IPC_SOURCE_INVALID');
+  assert.equal((await ipc.invoke('license:list-accounts')).error, 'IPC_SOURCE_INVALID');
+  assert.equal((await ipc.invoke('license:open-account-switcher')).error, 'LICENSE_NOT_AUTHORIZED');
+  assert.equal((await ipc.invoke('license:logout')).error, 'LICENSE_NOT_AUTHORIZED');
+  frame.url = licenseUrl;
+  assert.equal((await ipc.invoke('license:logout')).error, 'LICENSE_NOT_AUTHORIZED');
+  assert.equal((await ipc.invoke('license:logout', { current: true })).error, 'IPC_ARGUMENTS_INVALID');
+  assert.equal((await ipc.invoke('license:resume-connection', { allowTakeover: true })).error, 'IPC_ARGUMENTS_INVALID');
+  assert.equal((await ipc.handlers.get('license:resume-connection')(ipc.eventFrom(licenseUrl))).error, 'IPC_SOURCE_INVALID');
+  assert.equal((await ipc.invoke('license:login', input, 'extra')).error, 'IPC_ARGUMENTS_INVALID');
+  assert.equal((await ipc.invoke('license:login', { ...input, streamerId: 12 })).error, 'LOGIN_INPUT_INVALID');
+  assert.equal(calls, 0);
+  for (const code of ['WORKSPACE_PORT_UNAVAILABLE', 'ACCOUNT_WORKSPACE_UNAVAILABLE', 'DEVICE_KEY_ACCESS_DENIED', 'DEVICE_KEY_BUSY',
+    'DEVICE_TPM_HELPER_UNTRUSTED', 'DEVICE_TPM_HELPER_UNAVAILABLE', 'DEVICE_ATTESTATION_INVALID', 'DEVICE_ENROLLMENT_PAUSED',
+    'DEVICE_RECOVERY_PAUSED', 'DEVICE_KEY_ALREADY_REGISTERED', 'RECEIPT_STORAGE_UNAVAILABLE', 'INTERNAL_DIRECTORY']) {
+    result = { ...result, error: code, retryAfterMs: 1200 };
+    assert.deepEqual(await ipc.invoke('license:login', input), {
+      ok: false, error: code === 'INTERNAL_DIRECTORY' ? 'LICENSE_ERROR' : code, retryAfterMs: 1200,
+    });
+  }
+  result = { ok: true, step: 'code_required', reason: 'unregistered_key', codeError: 'LOGIN_CODE_EXPIRED', ...privateFields };
+  assert.deepEqual(await ipc.invoke('license:login', input), {
+    ok: true, step: 'code_required', reason: result.reason, codeError: result.codeError,
+  });
+  assert.deepEqual((await ipc.invoke('license:list-accounts')).accounts, [
+    { accountName: 'fixture', accountAvatar: 'panda', current: true, remembered: false },
+    { accountName: 'invalid', accountAvatar: 'fox', current: false, remembered: false },
+  ]);
+  assert.deepEqual(await ipc.invoke('license:forget-account', { accountName: 'fixture' }), { ok: true, step: 'relaunch' });
+  ipc.dispose();
+});
+
 test('song page access IPC rejects untrusted sources and non-boolean writes without exposing private fields', async () => {
   const writes = [];
   const ipc = createLicenseIpcFixture({ licenseManager: {
@@ -176,6 +228,8 @@ test('license IPC allowlists remote responses before crossing into the renderer'
     ok: true,
     count: 2,
   });
+  const adminUrl = ipc.trustedEvent.senderFrame.url;
+  ipc.trustedEvent.senderFrame.url = new URL('/license', adminUrl).href;
   assert.deepEqual(
     await ipc.invoke('license:activate', {
       accountName: 'mlbb',
@@ -184,6 +238,7 @@ test('license IPC allowlists remote responses before crossing into the renderer'
     }),
     { ok: true, state: 'authorized', streamer: PUBLIC_STREAMER },
   );
+  ipc.trustedEvent.senderFrame.url = adminUrl;
   assert.deepEqual(await ipc.invoke('license:retry'), {
     ok: true,
     state: 'authorized',

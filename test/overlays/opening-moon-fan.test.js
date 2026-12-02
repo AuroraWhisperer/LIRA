@@ -11,12 +11,17 @@ async function createHarness(decode = async () => {}) {
   const callbacks = new Map();
   const backgrounds = [];
   const messages = [];
+  const fonts = new EventTarget();
+  fonts.size = 1;
+  fonts.face = { family: 'SimSun' };
+  fonts[Symbol.iterator] = () => [fonts.face][Symbol.iterator]();
+  const measures = [];
   let requestId = 0;
   let imageCount = 0;
   const context = record => new Proxy({
     createLinearGradient: () => ({ addColorStop() {} }),
     createRadialGradient: () => ({ addColorStop() {} }),
-    measureText: text => ({ width: text.length * 20 }),
+    measureText(text) { measures.push(text); return { width: text.length * 20 }; },
     drawImage(image, x) { if (record && image.src?.endsWith('/landscape.webp')) backgrounds.push(x); },
     fillText(text) { if (record) messages.push(text); },
   }, { get: (target, key) => key in target ? target[key] : () => {} });
@@ -29,12 +34,12 @@ async function createHarness(decode = async () => {}) {
       constructor() { imageCount += 1; }
       decode() { return decode(); }
     },
-    document: { createElement: () => ({ getContext: () => context(false) }) },
+    document: { fonts, createElement: () => ({ getContext: () => context(false) }) },
     requestAnimationFrame: callback => { callbacks.set(++requestId, callback); return requestId; },
     cancelAnimationFrame: id => callbacks.delete(id),
   });
   return {
-    runtime: createMoonFanOpening(canvas), canvas, callbacks, backgrounds, messages,
+    runtime: createMoonFanOpening(canvas), canvas, callbacks, backgrounds, messages, fonts, measures,
     expectedImages: Object.keys(ASSET_FILES).length,
     imageCount: () => imageCount,
     frame(time) {
@@ -48,6 +53,29 @@ async function createHarness(decode = async () => {}) {
 
 const config = { active: true, quality: 'normal', title: '月渡花汀', subtitle: '', footer: '' };
 const flush = () => new Promise(resolve => setImmediate(resolve));
+
+test('moon fan reuses text layout and refreshes the visible still when fonts load', async () => {
+  const h = await createHarness();
+  h.runtime.update({ ...config, subtitle: 'AB' });
+  await flush();
+  h.frame(0);
+  h.frame(4000);
+  h.measures.length = 0;
+  h.frame(4050);
+  assert.equal(h.measures.length, 0);
+  // Swapping two preloaded faces of the same family sends no font event.
+  h.fonts.face = { family: 'SimSun' };
+  h.frame(4100);
+  assert.deepEqual(h.measures, ['A', 'B']);
+  h.measures.length = 0;
+  h.runtime.update({ ...config, subtitle: 'CD', reducedMotion: true });
+  assert.deepEqual(h.measures, ['C', 'D']);
+  h.measures.length = 0;
+  h.fonts.dispatchEvent(new Event('loadingdone'));
+  assert.deepEqual(h.measures, ['C', 'D']);
+  assert.equal(h.callbacks.size, 0);
+  h.runtime.dispose();
+});
 
 test('moon fan loads once, keeps one loop, preserves paused time and resets only when reactivated', async () => {
   const h = await createHarness();

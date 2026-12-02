@@ -175,7 +175,7 @@ test('remote client carries only safe song error indexes', async () => {
 });
 
 test('remote client rejects non-object JSON responses as protocol errors', async () => {
-  for (const body of ['null', '[]', '"ok"']) {
+  for (const body of ['null', '[]', '"ok"', '']) {
     const client = createRemoteLicenseClient({
       baseUrl: 'https://api.lirahub.cn',
       fetchImpl: async () =>
@@ -193,6 +193,27 @@ test('remote client rejects non-object JSON responses as protocol errors', async
         error.status === 200 &&
         error.retryable === true,
     );
+  }
+});
+
+test('a partial HTTP response cannot acknowledge a device heartbeat', async () => {
+  const client = createRemoteLicenseClient({ fetchImpl: async () => new Response('{"ok":true}', {
+    status: 206, headers: { 'content-range': 'bytes 1-11/12' },
+  }) });
+  await assert.rejects(client.heartbeat('fixture'), { code: 'INVALID_RESPONSE', status: 206, retryable: true });
+});
+
+test('an interrupted error body retains authorization and throttling headers', async t => {
+  for (const status of [403, 429]) {
+    await t.test(`HTTP ${status}`, async () => {
+      const client = createRemoteLicenseClient({ fetchImpl: async () => new Response(new ReadableStream({
+        start(controller) { controller.enqueue(Buffer.from('{"error":')); },
+        pull(controller) { controller.error(new TypeError('connection lost')); },
+      }), { status, headers: { 'retry-after': '60' } }) });
+      await assert.rejects(client.heartbeat('fixture'), {
+        status, retryable: status === 429, retryAfterMs: 60_000,
+      });
+    });
   }
 });
 
@@ -491,6 +512,21 @@ test('external abort is not misreported as a request timeout', async () => {
   });
   controller.abort();
   await assert.rejects(pending, (error) => error?.name === 'AbortError');
+});
+
+test('a caller-supplied abort reason is preserved when a device HTTP body stops', async () => {
+  const reading = Promise.withResolvers();
+  const client = createRemoteLicenseClient({ fetchImpl: async (_url, { signal }) => new Response(new ReadableStream({
+    start(controller) {
+      signal.addEventListener('abort', () => controller.error(signal.reason), { once: true });
+      reading.resolve();
+    },
+  })) });
+  const controller = new AbortController();
+  const pending = client.getCloudState('fixture', { signal: controller.signal });
+  await reading.promise;
+  controller.abort(new Error('fixture stopped'));
+  await assert.rejects(pending, error => error === controller.signal.reason);
 });
 
 test('cloud HTTP operations preserve their caller cancellation signal', async () => {

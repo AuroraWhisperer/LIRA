@@ -45,7 +45,9 @@ function createSceneExtraDisplay({ displayPorts, getOwner, now = Date.now }) {
     switch (type) {
       case 'live-rankings': {
         const snapshot = displayPorts.liveRankings?.getSnapshot() || null;
-        return snapshot && unchanged(request, type, snapshot.version) ? undefined : snapshot;
+        if (!snapshot) return null;
+        if (unchanged(request, type, snapshot.version)) return undefined;
+        return snapshot;
       }
       case 'gift-sprint': return projectOverlayState(type, getState()).giftSprint ?? null;
       case 'opening': return response('/api/opening/config', getOpeningConfig(displayPorts));

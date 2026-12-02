@@ -18,18 +18,34 @@ test('license password input stays masked without client-side truncation', () =>
 
 const VALID_PASSWORD = 'Abc123!?';
 
-test('switching account entry mode clears credentials without changing the username', () => {
-  const page = createLicensePage();
+test('switching account entry mode clears credentials without changing the username', async () => {
+  const page = await createLicensePage();
   const get = page.getElementById;
   get('licensePassword').value = VALID_PASSWORD;
-  get('licenseRegisterMode').listeners.get('click')();
+  await page.click('licenseLoginMode');
   assert.equal(get('licensePassword').value, '');
   assert.equal(get('licenseActivationCode').value, '');
   assert.equal(get('licenseAccountName').value, 'test-account');
 });
 
-test('password visibility toggles without changing or submitting the password', () => {
-  const page = createLicensePage();
+test('password login accepts an optional login code on the first submission', async () => {
+  const logins = [];
+  const page = await createLicensePage(undefined, { bridge: {
+    login(input) { logins.push(input); return { ok: true, step: 'relaunch' }; },
+  } });
+  const get = page.getElementById;
+  await page.click('licenseLoginMode');
+  get('licenseAccountName').value = 'test-account';
+  get('licensePassword').value = VALID_PASSWORD;
+  get('licenseActivationCode').value = 'issued-login-code';
+  await page.submit();
+  assert.equal(logins.length, 1);
+  assert.equal(logins[0].activationCode, 'issued-login-code');
+  assert.equal(logins[0].intent, undefined);
+});
+
+test('password visibility toggles without changing or submitting the password', async () => {
+  const page = await createLicensePage();
   const password = page.getElementById('licensePassword');
   const toggle = page.getElementById('licensePasswordToggle');
   password.value = ` ${VALID_PASSWORD} `;
@@ -42,7 +58,7 @@ test('password visibility toggles without changing or submitting the password', 
 });
 
 test('successful activation clears secrets and restores password masking', async () => {
-  const page = createLicensePage({ ok: true, state: 'authorized' });
+  const page = await createLicensePage({ ok: true, state: 'authorized' });
   const password = page.getElementById('licensePassword');
   const toggle = page.getElementById('licensePasswordToggle');
   password.value = VALID_PASSWORD;

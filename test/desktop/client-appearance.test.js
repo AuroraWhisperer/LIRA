@@ -187,7 +187,8 @@ test('native backgrounds follow main-frame navigation only and unbind when the w
   window.webContents.emit('did-start-navigation', {}, `${baseUrl}/admin`, false, true);
   window.webContents.emit('did-start-navigation', {}, `${baseUrl}/license`, false, false);
   window.webContents.emit('did-start-navigation', {}, `${baseUrl}/license`, false, true);
-  assert.deepEqual(colors, ['#f8f5ef', '#f7f3ef']);
+  window.webContents.emit('did-start-navigation', {}, `${baseUrl}/license?view=switch`, false, true);
+  assert.deepEqual(colors, ['#f8f5ef', '#f7f3ef', '#f8f5ef']);
   window.emit('closed');
   assert.equal(window.webContents.listenerCount('did-start-navigation'), 0);
 });

@@ -6,25 +6,12 @@ const { pipeline } = require('node:stream/promises');
 const { Transform } = require('node:stream');
 const { sendJson } = require('./http-utils');
 const { formatByteLimit } = require('../../public/js/shared/display-format.js');
+const { WEB_MIME, webFilePath } = require('../shared/component-web-paths');
 
 const MAX_WEB_BYTES = 512 * 1024 * 1024;
 const MAX_CODE_BYTES = 4 * 1024 * 1024;
 const WEB_SIZE_LIMIT_MESSAGE = `整套网页素材不能超过 ${formatByteLimit(MAX_WEB_BYTES)}。`;
-const WEB_MIME = Object.freeze({ html: 'text/html; charset=utf-8', htm: 'text/html; charset=utf-8',
-  css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', json: 'application/json',
-  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif',
-  svg: 'image/svg+xml', ico: 'image/x-icon', mp4: 'video/mp4', webm: 'video/webm', mp3: 'audio/mpeg',
-  wav: 'audio/wav', ogg: 'audio/ogg', woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf' });
 const invalid = message => Object.assign(new Error(message), { statusCode: 400 });
-
-function webFilePath(value) {
-  if (typeof value !== 'string' || value.length > 512 || /[\\:*?"<>|\u0000-\u001f]/.test(value)
-    || value.split('/').some(part => !part || part.startsWith('.') || /[. ]$/.test(part)
-      || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part))) throw invalid('素材路径无效；请使用素材目录内的相对路径。');
-  const extension = path.posix.extname(value).slice(1).toLowerCase();
-  if (!Object.hasOwn(WEB_MIME, extension)) throw invalid(`不支持的网页资源格式：${value.slice(0, 100)}`);
-  return value;
-}
 
 function webResourceUrl(id, filename) {
   return `/component-web/${id}/${webFilePath(filename).split('/').map(encodeURIComponent).join('/')}`;

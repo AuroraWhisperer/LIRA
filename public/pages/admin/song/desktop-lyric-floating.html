@@ -1,0 +1,137 @@
+<section id="desktopLyricFloatingPanel" class="desktop-lyric-settings floating-lyric-panel" role="tabpanel" aria-labelledby="desktopLyricFloatingTab" hidden>
+  <header class="floating-lyric-window">
+    <div>
+      <h4>桌面悬浮窗</h4>
+      <p id="floatingLyricWindowStatus" class="muted" role="status">读取中…</p>
+    </div>
+    <div class="floating-lyric-window-actions">
+      <button id="floatingLyricLockToggle" class="secondary icon component-icon-button" type="button" aria-label="锁定窗口" aria-pressed="false" title="锁定窗口" disabled>
+        <svg aria-hidden="true" focusable="false" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <use class="lock-open" href="/img/admin/workbench-icons.svg#lock-open"></use>
+          <use class="lock-closed" href="/img/admin/workbench-icons.svg#lock"></use>
+        </svg>
+      </button>
+      <button id="floatingLyricWindowToggle" class="secondary" type="button" disabled>打开窗口</button>
+    </div>
+  </header>
+  <p id="floatingLyricStorageError" class="lira-save-status is-error" role="status" hidden>本机保存失败，当前外观仅在本次使用中生效。</p>
+  <div class="desktop-lyric-setting-groups floating-lyric-groups">
+    <details class="desktop-lyric-settings-group" open>
+      <summary><strong>文字排版</strong></summary>
+      <div class="desktop-lyric-group-body">
+        <div class="desktop-lyric-control">
+          <span id="floatingLyricOrientationLabel" class="desktop-lyric-control-copy"><strong>排版方向</strong></span>
+          <div class="desktop-lyric-source-options" role="radiogroup" aria-labelledby="floatingLyricOrientationLabel">
+            <label class="desktop-lyric-source-option"><input type="radio" name="floatingLyricOrientation" data-floating-field="orientation" value="horizontal" /><span class="desktop-lyric-source-choice">横排</span></label>
+            <label class="desktop-lyric-source-option"><input type="radio" name="floatingLyricOrientation" data-floating-field="orientation" value="vertical" /><span class="desktop-lyric-source-choice">竖排</span></label>
+          </div>
+        </div>
+        <div class="desktop-lyric-control">
+          <span id="floatingLyricLayoutLabel" class="desktop-lyric-control-copy"><strong>显示内容</strong></span>
+          <div class="desktop-lyric-source-options" role="radiogroup" aria-labelledby="floatingLyricLayoutLabel">
+            <label class="desktop-lyric-source-option"><input type="radio" name="floatingLyricLayout" data-floating-field="layout" value="double" /><span class="desktop-lyric-source-choice">双句轮唱</span></label>
+            <label class="desktop-lyric-source-option"><input type="radio" name="floatingLyricLayout" data-floating-field="layout" value="single" /><span class="desktop-lyric-source-choice">仅当前句</span></label>
+          </div>
+        </div>
+        <label class="desktop-lyric-control">
+          <span class="desktop-lyric-control-copy"><strong>对齐方式</strong></span>
+          <select data-floating-field="alignment" data-dropdown-variant="settings">
+            <option value="stagger" data-vertical-label="上下交错">左右交错</option><option value="center">居中</option><option value="left" data-vertical-label="靠上">靠左</option><option value="right" data-vertical-label="靠下">靠右</option>
+          </select>
+        </label>
+        <label class="desktop-lyric-control">
+          <span class="desktop-lyric-control-copy"><strong>字体</strong></span>
+          <select data-floating-field="fontFamily" data-dropdown-variant="settings"><option value="system">系统字体</option></select>
+        </label>
+        <label class="desktop-lyric-control desktop-lyric-range-control" for="floatingLyricFontSize">
+          <span class="desktop-lyric-control-copy"><strong>字号</strong></span>
+          <span class="range-row">
+            <input id="floatingLyricFontSize" class="parameter-range" data-floating-field="fontSize" type="range" min="24" max="72" step="1" />
+            <span class="lira-number-field"><input aria-label="字号（像素）" type="number" min="24" max="72" step="1" /><span class="lira-number-field-unit" aria-hidden="true">px</span></span>
+          </span>
+        </label>
+        <label class="desktop-lyric-control">
+          <span class="desktop-lyric-control-copy"><strong>字重</strong></span>
+          <select data-floating-field="fontWeight" data-dropdown-variant="settings">
+            <option value="400">常规</option><option value="600">半粗</option><option value="700">粗体</option><option value="900">特粗</option>
+          </select>
+        </label>
+      </div>
+    </details>
+    <details class="desktop-lyric-settings-group" open>
+      <summary><strong>高亮与描边</strong></summary>
+      <div class="desktop-lyric-group-body">
+        <label class="desktop-lyric-control">
+          <span class="desktop-lyric-control-copy"><strong>已唱颜色</strong></span>
+          <input data-floating-field="sungColor" type="color" data-color-alpha="false" />
+        </label>
+        <label class="desktop-lyric-control">
+          <span class="desktop-lyric-control-copy"><strong>未唱颜色</strong></span>
+          <input data-floating-field="unsungColor" type="color" data-color-alpha="false" />
+        </label>
+        <label class="desktop-lyric-control">
+          <span class="desktop-lyric-control-copy"><strong>描边颜色</strong></span>
+          <input data-floating-field="strokeColor" type="color" data-color-alpha="false" />
+        </label>
+        <label class="desktop-lyric-control desktop-lyric-range-control" for="floatingLyricStrokeWidth">
+          <span class="desktop-lyric-control-copy"><strong>描边宽度</strong></span>
+          <span class="range-row">
+            <input id="floatingLyricStrokeWidth" class="parameter-range" data-floating-field="strokeWidth" type="range" min="0" max="5" step="0.1" />
+            <span class="lira-number-field"><input aria-label="描边宽度（像素）" type="number" min="0" max="5" step="0.1" /><span class="lira-number-field-unit" aria-hidden="true">px</span></span>
+          </span>
+        </label>
+        <label class="desktop-lyric-control">
+          <span class="desktop-lyric-control-copy"><strong>文字阴影</strong></span>
+          <span class="switch-control"><input data-floating-field="shadow" type="checkbox" /><span class="switch-track" aria-hidden="true"></span></span>
+        </label>
+      </div>
+    </details>
+    <details class="desktop-lyric-settings-group" open>
+      <summary><strong>播放与显示</strong></summary>
+      <div class="desktop-lyric-group-body">
+        <label class="desktop-lyric-control" data-floating-layout="double">
+          <span class="desktop-lyric-control-copy"><strong>弱化下一句</strong></span>
+          <span class="switch-control"><input data-floating-field="dimNextLine" type="checkbox" /><span class="switch-track" aria-hidden="true"></span></span>
+        </label>
+        <label class="desktop-lyric-control">
+          <span class="desktop-lyric-control-copy"><strong>显示翻译</strong></span>
+          <span class="switch-control"><input data-floating-field="showTranslation" type="checkbox" /><span class="switch-track" aria-hidden="true"></span></span>
+        </label>
+        <label class="desktop-lyric-control">
+          <span class="desktop-lyric-control-copy"><strong>暂停时隐藏</strong></span>
+          <span class="switch-control"><input data-floating-field="hideOnPause" type="checkbox" /><span class="switch-track" aria-hidden="true"></span></span>
+        </label>
+      </div>
+    </details>
+    <details class="desktop-lyric-settings-group" open>
+      <summary><strong>窗口外观</strong></summary>
+      <div class="desktop-lyric-group-body">
+        <label class="desktop-lyric-control desktop-lyric-range-control" for="floatingLyricWidth" data-floating-orientation="horizontal">
+          <span class="desktop-lyric-control-copy"><strong>窗口宽度</strong></span>
+          <span class="range-row">
+            <input id="floatingLyricWidth" class="parameter-range" data-floating-field="width" type="range" min="480" max="1600" step="1" />
+            <span class="lira-number-field"><input aria-label="窗口宽度（像素）" type="number" min="480" max="1600" step="1" /><span class="lira-number-field-unit" aria-hidden="true">px</span></span>
+          </span>
+        </label>
+        <label class="desktop-lyric-control desktop-lyric-range-control" for="floatingLyricHeight" data-floating-orientation="vertical" hidden>
+          <span class="desktop-lyric-control-copy"><strong>窗口高度</strong></span>
+          <span class="range-row">
+            <input id="floatingLyricHeight" class="parameter-range" data-floating-field="height" type="range" min="320" max="1600" step="1" />
+            <span class="lira-number-field"><input aria-label="窗口高度（像素）" type="number" min="320" max="1600" step="1" /><span class="lira-number-field-unit" aria-hidden="true">px</span></span>
+          </span>
+        </label>
+        <label class="desktop-lyric-control desktop-lyric-range-control" for="floatingLyricOpacity">
+          <span class="desktop-lyric-control-copy"><strong>不透明度</strong></span>
+          <span class="range-row">
+            <input id="floatingLyricOpacity" class="parameter-range" data-floating-field="opacity" type="range" min="0.3" max="1" step="0.01" />
+            <span class="lira-number-field"><input aria-label="不透明度（百分比）" type="number" min="30" max="100" step="1" /><span class="lira-number-field-unit" aria-hidden="true">%</span></span>
+          </span>
+        </label>
+        <label class="desktop-lyric-control">
+          <span class="desktop-lyric-control-copy"><strong>窗口置顶</strong></span>
+          <span class="switch-control"><input data-floating-field="alwaysOnTop" type="checkbox" /><span class="switch-track" aria-hidden="true"></span></span>
+        </label>
+      </div>
+    </details>
+  </div>
+</section>

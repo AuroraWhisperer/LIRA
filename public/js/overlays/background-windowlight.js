@@ -57,6 +57,8 @@ export function createWindowlightBackground(root) {
   function mount() {
     for (const name of Object.keys(WINDOWLIGHT_ART)) {
       const image = document.createElement('img');
+      // Scene frames have an opaque origin; WebGL textures need CORS-clean images.
+      image.crossOrigin = 'anonymous';
       image.alt = '';
       image.draggable = false;
       image.width = 1920;

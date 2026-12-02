@@ -83,7 +83,8 @@ function createComponentLibraryTransfer({ dataDir, scenes }) {
         const root = path.join(path.resolve(dataDir), 'scene-text-images');
         if (fs.lstatSync(root).isSymbolicLink()) throw invalidBackup();
         const file = path.join(root, name.slice('images/'.length));
-        if (!fs.lstatSync(file).isFile() || fs.lstatSync(file).isSymbolicLink()) throw invalidBackup();
+        const stat = fs.lstatSync(file);
+        if (!stat.isFile() || stat.isSymbolicLink()) throw invalidBackup();
         files.push({ name, file });
       }
       if (files.length >= MAX_BACKUP_FILES) throw invalidBackup('备份文件数量过多，请减少素材后重试。');

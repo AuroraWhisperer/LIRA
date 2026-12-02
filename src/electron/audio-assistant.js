@@ -61,7 +61,8 @@ function createAudioAssistant({ executable, getExecutable, dataDir, spawnProcess
     }, 15000);
     const processHandle = spawnProcess(executable, ['--bridge'], {
       windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, LIRA_AUDIO_DATA_DIR: path.join(dataDir, 'audio-assistant'), LIRA_AUDIO_METER_FRAMES: '1' },
+      env: { ...process.env, LIRA_AUDIO_DATA_DIR: path.join(dataDir, 'audio-assistant'),
+        LIRA_AUDIO_METER_FRAMES: '1', LIRA_AUDIO_COMPACT_REPLIES: '1' },
     });
     child = processHandle;
     const lines = createInterface({ input: processHandle.stdout });

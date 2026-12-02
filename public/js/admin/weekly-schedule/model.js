@@ -166,28 +166,26 @@ export function getWeekDates(value) {
   });
 }
 
-export function isWeeklyScheduleAsset(value) {
-  if (typeof value !== 'string' || value.length > MAX_ASSET_URL_LENGTH) return false;
+export function getWeeklyScheduleAssetBytes(value) {
+  if (typeof value !== 'string' || value.length > MAX_ASSET_URL_LENGTH) return 0;
   const match = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(value);
-  if (!match || match[2].length % 4 !== 0) return false;
+  if (!match || match[2].length % 4 !== 0) return 0;
   const padding = match[2].endsWith('==') ? 2 : match[2].endsWith('=') ? 1 : 0;
-  if (match[2].length / 4 * 3 - padding > MAX_ASSET_BYTES) return false;
+  const bytes = match[2].length / 4 * 3 - padding;
+  if (bytes > MAX_ASSET_BYTES) return 0;
   let header;
   try {
     header = atob(match[2].slice(0, 32));
   } catch {
-    return false;
+    return 0;
   }
-  if (match[1] === 'png') return header.startsWith('\x89PNG\r\n\x1a\n');
-  if (match[1] === 'jpeg') return header.startsWith('\xff\xd8\xff');
-  return header.startsWith('RIFF') && header.slice(8, 12) === 'WEBP';
+  if (match[1] === 'png') return header.startsWith('\x89PNG\r\n\x1a\n') ? bytes : 0;
+  if (match[1] === 'jpeg') return header.startsWith('\xff\xd8\xff') ? bytes : 0;
+  return header.startsWith('RIFF') && header.slice(8, 12) === 'WEBP' ? bytes : 0;
 }
 
-export function getWeeklyScheduleAssetBytes(value) {
-  if (!isWeeklyScheduleAsset(value)) return 0;
-  const length = value.length - value.indexOf(',') - 1;
-  const padding = value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0;
-  return length / 4 * 3 - padding;
+export function isWeeklyScheduleAsset(value) {
+  return getWeeklyScheduleAssetBytes(value) > 0;
 }
 
 function createTemplateId() {
@@ -213,8 +211,12 @@ function transform(value = {}, portrait = false) {
   return result;
 }
 
-export function normalizeWeeklyScheduleTemplate(value) {
+export function normalizeWeeklyScheduleTemplate(value, getAssetBytes = getWeeklyScheduleAssetBytes) {
   const input = value && typeof value === 'object' ? value : {};
+  const assets = Object.fromEntries(ASSET_KEYS.map(key => {
+    const asset = input.assets?.[key];
+    return [key, asset && getAssetBytes(asset) ? asset : ''];
+  }));
   const modules = input.modules || {};
   const message = modules.message || {};
   const rank = modules.rank || {};
@@ -232,7 +234,7 @@ export function normalizeWeeklyScheduleTemplate(value) {
     palette: palette.id,
     primaryColor: color(input.primaryColor, palette.primaryColor),
     accentColor: color(input.accentColor, palette.accentColor),
-    icon: input.icon === 'custom' && isWeeklyScheduleAsset(input.assets?.icon)
+    icon: input.icon === 'custom' && assets.icon
       ? 'custom' : oneOf(input.icon, WEEKLY_ICONS.map(item => item.id), 'heart'),
     iconTint: flag(input.iconTint, false),
     title: text(input.title, 'Schedule', WEEKLY_TEXT_LIMITS.title),
@@ -244,7 +246,7 @@ export function normalizeWeeklyScheduleTemplate(value) {
     showDates: flag(input.showDates, true),
     flippedLayout: flag(input.flippedLayout, false),
     showCredit: flag(input.showCredit, true),
-    assets: Object.fromEntries(ASSET_KEYS.map(key => [key, isWeeklyScheduleAsset(input.assets?.[key]) ? input.assets[key] : ''])),
+    assets,
     portrait: transform(input.portrait, true),
     logo: transform(input.logo),
     chibi: transform(input.chibi),

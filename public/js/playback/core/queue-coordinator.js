@@ -48,7 +48,7 @@ export function createPlaybackQueueCoordinator({
       return track;
     }
     if (waitForStream) {
-      return playPlaybackTrack(tracks[selectedIndex], { origin, commitCollection });
+      return playPlaybackTrack(tracks[selectedIndex], { origin, commitQueueTrack: commitCollection });
     }
     resetAudio();
     const track = commitCollection();
@@ -78,15 +78,13 @@ export function createPlaybackQueueCoordinator({
     queueManager.rebuildShuffleOrder();
   }
 
-  async function insertAndPlayPlaybackTrack(track) {
-    const result = queueManager.insertAndPlayTrack(track);
-    if (!result) return;
-    if (result.shouldStartCollection) {
-      await startPlaybackCollection(result.tracks, 0, result.queueType, result.title);
-      return;
+  function insertAndPlayPlaybackTrack(track) {
+    if (!track) return;
+    if (playbackState.queueType === 'radio') {
+      const tracks = [track, ...playbackState.displayHistory.filter(item => item.id !== track.id)];
+      return startPlaybackCollection(tracks, 0, 'playlist', '历史播放', '', undefined, { waitForStream: true });
     }
-    savePlaybackState();
-    await playPlaybackTrack(result.track, { origin: result.origin });
+    return playPlaybackTrack(track, { origin: 'normal', commitQueueTrack: () => queueManager.insertPlayingTrack(track) });
   }
 
   function takeNextPlaybackTrack() {
@@ -109,7 +107,7 @@ export function createPlaybackQueueCoordinator({
     if (!track) return;
     return playPlaybackTrack(track, {
       origin,
-      commitQueueTrack: () => queueManager.takeQueueTrack(origin, queueManager.getActiveQueue().indexOf(track)),
+      commitQueueTrack: () => queueManager.takeQueueTrack(origin, queueManager.getActiveQueue().indexOf(track))?.track,
     });
   }
 

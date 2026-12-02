@@ -91,15 +91,17 @@ function getGiftHistory(context, options = {}) {
     contentRevision: options.contentRevision,
     viewRevision,
   };
-  const { total, rows, contentRevision, unchanged, delta, removedPlatformIds } = queryStore.readHistoryPage({
+  const sync = buildSyncMetadata(activeSource);
+  const { total, rows, retention, contentRevision, unchanged, delta, removedPlatformIds } = queryStore.readHistoryPage({
     ...historyOptions,
     limit: limit + 1,
+    complete: !sync.partial,
   });
-  if (unchanged) return { viewRevision, contentRevision, unchanged: true, items: [], nextCursor: null, ...buildSyncMetadata(activeSource) };
+  if (unchanged) return { viewRevision, contentRevision, unchanged: true, items: [], nextCursor: null, ...sync };
   const mapRow = (row) => ({ ...mapLedgerHistoryRow(row),
     ...(deltaEnabled ? { sortId: Number(row.id), sortTime: row.created_at } : {}) });
   if (delta) return { viewRevision, contentRevision, delta: true, items: rows.map(mapRow),
-    removedEventIds: removedPlatformIds.map(historyEventId), nextCursor: null, ...buildSyncMetadata(activeSource) };
+    removedEventIds: removedPlatformIds.map(historyEventId), nextCursor: null, ...sync };
   const hasMore = rows.length > limit;
   const pageRows = hasMore ? rows.slice(0, limit) : rows;
   const last = pageRows.at(-1);
@@ -107,8 +109,7 @@ function getGiftHistory(context, options = {}) {
   return {
     viewRevision,
     ...(contentRevision ? { contentRevision } : {}),
-    retention: queryStore.getRetention?.(activeSource.sourceId, { ...historyOptions,
-      complete: !buildSyncMetadata(activeSource).partial }) || null,
+    retention,
     ...filters,
     asOf,
     range,
@@ -132,7 +133,7 @@ function getGiftHistory(context, options = {}) {
     totalPages: Math.max(1, Math.ceil(total / limit)),
     sortField,
     sortDirection,
-    ...buildSyncMetadata(activeSource),
+    ...sync,
   };
 }
 

@@ -19,14 +19,14 @@ function setup(t, date = '2026-11-05T15:00:00.000Z') {
   const other = fixture.resolveSource('b'.repeat(64)).id;
   fixture.setActiveSource(source, { partial: false });
   let time = Date.parse(date);
-  const createService = () => createHeartBoxCollectionService({
+  const createService = (catalog = { getArtworkResolver: () => () => '' }) => createHeartBoxCollectionService({
     store: createGiftWishStore(fixture.giftDb),
     adjustments: createHeartBoxCollectionStore(fixture.giftDb),
     gifts: {
       getActiveSource: fixture.context.getActiveGiftSource,
       getViewRevision: () => `source-${fixture.context.getActiveGiftSource()?.sourceId}`,
     },
-    catalog: { getArtworkResolver: () => () => '' },
+    catalog,
     now: () => time,
   });
   let sequence = 0;
@@ -56,6 +56,25 @@ test('manual calibration persists without changing gifts and subsequent quantiti
   box('2026-11-03T12:02:00.000Z', 2);
   assert.equal(service.getSnapshot().count, 2);
   assert.equal(fixture.giftDb.prepare('SELECT SUM(num) AS count FROM gift_events').get().count, 10);
+});
+
+test('calibration looks up the current pair of images only for an accepted edit', (t) => {
+  const { createService } = setup(t);
+  const keys = [];
+  let revision = 1;
+  const service = createService({ getArtworkResolver: () => id => {
+    keys.push(id);
+    return `${id}-${revision}`;
+  } });
+  const input = adjustment(service, 30);
+  keys.length = 0;
+  revision++;
+  const updated = service.adjust(input);
+  assert.deepEqual([updated.imagePath, updated.castleImagePath], ['32251-2', '32132-2']);
+  assert.deepEqual(keys, ['32251', '32132']);
+  keys.length = 0;
+  assert.throws(() => service.adjust(input), { code: 'GIFT_VIEW_STALE' });
+  assert.equal(keys.length, 0);
 });
 
 test('calibration belongs to the authorized source and period, including Friday retention', (t) => {

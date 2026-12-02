@@ -142,10 +142,20 @@ export function createGiftExportPreview({ showPane }) {
       });
   }
 
-  function renderBatchDirectory() {
+  function renderDirectories() {
     const dirNode = get('giftExportDirectory');
     dirNode.textContent = formatSubdirectory(task.root, task.directory);
     dirNode.title = task.directory;
+    const rootNode = get('giftExportSettingsDirectory');
+    rootNode.textContent = task.root;
+    rootNode.title = task.root;
+  }
+
+  function renderBackground() {
+    setRadioValue('giftExportBackground', task.background);
+    const preview = get('giftExportPreview');
+    preview.dataset.background = task.background;
+    preview.style.background = task.background === 'white' ? '#fff' : 'transparent';
   }
 
   function previewStyle(style) {
@@ -167,17 +177,12 @@ export function createGiftExportPreview({ showPane }) {
     const file = files[page];
     const items = task.snapshot.items.slice(file.start, file.start + file.count);
     renderSummary(task.snapshot.selectedCount ?? task.snapshot.items.length, task.snapshot.items.length, files.length);
-    renderBatchDirectory();
+    renderDirectories();
     get('giftExportPage').textContent = `${page + 1} / ${files.length}`;
     get('giftExportPrev').disabled = page === 0;
     get('giftExportNext').disabled = page === files.length - 1;
     reflectSettings();
-    const rootNode = get('giftExportSettingsDirectory');
-    rootNode.textContent = task.root;
-    rootNode.title = task.root;
     const preview = get('giftExportPreview');
-    preview.dataset.background = task.background;
-    preview.style.background = task.background === 'white' ? '#fff' : 'transparent';
     const config = { ...styleEditor.previewConfig(), sheen: false };
     preview.replaceChildren(...items.map((item) => createGiftBanner(item, config, artwork)));
     renderSpacing(task.rowGap);
@@ -187,7 +192,7 @@ export function createGiftExportPreview({ showPane }) {
 
   function reflectSettings(resetStyle = false) {
     setRadioValue('giftExportMode', task.mode);
-    setRadioValue('giftExportBackground', task.background);
+    renderBackground();
     setRadioValue('giftExportSort', task.sortBy);
     get('giftExportMergeAcrossDates').checked = task.mergeAcrossDates === true;
     styleEditor.reflect(task, resetStyle);
@@ -277,22 +282,24 @@ export function createGiftExportPreview({ showPane }) {
       if (request !== sequence) return;
       // Keep the preview state when the picker leaves the batch directory unchanged.
       if (options.directoryAction === 'choose' && next.directory === task.directory) return;
+      const resetPage = next.mode !== task.mode || next.sortBy !== task.sortBy || next.mergeAcrossDates !== task.mergeAcrossDates;
       const pageSizeChanged = next.files[0].count !== task.files[0].count;
+      const directoryChanged = next.directory !== task.directory || next.root !== task.root;
       task = next;
       attempted = false;
       retry = false;
       get('giftExportOpenFolder').hidden = true;
-      if (styleChange) {
-        styleEditor.reflect(next);
-        previewStyle(styleEditor.previewConfig());
-        renderBatchDirectory();
-        renderSpacing(next.rowGap);
-      } else if (options.rowGap !== undefined && !pageSizeChanged) {
-        renderBatchDirectory();
-        renderSpacing(next.rowGap);
-      } else {
-        if (options.rowGap === undefined) page = 0;
+      if (resetPage || pageSizeChanged) {
+        if (resetPage) page = 0;
         await render();
+      } else {
+        if (directoryChanged) renderDirectories();
+        if (options.background !== undefined) renderBackground();
+        if (styleChange) {
+          styleEditor.reflect(next);
+          previewStyle(styleEditor.previewConfig());
+        }
+        if (styleChange || options.rowGap !== undefined) renderSpacing(next.rowGap);
       }
       if (request !== sequence) return;
       if (!styleChange) {

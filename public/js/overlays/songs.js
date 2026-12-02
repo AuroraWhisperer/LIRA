@@ -14,6 +14,7 @@ let songsRevision = 0;
 let loadRevision = 0;
 let stateRevision = 0;
 let liveStatusRevision = 0;
+let socketHasSettings = false;
 let reloadTimer = null;
 let socketController = null;
 let resizeTimer = null;
@@ -125,20 +126,20 @@ function handleVisibilityChange() {
   else scroller?.start();
 }
 
-async function loadAll() {
+async function loadAll({ includeState = true } = {}) {
   const revision = ++loadRevision;
   const expectedStateRevision = stateRevision;
   const expectedLiveStatusRevision = liveStatusRevision;
   try {
     const category = new URLSearchParams(location.search).get('category') || '';
     const [stateResponse, songsResponse] = await Promise.all([
-      fetch('/api/state'),
+      includeState ? fetch('/api/state') : null,
       fetch(`/api/songs?enabledOnly=true${category ? `&category=${encodeURIComponent(category)}` : ''}`),
     ]);
-    const statePayload = await stateResponse.json();
+    const statePayload = await stateResponse?.json();
     const songsPayload = await songsResponse.json();
     if (revision !== loadRevision) return;
-    if (statePayload.ok && expectedStateRevision === stateRevision) {
+    if (statePayload?.ok && expectedStateRevision === stateRevision) {
       if (expectedLiveStatusRevision !== liveStatusRevision) statePayload.data.liveStatus = state.liveStatus;
       state = statePayload.data;
     }
@@ -153,8 +154,10 @@ function connectSocket() {
   if (socketController) return;
   socketController = createOverlaySocket({
     onReconnect: () => {
+      clearTimeout(reloadTimer);
       loadAll();
     },
+    onClose: () => { socketHasSettings = false; },
     onMessage: (payload) => {
       if (payload.type !== 'snapshot') return;
       const reasons = snapshotReasons(payload);
@@ -166,11 +169,12 @@ function connectSocket() {
 
       stateRevision += 1;
       state = payload.state;
+      socketHasSettings = Boolean(state?.settings);
       if (reasons.some(reason => reason?.startsWith('songs:') ||
         ['cloud:songs', 'database:clear', 'database:clear-all'].includes(reason))) {
         loadRevision += 1;
         clearTimeout(reloadTimer);
-        reloadTimer = setTimeout(loadAll, 220);
+        reloadTimer = setTimeout(() => loadAll({ includeState: !socketHasSettings }), 220);
         return;
       }
       render();

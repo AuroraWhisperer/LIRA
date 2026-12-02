@@ -24,7 +24,6 @@ import { createBilibiliRoomProfile } from './settings-room-profile.js';
 import { initGuardExpirySettings } from './settings-guard-expiry.js';
 import { eventBus, Events } from '../shared/event-bus.js';
 import { stateService } from './state.js';
-import { renderQueuePanels } from './state-renderer.js';
 import { giftBlindbox } from './gifts/blindbox.js';
 
 const documentRef = document;
@@ -35,7 +34,6 @@ const alertRef = typeof alert === 'undefined' ? () => {} : (...args) => alert(..
 const fetchRef = typeof fetch === 'undefined' ? null : fetch;
 
 const getState = () => stateService;
-const getQueue = () => ({ renderState: renderQueuePanels });
 const getGifts = () => giftBlindbox;
 const saveSettings = (updates) => api('/api/settings', updates);
 
@@ -53,7 +51,6 @@ const operations = createSettingsOperations({
   dangerConfirm,
   showConfirmationDialog,
   getState,
-  getQueue,
 });
 const blindboxSettings = createBlindboxSettings({
   documentRef,
@@ -76,6 +73,7 @@ const settingsForm = createSettingsForm({
     initLicenseAccountDeviceImpl({
       documentRef,
       licenseBridge: windowRef.liraLicense,
+      getSettings: () => stateService.getAppState()?.settings,
     }),
   blindboxSettings,
   blacklistEditor: createSongRequestBlacklist({ documentRef, getState }),

@@ -4,7 +4,7 @@
 
 import { assertApiResponse } from '../../shared/json-response.js';
 import { findLyricLineIndex } from '../../shared/lyric-line-index.js';
-import { getPlaybackLyricOffsetMs } from '../utils.js';
+import { getPlaybackLyricOffsetMs, getPlaybackMediaLimit } from '../utils.js';
 
 const MAX_PENDING_FORCED_STATES = 64;
 
@@ -25,6 +25,7 @@ export class LyricService {
     this.lastAcceptedVersion = null;
     this.lastStateTrackKey = null;
     this.lastStateLyrics = null;
+    this.pendingSeek = null;
     this.lastTimelineTrackKey = null;
     this.lastTimelineLyrics = null;
     this.timelinePublishInFlight = null;
@@ -84,6 +85,7 @@ export class LyricService {
   suspendWindow() {
     if (this.windowSuspended) return;
     this.windowSuspended = true;
+    this.pendingSeek = null;
     this.publicationVersion += 1;
     this.stateGeneration += 1;
     this.lastTimelineTrackKey = null;
@@ -100,26 +102,47 @@ export class LyricService {
    * 同步桌面歌词浏览器源
    * @param {Object} track - 当前曲目
    * @param {HTMLAudioElement} audio - 音频元素
-   * @param {boolean} force - 是否强制同步
+   * @param {boolean|string} reason - 媒体事件；true 表示显式重新发布并重置代次
    * @returns {Promise<void>}
    */
-  async syncWindow(track, audio, force = false) {
+  async syncWindow(track, audio, reason = false) {
     this.windowSuspended = false;
     const offset = getPlaybackLyricOffsetMs(track) / 1000;
-    const duration = audio && Number.isFinite(audio.duration) ? audio.duration + offset : 0;
-    const currentTime = audio && Number.isFinite(audio.currentTime) ? audio.currentTime + offset : 0;
+    const mediaLimit = getPlaybackMediaLimit(track);
+    const duration = audio && Number.isFinite(audio.duration) ? Math.min(audio.duration, mediaLimit) + offset : 0;
+    const currentTime = audio && Number.isFinite(audio.currentTime) ? Math.min(audio.currentTime, mediaLimit) + offset : 0;
     const progress = duration > 0 ? currentTime / duration : 0;
-    const lyricLine = this.findLyricLine(track, currentTime * 1000);
-    const hasLyrics = Boolean(track?.lyrics && Array.isArray(track.lyrics.lines));
     const trackKey = track ? `${track.source || ''}:${track.id || track.sourceTrackId || track.title || ''}` : '';
     const lyrics = track?.lyrics || null;
-    const discontinuity = force || trackKey !== this.lastStateTrackKey || lyrics !== this.lastStateLyrics;
+    const identityChanged = trackKey !== this.lastStateTrackKey || lyrics !== this.lastStateLyrics;
+    if (identityChanged) this.publicationVersion += 1;
+    if (identityChanged || reason === 'loadedmetadata') this.pendingSeek = null;
+    const currentMs = Math.round(currentTime * 1000);
+    const previousSeek = this.pendingSeek;
+    const seeking = reason === 'seeking';
+    const seeked = reason === 'seeked';
+    // A control publishes its target immediately; the media element can echo it in three events.
+    if (seeking && currentMs === previousSeek?.currentMs) return false;
+    if (reason === 'timeupdate' && previousSeek) return false;
+    if (seeked) {
+      this.pendingSeek = null;
+      if (currentMs === previousSeek?.currentMs) {
+        await previousSeek.publication;
+        if (this.stateGeneration !== previousSeek.generation) return false;
+        if (this.lastAcceptedVersion?.generation === previousSeek.generation && this.lastTimelineTrackKey !== null) return false;
+        // A paused element may have no more samples. A recovered timeline also needs its current state.
+        return this.syncWindow(track, audio, 'transport');
+      }
+    }
+    const discontinuity = identityChanged || reason === true || seeking || (seeked && !previousSeek);
     if (discontinuity) {
       this.stateGeneration += 1;
       this.stateSequence = 0;
     }
     this.lastStateTrackKey = trackKey;
     this.lastStateLyrics = lyrics;
+    const lyricLine = this.findLyricLine(track, currentTime * 1000);
+    const hasLyrics = Boolean(track?.lyrics && Array.isArray(track.lyrics.lines));
     const state = {
       trackTitle: track?.title || '',
       artists: Array.isArray(track?.artists) ? track.artists : [],
@@ -127,7 +150,7 @@ export class LyricService {
       lineText: lyricLine?.text || '',
       translation: lyricLine?.translation || '',
       words: Array.isArray(lyricLine?.words) ? lyricLine.words : [],
-      currentMs: Math.round(currentTime * 1000),
+      currentMs,
       durationMs: Math.round(duration * 1000),
       progress,
       playing: audio ? !audio.paused : false,
@@ -137,10 +160,12 @@ export class LyricService {
       status: !track ? 'idle' : !hasLyrics ? 'loading' : track.lyrics.lines.length > 0 ? 'ready' : 'empty',
     };
 
-    const timelinePublish = this.publishBrowserTimeline(track);
-    if (timelinePublish) await timelinePublish;
-    if (state.generation !== this.stateGeneration) return false;
-    await this.publishBrowserState(state, force);
+    const timelineNeedsRetry = this.lastTimelineTrackKey === null;
+    const timeline = this.publishBrowserTimeline(track);
+    const ordered = seeking || seeked || reason === true || reason === 'transport';
+    const publication = this.publishBrowserState(state, { timeline, ordered, immediate: ordered || identityChanged || timelineNeedsRetry });
+    if (seeking) this.pendingSeek = { currentMs, generation: state.generation, publication };
+    await publication;
     return false;
   }
 
@@ -162,7 +187,7 @@ export class LyricService {
       lines: hasLyrics ? lyrics.lines : [],
     };
 
-    const request = { timeline, trackKey, lyrics };
+    const request = { timeline, publicationVersion: this.publicationVersion };
     request.promise = new Promise((resolve) => {
       request.resolve = resolve;
     });
@@ -186,7 +211,7 @@ export class LyricService {
         });
         if (!response.ok) throw new Error('同步歌词时间轴失败');
       } catch (_) {
-        if (this.lastTimelineTrackKey === request.trackKey && this.lastTimelineLyrics === request.lyrics) {
+        if (this.publicationVersion === request.publicationVersion) {
           this.lastTimelineTrackKey = null;
           this.lastTimelineLyrics = null;
         }
@@ -198,19 +223,20 @@ export class LyricService {
     });
   }
 
-  async publishBrowserState(state, force) {
+  async publishBrowserState(state, { timeline, ordered, immediate }) {
     const now = Date.now();
-    if (!force && now - this.lastPublishedAt < 180) return;
+    if (!immediate && now - this.lastPublishedAt < 180) return;
     const roundedState = {
       ...state,
       currentMs: Math.round(Number(state.currentMs || 0)),
       progress: Math.round(Number(state.progress || 0) * 1000) / 1000,
     };
     const serialized = JSON.stringify(roundedState);
-    if (!force && serialized === this.lastPublishedState) return;
+    if (!immediate && serialized === this.lastPublishedState) return;
     return new Promise((resolve) => {
-      const request = { serialized, state: { ...roundedState, sequence: ++this.stateSequence }, resolve };
-      if (force) {
+      const request = { serialized, state: { ...roundedState, sequence: ++this.stateSequence }, resolve,
+        timeline, ordered, publicationVersion: this.publicationVersion };
+      if (immediate) {
         if (this.forcedStateQueue.length >= MAX_PENDING_FORCED_STATES) this.forcedStateQueue.shift().resolve();
         this.forcedStateQueue.push(request);
       } else {
@@ -235,9 +261,13 @@ export class LyricService {
       request.resolve();
       return this.flushStateQueue();
     }
-    const publicationVersion = this.publicationVersion;
+    const { publicationVersion } = request;
     this.statePublishInFlight = Promise.resolve().then(async () => {
       try {
+        // Queue before waiting: seeks on this timeline keep their order, even on a slow first load.
+        if (request.timeline) await request.timeline;
+        if (publicationVersion !== this.publicationVersion) return;
+        if (!request.ordered && request.state.generation !== this.stateGeneration) return;
         this.lastPublishedState = '';
         // A rebuilt sender may trail the server. Rebase once, never spin on conflicts.
         for (let attempt = 0; attempt < 2; attempt += 1) {

@@ -28,6 +28,68 @@ test('unexpected SSE closure makes the active projection partial and offline', a
   controller.dispose();
 });
 
+test('briefly live gift streams back off across successful cursor checks until one stays connected', async (t) => {
+  const fixture = createFixture();
+  let time = Date.parse(fixture.options.now());
+  fixture.options.now = () => new Date(time).toISOString();
+  let end;
+  const watch = fixture.options.licenseManager.watchGiftEventsInternal;
+  fixture.options.licenseManager.watchGiftEventsInternal = options => {
+    end = createDeferred();
+    return Promise.race([watch(options), end.promise]);
+  };
+  const controller = createRemoteGiftController(fixture.options);
+  t.after(() => controller.dispose());
+  await controller.start();
+  for (const [uptime, delay] of [[100, 1000], [100, 2000], [60_000, 1000]]) {
+    assert.equal(controller.getStatus().state, GiftSyncState.LIVE);
+    time += uptime;
+    end.resolve();
+    await waitFor(() => controller.getStatus().state === GiftSyncState.OFFLINE);
+    const timer = fixture.scheduledTimers.at(-1);
+    assert.equal(timer.delay, delay);
+    time += delay;
+    timer.callback();
+    await controller.whenIdle();
+  }
+  assert.equal(fixture.streamSignals.length, 4);
+});
+
+test('a late notification 429 extends an SSE reconnect without replacing it with a cursor pull', async t => {
+  const cutoff = createDeferred();
+  const closed = createDeferred();
+  const f = createFixture({ getGiftEventsPage: ({ limit }) => limit === 1 ? cutoff.promise : capabilityPage() });
+  let time = Date.parse(f.options.now());
+  f.options.now = () => new Date(time).toISOString();
+  let source;
+  f.options.onGiftNotificationSource = value => { source = value; };
+  const watch = f.options.licenseManager.watchGiftEventsInternal;
+  f.options.licenseManager.watchGiftEventsInternal = options =>
+    f.streamSignals.length ? watch(options) : Promise.race([watch(options), closed.promise]);
+  const controller = createRemoteGiftController(f.options);
+  t.after(() => controller.dispose());
+  await controller.start();
+  const boundary = source.readCursor();
+  closed.reject(Object.assign(new Error('busy'), { retryable: true, status: 503, retryAfterMs: 30_000 }));
+  await waitFor(() => f.scheduledTimers.at(-1)?.delay === 30_000);
+  const firstTimer = f.scheduledTimers.at(-1);
+  time += 5_000;
+  cutoff.reject(Object.assign(new Error('limited'), { retryable: true, status: 429, retryAfterMs: 60_000 }));
+  await assert.rejects(boundary, { status: 429 });
+  const retry = f.scheduledTimers.at(-1);
+  assert.equal(retry.delay, 60_000);
+  const reads = f.pullCalls.length;
+  time += 25_000;
+  firstTimer.callback();
+  await controller.whenIdle();
+  assert.deepEqual([f.streamSignals.length, f.pullCalls.length], [1, reads]);
+  time += 35_000;
+  retry.callback();
+  await controller.whenIdle();
+  assert.deepEqual([f.streamSignals.length, f.pullCalls.length], [2, reads + 1]);
+  assert.equal(controller.getStatus().state, GiftSyncState.LIVE);
+});
+
 test('SSE epoch mismatch triggers a generation-safe rebuild', async () => {
   const fixture = createFixture({
     initialState: {
@@ -66,6 +128,34 @@ test('transient discovery failure retries initialization and reaches LIVE', asyn
   await controller.whenIdle();
   assert.equal(controller.getStatus().state, GiftSyncState.LIVE);
   controller.dispose();
+});
+
+test('an epoch change during the last initialization GET recovers on a silent stream', async t => {
+  const pending = createDeferred();
+  const f = createFixture({
+    initialState: { bootstrapComplete: true, syncEpoch: 'epoch-1', finalCursor: 10 },
+    getGiftEventsPage: () => f.pullCalls.length === 2 ? pending.promise : capabilityPage(),
+  });
+  const { licenseManager } = f.options;
+  const watch = licenseManager.watchGiftEventsInternal;
+  let lateOpen;
+  licenseManager.watchGiftEventsInternal = options => {
+    if (f.streamSignals.length) return watch(options);
+    lateOpen = options.onOpen;
+    return watch({ ...options, onOpen() {} });
+  };
+  const controller = createRemoteGiftController(f.options);
+  t.after(() => controller.dispose());
+  const start = controller.start();
+  await waitFor(() => f.pullCalls.length === 2);
+  lateOpen({ syncEpoch: 'different-epoch' });
+  pending.resolve(capabilityPage({ events: [makeEvent('superseded', 11)], latestCursor: 11 }));
+  await start;
+  await controller.whenIdle();
+  assert.deepEqual(f.liveImports, []);
+  assert.equal(f.resetCalls.length, 1);
+  assert.equal(f.streamSignals.length, 2);
+  assert.equal(controller.getStatus().state, GiftSyncState.LIVE);
 });
 
 test('a gapped final burst still shares one recovery pull', async (t) => {

@@ -15,7 +15,7 @@ test('external source routes protect access, independently detect and stop captu
   let stops = 0;
   const runtime = createServerRuntime({
     dataDir: path.join(root, 'data'), nativeMusicCapture: true, qqClientPlatform: 'win32',
-    neteaseClientPlatform: 'win32',
+    neteaseClientPlatform: 'win32', kugouClientPlatform: 'linux',
     neteaseClientMonitorFactory: () => ({ start() {}, stop() {} }),
     qqClientMonitorFactory(callback) {
       sample = callback;

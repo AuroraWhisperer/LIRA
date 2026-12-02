@@ -114,7 +114,8 @@ test('advanced layouts retain complete long lyrics inside the output', async t =
   const page = await openRenderer(t);
   const text = '把长长的一句歌词唱完 Remember every word with 👨‍👩‍👧‍👦 and Cafe\u0301 in the moonlight';
   for (const layout of ['center', 'vertical', 'tiles', 'orbit', 'phrase-flow', 'corner-relay', 'type-impact', 'focus-lens', 'page-turn',
-    'paper-fold', 'ink-trace', 'echo-trail', 'block-handoff', 'ribbon-arc', 'prism-scatter', 'adaptive']) {
+    'paper-fold', 'ink-trace', 'echo-trail', 'block-handoff', 'ribbon-arc', 'prism-scatter', 'adaptive',
+    'ink-sweep', 'escapement', 'word-rail']) {
     const result = await page.evaluate(async ({ text, layout }) => {
       window.renderer.applySettings({ ...window.lyricSettings, advancedLyricLayout: layout });
       window.frame = { line: { text, startMs: 0, endMs: 10000 }, index: 1, currentMs: 4500, playing: false };
@@ -179,6 +180,127 @@ test('timed groups keep future backplates hidden and retain the final sung glyph
   assert.equal(result.tailOpacity, 1);
   assert.equal(result.current, '下一句');
   assert.equal(result.previous, false);
+});
+
+test('the sweep and dial follow phrase time through a backward seek and are released on a layout change', async t => {
+  const page = await openRenderer(t);
+  const result = await page.evaluate(() => {
+    const line = { text: '湖畔的晚风，穿过了人海，轻轻地唱歌', startMs: 0, endMs: 9000,
+      words: ['湖畔的晚风，', '穿过了人海，', '轻轻地唱歌'].map((text, index) =>
+        ({ text, startMs: index * 3000, endMs: index * 3000 + 2700 })) };
+    const seek = ms => window.renderer.renderFrame({ line, index: 0, currentMs: ms, playing: false, discontinuity: true });
+    const read = (selector, property) => getComputedStyle(document.querySelector(selector))[property];
+    const samples = [];
+    for (const [layout, selector, property] of [
+      ['ink-sweep', '.advanced-lyric-sweep', 'clipPath'], ['escapement', '.advanced-lyric-dial-wheel', 'transform'],
+    ]) {
+      window.renderer.applySettings({ ...window.lyricSettings, advancedLyricLayout: layout, advancedLyricHideUnsung: 'false' });
+      seek(1400);
+      const early = read(selector, property);
+      seek(4800);
+      const later = read(selector, property);
+      seek(1400);
+      samples.push([early, later, read(selector, property)]);
+    }
+    window.renderer.applySettings({ ...window.lyricSettings, advancedLyricLayout: 'center' });
+    return { samples, ornaments: document.querySelectorAll('.advanced-lyric-dial, .advanced-lyric-sweep').length };
+  });
+  for (const [early, later, restored] of result.samples) {
+    assert.notEqual(early, later);
+    assert.equal(early, restored);
+  }
+  assert.equal(result.ornaments, 0);
+});
+
+test('the line dial carries the same upcoming lyric around the wheel to the reading point and back on seek', async t => {
+  const page = await openRenderer(t);
+  await page.evaluate(() => {
+    const lines = [
+      { text: '晚风起', startMs: 0, endMs: 2000 },
+      { text: '回声', startMs: 2000, endMs: 2300 },
+    ];
+    Object.assign(window.lyricSettings, { advancedLyricLayout: 'escapement', advancedLyricDialAdvance: 'line',
+      advancedLyricMotionDuration: 600, advancedLyricMotionAmount: 1, advancedLyricHideUnsung: false, advancedLyricWordMotion: 'none' });
+    window.renderer.applySettings(window.lyricSettings);
+    window.seekDial = (index, currentMs) => window.renderer.renderFrame({ lines, line: lines[index],
+      nextLine: lines[index + 1], index, currentMs, playing: false, discontinuity: true });
+    window.seekDial(0, 1999);
+  });
+
+  const current = page.locator('.advanced-lyric-item[data-source="current"]');
+  const next = page.locator('.advanced-lyric-item[data-source="next"]');
+  const seek = (index, ms) => page.evaluate(([index, ms]) => window.seekDial(index, ms), [index, ms]);
+  // A rotated box's left edge moves with its text width. Probe the actual attachment point instead.
+  const anchor = locator => locator.evaluate(element => {
+    const probe = document.createElement('span');
+    probe.style.cssText = 'position:absolute;left:0;top:50%;width:0;height:0';
+    element.append(probe);
+    const { x, y } = probe.getBoundingClientRect();
+    probe.remove();
+    return { x, y };
+  });
+  const incomingAt = async ms => {
+    await seek(1, ms);
+    return anchor(current);
+  };
+  const center = await anchor(page.locator('.advanced-lyric-dial-wheel'));
+  const reading = await anchor(current);
+  const lower = await anchor(next);
+  assert.equal(await next.textContent(), '回声');
+  const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const angle = p => Math.atan2(p.y - center.y, p.x - center.x) * 180 / Math.PI;
+  const radius = distance(center, reading);
+  assert.ok(reading.x > center.x && Math.abs(reading.y - center.y) < 0.5, 'reading point must be due right');
+
+  const start = await incomingAt(2000);
+  assert.equal(await current.textContent(), '回声');
+  assert.ok(distance(start, lower) < 0.5, 'promoting the preview must keep its position at the line boundary');
+  const middle = await incomingAt(2020);
+  assert.ok(angle(lower) < 90 && angle(middle) > 0.5 && angle(middle) < angle(lower) - 0.5,
+    'the incoming anchor must travel from the lower right towards horizontal');
+  for (const point of [lower, middle]) {
+    assert.ok(Math.abs(distance(center, point) - radius) < 0.5, 'the lyric must stay on the same radius in transit');
+  }
+  assert.ok(distance(await incomingAt(2240), reading) < 0.5, 'even a 300 ms line must reach the fixed reading point');
+  assert.ok(distance(await incomingAt(2020), middle) < 0.5, 'seeking back must restore the intermediate position');
+  await seek(0, 1999);
+  assert.ok(distance(await anchor(next), lower) < 0.5, 'seeking across the boundary must restore the preview');
+
+  await page.evaluate(() => window.renderer.applySettings({ ...window.lyricSettings, advancedLyricHideUnsung: true }));
+  assert.equal(await page.locator('.advanced-lyric-item').filter({ hasText: '回声' }).count(), 0);
+  assert.equal(await current.textContent(), '晚风起');
+
+  await page.evaluate(() => {
+    window.renderer.applySettings(window.lyricSettings);
+    window.dialMotionChange = new Promise(resolve =>
+      matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', resolve, { once: true }));
+  });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.evaluate(async () => { await window.dialMotionChange; });
+  for (const ms of [2000, 2020]) {
+    assert.ok(distance(await incomingAt(ms), reading) < 0.5, 'reduced motion must cut directly to the reading point');
+  }
+});
+
+test('paired subtitles keep the translation below the lyric and recenter a line without a translation', async t => {
+  const page = await openRenderer(t);
+  const result = await page.evaluate(() => {
+    const root = document.getElementById('stage');
+    window.renderer.applySettings({ ...window.lyricSettings, advancedLyricLayout: 'subtitle-pair',
+      advancedLyricShowTranslation: true, advancedLyricHideUnsung: false });
+    const line = { text: '晚风拨动琴弦', startMs: 0, endMs: 5000 };
+    const seek = line => window.renderer.renderFrame({ line, index: 0, currentMs: 2000, playing: false });
+    const current = () => root.querySelector('[data-source="current"]').getBoundingClientRect();
+    seek({ ...line, translation: 'The evening breeze brushes the strings.' });
+    const gap = root.querySelector('[data-source="translation"]').getBoundingClientRect().top - current().bottom;
+    seek(line);
+    const main = current(), stage = root.getBoundingClientRect();
+    return { gap, translation: Boolean(root.querySelector('[data-source="translation"]')),
+      centerOffset: Math.abs((main.top + main.bottom - stage.top - stage.bottom) / 2) };
+  });
+  assert.ok(result.gap >= 0);
+  assert.equal(result.translation, false);
+  assert.ok(result.centerOffset <= 1);
 });
 
 test('choreographed phrases use pauses to clear incoming text at large motion settings', async t => {
@@ -325,9 +447,13 @@ test('a sustained glyph stays lifted through a long vocal and reduced motion kee
   assert.ok(result.sustained.y < 0 && result.sustained.scale > 1, 'the active long note must not fall back after 650ms');
   assert.equal(result.released.y, 0);
   assert.equal(result.released.scale, 1);
+  await page.evaluate(() => {
+    window.reducedMotionChange = new Promise(resolve =>
+      matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', resolve, { once: true }));
+  });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const reduced = await page.evaluate(async () => {
-    await new Promise(resolve => requestAnimationFrame(resolve));
+    await window.reducedMotionChange;
     window.renderer.renderFrame(window.frame);
     const root = document.getElementById('stage');
     const glyph = root.querySelector('.advanced-lyric-glyph');

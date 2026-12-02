@@ -289,6 +289,7 @@ async function archiveUi(t, storage = new Map(), moduleFixtures = new Map()) {
   };
   const mod = await loadModuleExports(path.join(ROOT, 'public/js/admin/fans/index.js'), {
     Event,
+    FormData: class { constructor(form) { return Object.entries(form.fields); } },
     document: documentRef,
     window: windowRef,
     setTimeout: clock.setTimeout,
@@ -388,8 +389,14 @@ test('stopping former-name supplementation during the interval prevents the next
 
 test('search and filters refresh only the list while polling and explicit refresh still update reminders', async t => {
   const ui = await archiveUi(t);
-  await ui.search('A');
+  await ui.search('A', false);
   await ui.click({ fanFilter: 'favorite' });
+  ui.clock.tick(180);
+  await ui.flush();
+  await ui.search('B');
+  assert.deepEqual(ui.listCalls().map(call => [call.payload.query, call.payload.filters]), [
+    ['A', ['favorite']], ['B', ['favorite']],
+  ]);
   await ui.click({ fanAction: 'clear-filter' });
   assert.equal(ui.listCalls().length, 3);
   assert.equal(ui.calls.filter(call => call.action === 'reminders').length, 0);
@@ -499,6 +506,35 @@ test('returning from a reminder action immediately shows the next upcoming item 
     assert.ok(!ui.people().includes(previous.title));
   }
   assert.equal(ui.calls.filter(call => call.action === 'guard-expiry').length, 0);
+});
+
+test('an anniversary can be handled in detail from its configured start outside the reminder list window', async t => {
+  const ui = await archiveUi(t);
+  ui.f.setNow('2026-12-02T04:00:00Z');
+  const data = { name: '初次见面', date: '2026-12-22', annual: true, advanceDays: 7 };
+  const record = ui.f.record(ui.a.id, 'anniversary', data);
+  const key = `anniversary:${record.id}:2026`;
+  await ui.click({ fanId: ui.a.id });
+  const hasControl = () => ui.detail().includes(`data-reminder-key="${key}"`);
+  assert.equal(hasControl(), false);
+  const form = ui.nodes.get('fanEditorForm'), editor = ui.nodes.get('fanEditor');
+  const cancel = ui.documentRef.createElement('button');
+  form.querySelector = selector => selector === '[data-fan-action="cancel-edit"]' ? cancel : null;
+  editor.showModal = () => { editor.open = true; };
+  editor.close = () => { editor.open = false; editor.fire('close'); };
+  await ui.click({ fanAction: 'edit-record', recordId: record.id });
+  form.fields = { name: data.name, date: data.date, annual: 'on', advanceDays: '30', occurredAt: '2026-12-02T12:00' };
+  await form.fire('submit', { preventDefault() {} });
+  assert.equal(hasControl(), true);
+  assert.equal(ui.f.run('reminders').some(item => item.key === key), false);
+  await ui.click({ fanAction: 'reminder-snoozed', profileId: ui.a.id, reminderKey: key });
+  assert.equal(hasControl(), false);
+  ui.f.setNow('2026-12-03T04:00:00Z');
+  await ui.click({ fanAction: 'refresh' });
+  assert.equal(hasControl(), true);
+  await ui.click({ fanAction: 'reminder-handled', profileId: ui.a.id, reminderKey: key });
+  assert.equal(hasControl(), false);
+  assert.equal(ui.f.run('reminders').find(item => item.key === key)?.status, 'handled');
 });
 
 test('handling a reminder preserves a cross-scope selection and the newer list summary', async t => {
@@ -1049,6 +1085,54 @@ test('context changes still invalidate selected details in archive scope', async
   ui.contextId = 'new-account-context';
   await ui.click({ fanAction: 'refresh' });
   assert.doesNotMatch(ui.detail(), /归档观众B/);
+});
+
+test('a polling account switch applies a filter submitted in the previous context', async t => {
+  const ui = await archiveUi(t);
+  await ui.search('当前', false);
+  const oldContext = ui.contextId;
+  ui.contextId = 'new-account-context';
+  const releaseOpen = holdReply(ui, 'open');
+  ui.poll();
+  await ui.flush();
+  const oldList = deferred();
+  ui.handlers.set('list', async input => {
+    if (input.contextId === ui.contextId) return ui.respond(input);
+    await oldList.promise;
+    return { ok: false, error: '账号已切换' };
+  });
+  await ui.click({ fanFilter: 'favorite' });
+  releaseOpen();
+  await ui.flush();
+  oldList.resolve();
+  ui.clock.tick(180);
+  await ui.flush();
+  assert.deepEqual(ui.listCalls().filter(call => call.action === 'list').map(call => [call.contextId, call.payload.filters]), [
+    [oldContext, ['favorite']], [ui.contextId, ['favorite']],
+  ]);
+  assert.doesNotMatch(ui.people(), /当前观众A/);
+  assert.equal(ui.nodes.get('fanPageError').hidden, true);
+});
+
+test('a new account clears the old list error and reuses an open with the same filter set', async t => {
+  const ui = await archiveUi(t);
+  await ui.click({ fanFilter: 'favorite' });
+  await ui.click({ fanFilter: 'active' });
+  await ui.search('当前', false);
+  ui.contextId = 'new-account-context';
+  const releaseOpen = holdReply(ui, 'open');
+  ui.poll();
+  await ui.flush();
+  ui.handlers.set('list', input => input.contextId === ui.contextId ? ui.respond(input) : { ok: false, error: '账号已切换' });
+  await ui.click({ fanFilter: 'favorite' });
+  await ui.click({ fanFilter: 'favorite' });
+  assert.equal(ui.nodes.get('fanPageError').hidden, false);
+  releaseOpen();
+  await ui.flush();
+  ui.clock.tick(180);
+  await ui.flush();
+  assert.equal(ui.nodes.get('fanPageError').hidden, true);
+  assert.equal(ui.listCalls().filter(call => call.action === 'list' && call.contextId === ui.contextId).length, 0);
 });
 
 test('polling keeps content while loading and leaves unchanged DOM intact', async (t) => {

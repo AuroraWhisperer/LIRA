@@ -149,6 +149,10 @@ function connectSocket() {
   if (socketController) return;
   socketController = createOverlaySocket({
     onOpen: () => loadSnapshot(),
+    onClose: () => {
+      gameStream.beginSnapshot();
+      clearTimeout(snapshotRetryTimer);
+    },
     onMessage: (payload) => {
       if (
         payload.type === 'snapshot' && payload.state &&

@@ -7,7 +7,10 @@
     <title>登录 LIRA</title>
     <link rel="stylesheet" href="/css/styles-base.css" />
     <link rel="stylesheet" href="/css/components/contextual-help.css" />
+    <link rel="stylesheet" href="/css/components/confirmation-dialog.css" />
+    <link rel="stylesheet" href="/css/components/select-menu.css" />
     <link rel="stylesheet" href="/css/license.css" />
+    <link rel="stylesheet" href="/css/license/neutral-account-controls.css" />
     <link rel="stylesheet" href="/css/admin/toasts/system.css" />
     <link rel="stylesheet" href="/css/admin/toasts/desktop-update.css" />
   </head>
@@ -73,12 +76,29 @@
             </p>
           </aside>
           <section id="licenseLoginCard" class="license-card" aria-label="账号登录与注册">
-            <div class="license-account-modes" role="group" aria-label="账号入口">
+            <div id="licenseContext" class="license-card-heading" hidden>
+              <h1 id="licenseContextTitle"></h1>
+            </div>
+            <div id="licenseAccountModes" class="license-account-modes" role="group" aria-label="账号入口">
               <button id="licenseRegisterMode" type="button" aria-pressed="true">注册新账号</button>
               <button id="licenseLoginMode" type="button" aria-pressed="false">登录已有账号</button>
             </div>
             <form id="licenseForm" novalidate>
-              <div class="license-field">
+              <fieldset id="licenseFields" class="license-fields" aria-label="账号验证">
+              <div id="licenseAccountChoice" class="license-field" hidden>
+                <div class="license-choice-heading">
+                  <label for="licenseAccountSelect">选择账号</label>
+                  <button id="licenseForgetAccount" type="button" class="danger license-forget-account" hidden>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <use href="/img/admin/workbench-icons.svg#trash"></use>
+                    </svg>
+                    忘记此账号
+                  </button>
+                </div>
+                <select id="licenseAccountSelect"></select>
+                <small id="licenseRememberedNote" hidden>已记住，可直接进入。</small>
+              </div>
+              <div id="licenseAccountField" class="license-field">
                 <div class="license-field-label">
                   <label for="licenseAccountName">用户名</label>
                   <lira-help label="用户名说明" tooltip-id="licenseAccountNameRules">
@@ -100,7 +120,7 @@
                 />
                 <small id="licenseAccountNameHelp">可用英文字母、数字和中划线（-）</small>
               </div>
-              <div class="license-field">
+              <div id="licensePasswordField" class="license-field">
                 <div class="license-field-label">
                   <label for="licensePassword">密码</label>
                   <lira-help label="密码规则" tooltip-id="licensePasswordRules">
@@ -134,24 +154,43 @@
                   </button>
                 </div>
               </div>
-              <label class="license-field" for="licenseActivationCode">
-                <span id="licenseCodeLabel">注册激活码</span>
-                <input
-                  id="licenseActivationCode"
-                  name="activationCode"
-                  type="text"
-                  autocomplete="off"
-                  autocapitalize="characters"
-                  spellcheck="false"
-                  maxlength="128"
-                  placeholder="XXXX-XXXX-XXXX-XXXX"
-                  required
-                />
-                <small id="licenseCodeHelp">向管理员领取，每个码只能用一次。</small>
-              </label>
+              <div id="licenseCodes" class="license-codes">
+                <div class="license-field">
+                  <div class="license-code-heading">
+                    <label id="licenseCodeLabel" for="licenseActivationCode">注册激活码</label>
+                    <button id="licenseRecoveryMode" class="license-text-action" type="button" aria-pressed="false" hidden>使用管理员恢复码</button>
+                  </div>
+                  <input
+                    id="licenseActivationCode"
+                    name="activationCode"
+                    type="text"
+                    autocomplete="off"
+                    autocapitalize="characters"
+                    spellcheck="false"
+                    maxlength="128"
+                    placeholder="XXXX-XXXX-XXXX-XXXX"
+                    aria-describedby="licenseCodeHelp"
+                    required
+                  />
+                </div>
+                <div class="license-code-meta">
+                  <small id="licenseCodeHelp">向管理员领取注册激活码，每个码只能用一次。</small>
+                  <label id="licenseRememberField" class="license-remember" hidden>
+                    <input id="licenseRemember" type="checkbox" />
+                    在这台电脑上记住登录 30 天
+                  </label>
+                </div>
+              </div>
+              </fieldset>
               <p id="licenseStatus" class="license-status" role="status" aria-live="polite">
                 登录与授权功能正在加载；若长时间无响应，请重启 LIRA。
               </p>
+              <a id="licenseUpdateLink" class="license-update-link" href="https://lirahub.cn/download/client" target="_blank" rel="noopener noreferrer" hidden>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" />
+                </svg>
+                去官网下载新版
+              </a>
               <button id="licenseSubmitBtn" class="license-submit" type="submit" disabled>
                 <span id="licenseSubmitLabel">注册并进入</span>
                 <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
@@ -159,7 +198,9 @@
                 </svg>
               </button>
               <button id="licenseRetryBtn" class="license-retry" type="button" hidden>重试连接</button>
-              <a id="licenseUpdateLink" href="https://lirahub.cn/download/client" target="_blank" rel="noopener noreferrer" hidden>从官网下载新版安装包</a>
+              <button id="licenseChooseAccount" class="license-retry" type="button" hidden>切换账号</button>
+              <button id="licenseRecoveryLogout" class="license-retry" type="button" hidden>退出登录</button>
+              <button id="licenseCancelSwitch" class="license-retry" type="button" hidden>取消切换</button>
             </form>
           </section>
           <section
@@ -201,7 +242,8 @@
     <div id="toast" class="toast-stack"></div>
     <script type="module" src="/js/admin/contextual-help.js"></script>
     <script type="module" src="/js/license-resource-downloads.js"></script>
-    <script src="/js/license.js"></script>
+    <script type="module" src="/js/license-select.js"></script>
+    <script type="module" src="/js/license.js"></script>
     <script src="/js/license-motion.js"></script>
   </body>
 </html>

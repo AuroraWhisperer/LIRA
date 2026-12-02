@@ -1,0 +1,45 @@
+@import url('../desktop/palettes.css');
+
+html[data-client-theme] {
+  --license-bg: var(--color-bg-page);
+  --license-surface: var(--color-bg-primary);
+  --license-text: var(--color-text-primary);
+  --license-muted: var(--color-text-secondary);
+  --license-border: var(--color-border-default);
+  --license-primary: var(--color-primary);
+  --license-primary-strong: var(--color-primary-strong);
+  --license-on-primary: var(--color-on-control-accent);
+  --license-intro-bg: var(--color-bg-secondary);
+  --license-record-bg: var(--color-bg-overlay);
+  --license-record-light: color-mix(in srgb, var(--color-primary) 46%, var(--license-record-bg));
+  --license-record-label: var(--color-selection-fill);
+  --license-record-ink: var(--color-selection-text);
+  --license-echo: color-mix(in srgb, var(--color-primary) 50%, transparent);
+  --license-input-bg: var(--color-control-surface);
+  --license-input-border: var(--color-control-border);
+  --license-placeholder: var(--color-text-muted);
+  --license-display-font: var(--font-display);
+  --license-shadow: var(--shadow-dialog);
+  --license-action: var(--color-primary-fill);
+  --license-action-hover: var(--color-primary-fill-hover);
+  --license-action-active: var(--color-primary-fill-active);
+  --license-action-border: var(--color-primary-strong);
+  --license-action-text: var(--color-on-primary);
+  --license-action-ring: var(--color-control-focus);
+}
+
+body {
+  background: var(--page-bg);
+}
+
+#licenseActivationCode {
+  font-family: var(--font-mono);
+}
+
+.license-status.error {
+  color: var(--color-danger);
+}
+
+.license-status.good {
+  color: var(--color-success-dark);
+}

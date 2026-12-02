@@ -1,17 +1,18 @@
 'use strict';
 
 const { createHash } = require('node:crypto');
+const { KugouMusicProvider } = require('./providers/kugou-provider');
 const { NeteaseMusicProvider } = require('./providers/netease-provider');
 const { QQMusicProvider } = require('./providers/qq-provider');
 
-const SUPPORTED_MUSIC_PLATFORMS = new Set(['qq', 'netease']);
+const SUPPORTED_MUSIC_PLATFORMS = new Set(['qq', 'netease', 'kugou']);
 
 function normalizeMusicPlatform(value) {
   const platform = String(value || '')
     .trim()
     .toLowerCase();
   if (!SUPPORTED_MUSIC_PLATFORMS.has(platform)) {
-    const error = new Error('音乐平台只能是 qq 或 netease。');
+    const error = new Error('音乐平台只能是 qq、netease 或 kugou。');
     error.statusCode = 400;
     throw error;
   }
@@ -24,6 +25,7 @@ function createMusicProviderRegistry(options = {}) {
   const providers = {
     qq: new QQMusicProvider(options),
     netease: new NeteaseMusicProvider(options),
+    kugou: new KugouMusicProvider(options),
   };
 
   return {
@@ -49,8 +51,10 @@ function createMusicProviderRegistry(options = {}) {
     },
     async getHealthyFallback(preferredPlatform) {
       const preferred = preferredPlatform ? normalizeMusicPlatform(preferredPlatform) : '';
-      const health = await Promise.all(Object.values(providers).map((provider) => provider.healthCheck()));
-      return health.find((item) => item.ok && item.source !== preferred) || null;
+      if (preferred === 'kugou') return null;
+      const candidates = [providers.qq, providers.netease].filter(provider => provider.source !== preferred);
+      const health = await Promise.all(candidates.map(provider => provider.healthCheck()));
+      return health.find(item => item.ok) || null;
     },
   };
 }

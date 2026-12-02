@@ -65,14 +65,16 @@ function createRemoteGiftController(options = {}) {
   let retentionRefreshedAt = 0;
   let lastMaintenanceDay = '';
   let initializing = false;
-  let streamEpochMismatch = false;
+  let projectionNeedsRebuild = false;
   let operation = Promise.resolve();
   let reconcileTask = null;
   let reconcileGeneration = null;
   let generationController = null;
   let streamController = null;
   const reconnect = createCancellableDelay(timers);
+  let pendingRecovery = null;
   let reconnectDelayMs = RECONNECT_MIN_MS;
+  let streamRetryMs = RECONNECT_MIN_MS;
   let retryNotBefore = 0;
   let retrySourceKey = null;
   let reconcileTimer = null;
@@ -100,7 +102,10 @@ function createRemoteGiftController(options = {}) {
   function start() {
     if (disposed) return Promise.resolve(false);
     beginGeneration();
-    const generation = controllerGeneration;
+    return queueInitialization(controllerGeneration);
+  }
+
+  function queueInitialization(generation) {
     return enqueue(() => initializeGeneration(generation));
   }
 
@@ -126,7 +131,7 @@ function createRemoteGiftController(options = {}) {
     retentionMode = false;
     retentionRefreshedAt = 0;
     lastMaintenanceDay = '';
-    streamEpochMismatch = false;
+    projectionNeedsRebuild = false;
     setSyncState(GiftSyncState.SOURCE_SWITCHING);
   }
 
@@ -141,7 +146,7 @@ function createRemoteGiftController(options = {}) {
       currentSource = normalizeResolvedSource(source, sourceKey);
       currentState = runtime.getGiftSyncState(currentSource.id);
       publishContext();
-      if (waitForReconnectDeadline(generation, true)) return false;
+      if (waitForReconnectDeadline(generation, queueInitialization)) return false;
 
       const discoveryFence = captureFence();
       const discovery = await licenseManager.getGiftEventsInternal({
@@ -183,7 +188,7 @@ function createRemoteGiftController(options = {}) {
     abortEventStream();
     legacyMode = false;
     epochValidated = false;
-    streamEpochMismatch = false;
+    projectionNeedsRebuild = false;
     expectedSyncEpoch = discovery.syncEpoch;
     latestCursor = discovery.latestCursor;
     retentionMode = discovery.giftRetentionVersion === 1;
@@ -201,21 +206,18 @@ function createRemoteGiftController(options = {}) {
       const bootstrapped = await bootstrapHistory(discovery);
       if (!bootstrapped) return false;
     }
-    startEventStream(generation);
-    if (streamEpochMismatch) return await rebuildAfterStreamMismatch();
-    if (!(await catchUpCurrent())) return false;
-    updateLiveState();
-    return true;
+    return finishCurrentInitialization(generation, false);
   }
 
   async function rebuildCurrentGeneration(generation) {
     if (!isGenerationActive(generation) || !currentSource) return false;
     if (!ensureFenceCurrent(captureFence())) return false;
+    if (waitForReconnectDeadline(generation, requestReconcile)) return false;
     abortEventStream();
     if (!retentionMode) currentState = runtime.resetGiftProjectionForRebuild(currentSource.id);
     dirty = true;
     epochValidated = false;
-    streamEpochMismatch = false;
+    projectionNeedsRebuild = false;
     const fence = captureFence();
     const discovery = await licenseManager.getGiftEventsInternal({
       limit: 200,
@@ -229,12 +231,18 @@ function createRemoteGiftController(options = {}) {
     retentionMode = discovery.giftRetentionVersion === 1;
     const bootstrapped = retentionMode ? await synchronizeRetention(true) : await bootstrapHistory(discovery);
     if (!bootstrapped) return false;
+    return finishCurrentInitialization(generation, true);
+  }
+
+  async function finishCurrentInitialization(generation, rebuilding) {
     startEventStream(generation);
-    if (streamEpochMismatch) {
+    const caughtUp = !projectionNeedsRebuild && await catchUpCurrent();
+    if (!isGenerationActive(generation)) return false;
+    if (projectionNeedsRebuild) {
+      if (!rebuilding) return rebuildCurrentGeneration(generation);
       setSyncState(GiftSyncState.ERROR);
       return false;
     }
-    const caughtUp = await catchUpCurrent();
     if (!caughtUp) return false;
     updateLiveState();
     return true;
@@ -245,6 +253,9 @@ function createRemoteGiftController(options = {}) {
     if (!isGenerationActive(generation) || isAbortError(error)) return false;
     if (!ensureFenceCurrent(captureFence())) return false;
     if (requiresProjectionRebuild(error) && currentSource) {
+      projectionNeedsRebuild = true;
+      epochValidated = false;
+      dirty = true;
       try {
         return await rebuildCurrentGeneration(generation);
       } catch (rebuildError) {
@@ -259,7 +270,7 @@ function createRemoteGiftController(options = {}) {
       abortEventStream();
       epochValidated = false;
       dirty = true;
-      scheduleReconnect(generation, true, failure?.retryAfterMs);
+      scheduleReconnect(generation, queueInitialization, failure?.retryAfterMs);
     }
     return false;
   }
@@ -326,6 +337,7 @@ function createRemoteGiftController(options = {}) {
       publishContext();
       let hasMore = true;
       while (hasMore && active && isAuthorized()) {
+        if (reconnect.isPending()) return false;
         const fence = captureFence();
         const previousCursor = currentState.finalCursor;
         const page = await licenseManager.getGiftEventsInternal({
@@ -334,7 +346,7 @@ function createRemoteGiftController(options = {}) {
           syncEpoch: currentState.syncEpoch,
           signal: generationController.signal,
         });
-        if (!ensureFenceCurrent(fence)) return false;
+        if (!ensureFenceCurrent(fence) || projectionNeedsRebuild) return false;
         if (page.syncEpoch !== currentState.syncEpoch || page.nextCursor < currentState.finalCursor) {
           const mismatch = new Error('GIFT_SYNC_STATE_MISMATCH');
           mismatch.code = 'SYNC_EPOCH_MISMATCH';
@@ -363,6 +375,7 @@ function createRemoteGiftController(options = {}) {
       dirty = false;
       let hasMore = true;
       while (hasMore && active && isAuthorized()) {
+        if (reconnect.isPending()) return false;
         const fence = captureFence();
         const previousCursor = currentState.finalCursor;
         const page = await licenseManager.getGiftEventsInternal({
@@ -394,7 +407,7 @@ function createRemoteGiftController(options = {}) {
 
   function startEventStream(generation) {
     if (streamController || !isGenerationActive(generation)) return;
-    if (waitForReconnectDeadline(generation, false)) return;
+    if (waitForReconnectDeadline(generation, startEventStream)) return;
     const controller = new AbortController();
     streamController = controller;
     const streamFence = captureFence();
@@ -405,16 +418,18 @@ function createRemoteGiftController(options = {}) {
     generationSignal.addEventListener('abort', abortFromGeneration, {
       once: true,
     });
+    let openedAt = null;
     let task;
     try {
       task = licenseManager.watchGiftEventsInternal({
         signal: controller.signal,
         onOpen(metadata = {}) {
           if (!isCurrent()) return;
+          openedAt = Date.parse(now());
           const streamEpoch = metadata.syncEpoch || null;
           if (!legacyMode && expectedSyncEpoch && streamEpoch !== expectedSyncEpoch) {
             epochValidated = false;
-            streamEpochMismatch = true;
+            projectionNeedsRebuild = true;
             dirty = true;
             setSyncState(GiftSyncState.CATCHING_UP);
             if (!initializing) {
@@ -473,7 +488,10 @@ function createRemoteGiftController(options = {}) {
         epochValidated = false;
         dirty = true;
         setSyncState(GiftSyncState.OFFLINE);
-        scheduleReconnect(generation, false, retryAfterMs);
+        if (openedAt !== null && Date.parse(now()) - openedAt >= RECONNECT_MAX_MS) streamRetryMs = RECONNECT_MIN_MS;
+        const delay = Math.max(streamRetryMs, retryAfterMs);
+        streamRetryMs = Math.min(RECONNECT_MAX_MS, streamRetryMs * 2);
+        scheduleReconnect(generation, startEventStream, delay);
       });
   }
 
@@ -521,23 +539,40 @@ function createRemoteGiftController(options = {}) {
     return true;
   }
 
-  async function rebuildAfterStreamMismatch() {
-    if (!active || legacyMode || !currentSource) return false;
-    return rebuildCurrentGeneration(controllerGeneration);
-  }
-
   async function reconcileDirtyState() {
     if (!active || !currentSource) return false;
+    if (projectionNeedsRebuild) return rebuildCurrentGeneration(controllerGeneration);
     if (legacyMode) return catchUpLegacy();
-    if (streamEpochMismatch) return rebuildAfterStreamMismatch();
     if (!currentState?.bootstrapComplete) return false;
-    const caughtUp = await catchUpCurrent();
+    const stream = epochValidated ? streamController : null;
+    const fence = captureFence();
+    let caughtUp;
+    try {
+      caughtUp = await catchUpCurrent();
+    } catch (error) {
+      if (!stream || !error?.retryable || error.status) throw error;
+      if (error.code !== 'NETWORK_UNAVAILABLE' && error.code !== 'REQUEST_TIMEOUT') throw error;
+      if (!ensureFenceCurrent(fence)) return false;
+      if (streamController !== stream) {
+        // A replacement handshake may already have joined this pending pull.
+        return Boolean(streamController) && dirty && (epochValidated || projectionNeedsRebuild);
+      }
+      // A successful catch-up resets the backoff. Give its validated stream the first retry.
+      if (reconnectDelayMs !== RECONNECT_MIN_MS) throw error;
+      dirty = true;
+      setSyncState(GiftSyncState.CATCHING_UP);
+      scheduleReconnect(fence.controllerGeneration, requestReconcile);
+      return false;
+    }
+    if (projectionNeedsRebuild) return rebuildCurrentGeneration(fence.controllerGeneration);
     if (caughtUp && retentionMode && Date.parse(now()) - retentionRefreshedAt >= 10 * 60_000) {
       const result = await synchronizeRetention(false);
       if (!result) return false;
       if (result === 'updated') {
         startEventStream(controllerGeneration);
-        if (!(await catchUpCurrent())) return false;
+        const settled = !projectionNeedsRebuild && await catchUpCurrent();
+        if (projectionNeedsRebuild) return rebuildCurrentGeneration(fence.controllerGeneration);
+        if (!settled) return false;
       }
     }
     if (caughtUp && retentionMode) {
@@ -624,34 +659,42 @@ function createRemoteGiftController(options = {}) {
     reconcileTimer = null;
   }
 
-  function scheduleReconnect(generation, initialize = false, retryAfterMs = 0) {
+  function scheduleReconnect(generation, recover, retryAfterMs = 0) {
     clearReconnectTimer();
     if (!isGenerationActive(generation) || !isAuthorized()) return;
-    const delay = Math.max(reconnectDelayMs, retryAfterMs);
-    retryNotBefore = Date.parse(now()) + delay;
+    const time = Date.parse(now());
+    const delay = Math.max(reconnectDelayMs, retryAfterMs, remainingReconnectDelay(time));
+    retryNotBefore = time + delay;
     retrySourceKey = currentSource?.sourceKey;
     reconnectDelayMs = Math.min(RECONNECT_MAX_MS, reconnectDelayMs * 2);
-    armReconnect(generation, initialize, delay);
+    armReconnect(generation, recover, delay);
   }
 
-  function armReconnect(generation, initialize, delay) {
+  function armReconnect(generation, recover, delay) {
+    pendingRecovery = recover;
     reconnect.schedule(() => {
+      pendingRecovery = null;
       retryNotBefore = 0;
       if (!ensureFenceCurrent(captureFence()) || !isGenerationActive(generation)) return;
-      if (initialize) enqueue(() => initializeGeneration(generation));
-      else startEventStream(generation);
+      if (projectionNeedsRebuild) requestReconcile(generation);
+      else recover(generation);
     }, delay);
   }
 
+  function remainingReconnectDelay(time = Date.parse(now())) {
+    return retrySourceKey === currentSource?.sourceKey ? Math.max(0, retryNotBefore - time) : 0;
+  }
+
   // Retention and same-source resumes cancel the timer, but the source still owns its Retry-After.
-  function waitForReconnectDeadline(generation, initialize) {
-    const remaining = retryNotBefore - Date.parse(now());
-    if (retrySourceKey !== currentSource?.sourceKey || remaining <= 0) return false;
-    armReconnect(generation, initialize, remaining);
+  function waitForReconnectDeadline(generation, recover) {
+    const remaining = remainingReconnectDelay();
+    if (!remaining) return false;
+    armReconnect(generation, recover, remaining);
     return true;
   }
 
   function clearReconnectTimer() {
+    pendingRecovery = null;
     reconnect.cancel();
   }
 
@@ -662,6 +705,7 @@ function createRemoteGiftController(options = {}) {
     generationController = null;
     abortEventStream();
     reconnectDelayMs = RECONNECT_MIN_MS;
+    streamRetryMs = RECONNECT_MIN_MS;
   }
 
   function abortEventStream() {
@@ -679,7 +723,7 @@ function createRemoteGiftController(options = {}) {
     dirty = false;
     epochValidated = false;
     legacyMode = false;
-    streamEpochMismatch = false;
+    projectionNeedsRebuild = false;
     currentSource = null;
     currentState = null;
     expectedSyncEpoch = null;
@@ -706,24 +750,31 @@ function createRemoteGiftController(options = {}) {
   function getNotificationSource() {
     if (notificationSource?.isCurrent()) return notificationSource;
     if (legacyMode || !currentState?.bootstrapComplete || !expectedSyncEpoch ||
-        currentState.syncEpoch !== expectedSyncEpoch || streamEpochMismatch) return null;
+        currentState.syncEpoch !== expectedSyncEpoch || projectionNeedsRebuild) return null;
     const fence = captureFence();
     if (!isFenceCurrent(fence)) return null;
     const syncEpoch = currentState.syncEpoch;
     const isCurrent = () => isFenceCurrent(fence) && currentState?.syncEpoch === syncEpoch &&
-      expectedSyncEpoch === syncEpoch && !streamEpochMismatch;
+      expectedSyncEpoch === syncEpoch && !projectionNeedsRebuild;
     notificationSource = Object.freeze({
       sourceId: fence.sourceId,
       projectionGeneration: fence.projectionGeneration,
       syncEpoch,
       isCurrent,
       async readCursor() {
-        if (!isCurrent()) return null;
+        if (!isCurrent() || remainingReconnectDelay() > 0) return null;
         // The existing no-after endpoint is an atomic source ledger snapshot.
         // It returns no gift rows and uses the same authorization and cancellation.
-        const page = await licenseManager.getGiftEventsInternal({ limit: 1, signal: generationController.signal });
-        return isCurrent() && hasHistoryCapability(page) && page.syncEpoch === syncEpoch &&
-          Number.isSafeInteger(page.latestCursor) && page.latestCursor >= 0 ? page.latestCursor : null;
+        try {
+          const page = await licenseManager.getGiftEventsInternal({ limit: 1, signal: generationController.signal });
+          return isCurrent() && hasHistoryCapability(page) && page.syncEpoch === syncEpoch &&
+            Number.isSafeInteger(page.latestCursor) && page.latestCursor >= 0 ? page.latestCursor : null;
+        } catch (error) {
+          if (isCurrent() && error?.retryAfterMs > 0) {
+            scheduleReconnect(fence.controllerGeneration, pendingRecovery || requestReconcile, error.retryAfterMs);
+          }
+          throw error;
+        }
       },
     });
     return notificationSource;
@@ -782,8 +833,7 @@ function createRemoteGiftController(options = {}) {
       fence.authorizationEpoch !== nextAuthorizationEpoch
     ) {
       beginGeneration();
-      const generation = controllerGeneration;
-      enqueue(() => initializeGeneration(generation));
+      queueInitialization(controllerGeneration);
     }
     return false;
   }

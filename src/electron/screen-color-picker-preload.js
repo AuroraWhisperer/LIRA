@@ -8,6 +8,7 @@ window.addEventListener('DOMContentLoaded', () => {
   const sample = document.getElementById('sample');
   const zoom = document.getElementById('zoom').getContext('2d');
   let ready = false;
+  let releasedPointer;
   const reply = value => ipcRenderer.send('screen-color-picker:reply', value);
   ipcRenderer.once('screen-color-picker:image', async (_event, data) => {
     try {
@@ -21,7 +22,7 @@ window.addEventListener('DOMContentLoaded', () => {
       reply({ type: 'ready' });
     } catch { reply({ type: 'cancel' }); }
   });
-  document.addEventListener('mousemove', event => {
+  document.addEventListener('pointermove', event => {
     if (!ready) return;
     const x = Math.min(canvas.width - 1, Math.floor(event.clientX / innerWidth * canvas.width));
     const y = Math.min(canvas.height - 1, Math.floor(event.clientY / innerHeight * canvas.height));
@@ -38,8 +39,13 @@ window.addEventListener('DOMContentLoaded', () => {
     sample.style.top = `${Math.max(0, Math.min(event.clientY + 20, innerHeight - sample.offsetHeight))}px`;
   });
   document.addEventListener('mouseleave', () => sample.classList.remove('visible'));
+  // Keep click-to-confirm semantics, but use pointerup's fractional coordinates for a pointer click.
+  document.addEventListener('pointerup', event => { releasedPointer = event; });
   document.addEventListener('click', event => {
-    if (ready && event.button === 0) reply({ type: 'pick', x: event.clientX / innerWidth, y: event.clientY / innerHeight });
+    const point = releasedPointer?.pointerId === event.pointerId && releasedPointer?.button === event.button
+      ? releasedPointer : event;
+    releasedPointer = null;
+    if (ready && event.button === 0) reply({ type: 'pick', x: point.clientX / innerWidth, y: point.clientY / innerHeight });
   });
   document.addEventListener('keydown', event => { if (event.key === 'Escape') reply({ type: 'cancel' }); });
   document.addEventListener('contextmenu', event => { event.preventDefault(); reply({ type: 'cancel' }); });

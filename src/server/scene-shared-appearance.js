@@ -16,6 +16,8 @@ const { openingStyleSettingsPatch } = require('../../public/js/shared/opening-se
 const { hasInstalledAppearance, sharedControllerAppearance, sceneAppearanceKey, SHARED_SCENE_SETTING_FIELDS,
   sceneAppearanceFromSettings, sceneAppearanceSettingsPatch } = require('../../public/js/shared/scene-shared-appearance.js');
 const { GIFT_MOTION_EFFECTS, giftMotionSettingKeys } = require('../../public/js/shared/gift-motion-settings.js');
+const { readGiftFrameStyleTrigger } = require('../../public/js/shared/gift-frame-style-triggers.js');
+const { patchGiftFrameStyleTrigger } = require('./gift-frame-style-triggers');
 const { ADVANCED_LYRIC_PRESETS_SETTING } = require('../../public/js/shared/advanced-lyric-appearance.js');
 const { SONG_BOARD_THEME_FIELDS } = require('../../public/js/shared/song-board-theme-fields.js');
 const { NOW_PLAYING_SETTING, readNowPlayingConfig } = require('./now-playing-settings');
@@ -54,6 +56,15 @@ function createSceneSharedAppearance(context) {
   }
   function read(type, config, defaults) {
     if (config.resourceStyle) return sharedResourceAppearance(type, resource(config, type)?.config, settings);
+    if (type === 'gift-frame' && config.mediaStyle?.giftCaption) {
+      let media = config.mediaStyle;
+      if (context.system.dataDir) {
+        readStyle ??= createComponentStyleStore(context.system.dataDir).createStyleReader();
+        const installed = readStyle(media.id, type)?.config.mediaStyle;
+        if (installed?.giftCaption && installed.src === media.src) media = installed;
+      }
+      return { mediaStyle: media, ...readGiftFrameStyleTrigger(settings, media.id) };
+    }
     if (hasInstalledAppearance(config)) return {};
     if (Object.hasOwn(SHARED_SCENE_SETTING_FIELDS, type)) return sceneAppearanceFromSettings(type, settings);
     if (type === 'gift-frame') {
@@ -98,6 +109,10 @@ function createSceneSharedAppearance(context) {
     return {};
   }
   function patch(type, config, patch) {
+    if (type === 'gift-frame' && config.mediaStyle?.giftCaption) {
+      const trigger = patchGiftFrameStyleTrigger(context, config.mediaStyle.id, patch);
+      return { ...read(type, config), ...trigger };
+    }
     const current = read(type, config);
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)
       || !Object.keys(patch).length || Object.keys(patch).some(key => !Object.hasOwn(current, key)
@@ -124,7 +139,7 @@ function createSceneSharedAppearance(context) {
     } else if (Object.hasOwn(SHARED_SCENE_SETTING_FIELDS, type)) {
       values = sceneAppearanceSettingsPatch(type, patch);
     } else if (type === 'now-playing') {
-      const saved = readNowPlayingConfig(context.settings.get());
+      const saved = readNowPlayingConfig(context.settings.get([NOW_PLAYING_SETTING]));
       const appearance = normalizeSceneConfig(type, { ...saved, ...patch });
       context.settings.setMany({ [NOW_PLAYING_SETTING]: JSON.stringify(appearance) });
       return createSceneSharedAppearance(context).read(type, config);
@@ -132,7 +147,7 @@ function createSceneSharedAppearance(context) {
       const fields = normalizeSceneExtraConfig(type, patch, { sharedSettings: true });
       const changed = Object.fromEntries(Object.keys(patch).map(key => [key, fields[key]]));
       let value;
-      try { value = patchGiftDisplaySettings(context.settings.get(), changed); }
+      try { value = patchGiftDisplaySettings(context.settings.get([GIFT_DISPLAY_SETTING]), changed); }
       catch (error) { throw Object.assign(error, { statusCode: 400 }); }
       context.settings.setMany({ [GIFT_DISPLAY_SETTING]: JSON.stringify(value) });
       return createSceneSharedAppearance(context).read(type, config);
@@ -163,7 +178,7 @@ function readSceneSharedAppearances(context, items, getDefaultConfig) {
     if (!configurations.has(key)) {
       const appearance = owner.read(item.type, config);
       if (item.type === 'lyrics') delete appearance[ADVANCED_LYRIC_PRESETS_SETTING];
-      configurations.set(key, appearance);
+      configurations.set(key, appearance.mediaStyle?.giftCaption ? { mediaStyle: appearance.mediaStyle } : appearance);
     }
     return [item.id, configurations.get(key)];
   }));

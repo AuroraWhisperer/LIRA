@@ -159,6 +159,63 @@ test('HTTP hydration keeps newer partial updates while accepting unrelated field
   assert.equal(service.getAppState().lyricTimeline.sequence, 9);
 });
 
+test('reconnect receipts and socket statuses keep the newest live status and preserve unrelated queue updates', async () => {
+  const { service, requests, eventBus } = await createFixture();
+  const status = i => ({ revision: i, updatedAt: '2026-12-01T00:00:00.000Z', message: `状态 ${i}` });
+  const changes = [];
+  eventBus.on('state:loaded', payload => changes.push(Array.from(payload.changedKeys)));
+  service.applySnapshot({ liveStatus: status(1) });
+  const first = service.beginLiveStatusRefresh();
+  const apply = service.beginLiveStatusRefresh();
+  const hydration = service.reloadState();
+  service.ws.receive({ type: 'snapshot:patch', state: { liveStatus: status(2) } });
+  apply(status(4));
+  first(status(3));
+  assert.deepEqual(changes.at(-1), ['liveStatus']);
+  requests[0]({ liveStatus: status(1) }); await hydration;
+  service.ws.receive({ type: 'snapshot:patch', state: { liveStatus: status(3), queue: { waiting: [{ id: 2 }] } } });
+  assert.deepEqual(changes.at(-1), ['queue']);
+  assert.equal(service.getAppState().liveStatus.message, status(4).message);
+  const applyNext = service.beginLiveStatusRefresh();
+  const newerRequest = service.beginLiveStatusRefresh();
+  const freshHydration = service.reloadState();
+  newerRequest(status(5));
+  applyNext(status(6));
+  assert.equal(service.getAppState().liveStatus.revision, 6);
+  requests[1]({ liveStatus: status(7) }); await freshHydration;
+  service.ws.receive({ type: 'snapshot:patch', state: { liveStatus: status(6) } });
+  assert.equal(service.getAppState().liveStatus.revision, 7);
+  const late = service.beginLiveStatusRefresh();
+  service.ws.receive({ type: 'snapshot:patch', state: { liveStatus: status(9) } });
+  late(status(8));
+  assert.equal(service.getAppState().liveStatus.message, status(9).message);
+  const oldRuntime = service.beginLiveStatusRefresh();
+  service.ws.receive({ type: 'snapshot', reason: 'connect', state: { liveStatus: status(1) } });
+  oldRuntime(status(7));
+  assert.equal(service.getAppState().liveStatus.message, status(1).message);
+});
+
+test('legacy socket delivery survives a wall clock rollback and fences pending HTTP receipts', async () => {
+  const { service, requests } = await createFixture();
+  const connected = { connected: true, updatedAt: '2026-12-01T12:00:10Z' };
+  const disconnected = { connected: false, updatedAt: '2026-12-01T12:00:00Z' };
+  service.ws.receive({ type: 'snapshot', reason: 'connect', state: { liveStatus: connected } });
+  const receipt = service.beginLiveStatusRefresh();
+  const hydration = service.reloadState();
+  service.ws.receive({ type: 'snapshot:patch', state: { liveStatus: disconnected } });
+  assert.equal(service.getAppState().liveStatus.connected, false);
+  receipt(connected);
+  requests[0]({ liveStatus: connected });
+  await hydration;
+  assert.equal(service.getAppState().liveStatus.connected, false);
+  const earlier = service.beginLiveStatusRefresh();
+  const later = service.beginLiveStatusRefresh();
+  earlier(connected);
+  assert.equal(service.getAppState().liveStatus.connected, false);
+  later(connected);
+  assert.equal(service.getAppState().liveStatus.connected, true);
+});
+
 test('negotiated snapshot patches preserve music events across HTTP hydration and full reconnects', async () => {
   const { service, requests, events } = await createFixture();
   service.ws.receive({ type: 'snapshot', reason: 'connect', state: { lyricTimeline: { sequence: 1 }, gifts: { count: 0 } } });

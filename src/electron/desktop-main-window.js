@@ -4,8 +4,8 @@ const fs = require('node:fs');
 const { getClientWindowBackground, bindClientAppearanceWindow } = require('./client-appearance');
 
 function createDesktopMainWindow({
-  BrowserWindow, preloadPath, iconPath, getThemeId, bindRequestAuth,
-  onCloseRequest, onReady, writeLog, exists = fs.existsSync,
+  BrowserWindow, preloadPath, iconPath, getThemeId, getSession, bindRequestAuth,
+  onCloseRequest, onQuerySessionEnd = () => {}, onReady, writeLog, exists = fs.existsSync,
 }) {
   let mainWindow = null;
   let baseUrl = '';
@@ -22,6 +22,7 @@ function createDesktopMainWindow({
       backgroundColor: getClientWindowBackground(url + (authorized ? '/admin' : '/license'), url, getThemeId()),
       frame: false,
       webPreferences: {
+        session: getSession?.(),
         preload: preloadPath,
         contextIsolation: true,
         nodeIntegration: false,
@@ -55,12 +56,14 @@ function createDesktopMainWindow({
     contents.on('did-finish-load', syncMaximized);
     window.once('ready-to-show', ready);
     window.on('close', close);
+    window.on('query-session-end', onQuerySessionEnd);
     window.on('maximize', maximize);
     window.on('unmaximize', unmaximize);
     window.once('closed', () => {
       contents.removeListener('did-finish-load', syncMaximized);
       window.removeListener('ready-to-show', ready);
       window.removeListener('close', close);
+      window.removeListener('query-session-end', onQuerySessionEnd);
       window.removeListener('maximize', maximize);
       window.removeListener('unmaximize', unmaximize);
       writeLog('window', { event: 'closed', window: 'main' });

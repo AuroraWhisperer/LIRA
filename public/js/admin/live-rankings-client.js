@@ -20,7 +20,10 @@ async function refresh() {
       cache: 'no-store', signal: AbortSignal.any([current.signal, AbortSignal.timeout(4000)]),
     });
     if (request !== current) return;
-    if (response.status === 401 || response.status === 403) successfulSnapshot = null;
+    if ((response.status === 401 || response.status === 403) && successfulSnapshot) {
+      successfulSnapshot = null;
+      snapshot = null;
+    }
     const payload = await readApiResponse(response, '榜单读取失败');
     if (request !== current) return;
     if (!payload.data.unchanged) {
@@ -29,6 +32,8 @@ async function refresh() {
     } else if (successfulSnapshot && snapshot !== successfulSnapshot) publish(successfulSnapshot);
   } catch {
     if (request !== current || current.signal.aborted) return;
+    // Only a local interruption publishes a snapshot distinct from the last successful read.
+    if (snapshot && snapshot !== successfulSnapshot) return;
     const previous = successfulSnapshot || { room: null, boards: [] };
     publish({ ...previous, status: 'stale', message: '榜单连接中断，正在重试',
       boards: previous.boards.map(board => ({ ...board, status: board.status === 'ready' ? 'stale' : board.status })) });

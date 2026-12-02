@@ -102,7 +102,8 @@ class QQMusicStreamProvider extends QQMusicClient {
       platform: 'yqq.json',
       needNewCode: '0',
     }, cookieHeader);
-    const songs = data && data.data && data.data.song && Array.isArray(data.data.song.list) ? data.data.song.list : [];
+    if (Number(data?.code ?? 0) !== 0) throw createPublicError('QQ 音乐搜索失败，请稍后重试。', 501);
+    const songs = Array.isArray(data?.data?.song?.list) ? data.data.song.list : [];
     return songs.map(mapQQSong).filter(Boolean);
   }
 

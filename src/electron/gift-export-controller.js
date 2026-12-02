@@ -277,6 +277,7 @@ function createGiftExportController({ app, BrowserWindow, dialog, nativeImage, s
         skipTaskbar: true,
         backgroundColor: '#00000000',
         webPreferences: {
+          session: getMainWindow()?.webContents?.session,
           nodeIntegration: false,
           contextIsolation: true,
           sandbox: true,
@@ -296,6 +297,9 @@ function createGiftExportController({ app, BrowserWindow, dialog, nativeImage, s
         catalog: current.snapshot.catalog,
         roomGuard: guardAppearance,
       })})`));
+      // Fractional DPI can round the native readback. Keep this window's last requested size.
+      let lastWidth = 0;
+      let lastHeight = 0;
       for (const file of files) {
         assertCurrent(current);
         const { gap, height } = giftExportRowLayout(file.count, current.rowGap);
@@ -309,7 +313,15 @@ function createGiftExportController({ app, BrowserWindow, dialog, nativeImage, s
         );
         assertCurrent(current);
         if (!Number.isSafeInteger(width) || width < EXPORT_WIDTH || width > 8192) throw createPublicError('图片尺寸验证失败。');
-        const png = await captureGiftPng(win, { width, height, gap }, nativeImage, () => assertCurrent(current));
+        // Keep each strip below the texture limit and animated artwork within a single capture.
+        const rowPitch = BANNER_HEIGHT * EXPORT_SCALE + gap;
+        const viewportHeight = Math.min(height, Math.floor(MAX_CAPTURE_HEIGHT / rowPitch) * rowPitch);
+        if (width !== lastWidth || viewportHeight !== lastHeight) {
+          win.setContentSize(width, viewportHeight);
+          lastWidth = width;
+          lastHeight = viewportHeight;
+        }
+        const png = await captureGiftPng(win, { width, height, viewportHeight }, nativeImage, () => assertCurrent(current));
         if (!pngHasSize(png, width, height)) throw createPublicError('图片尺寸验证失败。');
         assertCurrent(current);
         const filename = path.join(current.directory, file.fileName);
@@ -377,11 +389,7 @@ function createGiftExportController({ app, BrowserWindow, dialog, nativeImage, s
   };
 }
 
-async function captureGiftPng(win, { width, height, gap }, nativeImage, assertCurrent) {
-  // Stay below the texture limit and keep animated artwork within a single capture.
-  const rowPitch = BANNER_HEIGHT * EXPORT_SCALE + gap;
-  const viewportHeight = Math.min(height, Math.floor(MAX_CAPTURE_HEIGHT / rowPitch) * rowPitch);
-  win.setContentSize(width, viewportHeight);
+async function captureGiftPng(win, { width, height, viewportHeight }, nativeImage, assertCurrent) {
   const bitmap = height > viewportHeight ? Buffer.alloc(width * height * 4) : null;
   for (let top = 0; top < height; top += viewportHeight) {
     const stripHeight = Math.min(viewportHeight, height - top);

@@ -3,7 +3,7 @@
     <div class="playback-head-inner">
       <div class="playback-navigation" data-workspace="music" role="group" aria-label="播放功能">
         <div class="playback-music-switch">
-          <button id="playbackMusicToggle" class="playback-workspace-button" type="button" data-tab="playbackMusicWorkspace" aria-expanded="true" aria-controls="playbackMusicWorkspace playbackSourceTabs" inert><span class="playback-music-label">音乐播放</span><span class="playback-music-summary" aria-hidden="true">QQ 音乐 · 网易云音乐 · 全民 K 歌</span></button>
+          <button id="playbackMusicToggle" class="playback-workspace-button" type="button" data-tab="playbackMusicWorkspace" aria-expanded="true" aria-controls="playbackMusicWorkspace playbackSourceTabs" inert><span class="playback-music-label">音乐播放</span><span class="playback-music-summary" aria-hidden="true">QQ 音乐 · 网易云音乐 · 全民 K 歌 · 酷狗音乐</span></button>
           <div id="playbackSourceTabs" class="source-tabs" role="tablist" aria-label="音乐播放平台">
             <button id="playbackSourceQqTab" class="source-tab active" type="button" data-source="qq" role="tab" aria-selected="true" aria-controls="playbackSourcePanel" tabindex="0">
               <img class="source-tab-icon" src="/img/playback/qqmusic-icon.webp" alt="" draggable="false" />
@@ -13,9 +13,13 @@
               <img class="source-tab-icon" src="/img/playback/netease-music-icon.ico" alt="" draggable="false" />
               <span class="source-tab-label">网易云音乐</span>
             </button>
-            <button id="playbackSourceWeSingTab" class="source-tab" type="button" data-source="wesing" role="tab" aria-selected="false" aria-controls="playbackSourcePanel" tabindex="-1" title="切换为全民 K 歌播放源，会暂停当前 QQ / 网易云音乐">
+            <button id="playbackSourceWeSingTab" class="source-tab" type="button" data-source="wesing" role="tab" aria-selected="false" aria-controls="playbackSourcePanel" tabindex="-1" title="切换为全民 K 歌播放源，会暂停内置播放器">
               <img class="source-tab-icon" src="/img/playback/wesing-icon.png" alt="" draggable="false" />
               <span class="source-tab-label">全民 K 歌</span>
+            </button>
+            <button id="playbackSourceKugouTab" class="source-tab" type="button" data-source="kugou" role="tab" aria-selected="false" aria-controls="playbackSourcePanel" tabindex="-1">
+              <img class="source-tab-icon" src="/img/playback/kugou-music-icon.png" alt="" draggable="false" />
+              <span class="source-tab-label">酷狗音乐</span>
             </button>
           </div>
         </div>
@@ -60,7 +64,7 @@
               <b class="playback-home-day" data-playback-home-day></b>
             </span>
             <strong class="ui-card-title">每日推荐</strong>
-            <span class="ui-caption">每天刷新，100 首基于听歌偏好的推荐</span>
+            <span id="playbackDailyCaption" class="ui-caption">每天刷新，100 首基于听歌偏好的推荐</span>
           </button>
           <button class="playback-home-card" type="button" data-playback-home-action="radio">
             <span class="playback-home-icon" aria-hidden="true">
@@ -98,6 +102,7 @@
               <svg aria-hidden="true" focusable="false" data-playback-home-glyph="netease"><use href="/img/playback/home-icons.svg#netease-recent" /></svg>
             </span>
             <strong class="ui-card-title">最近播放</strong>
+            <span class="ui-caption">LIRA 本机记录</span>
           </button>
         </div>
       </div>
@@ -192,7 +197,7 @@
         </div>
         <div class="wesing-offset-field">
           <div class="wesing-field-heading">
-            <span>全民 K 歌歌词时间调整 <lira-help>专门微调全民 K 歌的歌词快慢（浏览器源上会和「直播歌词」里的时间偏移叠加）。首选歌词源和智能匹配请到「直播歌词 → 音乐跟随」里选择全民 K 歌后设置。</lira-help></span>
+            <span>全民 K 歌歌词时间调整 <lira-help>专门微调全民 K 歌的歌词快慢（浏览器源上会和「歌词组件」里的时间偏移叠加）。首选歌词源和智能匹配请到「歌词组件 → 音乐跟随」里选择全民 K 歌后设置。</lira-help></span>
           </div>
           <div class="wesing-offset-control">
             <input
@@ -286,7 +291,7 @@
       <div class="actions">
         <button id="playbackMatchBtn" type="button">测试匹配</button>
       </div>
-      <div id="playbackMatchResults" class="playback-match-results hint ui-caption">匹配顺序与点歌导入一致。当前歌曲来自 QQ 音乐或网易云音乐时先查该平台，否则按所选平台决定顺序。没有可自动匹配的结果，再查另一平台。</div>
+      <div id="playbackMatchResults" class="playback-match-results hint ui-caption">匹配顺序与点歌导入一致。选中酷狗音乐或正在播放酷狗曲目时查酷狗。QQ 音乐和网易云音乐优先查当前歌曲所属平台或所选平台，没有合适结果时再查另一平台。</div>
     </div>
   </details>
   </div>

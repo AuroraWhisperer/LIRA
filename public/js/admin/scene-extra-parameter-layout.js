@@ -57,6 +57,10 @@ const PARAMETER_GROUPS = {
     ['content', '画面文案', ['title', 'subtitle', 'name', 'footer']],
     ['animation', '动画设置', ['quality', 'trackMotion', 'showNotes', 'showEq']],
   ],
+  'bunny-loading': [
+    ['pet', '进度头', ['bunnyPet', 'bunnyPetUpload', 'bunnyPetGreen']],
+    ['logo', '角色名牌', ['bunnyLogo', 'bunnyLogoUpload', 'bunnyLogoGreen', 'bunnyLogoX', 'bunnyLogoY', 'bunnyLogoScale', 'bunnyLogoAngle', 'reset']],
+  ],
   background: [['scene', '场景设置', ['style', 'sceneMode', 'windowScene', 'sceneIntervalSeconds']]],
   games: [['display', '显示设置', ['game', 'showTitle', 'showDanmaku', 'opacity']]],
   wheel: [['display', '显示设置', ['showResult', 'textColor', 'labelFontSize', 'opacity']]],

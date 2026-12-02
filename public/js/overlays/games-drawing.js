@@ -18,6 +18,7 @@ export function createDrawController({ byId, canDraw, getSession, loadSnapshot, 
   let drawFlushTimer = null;
   let activeStroke = null;
   let prediction = null;
+  const writableStrokes = new WeakMap();
   let drawSendChain = Promise.resolve();
   let drawDanmakuRenderTimer = null;
   let pendingDrawDanmakuItems = null;
@@ -412,7 +413,7 @@ export function createDrawController({ byId, canDraw, getSession, loadSnapshot, 
     if (prediction?.preview !== state.canvas) prediction = null;
     const confirmed = prediction?.confirmed || state.canvas;
     if (operation.revision <= confirmed.revision) return;
-    const next = advanceCanvas(confirmed, operation, operation.revision);
+    const next = advanceCanvas(confirmed, operation, operation.revision, prediction ? null : writableStrokes);
     const first = prediction?.pending[0];
     const predicted = operation.clientId === drawClientId && first?.action === operation.action &&
       first.strokeId === operation.strokeId;
@@ -428,7 +429,8 @@ export function createDrawController({ byId, canDraw, getSession, loadSnapshot, 
       if (activeStroke) activeStroke.repaintOnFlush = true;
       if (!prediction && operation.action === 'append') {
         if (activeStroke) activeStroke.background = null;
-        const previous = confirmed.strokes.find(stroke => stroke.id === operation.strokeId)?.points.at(-1);
+        const stroke = next.strokes.find(stroke => stroke.id === operation.strokeId);
+        const previous = stroke.points.at(-operation.points.length - 1);
         drawCanvasPoints(previous ? [previous, ...operation.points] : operation.points, operation.color, operation.width);
       } else redrawCanvas(state.canvas);
     }
@@ -504,18 +506,34 @@ export function createDrawController({ byId, canDraw, getSession, loadSnapshot, 
   };
 }
 
-function advanceCanvas(canvas, operation, revision) {
+function advanceCanvas(canvas, operation, revision, writableStrokes) {
   if (operation.action === 'clear') return { revision, totalPoints: 0, strokes: [] };
-  const strokes = canvas.strokes.slice();
-  const index = strokes.findIndex(stroke => stroke.id === operation.strokeId);
-  const old = strokes[index];
+  const index = canvas.strokes.findIndex(stroke => stroke.id === operation.strokeId);
+  let stroke = canvas.strokes[index];
   if (operation.action === 'undo') {
-    if (old) strokes.splice(index, 1);
-    return { revision, strokes, totalPoints: canvas.totalPoints - (old?.points.length || 0) };
+    const strokes = canvas.strokes.slice();
+    if (stroke) strokes.splice(index, 1);
+    return { revision, strokes, totalPoints: canvas.totalPoints - (stroke?.points.length || 0) };
   }
-  const points = [...(old?.points || []), ...operation.points];
-  const prior = old?.segments || (old ? [{ revision: 0, end: old.points.length }] : []);
-  strokes[index < 0 ? strokes.length : index] = { id: operation.strokeId, color: operation.color, width: operation.width,
-    points, segments: [...prior, { revision, end: points.length }] };
-  return { revision, strokes, totalPoints: canvas.totalPoints + operation.points.length };
+
+  // Only an exclusively owned broadcast canvas can grow in place. Snapshots and
+  // prediction/replay branches keep their original points and revision boundaries.
+  let owned = writableStrokes?.get(canvas);
+  const next = owned ? canvas : { ...canvas, strokes: canvas.strokes.slice() };
+  if (!owned && writableStrokes) {
+    owned = new WeakSet();
+    writableStrokes.set(next, owned);
+  }
+  if (!owned?.has(stroke)) {
+    stroke = { id: operation.strokeId, color: operation.color, width: operation.width,
+      points: stroke?.points.slice() || [],
+      segments: stroke?.segments?.slice() || (stroke ? [{ revision: 0, end: stroke.points.length }] : []) };
+    next.strokes[index < 0 ? next.strokes.length : index] = stroke;
+    owned?.add(stroke);
+  }
+  stroke.points.push(...operation.points);
+  stroke.segments.push({ revision, end: stroke.points.length });
+  next.totalPoints += operation.points.length;
+  next.revision = revision;
+  return next;
 }

@@ -374,6 +374,8 @@ test('count cache is bounded and failed pages do not publish counts', (t) => {
   queries.length = 0;
   assert.equal(store.readHistoryPage(options).total, 1);
   assert.equal(queries.filter(({ sql }) => /COUNT\(\*\)/u.test(sql)).length, 1);
+  assert.equal(queries.filter(({ sql }) => /FROM gift_retention_state\b/u.test(sql)).length, 1,
+    'a page reuses its retention lookup even when the source has no active snapshot');
   for (let i = 0; i < 64; i += 1) store.readHistoryPage({ ...options, query: `query-${i}` });
   queries.length = 0;
   store.readHistoryPage(options);

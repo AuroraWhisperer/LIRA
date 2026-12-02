@@ -58,7 +58,7 @@ export function openComponentSourceImport({ type, request, onSaved, onUse, onMed
       const result = await work();
       if (closed) return;
       if (result?.file) { status.textContent = ''; selectFile(result.file); }
-      else if (result) { onSaved(result); dialog.close(); }
+      else if (result) { await onSaved(result); dialog.close(); }
       else status.textContent = '';
     } catch (error) {
       if (!closed) {
@@ -136,7 +136,7 @@ export function openComponentSourceImport({ type, request, onSaved, onUse, onMed
       try {
         const config = normalizeBrowserSourceConfig({ url: pasted, viewportWidth: Number(width.value), viewportHeight: Number(height.value) });
         void save(async () => {
-          await onUse({ type: 'browser', name: name.value.trim() || new URL(config.url).hostname, config });
+          await onUse({ type: 'browser', category: type, name: name.value.trim() || new URL(config.url).hostname, config });
           if (!closed) dialog.close();
           return null;
         });

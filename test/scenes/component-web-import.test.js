@@ -204,6 +204,19 @@ test('a single HTML file can use resource attribute selectors without loading th
   assert.equal(result.status, 200, result.error);
 });
 
+test('image-set checks each quoted image candidate, skipping MIME types, gradients and ordinary strings', async t => {
+  const f = await fixture(t);
+  const html = ['index.html', `<style>
+    body { background: image-set(linear-gradient(red, blue) 1x, "cover\\20 one.png" type("image/png") 2x, 'retina.png' 3x) }
+    p::after { content: 'image-set("unused.png" 1x)' }
+  </style>`];
+  const missing = await f.add([html, ['cover one.png', image]]);
+  assert.equal(missing.status, 400);
+  assert.match(missing.error, /retina\.png/);
+  const complete = await f.add([html, ['cover one.png', image], ['retina.png', image]]);
+  assert.equal(complete.status, 200, complete.error);
+});
+
 test('a literal Image source is checked relative to the HTML document base', async t => {
   const f = await fixture(t);
   const html = ['index.html', `<base href="art/"><script>

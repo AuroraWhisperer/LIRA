@@ -6,10 +6,12 @@ export function createSongEditor({ value, setValue, api, toast, onSaved }) {
   let saving = false;
   // 上一次完整歌库的 ID；新保存、尚未出现在列表里的歌曲不会被当成已删除。
   let completeSongIds = null;
-  const formFields = [
-    'songId', 'songName', 'songArtist', 'songCategory', 'songTags', 'songIsEnabled',
-    'songLanguage', 'songRequestPrice', 'songClip', 'songSourcePlatform', 'songNote',
-  ];
+  const inputs = {
+    id: 'songId', name: 'songName', artist: 'songArtist', categoryName: 'songCategory', tags: 'songTags',
+    isEnabled: 'songIsEnabled', language: 'songLanguage', requestPrice: 'songRequestPrice', songClip: 'songClip',
+    sourcePlatform: 'songSourcePlatform', note: 'songNote',
+  };
+  const formFields = Object.values(inputs);
 
   function readSongForm() {
     return JSON.stringify(formFields.map((id) => document.getElementById(id)?.value || ''));
@@ -52,19 +54,16 @@ export function createSongEditor({ value, setValue, api, toast, onSaved }) {
       saving = true;
       submitButton.disabled = true;
       try {
-        const result = await api('/api/songs/save', {
-          id: value('songId') || undefined,
-          name: value('songName'),
-          categoryName: value('songCategory') || '默认',
-          artist: value('songArtist'),
-          tags: value('songTags'),
-          isEnabled: value('songIsEnabled') === 'true',
-          language: value('songLanguage'),
-          requestPrice: value('songRequestPrice'),
-          songClip: value('songClip'),
-          sourcePlatform: value('songSourcePlatform'),
-          note: value('songNote'),
-        });
+        const song = Object.fromEntries(Object.entries(inputs).map(([key, id]) => [key, value(id)]));
+        song.id ||= undefined;
+        song.categoryName ||= '默认';
+        song.isEnabled = song.isEnabled === 'true';
+        if (song.id) {
+          const baseline = JSON.parse(savedForm);
+          const current = JSON.parse(submittedForm);
+          song.editedFields = Object.keys(inputs).filter((key, i) => key !== 'id' && current[i] !== baseline[i]);
+        }
+        const result = await api('/api/songs/save', song);
         if (submittedVersion === formVersion) {
           if (readSongForm() === submittedForm) {
             resetSongForm();

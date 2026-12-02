@@ -31,13 +31,15 @@ test('upload retention keeps saved and unsaved references, active backups and re
   const preview = f.add('scene-text-images'); f.previews.push({ text: path.basename(preview) });
   const backup = f.add('scene-text-images'); beginStyleFileUse(backup); t.after(() => endStyleFileUse(backup));
   const current = f.add('opening-music', `opening-123-${randomUUID()}.mp3`); f.settings.openingPixelAudioFile = path.basename(current);
+  const pet = f.add('opening-character', `opening-character-123-${randomUUID()}.avif`); f.settings.openingBunnyPetFile = path.basename(pet);
+  const oldLogo = f.add('opening-character', `opening-character-123-${randomUUID()}.webm`);
   const recent = f.add('scene-text-images', undefined, 1000);
   const orphan = f.add('scene-text-images');
   const oldMusic = f.add('opening-music', `opening-123-${randomUUID()}.mp3`);
   const unknown = f.add('opening-music', 'user-backup.mp3');
   pruneUploadedMedia(f.context, f.now);
-  for (const file of [saved, preview, backup, current, recent, unknown]) assert.equal(fs.existsSync(file), true);
-  for (const file of [orphan, oldMusic]) assert.equal(fs.existsSync(file), false);
+  for (const file of [saved, preview, backup, current, pet, recent, unknown]) assert.equal(fs.existsSync(file), true);
+  for (const file of [orphan, oldMusic, oldLogo]) assert.equal(fs.existsSync(file), false);
   // Losing a reference does not immediately expire a file that was just retained.
   f.saved.length = 0;
   pruneUploadedMedia(f.context, f.now + 3600001);

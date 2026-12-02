@@ -90,7 +90,7 @@ export function createDanmakuFeed(root, options = {}) {
   let viewportExtent = 0;
   let renderedContentExtent = 0;
   let layoutGap = 0;
-  let layoutPadding = 0;
+  let newestEdgePadding = 0;
   let renderedEntries = [];
   let lastFullscreenPosition = null;
   let randomPlacement = { centerBias: options.centerBias, dispersion: options.dispersion, clearCenter: options.clearCenter };
@@ -245,9 +245,12 @@ export function createDanmakuFeed(root, options = {}) {
     }
     const styles = globalThis.getComputedStyle?.(root);
     const gap = Number.parseFloat(styles?.[axis.gap]) || 0;
-    const padding = (Number.parseFloat(styles?.[axis.paddingStart]) || 0) + (Number.parseFloat(styles?.[axis.paddingEnd]) || 0);
+    const paddingStart = Number.parseFloat(styles?.[axis.paddingStart]) || 0;
+    const paddingEnd = Number.parseFloat(styles?.[axis.paddingEnd]) || 0;
+    const padding = paddingStart + paddingEnd;
+    const reversed = styles?.flexDirection === axis.reverse;
     layoutGap = gap;
-    layoutPadding = padding;
+    newestEdgePadding = reversed ? paddingStart : paddingEnd;
     const availableWidth = horizontal ? (options.fitWidth === false ? 0 : viewportExtent - padding) : root.clientWidth;
     const availableHeight = horizontal ? root.clientHeight - (Number.parseFloat(styles?.paddingTop) || 0) -
       (Number.parseFloat(styles?.paddingBottom) || 0) : viewportExtent - padding;
@@ -264,7 +267,7 @@ export function createDanmakuFeed(root, options = {}) {
     renderedContentExtent = renderedEntries.reduce((total, entry) => total + entry.extent, 0);
     const overflow = String(renderedContentExtent + gap * Math.max(0, renderedEntries.length - 1) + padding > viewportExtent);
     if (root.dataset.flowOverflow !== overflow) root.dataset.flowOverflow = overflow;
-    if (smoothLayout) animateFixedLayout(gap, styles?.flexDirection === axis.reverse ? -1 : 1, styles);
+    if (smoothLayout) animateFixedLayout(gap, reversed ? -1 : 1, styles);
     pruneFixedLayout();
   }
 
@@ -276,7 +279,7 @@ export function createDanmakuFeed(root, options = {}) {
       renderedEntries.length > 1 &&
       (renderedEntries.length > maxItems ||
         (!renderedEntries[0].motion && viewportExtent > 0 && renderedContentExtent - renderedEntries[0].extent +
-          layoutGap * (renderedEntries.length - 1) + layoutPadding >= viewportExtent))
+          layoutGap * (renderedEntries.length - 1) + newestEdgePadding >= viewportExtent))
     ) {
       removeEntry(renderedEntries[0]);
     }

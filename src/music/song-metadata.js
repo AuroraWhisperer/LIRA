@@ -12,7 +12,7 @@ function createSongMetadataReader(store) {
     snapshot = {
       categories: songService.listCategories(store),
       tags: songService.listTags(store),
-      songCount: songService.countSongs(store),
+      ...store.getSongCounts(),
     };
     version = nextVersion;
     return snapshot;

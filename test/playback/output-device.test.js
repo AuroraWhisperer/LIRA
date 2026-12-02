@@ -5,8 +5,8 @@ const path = require('node:path');
 const test = require('node:test');
 const { loadModuleExports } = require('../helpers/frontend-modules');
 
-async function fixture(preference = null, nativeOutput = null) {
-  const { getPlaybackOutput, PLAYBACK_OUTPUT_KEY } = await loadModuleExports(path.resolve('public/js/playback/features/output-device.js'));
+async function fixture(preference = null, nativeOutput = null, outputModule = null) {
+  const { getPlaybackOutput, PLAYBACK_OUTPUT_KEY } = outputModule || await loadModuleExports(path.resolve('public/js/playback/features/output-device.js'));
   const windowListeners = new Map();
   const deviceListeners = new Map();
   const saved = new Map(preference ? [[PLAYBACK_OUTPUT_KEY, JSON.stringify(preference)]] : []);
@@ -285,6 +285,59 @@ test('newer output choices supersede pending switches and playback waits for the
   f.output.dispose();
 });
 
+test('resuming waits for a native output selected while the original device is preparing', async t => {
+  const [{ createPlaybackControls }, outputModule] = await loadModuleExports(
+    ['playback-controls', 'output-device'].map(name => path.resolve(`public/js/playback/features/${name}.js`)),
+  );
+  const preparingA = Promise.withResolvers();
+  const finishA = Promise.withResolvers();
+  const enumeratingB = Promise.withResolvers();
+  const finishB = Promise.withResolvers();
+  let selected = '';
+  let prepared = '';
+  const plays = [];
+  const native = {
+    async enumerate() {
+      if (selected === 'wasapi:a') {
+        enumeratingB.resolve();
+        await finishB.promise;
+      }
+      return ['a', 'b'].map(name => ({ deviceId: `wasapi:${name}`, backend: 'wasapi', name }));
+    },
+    async select(id) { selected = id; },
+    async prepare() {
+      const id = selected;
+      if (id === 'wasapi:a') {
+        preparingA.resolve();
+        await finishA.promise;
+      }
+      prepared = id;
+    },
+    dispose() {},
+  };
+  const f = await fixture({ deviceId: 'wasapi:a', name: 'A' }, native, outputModule);
+  t.after(() => f.output.dispose());
+  await f.output.select('wasapi:a');
+  Object.assign(f.audio, { paused: true, dataset: { trackId: 'song' }, src: 'https://example.test/song.mp3',
+    play() { plays.push([selected, prepared]); this.paused = false; },
+  });
+  const controls = createPlaybackControls({
+    playbackState: { current: { id: 'song', source: 'qq' }, selectedSource: 'qq' },
+    getPlaybackAudio: () => f.audio, renderPlayback() {}, showError: assert.fail,
+  });
+  const resuming = controls.togglePlayback();
+  await preparingA.promise;
+  const switching = f.output.select('wasapi:b');
+  await enumeratingB.promise;
+  finishA.resolve();
+  await new Promise(setImmediate);
+  assert.deepEqual(plays, []);
+  finishB.resolve();
+  await switching;
+  await resuming;
+  assert.deepEqual(plays, [['wasapi:b', 'wasapi:b']]);
+});
+
 test('other windows synchronize without writing back and processing defers a change until the original channel is safe', async () => {
   const f = await fixture();
   await f.output.prepare();
@@ -298,9 +351,14 @@ test('other windows synchronize without writing back and processing defers a cha
   f.storageEvent({ deviceId: 'b', name: 'Channel b' });
   await assert.rejects(f.output.prepare(), /输出通道不可用/);
   assert.equal(f.audio.paused, true);
-  f.receive({ revision: 1, running: false });
+  let notifications = 0;
+  const unsubscribe = f.output.subscribe(() => notifications++);
+  f.receive({ revision: 4, internalSource: true, running: true, level: 0.8 });
+  assert.equal(notifications, 1, 'a level-only revision keeps the initial output snapshot');
+  unsubscribe();
+  f.receive({ revision: 3, running: false });
   assert.equal(f.state.processing, true, 'stale idle state cannot unlock an active processor');
-  f.receive({ revision: 3, internalSource: true, running: false });
+  f.receive({ revision: 5, internalSource: true, running: false });
   await f.output.prepare();
   assert.equal(f.audio.sinkId, 'b');
   assert.equal(f.writes.length, 0);

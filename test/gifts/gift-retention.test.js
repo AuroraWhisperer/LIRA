@@ -473,6 +473,28 @@ test('snapshot pages stay hidden until atomic activation, preserve old values on
   assert.equal(f.context.queryStore.readStatistics({ sourceId: f.other.id, asOf: NOW, range: 'all' }).summaryRow.totalPriceCents, 99900);
 });
 
+test('a history page keeps its rows and detail availability together across retention publication', t => {
+  const f = fixture(t);
+  f.context.now = () => NOW;
+  f.setActiveSource(f.source.id);
+  f.insertGift(f.source.id, 'old', { createdAt: OLD });
+  publishExisting(f);
+  stage(f);
+  const store = f.context.queryStore;
+  const read = store.readHistoryPage;
+  t.mock.method(store, 'readHistoryPage', options => {
+    const page = read(options);
+    f.retention.activate(f.scope());
+    return page;
+  }, { times: 1 });
+  const before = getGiftHistory(f.context, { range: 'all' });
+  assert.deepEqual(before.items.map(item => item.eventId), ['old']);
+  assert.equal(before.retention.summaryRevision, 0);
+  const after = getGiftHistory(f.context, { range: 'all' });
+  assert.deepEqual(after.items.map(item => item.eventId), ['recent']);
+  assert.equal(after.retention.summaryRevision, 1);
+});
+
 test('changed-day replacement includes late finals once and retains the full top/date metrics', (t) => {
   const f = fixture(t);
   const retired = row(1);

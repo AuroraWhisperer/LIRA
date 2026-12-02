@@ -1,8 +1,37 @@
 let initialized = false;
 let current = '';
-let generation = 0;
 let initialization = Promise.resolve();
 const listeners = new Set();
+const licenseSources = new Map();
+
+// Subscribe before reading. A notification supersedes even an initial read still in flight.
+export function observeLicenseState(bridge, onState, onReadError) {
+  let source = licenseSources.get(bridge);
+  if (!source) {
+    source = { listeners: new Set() };
+    licenseSources.set(bridge, source);
+    source.stop = bridge?.onStateChanged?.(snapshot => {
+      source.latest = Promise.resolve(snapshot);
+      for (const notify of source.listeners) {
+        try { notify(snapshot); } catch (error) { reportError(error); }
+      }
+    });
+    source.latest ??= Promise.resolve(bridge?.getState?.());
+  }
+  source.listeners.add(onState);
+  const initial = source.latest;
+  const isCurrent = () => source.latest === initial && source.listeners.has(onState);
+  const ready = initial.then(snapshot => {
+    if (isCurrent()) onState(snapshot);
+  }, () => {
+    if (isCurrent()) onReadError?.();
+  });
+  return { ready, unsubscribe() {
+    if (!source.listeners.delete(onState) || source.listeners.size) return;
+    source.stop?.();
+    licenseSources.delete(bridge);
+  } };
+}
 
 export function waitForAuthorizedAccountInitialization() {
   return initialization;
@@ -22,13 +51,9 @@ export function observeAuthorizedAccount(listener) {
   listener(current);
   if (!initialized) {
     initialized = true;
-    const bridge = window.liraLicense;
-    const stop = bridge?.onStateChanged?.(snapshot => { generation += 1; publish(snapshot); });
-    const requested = generation;
-    initialization = Promise.resolve(bridge?.getState?.()).then(snapshot => {
-      if (requested === generation) publish(snapshot);
-    }).catch(() => {});
-    window.addEventListener('pagehide', () => { generation += 1; stop?.(); listeners.clear(); }, { once: true });
+    const { ready, unsubscribe } = observeLicenseState(window.liraLicense, publish);
+    initialization = ready;
+    window.addEventListener('pagehide', () => { unsubscribe(); listeners.clear(); }, { once: true });
   }
   return () => listeners.delete(listener);
 }

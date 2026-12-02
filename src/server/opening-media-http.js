@@ -3,8 +3,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { sendJson, contentType } = require('./http-utils');
-const { AUDIO_EXTENSIONS, CHARACTER_EXTENSIONS } = require('./opening-contract');
-const { getMusicDir, getCharacterDir } = require('./opening-media-store');
+const { AUDIO_EXTENSIONS, BUNNY_MEDIA_EXTENSIONS } = require('./opening-contract');
+const { getMusicDir, getCharacterDir, characterFileExists } = require('./opening-media-store');
+const { serveStaticVideo } = require('./static-video');
 
 function serveOpeningMedia(dataDir, req, res, requestUrl, getCurrentFileName) {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -60,11 +61,14 @@ function serveOpeningCharacter(dataDir, req, res, requestUrl, getCurrentFileName
     return;
   }
   const extension = path.extname(fileName).toLowerCase();
-  if (!CHARACTER_EXTENSIONS.has(extension)) {
+  if (!BUNNY_MEDIA_EXTENSIONS.has(extension) || !characterFileExists(dataDir, fileName)) {
     sendJson(res, 404, { ok: false, error: 'Not found.' });
     return;
   }
   const filePath = path.join(getCharacterDir(dataDir), fileName);
+  if (extension === '.mp4' || extension === '.webm') {
+    return serveStaticVideo(filePath, req, res, { 'Content-Type': `video/${extension.slice(1)}`, 'X-Content-Type-Options': 'nosniff' });
+  }
   serveOpeningFile(filePath, req, res);
 }
 

@@ -21,40 +21,28 @@ function isCJK(c) {
   ); // CJK Compatibility Ideographs
 }
 
-function extractKanaReadings(rawLyric) {
+function createKanaReader(rawLyric) {
   const text = String(rawLyric || '');
   const kanaMatch = text.match(/\[kana:([^\]]+)\]/);
   if (!kanaMatch) return null;
   // 格式：1<読み1>1<読み2>... 分隔符为数字
-  return kanaMatch[1].split(/\d+/).filter(Boolean);
-}
-
-function mapKanaToLines(lines, kanaReadings) {
-  const result = new Map();
+  const readings = kanaMatch[1].split(/\d+/).filter(Boolean);
   let readingIdx = 0;
-
-  for (const line of lines) {
-    const chars = [...line.text];
+  return (lineText) => {
     const lineKana = [];
-
-    for (const ch of chars) {
-      if (!isCJK(ch) || readingIdx >= kanaReadings.length) continue;
-      lineKana.push(kanaReadings[readingIdx]);
-      readingIdx++;
+    for (const ch of lineText) {
+      if (readingIdx === readings.length) break;
+      if (isCJK(ch)) lineKana.push(readings[readingIdx++]);
     }
-
-    if (lineKana.length > 0) {
-      // 将汉字读音用空格连接，方便阅读
-      result.set(line.startMs, lineKana.join(' '));
-    }
-  }
-
-  return result;
+    return lineKana.join(' ');
+  };
 }
 
 function parseLyricResult(rawLyric, rawTranslation, rawWordLyric, rawRoma) {
-  const wordLines = parseWordLyric(rawWordLyric);
-  const lrcLines = parseLrc(rawLyric);
+  // QQ lists kana in source row order, before repeated stamps expand or duet parts are sorted.
+  const readKana = createKanaReader(rawLyric);
+  const lrcLines = parseLrc(rawLyric, readKana);
+  const wordLines = parseWordLyric(rawWordLyric, lrcLines.length ? null : readKana);
   const lines = lrcLines.length ? lrcLines : wordLines;
   const translations = parseTimedText(rawTranslation);
   const resolveTranslation = createTimedLineResolver(translations);
@@ -63,24 +51,15 @@ function parseLyricResult(rawLyric, rawTranslation, rawWordLyric, rawRoma) {
   const romaLines = parseTimedText(rawRoma);
   const resolveRoma = createTimedLineResolver(romaLines);
 
-  // 提取 QQ 音乐 [kana:...] 标签中的假名注音
-  const kanaReadings = extractKanaReadings(rawLyric);
-  let kanaByLineStart = null;
-  if (kanaReadings && kanaReadings.length > 0) {
-    kanaByLineStart = mapKanaToLines(lines, kanaReadings);
-  }
-
   let textLength = 0;
   return lines.map((line, index) => {
-    const romaFromApi = resolveRoma(line.startMs)?.text;
-    const kanaFromTag = kanaByLineStart ? kanaByLineStart.get(line.startMs) || '' : '';
     let words = line.words || [];
     if (resolveWordLine) {
       const candidate = resolveWordLine(line);
       if (candidate && (candidate.startMs === line.startMs || candidate.text === line.text) &&
           resolveBaseLine(candidate) === line) words = candidate.words;
     }
-    const roma = romaFromApi || kanaFromTag;
+    const roma = resolveRoma(line.startMs)?.text || line.roma || '';
     const translation = resolveTranslation(line.startMs)?.text || '';
     textLength += line.text.length + translation.length + roma.length +
       words.reduce((sum, word) => sum + word.text.length, 0);
@@ -146,7 +125,7 @@ function createTimedLineResolver(lines, { toleranceMs = 100, rejectTies = false 
   };
 }
 
-function parseLrc(rawText) {
+function parseLrc(rawText, readKana) {
   const result = [];
   let textLength = 0;
   const text = String(rawText || '');
@@ -165,8 +144,9 @@ function parseLrc(rawText) {
     if (!lyricText) continue;
     textLength += lyricText.length * timestamps.length;
     assertLyricBudget(result.length + timestamps.length, textLength);
+    const kana = readKana?.(lyricText);
     for (const startMs of timestamps) {
-      result.push({ startMs, text: lyricText });
+      result.push({ startMs, text: lyricText, ...(kana && { roma: kana }) });
     }
   }
 
@@ -183,7 +163,7 @@ function toStartMs(minutes, seconds, fraction) {
   return (minuteNumber * 60 + secondNumber) * 1000 + fractionMs;
 }
 
-function parseWordLyric(rawText) {
+function parseWordLyric(rawText, readKana) {
   const result = [];
   let textLength = 0;
   const text = String(rawText || '');
@@ -206,7 +186,7 @@ function parseWordLyric(rawText) {
       const textStart = prefixWordPattern.lastIndex;
       match = prefixWordPattern.exec(body);
       const textValue = body.slice(textStart, match?.index ?? body.length);
-      if (!textValue.trim()) continue;
+      if (!textValue) continue;
       textLength += textValue.length;
       assertLyricBudget(result.length + 1, textLength);
       words.push({
@@ -221,7 +201,7 @@ function parseWordLyric(rawText) {
       while ((match = suffixWordPattern.exec(body)) !== null) {
         const textValue = body.slice(textStart, match.index);
         textStart = suffixWordPattern.lastIndex;
-        if (!textValue.trim()) continue;
+        if (!textValue) continue;
         textLength += textValue.length;
         assertLyricBudget(result.length + 1, textLength);
         const startMs = Number(match[1]);
@@ -233,14 +213,13 @@ function parseWordLyric(rawText) {
         });
       }
     }
-    if (!words.length) continue;
+    const lineText = words.map(word => word.text).join('').trim();
+    if (!lineText) continue;
     result.push({
       startMs: lineStartMs,
       endMs: lineStartMs + Math.max(0, lineDurationMs),
-      text: words
-        .map((word) => word.text)
-        .join('')
-        .trim(),
+      text: lineText,
+      ...(readKana && { roma: readKana(lineText) }),
       words,
     });
   }

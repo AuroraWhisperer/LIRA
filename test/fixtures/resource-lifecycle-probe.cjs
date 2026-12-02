@@ -74,11 +74,11 @@ async function run(mediaOnly = false) {
       if (frame[0] === 0x8a) answeredHeartbeat.add(socket);
     });
   });
-  function waitForConnection(message) {
+  function waitForConnection(message, timeout = 10000) {
     return waitFor(() => {
       const [socket] = sockets;
       return sockets.size === 1 && answeredHeartbeat.has(socket);
-    }, `${message} (Chromium pong)`, 10000);
+    }, `${message} (Chromium pong)`, timeout);
   }
   async function verifyPageRelease(action, message) {
     const [socket] = sockets;
@@ -139,7 +139,8 @@ async function run(mediaOnly = false) {
       for (let cycle = 0; cycle < 5; cycle++) {
         for (const socket of [...sockets]) socket.destroy();
         await waitFor(() => sockets.size === 0, `${route} closes old connection`);
-        await waitForConnection(`${route} reconnects`);
+        // Five short-lived connections keep their backoff. The last reconnect can take 16 seconds.
+        await waitForConnection(`${route} reconnects`, 20000);
         connectionCounts.push(sockets.size);
       }
       const reconnectedDom = await measureDom();

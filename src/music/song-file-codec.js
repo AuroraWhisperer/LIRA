@@ -11,7 +11,7 @@ const {
 } = require('../shared/xlsx-codec');
 const { SONG_EXPORT_HEADERS, SONG_TEMPLATE_HEADERS, SONG_IMPORT_ALIASES, firstValue } = require('./song-import-schema');
 const { repeatedPriceIndexes } = require('../../public/js/shared/song-import-price-columns.js');
-const { hasSongImportHeader } = require('../../public/js/shared/song-import-headers.js');
+const { hasSongImportHeader, resolveRepeatedSongColumns } = require('../../public/js/shared/song-import-headers.js');
 
 function parseSongsFromXlsx(buffer, { preserveMissing = false } = {}) {
   if (!buffer.length) throw new Error('Excel 文件为空。');
@@ -21,7 +21,7 @@ function parseSongsFromXlsx(buffer, { preserveMissing = false } = {}) {
   if (table.length === 0) return [];
   const header = table[0].map((cell) => cleanText(cell));
   const hasHeader = hasSongImportHeader(header, table);
-  const bodyRows = hasHeader ? table.slice(1) : table;
+  const bodyRows = hasHeader ? resolveRepeatedSongColumns(header, table.slice(1)) : table;
   const repeatedPrices = hasHeader ? repeatedPriceIndexes(header) : [];
   return bodyRows
     .map((row) => {

@@ -25,18 +25,43 @@ function normalizePublicKeyPem(value) {
   return String(value || '').trim();
 }
 
+function accountNameError(name) {
+  if (name.length < 2 || name.length > 32) return 'ACCOUNT_NAME_LENGTH';
+  return /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(name) ? null : 'ACCOUNT_NAME_INVALID';
+}
+
 function validateActivationInput(input = {}) {
   const accountName = normalizeAccountName(input.accountName);
   const password = String(input.password || '');
   const activationCode = String(input.activationCode || '').trim();
 
-  if (accountName.length < 2 || accountName.length > 32) return { ok: false, error: 'ACCOUNT_NAME_LENGTH' };
-  if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(accountName)) return { ok: false, error: 'ACCOUNT_NAME_INVALID' };
+  const nameError = accountNameError(accountName);
+  if (nameError) return { ok: false, error: nameError };
   // The server distinguishes a new password from an existing account credential.
   if (!password) return { ok: false, error: 'PASSWORD_TOO_SHORT' };
   if (!activationCode || normalizeActivationCode(activationCode).length < 4)
     return { ok: false, error: 'ACTIVATION_CODE_INVALID' };
   return { ok: true, accountName, password, activationCode };
+}
+
+function validateLoginInput(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input) ||
+    Object.keys(input).some(key => !['accountName', 'password', 'activationCode', 'remember', 'intent'].includes(key)) ||
+    typeof input.accountName !== 'string' || input.accountName.length > 64 ||
+    (input.password !== undefined && typeof input.password !== 'string') ||
+    (input.activationCode !== undefined && typeof input.activationCode !== 'string') ||
+    (input.remember !== undefined && typeof input.remember !== 'boolean') ||
+    (input.intent !== undefined && input.intent !== 'recover_device')) return { ok: false, error: 'LOGIN_INPUT_INVALID' };
+  const accountName = normalizeAccountName(input.accountName);
+  const password = input.password || '';
+  const activationCode = (input.activationCode || '').trim();
+  if (password.length > 256) return { ok: false, error: 'PASSWORD_TOO_LONG' };
+  if ((input.activationCode || '').length > 256) return { ok: false, error: 'ACTIVATION_CODE_INVALID' };
+  const nameError = accountNameError(accountName);
+  if (nameError) return { ok: false, error: nameError };
+  if (input.intent && (!password || !activationCode)) return { ok: false, error: 'LOGIN_INPUT_INVALID' };
+  if (!password && (activationCode || input.remember)) return { ok: false, error: 'LOGIN_INPUT_INVALID' };
+  return { ok: true, accountName, password, activationCode, remember: input.remember === true, intent: input.intent };
 }
 
 function normalizeFingerprint(fingerprint = {}) {
@@ -145,6 +170,7 @@ module.exports = {
   normalizeActivationCode,
   normalizeAccountName,
   validateActivationInput,
+  validateLoginInput,
   normalizeFingerprint,
   countFingerprintValues,
   buildFingerprintDigest,

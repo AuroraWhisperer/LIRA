@@ -23,7 +23,8 @@ const routes = {
   },
 
   'GET /api/state'(context, request, res) {
-    sendJson(res, 200, { ok: true, data: context.system.getState() });
+    const musicEvents = request.req.headers['x-lira-snapshot'] === 'music-events-v1';
+    sendJson(res, 200, { ok: true, data: context.system.getState(undefined, { musicEvents }) });
   },
 
   async 'GET /api/system/metrics'(context, request, res) {

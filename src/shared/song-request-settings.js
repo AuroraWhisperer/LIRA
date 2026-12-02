@@ -3,6 +3,7 @@
 const SONG_REQUEST_CONTROL_DEFAULTS = Object.freeze({
   scSongRequestEnabled: 'true',
   songRequestCancelEnabled: 'true',
+  songRequestNumberEnabled: 'false',
   songRequestRequireSpace: 'false',
   songRequestMatchMode: 'unique',
   userQueueLimit: '0',
@@ -19,6 +20,8 @@ const SONG_REQUEST_CONTROL_DEFAULTS = Object.freeze({
   songRequestUserBlacklist: '[]',
 });
 const SONG_REQUEST_CONTROL_KEYS = Object.freeze(Object.keys(SONG_REQUEST_CONTROL_DEFAULTS));
+const BOOLEAN_KEYS = new Set(SONG_REQUEST_CONTROL_KEYS.filter(key =>
+  ['true', 'false'].includes(SONG_REQUEST_CONTROL_DEFAULTS[key])));
 const IDENTITY_COOLDOWN_KEYS = Object.freeze([
   'userCooldownCaptainSeconds', 'userCooldownAdmiralSeconds', 'userCooldownGovernorSeconds',
 ]);
@@ -54,7 +57,7 @@ function normalizeSongRequestSettingValue(key, rawValue) {
     }
     return entries === null ? null : JSON.stringify(entries);
   }
-  if (['scSongRequestEnabled', 'songRequestCancelEnabled', 'songRequestRequireSpace', 'songRequestGuardMedalBypass'].includes(key)) {
+  if (BOOLEAN_KEYS.has(key)) {
     if ([true, 1, 'true', '1'].includes(rawValue)) return 'true';
     if ([false, 0, 'false', '0'].includes(rawValue)) return 'false';
     return null;
@@ -74,7 +77,7 @@ function serializeSongRequestSettings(settings) {
     const value = settings[key] ?? SONG_REQUEST_CONTROL_DEFAULTS[key];
     if (key === 'songRequestMatchMode') return [key, value];
     if (key === 'songRequestUserBlacklist') return [key, JSON.parse(value)];
-    if (['scSongRequestEnabled', 'songRequestCancelEnabled', 'songRequestRequireSpace', 'songRequestGuardMedalBypass'].includes(key)) return [key, value === 'true'];
+    if (BOOLEAN_KEYS.has(key)) return [key, value === 'true'];
     return [key, value === '' ? '' : Number(value)];
   }));
 }

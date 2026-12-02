@@ -11,9 +11,15 @@ const { createAiSettingsFixture, flushAiTasks, aiResponse } = require('../helper
 
 test('AI initial load preserves edits and blocks saving before configuration arrives', async () => {
   const f = await createAiSettingsFixture({
+    aiTabHidden: true,
     deferInitialConfig: true,
     config: { functionCallingEnabled: true, weatherEnabled: true, placesEnabled: true },
   });
+  assert.equal(f.calls.length, 0);
+  await f.setVisibility({ aiTabHidden: false });
+  await f.setVisibility({ aiTabHidden: true });
+  await f.setVisibility({ aiTabHidden: false });
+  assert.equal(f.calls.filter(call => call.url === '/api/ai/config').length, 1);
   const edits = {
     xiaomiAiDeepSeekUrl: 'https://api.deepseek.com/responses',
     xiaomiAiDeepSeekKey: 'deepseek-secret',

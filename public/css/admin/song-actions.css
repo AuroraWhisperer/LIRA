@@ -11,29 +11,29 @@
   vertical-align: middle;
 }
 
-.song-actions-trigger {
+button.song-actions-trigger {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 4px;
   height: 32px;
-  min-width: 64px;
+  min-width: 62px;
   min-height: 32px;
   padding: 0 8px;
-  border: 1px solid var(--color-button-border, var(--border));
-  border-radius: var(--radius-control);
-  background: var(--color-bg-tertiary);
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
   color: var(--muted);
-  font-size: var(--type-size-control);
+  font-size: var(--type-size-body);
+  font-weight: var(--type-weight-medium);
   transition:
-    border-color 140ms ease,
     background-color 140ms ease,
     color 140ms ease;
 }
 
 .song-actions-trigger svg {
-  width: 12px;
-  height: 12px;
+  width: 13px;
+  height: 13px;
   flex-shrink: 0;
 }
 
@@ -42,17 +42,15 @@
 }
 
 .song-actions-trigger:hover,
-.song-actions-trigger:focus-visible,
 .song-actions-trigger[aria-expanded='true'] {
-  border-color: var(--color-button-border-hover, var(--color-border-strong));
-  background: var(--color-bg-secondary);
+  background: var(--color-bg-tertiary);
   color: var(--text);
 }
 
 .song-actions-trigger:focus-visible,
 .song-actions-list button:focus-visible {
   outline: 2px solid var(--color-control-focus);
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
 
 .song-actions-list {
@@ -61,11 +59,11 @@
   right: 0;
   z-index: 40;
   display: grid;
-  min-width: 128px;
-  gap: 2px;
-  padding: 4px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  width: max-content;
+  min-width: 160px;
+  padding: 6px;
+  border: 1px solid var(--color-border-light);
+  border-radius: 10px;
   background: var(--color-floating-surface, var(--surface));
   box-shadow: var(--shadow-floating, 0 10px 28px rgba(24, 24, 22, 0.12));
   animation: ui-menu-enter 140ms ease-out;
@@ -94,30 +92,53 @@
 }
 
 .song-actions-list button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   width: 100%;
   min-height: 36px;
-  padding: 7px 10px;
+  padding: 0 10px;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: 6px;
   background: transparent;
-  text-align: center;
-  font-size: var(--type-size-control);
-  font-weight: var(--type-weight-medium);
+  text-align: start;
+  font-size: var(--type-size-body);
+  font-weight: var(--type-weight-regular);
+}
+
+.song-actions-list svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.song-actions-list button:not(.danger) svg {
+  color: var(--muted);
+}
+
+.song-actions-list hr {
+  height: 1px;
+  margin: 5px 10px;
+  border: 0;
+  background: var(--color-border-light);
 }
 
 .song-actions-list button:hover {
   background: var(--color-bg-tertiary);
 }
 
-.song-actions-list button.danger {
-  margin-top: 4px;
-  border-top: 1px solid var(--border);
-  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
-  background: transparent;
-  color: var(--danger);
+.song-actions-list button.danger:hover {
+  background: var(--color-danger-light);
 }
 
-.song-actions-list button.danger:hover {
-  border-color: var(--border);
-  background: var(--color-danger-light);
+@media (pointer: coarse) {
+  button.song-actions-trigger,
+  .song-actions-list button {
+    min-height: 44px;
+  }
 }

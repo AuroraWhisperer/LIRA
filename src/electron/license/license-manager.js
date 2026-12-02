@@ -10,6 +10,8 @@ const { validateActivationInput } = require('./license-protocol');
 const { createRemoteLicenseClient, RemoteLicenseError } = require('./remote-license-client');
 const { createDeviceKeyStore } = require('./device-key-store');
 const { createLicenseStateStore } = require('./license-state-store');
+const { createDesktopAccountController } = require('./desktop-account-controller');
+const { assertSession } = require('./desktop-account-login');
 const { createHardwareFingerprint } = require('./hardware-fingerprint');
 const { getBuildInfo } = require('./build-integrity');
 const { createRetryPolicy } = require('./retry-policy');
@@ -59,6 +61,7 @@ function createLicenseManager(options = {}) {
   const renewalRetryPolicy = createRetryPolicy({
     jitter: () => randomSource(),
   });
+  const reconnectRetryPolicy = createRetryPolicy({ jitter: () => randomSource() });
   let state = LicenseState.CHECKING;
   let lastError = '';
   let identity = null;
@@ -71,6 +74,7 @@ function createLicenseManager(options = {}) {
   let renewalNotBefore = 0;
   let renewalTimer = null;
   let heartbeatTimer = null;
+  let heartbeatNotBefore = 0;
   let renewalPromise = null;
   let heartbeatPromise = null;
   let busy = null;
@@ -79,7 +83,25 @@ function createLicenseManager(options = {}) {
   let lifecycleGeneration = 0;
   let authorizationEpoch = 0;
   const listeners = new Set();
-  const { handleAuthError, handleProtectedRequestError, isBlockedCode } = createLicenseErrorHandlers({
+  const accounts = options.accountRegistry && createDesktopAccountController({
+    registry: options.accountRegistry, remote, timers, hardware: options.hardwareProvider, workspaceOwner: options.workspaceOwner,
+    prepareWorkspace: options.prepareWorkspace, onWorkspaceSelected: options.onWorkspaceSelected,
+    runtimeId, fingerprintProvider, buildInfoProvider, deviceName: options.deviceName,
+    virtualization: options.virtualization, isAuthorized,
+    lock() {
+      sessionId = '';
+      renewalNotBefore = 0;
+      clearSession();
+      identity = null;
+      setState(LicenseState.NEEDS_ACTIVATION);
+    },
+    admit(nextIdentity, result, restoring) {
+      if (!restoring) clearSession();
+      identity = nextIdentity;
+      acceptAuthenticationResult(result);
+    },
+  });
+  const { handleAuthError, handleProtectedRequestError, isBlockedCode, isConnectionError } = createLicenseErrorHandlers({
     states: LicenseState,
     isDisposed: () => disposed,
     getState: () => state,
@@ -104,6 +126,7 @@ function createLicenseManager(options = {}) {
     return {
       state: getState(),
       error: lastError || null,
+      ...(renewalNotBefore > Date.now() && { retryAfterMs: renewalNotBefore - Date.now() }),
       streamer: sanitizeStreamer(profile?.streamer || identity),
       device: profile?.device ? sanitizeDevice(profile.device) : undefined,
     };
@@ -149,12 +172,20 @@ function createLicenseManager(options = {}) {
     busyOperation = 'bootstrap';
     busy = (async () => {
       setState(LicenseState.CHECKING);
-      identity = stateStore.read();
-      if (!identity) {
-        clearSession();
-        return setState(LicenseState.NEEDS_ACTIVATION);
-      }
       try {
+        if (accounts) {
+          accounts.flushRevocations();
+          const source = accounts.restoreSource();
+          identity = source?.identity || null;
+          if (!source) return setState(LicenseState.NEEDS_ACTIVATION);
+          await accounts.restore(source, () => isLifecycleActive(generation), sessionId || undefined);
+          return state;
+        }
+        identity = stateStore.read();
+        if (!identity) {
+          clearSession();
+          return setState(LicenseState.NEEDS_ACTIVATION);
+        }
         let pending;
         try {
           pending = keyStore.loadPendingActivation?.();
@@ -201,7 +232,9 @@ function createLicenseManager(options = {}) {
       } catch (error) {
         if (!isLifecycleActive(generation)) return state;
         rememberRetryAfter(error);
-        return handleAuthError(error);
+        const next = handleAuthError(error);
+        if (accounts && next === LicenseState.NEEDS_CONNECTION && isRetryableAuthError(error)) scheduleReconnect();
+        return next;
       }
     })();
     try {
@@ -214,6 +247,11 @@ function createLicenseManager(options = {}) {
 
   async function activate(input = {}) {
     if (disposed) return { ok: false, state, error: 'LICENSE_MANAGER_DISPOSED' };
+    if (accounts) {
+      const result = await accounts.login({ accountName: input.accountName, password: input.password,
+        activationCode: input.activationCode }, true);
+      return { ...result, state };
+    }
     if (busy && busyOperation === 'bootstrap') {
       // A background check cannot stand in for the submitted activation.
       await busy;
@@ -272,7 +310,26 @@ function createLicenseManager(options = {}) {
   }
 
   async function retry() {
+    reconnectRetryPolicy.reset();
     return bootstrap();
+  }
+
+  function scheduleReconnect() {
+    const delay = reconnectRetryPolicy.nextDelay();
+    if (delay === null) return;
+    const generation = lifecycleGeneration;
+    const attempt = () => {
+      if (!isLifecycleActive(generation) || state !== LicenseState.NEEDS_CONNECTION) return;
+      const wait = renewalNotBefore - Date.now();
+      if (wait > 0) schedule(wait);
+      else bootstrap({ allowTakeover: false }).catch(() => {});
+    };
+    function schedule(wait) {
+      timers.clearTimeout(renewalTimer);
+      renewalTimer = timers.setTimeout(attempt, Math.min(wait, MAX_TIMER_DELAY_MS));
+      renewalTimer.unref?.();
+    }
+    schedule(Math.max(renewalNotBefore - Date.now(), delay));
   }
 
   async function ensureAuthorized({ signal } = {}) {
@@ -383,17 +440,30 @@ function createLicenseManager(options = {}) {
   }
 
   async function authenticate({
-    identity: currentIdentity, privateKeyPem, generation = lifecycleGeneration,
+    identity: currentIdentity, privateKeyPem, signCanonical, generation = lifecycleGeneration,
     expectedToken = null, renewalSessionId, beforeAccept,
   }) {
     const isAttemptActive = () =>
       isLifecycleActive(generation) && (expectedToken === null || accessToken === expectedToken);
     const result = await requestDeviceAuthentication({
-      identity: currentIdentity, privateKeyPem, runtimeId, renewalSessionId,
+      identity: currentIdentity, privateKeyPem, signCanonical, runtimeId, renewalSessionId,
       virtualization: options.virtualization, remote, fingerprintProvider, buildInfoProvider,
-      isActive: isAttemptActive,
+      isActive: isAttemptActive, onDiscard: result => accounts?.discard(result, renewalSessionId),
     });
-    if (!isAttemptActive()) return null;
+    if (!isAttemptActive()) {
+      accounts?.discard(result, renewalSessionId);
+      return null;
+    }
+    if (accounts) {
+      try {
+        assertSession(currentIdentity, result);
+        if (renewalSessionId && result.sessionId !== renewalSessionId) throw new RemoteLicenseError('DEVICE_SESSION_INVALID');
+        options.accountRegistry.recordRenewal(result);
+      } catch (error) {
+        accounts.discard(result, renewalSessionId);
+        throw error;
+      }
+    }
     return acceptAuthenticationResult(result, beforeAccept);
   }
 
@@ -406,6 +476,7 @@ function createLicenseManager(options = {}) {
     accessToken = nextAccessToken;
     tokenExpiresAt = resolveTokenExpiresAt(result, Date.now());
     sessionId = String(result.sessionId || '');
+    reconnectRetryPolicy.reset();
     renewalNotBefore = 0;
     authorizationEpoch += 1;
     profile = result.streamer
@@ -432,10 +503,12 @@ function createLicenseManager(options = {}) {
       const expectedToken = accessToken;
       try {
         if (!sessionId) throw new RemoteLicenseError('DEVICE_SESSION_INVALID');
-        const privateKeyPem = keyStore.loadPrivateKey();
+        const keys = accounts
+          ? await accounts.signer({ identity, entry: options.accountRegistry.activeEntry() })
+          : { privateKeyPem: keyStore.loadPrivateKey() };
         const result = await authenticate({
           identity,
-          privateKeyPem,
+          ...keys,
           generation: context.generation,
           expectedToken,
           renewalSessionId: sessionId,
@@ -453,11 +526,12 @@ function createLicenseManager(options = {}) {
           if (throwOnFailure) throw error;
           return false;
         }
-        if (preserveValidSession && isRetryableAuthError(error) && accessToken && tokenExpiresAt > Date.now()) {
+        if (preserveValidSession && isConnectionError(error) && accessToken && tokenExpiresAt > Date.now()) {
           scheduleRenewalRetry(error);
           return false;
         }
-        handleAuthError(error);
+        const next = handleAuthError(error);
+        if (accounts && next === LicenseState.NEEDS_CONNECTION && isRetryableAuthError(error)) scheduleReconnect();
         if (throwOnFailure) throw error;
         return false;
       }
@@ -531,19 +605,23 @@ function createLicenseManager(options = {}) {
       heartbeatTimer = null;
       await heartbeatNow();
       if (isLifecycleActive(generation) && state === LicenseState.AUTHORIZED) scheduleHeartbeat();
-    }, HEARTBEAT_INTERVAL_MS);
+    }, Math.min(MAX_TIMER_DELAY_MS, Math.max(HEARTBEAT_INTERVAL_MS, heartbeatNotBefore - Date.now())));
     heartbeatTimer.unref?.();
   }
 
   async function heartbeatNow() {
     if (disposed) return false;
     if (heartbeatPromise) return heartbeatPromise;
+    if (heartbeatNotBefore > Date.now()) return false;
+    const generation = lifecycleGeneration;
     const operation = (async () => {
       if (state !== LicenseState.AUTHORIZED || !accessToken) return false;
       try {
         await withAuthorizedToken((token) => remote.heartbeat(token));
         return true;
-      } catch (_) {
+      } catch (error) {
+        if (isLifecycleActive(generation) && isRetryableAuthError(error) && Number.isSafeInteger(error?.retryAfterMs))
+          heartbeatNotBefore = Date.now() + error.retryAfterMs;
         return false;
       }
     })();
@@ -557,12 +635,14 @@ function createLicenseManager(options = {}) {
 
   async function resume() {
     if (disposed) return false;
+    accounts?.flushRevocations();
     if (renewalPromise) await renewalPromise.catch(() => false);
     if (disposed) return false;
     if (renewalNotBefore > Date.now()) {
       getState();
       return false;
     }
+    if (heartbeatNotBefore > Date.now() && getState() === LicenseState.AUTHORIZED) return false;
     timers.clearTimeout(heartbeatTimer);
     heartbeatTimer = null;
     if (state === LicenseState.NEEDS_CONNECTION) return bootstrap({ allowTakeover: false });
@@ -583,6 +663,7 @@ function createLicenseManager(options = {}) {
     timers.clearTimeout(heartbeatTimer);
     renewalTimer = null;
     heartbeatTimer = null;
+    heartbeatNotBefore = 0;
     renewalPromise = null;
     heartbeatPromise = null;
   }
@@ -594,6 +675,7 @@ function createLicenseManager(options = {}) {
   function dispose() {
     if (disposed) return;
     disposed = true;
+    accounts?.dispose();
     clearSession();
     listeners.clear();
   }
@@ -619,10 +701,20 @@ function createLicenseManager(options = {}) {
     getAuthorizationEpoch,
     getAuthorizationGeneration: () => lifecycleGeneration,
     getCloudSyncIdentity: () =>
-      identity ? { streamerId: identity.streamerId, accountName: identity.accountName } : null,
+      identity && (!accounts || isAuthorized()) ? { streamerId: identity.streamerId, accountName: identity.accountName } : null,
     onStateChanged,
     bootstrap,
     activate,
+    ...(accounts && {
+      login: accounts.login,
+      listAccounts: accounts.listAccounts,
+      forgetAccount: accounts.forgetAccount,
+      logout: accounts.logout,
+      canLogoutOffline: () => getState() === LicenseState.NEEDS_CONNECTION && Boolean(options.accountRegistry.activeEntry()),
+      openAccountSwitcher: accounts.openAccountSwitcher,
+      cancelAccountSwitch: accounts.cancelAccountSwitch,
+      cancelCandidate: accounts.cancelCandidate,
+    }),
     retry,
     ensureAuthorized,
     getAccessToken,

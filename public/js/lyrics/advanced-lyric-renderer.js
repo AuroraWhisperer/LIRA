@@ -6,7 +6,9 @@ import { createAdvancedLyricText, buildAdvancedLyricLayout } from './advanced-ly
 import { advancedLyricKeyframes, advancedLyricWordAnimation, createAdvancedLyricMotion } from './advanced-lyric-motion.js';
 import { buildAdvancedLyricChoreography } from './advanced-lyric-choreography.js';
 import { describeAdvancedLyricLine, resolveAdvancedLyricLayout } from './advanced-lyric-variation.js';
-import { addAdvancedLyricTreatment } from './advanced-lyric-treatments.js';
+import { addAdvancedLyricTreatment, addLyricInkSweep } from './advanced-lyric-treatments.js';
+import { createLyricDial, measureLyricDial, mountDialNeighbours } from './advanced-lyric-dial.js';
+import { measureAdvancedLyricRail } from './advanced-lyric-word-rail.js';
 import { createLyricFontStack } from './desktop-lyric-styles.js';
 
 const HEIGHT_BUDGET = { center: 46, duet: 29, offset: 25, split: 47, corners: 27, staircase: 22,
@@ -103,10 +105,12 @@ export function createAdvancedLyricRenderer(root) {
   let disposed = false;
   let dirty = true;
   let items = [];
+  let rail = null;
   let layout = 'center';
   let reducedMotion = false;
   let lineWindow = { startMs: 0, endMs: 1 };
-  let currentUnits = [];
+  let currentUnits = null;
+  let keepWordRuns = false;
   let contentVisible = null;
   const media = document.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)');
   reducedMotion = media?.matches === true;
@@ -132,6 +136,7 @@ export function createAdvancedLyricRenderer(root) {
     root.style.setProperty('--advanced-stroke-width', `${s.advancedLyricStrokeEnabled ? s.advancedLyricStrokeWidth : 0}px`);
     root.style.setProperty('--advanced-letter-spacing', `${s.advancedLyricLetterSpacing}em`);
     root.style.setProperty('--advanced-line-height', String(s.advancedLyricLineHeight));
+    root.style.setProperty('--advanced-subtitle-gap', String(s.advancedLyricSubtitleGap));
     root.style.setProperty('--advanced-highlight-opacity', String(s.advancedLyricHighlightOpacity));
     root.style.setProperty('--advanced-gradient-angle', `${s.advancedLyricGradientAngle}deg`);
     root.style.setProperty('--advanced-texture-scale', String(s.advancedLyricTextureScale));
@@ -151,15 +156,23 @@ export function createAdvancedLyricRenderer(root) {
     art.style.setProperty('--advanced-stage-width', `${width}px`);
     art.style.setProperty('--advanced-stage-height', `${height}px`);
     fit.style.transform = 'none';
+    const dial = layout === 'escapement' && measureLyricDial(art, width, height, settings.advancedLyricDialRadius,
+      settings.advancedLyricShowTranslation && line.translation);
     // First estimate all sizes, then read them in one batch. No frame-loop
     // measurement and no per-character measurement is needed.
     for (const entry of items) {
       const { item, node, text, units } = entry;
-      const availableWidth = width * item.width / 100;
-      const maxHeight = height * (item.translation ? 12 : item.maxHeight || HEIGHT_BUDGET[layout] || 30) / 100;
+      const dialPhrase = item.choreography === 'escapement';
+      const availableWidth = dialPhrase ? dial.labelWidth : width * item.width / 100;
+      if (item.choreography === 'word-rail') {
+        rail = measureAdvancedLyricRail({ node, text, units, width: availableWidth, height, settings, reducedMotion });
+        if (rail) continue;
+      }
+      const maxHeight = dialPhrase ? dial.maxHeight : height * (item.maxHeight || (item.translation ? 12 : HEIGHT_BUDGET[layout] || 30)) / 100;
       const count = units.reduce((sum, unit) => sum + [...unit.text].reduce((length, ch) => length + (/\s/u.test(ch) ? 0.3 : /[\x20-\x7e]/u.test(ch) ? 0.58 : 1), 0), 0);
       const padding = item.plate ? 0.7 : 0;
-      const requestedSize = settings.advancedLyricFontSize * item.size;
+      const requestedSize = dialPhrase ? Math.min(settings.advancedLyricFontSize, dial.fontLimit)
+        : settings.advancedLyricFontSize * item.size * (item.translation ? settings.advancedLyricTranslationScale : 1);
       const size = Math.max(3, item.vertical
         ? Math.min(requestedSize, maxHeight / Math.max(1, count + padding), availableWidth * 0.7)
         : Math.max(...[1, 2, 3].map(rows => Math.min(requestedSize,
@@ -170,10 +183,13 @@ export function createAdvancedLyricRenderer(root) {
       entry.maxHeight = maxHeight;
       entry.availableWidth = availableWidth;
     }
-    const corrections = items.map(entry => ({ entry, ratio: Math.min(1,
+    const fittedItems = rail ? items.filter(entry => entry.item.choreography !== 'word-rail') : items;
+    const corrections = fittedItems.map(entry => ({ entry, ratio: Math.min(1,
       entry.availableWidth / Math.max(1, entry.text.scrollWidth),
       entry.maxHeight / Math.max(1, entry.node.offsetHeight)) }));
     for (const { entry, ratio } of corrections) if (ratio < 0.99) entry.node.style.fontSize = `${Math.max(3, entry.size * ratio)}px`;
+    // The subtitle pair centers itself with flex. The dial is anchored at the left edge.
+    if (layout === 'subtitle-pair' || dial) return;
     let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
     for (const { node, item, poses } of items) {
       const nodeWidth = node.offsetWidth, nodeHeight = node.offsetHeight;
@@ -200,6 +216,7 @@ export function createAdvancedLyricRenderer(root) {
     if (frame) {
       motion.suspend();
       if (contentVisible) motion.sync({ ...frame, discontinuity: true });
+      rail?.sync(frame.currentMs);
     }
   }
 
@@ -224,11 +241,17 @@ export function createAdvancedLyricRenderer(root) {
     dirty = false;
     motion.clear();
     items = [];
+    rail = null;
     art.replaceChildren();
     if (!line?.text) { root.setAttribute('aria-label', '暂无歌词'); return; }
     const s = settings;
+    const selectedLayout = rotateChoice(s, 'advancedLyricRotateLayouts', 'advancedLyricLayoutSequence', 'advancedLyricLayout', 'layouts', lineIndex);
+    if (!currentUnits || keepWordRuns !== (selectedLayout === 'word-rail')) {
+      keepWordRuns = selectedLayout === 'word-rail';
+      currentUnits = createAdvancedLyricText({ ...line, endMs: Number(line.endMs) || lineWindow.endMs }, { keepWordRuns });
+    }
     const profile = describeAdvancedLyricLine(currentUnits, trackTitle);
-    layout = resolveAdvancedLyricLayout(rotateChoice(s, 'advancedLyricRotateLayouts', 'advancedLyricLayoutSequence', 'advancedLyricLayout', 'layouts', lineIndex), profile);
+    layout = resolveAdvancedLyricLayout(selectedLayout, profile);
     const entrance = rotateChoice(s, 'advancedLyricRotateMotions', 'advancedLyricMotionSequence', 'advancedLyricEnter', 'enters', lineIndex);
     root.dataset.layout = layout;
     root.setAttribute('aria-label', line.text);
@@ -239,16 +262,25 @@ export function createAdvancedLyricRenderer(root) {
     const units = currentUnits;
     const sungEnd = Math.max(...units.map(unit => unit.startMs + (unit.endMs - unit.startMs) * unit.fillEnd));
     const exitStart = Math.max(window.endMs - duration * 0.55, sungEnd);
-    const plan = buildAdvancedLyricLayout(layout, units, { profile });
+    const dialWholeLine = layout === 'escapement' && s.advancedLyricDialAdvance === 'line' && Boolean(frame.lines?.[lineIndex]);
+    const plan = buildAdvancedLyricLayout(layout, units, { profile, dialWholeLine });
     const choreographed = Boolean(plan[0]?.choreography);
-    const choreography = choreographed ? buildAdvancedLyricChoreography(layout, plan, units,
+    const choreography = choreographed && layout !== 'escapement' ? buildAdvancedLyricChoreography(layout, plan, units,
       { ...window, duration, profile, amount: reducedMotion ? 0 : s.advancedLyricMotionAmount, hideUnsung: !reducedMotion && s.advancedLyricHideUnsung }) : [];
-    if (s.advancedLyricShowTranslation && line.translation) {
-      plan.push({ start: 0, end: 1, x: 50, y: 97, width: 85, size: 0.38, rotation: 0, source: 'translation', translation: true });
-    }
     addDecoration(s.advancedLyricDecoration);
     const pendingMotion = [];
     const addTreatmentMotion = (target, frames, timing) => pendingMotion.push(() => motion.add(target, frames, timing));
+    const mountOnDial = layout === 'escapement' && createLyricDial(art, plan, {
+      startMs: dialWholeLine ? Math.min(enterStart, window.startMs) : window.startMs,
+      endMs: window.endMs, duration, amount: reducedMotion ? 0 : s.advancedLyricMotionAmount,
+      lineIndex: dialWholeLine ? lineIndex : null,
+    }, addTreatmentMotion);
+    if (dialWholeLine) items = mountDialNeighbours(art, frame.lines, lineIndex, s.advancedLyricHideUnsung, mountOnDial);
+    if (s.advancedLyricShowTranslation && line.translation) {
+      const subtitle = layout === 'subtitle-pair';
+      plan.push({ start: 0, end: 1, x: 50, y: mountOnDial ? 92 : 97, width: 85, size: subtitle ? 0.52 : 0.38,
+        maxHeight: subtitle ? 22 : 12, rotation: 0, source: 'translation', translation: true });
+    }
     plan.forEach((item, ordinal) => {
       const itemUnits = item.translation ? createAdvancedLyricText({ text: line.translation,
         startMs: Math.min(...units.map(unit => unit.startMs)), endMs: sungEnd }) : units.slice(item.start, item.end);
@@ -259,8 +291,11 @@ export function createAdvancedLyricRenderer(root) {
       if (item.tone) node.dataset.tone = item.tone;
       if (item.treatment) node.dataset.treatment = item.treatment;
       if (item.vertical) node.classList.add('is-vertical');
-      node.style.left = `${item.x}%`; node.style.top = `${item.y}%`; node.style.width = `${item.width}%`;
-      node.style.transform = `translate(-50%, -50%) rotate(${item.rotation}deg)`;
+      const dialPhrase = mountOnDial && !item.translation;
+      if (!dialPhrase) {
+        node.style.left = `${item.x}%`; node.style.top = `${item.y}%`; node.style.width = `${item.width}%`;
+        if (layout !== 'subtitle-pair') node.style.transform = `translate(-50%, -50%) rotate(${item.rotation}deg)`;
+      }
       node.style.textAlign = item.align || 'center';
       if (item.align) node.dataset.align = item.align;
       const enter = element(document, 'div', 'advanced-lyric-enter');
@@ -326,9 +361,17 @@ export function createAdvancedLyricRenderer(root) {
           if (track) motion.add(glyph, track.frames, track);
         });
       });
-      exit.append(text); hold.append(exit); stage.append(hold); enter.append(stage); node.append(enter); art.append(node);
+      exit.append(text); hold.append(exit); stage.append(hold); enter.append(stage); node.append(enter);
+      if (dialPhrase) mountOnDial(node, stage, dialWholeLine ? lineIndex : ordinal);
+      else art.append(node);
       items.push({ item, node, text, units: itemUnits, poses: choreography[ordinal]?.poses });
-      if (item.choreography) pendingMotion.push(() => {
+      if (item.plate === 'sweep') {
+        const last = itemUnits.at(-1);
+        const sweepEnd = item.phraseReveal ? Math.min(item.endMs, itemStart + duration)
+          : Math.min(item.endMs, last.startMs + (last.endMs - last.startMs) * last.fillEnd);
+        addLyricInkSweep(text, itemStart, sweepEnd, reducedMotion, addTreatmentMotion);
+      }
+      if (item.choreography && !dialPhrase) pendingMotion.push(() => {
         const track = choreography[ordinal];
         motion.add(stage, track.frames, track);
       });
@@ -343,7 +386,7 @@ export function createAdvancedLyricRenderer(root) {
         item.phraseReveal && !reducedMotion
           ? { startMs: itemStart, endMs: itemStart + Math.min(180, duration, (item.endMs - itemStart) * 0.15) }
           : { startMs: itemStart - 1, endMs: itemStart, easing: 'steps(1, end)' }));
-      if (!reducedMotion && !item.decorative) {
+      if (!reducedMotion && !item.decorative && !(dialWholeLine && dialPhrase)) {
         const delay = Math.min(enterDuration * 0.3, ordinal * 28);
         pendingMotion.push(() => {
           if (!s.advancedLyricHideUnsung && enterDuration > 0) motion.add(enter,
@@ -363,11 +406,12 @@ export function createAdvancedLyricRenderer(root) {
   function renderFrame(value) {
     if (disposed) return;
     const cueChanged = frame?.displayMs !== value.displayMs;
+    const dialLinesChanged = layout === 'escapement' && settings.advancedLyricDialAdvance === 'line' && frame?.lines !== value.lines;
     frame = value;
-    if (cueChanged || line !== value.line || nextLine !== value.nextLine || lineIndex !== value.index || trackTitle !== value.trackTitle) {
+    if (cueChanged || dialLinesChanged || line !== value.line || nextLine !== value.nextLine || lineIndex !== value.index || trackTitle !== value.trackTitle) {
       line = value.line; nextLine = value.nextLine; lineIndex = value.index; trackTitle = value.trackTitle;
       lineWindow = advancedLyricLineWindow(line, nextLine);
-      currentUnits = createAdvancedLyricText(line ? { ...line, endMs: Number(line.endMs) || lineWindow.endMs } : null);
+      currentUnits = null;
       dirty = true;
     }
     if (!visible) return;
@@ -380,7 +424,10 @@ export function createAdvancedLyricRenderer(root) {
       art.style.visibility = hasContent ? 'visible' : 'hidden';
       if (!hasContent) motion.suspend();
     }
-    if (hasContent) motion.sync(value);
+    if (hasContent) {
+      motion.sync(value);
+      rail?.sync(value.currentMs);
+    }
   }
 
   function applySettings(raw) {
@@ -391,11 +438,13 @@ export function createAdvancedLyricRenderer(root) {
     const { desktopLyricEnabled, advancedLyricEnabled, ...appearance } = next;
     const signature = JSON.stringify(appearance);
     if (signature === settingsSignature) return;
-    const structural = ['Layout', 'HideUnsung', 'WordProgress', 'ShowTranslation', 'FontFamily', 'FontWeight', 'FontStyle', 'FontSize', 'LetterSpacing', 'LineHeight',
+    const structural = ['Layout', 'DialAdvance', 'HideUnsung', 'WordProgress', 'ShowTranslation', 'FontFamily', 'FontWeight', 'FontStyle', 'FontSize', 'LetterSpacing', 'LineHeight',
       'Enter', 'Hold', 'Exit', 'WordMotion', 'MotionDuration', 'MotionAmount', 'RotateLayouts', 'LayoutSequence',
       'RotateMotions', 'MotionSequence', 'Decoration'];
     const rebuild = structural.some(key => settings[`advancedLyric${key}`] !== next[`advancedLyric${key}`]);
     const remeasure = settings.advancedLyricWidth !== next.advancedLyricWidth
+      || settings.advancedLyricDialRadius !== next.advancedLyricDialRadius
+      || settings.advancedLyricTranslationScale !== next.advancedLyricTranslationScale
       || (settings.advancedLyricMaterial === 'marker') !== (next.advancedLyricMaterial === 'marker');
     settings = next; settingsSignature = signature;
     dirty ||= rebuild;

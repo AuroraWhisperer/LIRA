@@ -136,6 +136,10 @@ async function fixture(initial = state()) {
     requireFollow: { checked: true },
   };
   get('history-panel').hidden = true;
+  Object.defineProperty(get('history'), 'selectedIndex', {
+    get() { return this.children.findIndex(option => option.selected); },
+    set(index) { this.children.forEach((option, i) => { option.selected = i === index; }); },
+  });
   let responseState = initial;
   let pending = null;
   const calls = [];
@@ -242,6 +246,7 @@ function selectPendingHistory(f, id) {
   const history = f.get('history');
   assert.equal(history.disabled, false);
   history.value = id;
+  history.selectedIndex = history.children.findIndex(option => option.value === id);
   history.dispatch('change');
   assert.equal(f.calls.at(-1).url, `/api/bilibili/dynamic-lottery/state?taskId=${id}`);
   return pending;
@@ -486,6 +491,23 @@ test('verification can pause and resume while confirmed winners remain visible',
   f.setState(state(task('completed'), { ...partial, status: 'completed' }));
   await f.click('state-refresh');
   assert.deepEqual(f.notices.map(notice => notice.type), ['warning', 'success']);
+});
+
+test('scan progress preserves history options and a changed summary updates its label', async t => {
+  const current = state(task(), null, { kind: 'collect', taskId: 'task-1' });
+  const f = await fixture(current);
+  t.after(() => f.controller.dispose());
+  const history = f.get('history');
+  const option = history.children[0];
+  current.task.scan.sources.comment.readCount++;
+  [...f.timers.values()].at(-1)();
+  await settle();
+  assert.equal(history.children[0], option);
+  assert.match(f.get('progress').children[0].textContent, /81 条/);
+  current.tasks[0].description = '改名后的活动';
+  [...f.timers.values()].at(-1)();
+  await settle();
+  assert.match(history.children[0].textContent, /改名后的活动/);
 });
 
 test('polling keeps existing winner links while waiting, confirming and appending results', async t => {

@@ -231,6 +231,7 @@ export function createWindowlightEffects(root, images) {
   let warmth = scene === 'sunset' ? 1 : 0;
   let elapsed = 0;
   let lastFrame = null;
+  let staticSince = null;
   let frame = null;
   let disposed = false;
 
@@ -259,7 +260,14 @@ export function createWindowlightEffects(root, images) {
       if (disposed) return;
       const changed = scene !== nextScene;
       scene = nextScene;
-      if (!running) {
+      const staticScene = running && !illumination && scene !== 'rainy';
+      if (staticScene && water) staticSince ??= performance.now();
+      if (!staticScene && staticSince !== null) {
+        // Trails and condensation age while a visible dry scene needs no frames.
+        elapsed += (performance.now() - staticSince) / 1000;
+        staticSince = null;
+      }
+      if (!running || staticScene) {
         cancelAnimationFrame(frame);
         frame = null;
         lastFrame = null;
@@ -267,7 +275,7 @@ export function createWindowlightEffects(root, images) {
         warmth = scene === 'sunset' ? 1 : 0;
       }
       if (frame === null || changed) draw(0);
-      if (running && frame === null) frame = requestAnimationFrame(animate);
+      if (running && !staticScene && frame === null) frame = requestAnimationFrame(animate);
     },
     dispose() {
       disposed = true;

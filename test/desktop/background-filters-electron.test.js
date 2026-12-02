@@ -47,7 +47,7 @@ test('desktop background controls save, publish, reopen and restore defaults thr
   await importer.getByLabel('样式名称').fill('滤镜桌面验证');
   await importer.getByRole('button', { name: '添加样式', exact: true }).click();
   await importer.waitFor({ state: 'hidden' });
-  await picker.getByRole('button', { name: '添加到画布：滤镜桌面验证', exact: true }).click();
+  await picker.waitFor({ state: 'hidden' });
   const frame = page.frameLocator('.scene-editor-item iframe');
   await frame.locator('.component-media-art').evaluate(image => image.decode());
   const originalSource = await frame.locator('.component-media-art').getAttribute('src');

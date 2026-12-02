@@ -87,7 +87,11 @@ function extractBilibiliHistoryUserMeta(item, roomOwnerUid = '') {
   );
 }
 
-function extractBilibiliOnlineRankUserMeta(item, roomOwnerUid = '') {
+function readOnlineRankUid(item) {
+  return cleanText(readObjectValue(item, ['uid', 'mid']) || readObjectValue(item?.uinfo, ['uid', 'mid']));
+}
+
+function extractBilibiliOnlineRankUserMeta(item, roomOwnerUid = '', uid = readOnlineRankUid(item)) {
   const uinfo = item && item.uinfo;
   const medalInfo =
     item &&
@@ -104,7 +108,7 @@ function extractBilibiliOnlineRankUserMeta(item, roomOwnerUid = '') {
     addMedalTargetUid(
       addAvatarUrl(
         {
-          uid: cleanText(readObjectValue(item, ['uid', 'mid']) || readObjectValue(uinfo, ['uid', 'mid'])),
+          uid,
           userName: cleanText(
             readObjectValue(item, ['name', 'uname', 'nickname']) ||
               readObjectValue(uinfo && uinfo.base, ['name', 'uname', 'nickname']),
@@ -182,5 +186,6 @@ module.exports = {
   selectCurrentRoomMedalInfo,
   extractBilibiliDanmakuUserMeta,
   extractBilibiliHistoryUserMeta,
+  readOnlineRankUid,
   extractBilibiliOnlineRankUserMeta,
 };

@@ -59,7 +59,8 @@ async function createFixture() {
     focus() { document.activeElement = this; }
     showPopover() { this.popoverOpen = true; }
     hidePopover() { this.popoverOpen = false; }
-    matches(selector) { return selector === ':popover-open' && this.popoverOpen; }
+    matches(selector) { return selector === ':disabled' ? !!this.disabled : selector === ':popover-open' && this.popoverOpen; }
+    click() { if (!this.disabled) this.dispatchEvent({ type: 'click', target: this }); }
     get offsetWidth() { return 100; }
     get offsetHeight() { return 20; }
     getBoundingClientRect() { return { left: 0, top: 0, bottom: 20, width: 100, height: 20 }; }
@@ -171,7 +172,7 @@ test('selects notify consumers once per opening, including keyboard opening, wit
   fire('click');
   fire('keydown', 'ArrowDown');
   assert.equal(openings, 1, 'An already-open menu must not request another refresh');
-  menu.dispatchEvent({ type: 'keydown', key: 'Escape', target: menu, preventDefault() {} });
+  menu.dispatchEvent({ type: 'keydown', key: 'Escape', target: menu, preventDefault() {}, stopPropagation() {} });
   assert.equal(menu.hidden, true);
   assert.equal(openings, 1, 'Closing does not refresh');
   fire('keydown', 'Enter');
@@ -186,7 +187,7 @@ test('selects notify consumers once per opening, including keyboard opening, wit
 test('disabled placeholders stay visible but cannot be picked by click or keyboard', async () => {
   const f = await createFixture();
   const select = new f.Select();
-  for (const [value, text, disabled] of [['', '请选择观众', true], ['7', '观众', false]]) {
+  for (const [value, text, disabled] of [['', '请选择观众', true], ['7', '观众', false], ['9', '其他观众', false]]) {
     const option = f.document.createElement('option');
     Object.assign(option, { value, textContent: text, disabled });
     select.append(option);
@@ -200,7 +201,7 @@ test('disabled placeholders stay visible but cannot be picked by click or keyboa
   const fire = (node, type, extra = {}) => node.dispatchEvent({ type, target: node, preventDefault() {}, ...extra });
   assert.equal(placeholder.disabled, true);
   assert.equal(placeholder.getAttribute('aria-disabled'), 'true');
-  fire(trigger, 'click');
+  fire(trigger, 'keydown', { key: 'ArrowDown' });
   assert.equal(f.document.activeElement, viewer, 'opening skips the placeholder without changing the selection');
   assert.equal(select.value, '');
   fire(menu, 'keydown', { key: 'Home' });
@@ -306,11 +307,14 @@ test('large selects update only changed choices and discard the selection cache 
   assert.equal(counts.attributes, 5, 'clearing selection only updates the previous choice');
   select.selectedIndex = 2;
   const observer = f.observers.find(item => item.target === select);
+  select.options[2].textContent = 'Renamed font';
   observer.callback();
   const rebuilt = menu.querySelectorAll('[role="option"]');
+  assert.equal(trigger.children[0].textContent, 'Renamed font');
   assert.equal(rebuilt[2].getAttribute('aria-selected'), 'true');
   assert.equal(rebuilt[499].getAttribute('aria-selected'), 'false');
-  select.selectedIndex = 3;
+  Object.getOwnPropertyDescriptor(f.Select.prototype, 'selectedIndex').set.call(select, 3);
+  select.dispatchEvent({ type: 'change' });
   assert.equal(rebuilt[2].getAttribute('aria-selected'), 'false');
   assert.equal(rebuilt[3].getAttribute('aria-selected'), 'true');
 });

@@ -321,7 +321,7 @@ export async function createWeeklyScheduleEditor(root, { storage = createWeeklyS
       button.setAttribute('aria-pressed', String(template.primaryColor === palette.primaryColor && template.accentColor === palette.accentColor));
     });
   }
-  async function upload(input) {
+  function upload(input) {
     const file = input.files?.[0];
     if (!file || !state) return;
     const template = current();
@@ -329,12 +329,11 @@ export async function createWeeklyScheduleEditor(root, { storage = createWeeklyS
     const slot = `${template.id}:${key}`;
     const generation = (uploadGenerations.get(slot) || 0) + 1;
     uploadGenerations.set(slot, generation);
-    pendingUploads.set(slot, generation);
     exportButton.disabled = true;
     input.disabled = true;
-    try {
-      const data = await readWeeklyScheduleAsset(file, { allowSvg: key === 'icon' });
-      if (disposed || uploadGenerations.get(slot) !== generation || !state.templates.includes(template)) return;
+    const pending = readWeeklyScheduleAsset(file, { allowSvg: key === 'icon' }).then(data => {
+      if (disposed) return false;
+      if (uploadGenerations.get(slot) !== generation || !state.templates.includes(template)) return true;
       const bytes = ASSET_KEYS.reduce((sum, assetKey) => sum + getWeeklyScheduleAssetBytes(assetKey === key ? data : template.assets[assetKey]), 0);
       if (bytes > MAX_TEMPLATE_ASSET_BYTES) throw new Error('每份周表的素材总量不能超过 48 MB（50,331,648 字节），请移除或缩小部分图片。');
       template.assets[key] = data;
@@ -344,14 +343,17 @@ export async function createWeeklyScheduleEditor(root, { storage = createWeeklyS
         selectImage(key);
       }
       changed();
-    } catch (error) {
+      return true;
+    }).catch(error => {
       showError(error);
-    } finally {
-      if (pendingUploads.get(slot) === generation) pendingUploads.delete(slot);
+      return false;
+    }).finally(() => {
+      if (pendingUploads.get(slot) === pending) pendingUploads.delete(slot);
       input.value = '';
       input.disabled = false;
       if (!disposed) exportButton.disabled = exporting || pendingUploads.size > 0 || !bridge?.exportPng;
-    }
+    });
+    pendingUploads.set(slot, pending);
   }
   async function confirm(title, message, confirmLabel) {
     const restoreExpanded = expanded;
@@ -511,10 +513,14 @@ export async function createWeeklyScheduleEditor(root, { storage = createWeeklyS
     }
   }
   async function flush() {
-    while (state && revision > savedRevision) {
-      if (!(await persist())) return false;
+    let uploadsRead = true;
+    while (pendingUploads.size || (state && revision > savedRevision)) {
+      const write = state && revision > savedRevision ? persist() : true;
+      const [saved, ...uploads] = await Promise.all([write, ...pendingUploads.values()]);
+      if (!saved) return false;
+      if (uploads.includes(false)) uploadsRead = false;
     }
-    return true;
+    return uploadsRead;
   }
   function onEscape(event) {
     if (event.key === 'Escape' && expanded && !event.defaultPrevented) {

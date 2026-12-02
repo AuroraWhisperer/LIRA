@@ -132,10 +132,10 @@ test('now playing widgets add separate saved appearances to the canvas without s
     '../shared/now-playing-renderer.js': { createNowPlayingRenderer: () => ({ updateConfig() {}, updateState() {}, dispose() {} }) },
     './scene-extra-preview.js': { createSceneExtraPreview: () => ({ createPanel: () => ({ dispose() {} }) }) },
     './component-preview-definitions.js': definitions,
-    './component-style-library.js': { mountComponentStyleLibrary() {}, openComponentStyleLibrary() {} },
+    './component-style-library.js': { mountComponentStyleLibrary() {}, observeComponentStyleChanges() {}, openComponentStyleLibrary() {} },
     './component-library-manager.js': { openComponentLibraryManager() {} },
     './component-style-api.js': { loadComponentStyleCss() {}, requestComponentStyles() {} },
-    './component-resource-settings-panel.js': { mountResourceStyleSettings() {} },
+    './component-resource-settings-panel.js': { mountResourceStyleSettings() {}, renderGuardThanksStyleCard() {} },
     './component-preview-surface.js': { previewElement: createNode },
     './gift-frame.js': { renderGiftFrameStyleState() {} },
   });

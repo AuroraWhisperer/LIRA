@@ -474,6 +474,26 @@ test('shutdown HTTP fallback preserves the failed IPC snapshot version', async (
   assert.equal(app.calls.http.length, 1);
 });
 
+test('a cancelled session-end query retries its failed queue write and later edits still autosave', async t => {
+  const { store } = fixture(t);
+  let offline = true;
+  const unavailable = () => { if (offline) throw new Error('temporarily offline'); };
+  const app = await sender(store, { beforeIpc: unavailable, beforeHttp: unavailable });
+  app.state.current = null;
+  app.state.normalQueue = [{ id: 'before-query', source: 'qq' }];
+  app.persistence.savePlaybackState();
+  assert.equal(await app.persistence.flushPlaybackStateForShutdown({ sessionQuery: true }), false);
+  assert.equal(store.getQueueState(), null);
+
+  offline = false;
+  await app.flushScheduledSave();
+  assert.equal(store.getQueueState().payload.normalQueue[0].id, 'before-query');
+  app.state.normalQueue = [{ id: 'after-query', source: 'qq' }];
+  app.persistence.savePlaybackState();
+  await app.flushScheduledSave();
+  assert.equal(store.getQueueState().payload.normalQueue[0].id, 'after-query');
+});
+
 test('shutdown retains an empty-current snapshot when both channels decline its save', async (t) => {
   const { store } = fixture(t);
   const app = await sender(store);

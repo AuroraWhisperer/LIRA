@@ -325,6 +325,40 @@ test('playlist playback keeps one queue and loops with directly played search tr
   assert.equal(app.radioRefillRequests(), 0);
 });
 
+test('an unavailable search play leaves playlist next and previous on the original songs', async () => {
+  const [a, b, c] = ['a', 'b', 'c'].map(id => track(id, id));
+  const requests = [];
+  const app = await createPlaybackApp({
+    current: a, currentOrigin: 'normal', normalQueueTracks: [a, c], normalQueue: [c], playlistIndex: 0,
+    queueType: 'playlist', mode: 'sequence', selectedSource: 'qq', volume: 0.75,
+  }, {
+    searchTracks: () => [b],
+    resolveStream: (_count, { track }) => {
+      requests.push(track.id);
+      return track.id === 'b' ? {} : { url: `https://example.test/${track.id}.mp3`, expireAt: 1 };
+    },
+  });
+  await app.init();
+  await flushAsyncWork();
+  await app.emit('playbackPlayPause', 'click');
+  app.element('playbackSearchKeyword').value = 'b';
+  await app.emit('playbackSearchBtn', 'click');
+  await app.emit('playbackSearchResults', 'click', {
+    target: closestTarget({ playbackSearchAction: 'play', playbackSearchIndex: '0' }, 'playback-search-action'),
+  });
+  await flushAsyncWork();
+  const afterSearch = app.savedState();
+  await app.emit('playbackNext', 'click');
+  await flushAsyncWork();
+  assert.equal(app.element('music-player').dataset.trackId, 'c');
+  await app.emit('playbackPrev', 'click');
+  await flushAsyncWork();
+  assert.deepEqual(requests, ['a', 'b', 'c', 'a']);
+  assert.equal(app.element('music-player').dataset.trackId, 'a');
+  assert.deepEqual(afterSearch.normalQueueTracks.map(item => item.id), ['a', 'c']);
+  assert.equal(afterSearch.playlistIndex, 0);
+});
+
 test('playing a wanted track from radio switches to a looping history queue', async () => {
   const currentRadioTrack = track('radio-current', '当前电台歌曲');
   const olderTrack = track('history-old', '更早播放的歌曲');

@@ -1,6 +1,12 @@
 'use strict';
 
 const DRIFT_THRESHOLD_MS = 180;
+// Per-token inline blocks break joining scripts, combining marks and decomposed Hangul.
+export const JOINED_TEXT = /\p{Mark}|[\u0590-\u11FF\u1780-\u17FF\uA960-\uA97F\uA9E0-\uA9FF\uAA60-\uAA7F\uD7B0-\uD7FF]/u;
+
+function fillClip(remaining, vertical) {
+  return vertical ? `inset(0 0 ${remaining}% 0)` : `inset(0 ${remaining}% 0 0)`;
+}
 
 export class LyricWordAnimator {
   constructor(options = {}) {
@@ -21,6 +27,7 @@ export class LyricWordAnimator {
     this.container = lineElement || null;
     this.words = Array.isArray(words) ? words : [];
     this.mode = options.mode || this.mode;
+    this.vertical = options.vertical === true;
     if (!this.container || !this.words.length) return;
 
     this.words.forEach((word) => {
@@ -61,7 +68,7 @@ export class LyricWordAnimator {
         && currentMs >= startMs && currentMs < endMs) {
         let animation = this.animations[index];
         if (!animation) {
-          animation = entry.highlight.animate([{ clipPath: 'inset(0 100% 0 0)' }, { clipPath: 'inset(0 0% 0 0)' }], {
+          animation = entry.highlight.animate([{ clipPath: fillClip(100, this.vertical) }, { clipPath: fillClip(0, this.vertical) }], {
             duration: Math.max(1, endMs - startMs),
             fill: 'both',
             easing: 'linear',
@@ -85,7 +92,8 @@ export class LyricWordAnimator {
           if (animation.playState !== 'running') animation.play();
         }
       } else {
-        const clipPath = `inset(0 ${this.mode === 'static' ? progress >= 1 ? 0 : 100 : 100 - progress * 100}% 0 0)`;
+        const remaining = this.mode === 'static' ? (progress >= 1 ? 0 : 100) : 100 - progress * 100;
+        const clipPath = fillClip(remaining, this.vertical);
         if (entry.clipPath !== clipPath) {
           entry.highlight.style.clipPath = clipPath;
           entry.clipPath = clipPath;

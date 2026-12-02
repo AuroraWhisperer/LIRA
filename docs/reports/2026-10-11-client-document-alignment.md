@@ -63,7 +63,7 @@
 ## 5. 没有作为本次代码缺陷处理的事项
 
 - 动态抽奖规格顶部有更新后的简化范围，旧 M2–M4 多奖项、领奖、导出、公示页不是当前已接受的补做任务；真实上游完整性及受控账号验收仍缺证据，见[现行计划](../../specs/plans/2026-09-14-bilibili-dynamic-lottery.md)。
-- 日志诊断后续阶段、Windows 签名接入及正式签名安装验收有明确延期或前置条件；已有脚本不等于正式产物已完成签名。保留[原台账](../../specs/plans/open-items.md)和[签名计划](../../specs/plans/windows-code-signing.md)的状态。
+- 日志诊断后续阶段、Windows 签名接入及正式签名安装验收有明确延期或前置条件；已有脚本不等于正式产物已完成签名。保留[原台账](../../specs/plans/open-items.md)和[签名计划](https://github.com/AuroraWhisperer/LIRA/blob/v6.4.3/specs/plans/windows-code-signing.md)的状态。
 - 本地与远端弹幕样式枚举是不同合同，不能仅因数量不同而合并；旧审计中已被新 ADR/实现覆盖的歌词依赖问题也未重复列为缺陷。
 
 ## 6. 验证结果与限制

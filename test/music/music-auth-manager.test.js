@@ -1,12 +1,18 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
+const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 const { createScratchDirectory } = require('../helpers/scratch-directory');
+const { createMusicLoginFixture } = require('../helpers/music-login-window');
 
 const ENCRYPTED_PREFIX = 'synthetic-encrypted:';
+const KUGOU_SITE = 'https://www.kugou.com/';
+const RECEIPT_URL = 'https://lira-music-session.invalid/';
+const RECEIPT_NAME = 'lira_kugou_snapshot';
 
 function createSafeStorage(available) {
   return {
@@ -23,6 +29,15 @@ function createSafeStorage(available) {
   };
 }
 
+function matchesCookieFilter(cookie, { url, name }) {
+  if (name && cookie.name !== name) return false;
+  if (!url) return true;
+  const { hostname, protocol } = new URL(url);
+  if (cookie.secure && protocol !== 'https:') return false;
+  return hostname === cookie.domain.replace(/^\./, '') ||
+    (cookie.domain.startsWith('.') && hostname.endsWith(cookie.domain));
+}
+
 function createPartitions(initialCookies = {}) {
   const partitions = new Map();
   return {
@@ -30,10 +45,21 @@ function createPartitions(initialCookies = {}) {
     fromPartition(name) {
       if (!partitions.has(name)) {
         const partition = { cookieList: [...(initialCookies[name] || [])], set: [], cleared: [] };
-        partition.cookies = {
-          get: async () => partition.cookieList,
-          set: async (details) => partition.set.push(details),
-        };
+        partition.cookies = Object.assign(new EventEmitter(), {
+          get: async (filter = {}) => partition.cookieList.filter(cookie => matchesCookieFilter(cookie, filter)),
+          set: async ({ url, domain = new URL(url).hostname, path = '/', ...fields }) => {
+            const record = { ...fields, domain, path };
+            partition.cookieList = partition.cookieList.filter(cookie =>
+              cookie.name !== record.name || cookie.domain !== domain || (cookie.path || '/') !== path);
+            partition.cookieList.push(record);
+            partition.set.push(record);
+            partition.cookies.emit('changed', {}, record, 'explicit', false);
+          },
+          remove: async (url, name) => {
+            partition.cookieList = partition.cookieList.filter(cookie => !matchesCookieFilter(cookie, { url, name }));
+          },
+          flushStore: async () => {},
+        });
         partition.clearStorageData = async (options) => {
           partition.cleared.push(options.storages);
           if (options.storages.includes('cookies')) partition.cookieList = [];
@@ -78,19 +104,18 @@ function qqCookie(name, value, domain = '.qq.com') {
 test('music platform normalization rejects inherited configuration keys', () => {
   const authManager = loadAuthManager([]);
   for (const platform of ['constructor', '__proto__', 'toString', 'unknown']) {
-    assert.throws(() => authManager.normalizeMusicPlatform(platform), /qq 或 netease/);
+    assert.throws(() => authManager.normalizeMusicPlatform(platform), /音乐平台/);
   }
   assert.equal(authManager.normalizeMusicPlatform(' QQ '), 'qq');
   assert.equal(authManager.normalizeMusicPlatform('NETEASE'), 'netease');
 });
 
-test('music login rejects invalid platforms before creating a window or session', async () => {
+function loginWithWindowGuard(t, authManager) {
   const Module = require('node:module');
   const originalLoad = Module._load;
   const modulePath = require.resolve('../../src/electron/music-login-window');
-  const authManager = loadAuthManager([]);
   let createdWindows = 0;
-  let loginWindow;
+  t.after(() => assert.equal(createdWindows, 0));
   try {
     Module._load = function (request, parent, isMain) {
       if (request === 'electron')
@@ -106,15 +131,39 @@ test('music login rejects invalid platforms before creating a window or session'
       return originalLoad.call(this, request, parent, isMain);
     };
     delete require.cache[modulePath];
-    loginWindow = require(modulePath);
+    return require(modulePath).loginMusicAccount;
   } finally {
     delete require.cache[modulePath];
     Module._load = originalLoad;
   }
+}
+
+test('music login rejects invalid platforms before creating a window or session', async t => {
+  const login = loginWithWindowGuard(t, loadAuthManager([]));
   for (const platform of ['constructor', '__proto__', 'unknown']) {
-    await assert.rejects(loginWindow.loginMusicAccount(null, platform, ''), /qq 或 netease/);
+    await assert.rejects(login(null, platform, ''), /音乐平台/);
   }
-  assert.equal(createdWindows, 0);
+});
+
+test('Kugou derives the account and token together from the official site session', async () => {
+  const site = { name: 'KuGoo', domain: '.kugou.com', path: '/', value: 'KugooID=42&NickName=demo&t=fixture%2Btoken' };
+  const mid = { ...site, name: 'kg_mid', value: 'fixture-mid' };
+  const cookies = [site, mid, { ...site, name: 'token', value: 'unrelated' }];
+  const loginHostOnly = { ...site, domain: 'login-user.kugou.com', value: 'KugooID=17&t=other-fixture' };
+  const get = async filter => [...cookies, loginHostOnly].filter(cookie => matchesCookieFilter(cookie, filter));
+  const manager = loadAuthManager([], { session: { fromPartition: () => ({ cookies: { get } }) } });
+  const { state, cookieHeader } = await manager.getMusicRequestSession('kugou');
+  assert.equal(state.loggedIn, true);
+  assert.equal(cookieHeader, `KuGoo=${site.value}; kg_mid=fixture-mid; userid=42; token=fixture+token`);
+  assert.equal(await manager.getMusicCookieHeader('kugou'), cookieHeader);
+  assert.doesNotMatch(JSON.stringify(await manager.getMusicAuthState('kugou', 'test-data')), /fixture|KugooID=42/);
+
+  for (const partial of ['KugooID=42', 't=fixture', 'KugooID=0&t=fixture', 'KugooID=42&t=0', 'KugooID=42&t=fixture%3Bother%3Dx']) {
+    site.value = partial;
+    const request = await manager.getMusicRequestSession('kugou');
+    assert.equal(request.state.loggedIn, false);
+    assert.equal(request.cookieHeader, '', 'partial credentials must not be sent to a provider');
+  }
 });
 
 test('QQ auth recognizes every non-empty QQ Music credential', async () => {
@@ -175,6 +224,365 @@ function snapshotFixture(t, { available = true } = {}) {
   const snapshotPath = (platform) => path.join(dataDir, 'music-auth', `${platform}.cookies.enc`);
   return { authManager, dataDir, safeStorage, session, snapshotPath };
 }
+
+function kugouSnapshotFixture(t) {
+  const { authManager, dataDir, session, snapshotPath, safeStorage } = snapshotFixture(t);
+  const partition = session.fromPartition(authManager.MUSIC_LOGIN_CONFIG.kugou.partition);
+  let flushedCookies = [];
+  partition.cookies.flushStore = async () => { flushedCookies = partition.cookieList.slice(); };
+  const setAccount = (id, token) => {
+    const record = { domain: '.kugou.com', path: '/', name: 'KuGoo', value: `KugooID=${id}&t=${token}` };
+    const replaceAccount = jar => [...jar.filter(cookie => cookie.name !== record.name), record];
+    partition.cookieList = replaceAccount(partition.cookieList);
+    flushedCookies = replaceAccount(flushedCookies);
+  };
+  const restart = ({ loseSiteCookie = false } = {}) => {
+    // Expiring the site's session cookie must not flush a pending local receipt change.
+    if (loseSiteCookie) flushedCookies = flushedCookies.filter(cookie => cookie.name !== 'KuGoo');
+    partition.cookieList = flushedCookies.slice();
+    const loginSession = { cookies: partition.cookies, clearStorageData: options => partition.clearStorageData(options) };
+    return loadAuthManager([], { session: { fromPartition: () => loginSession }, safeStorage });
+  };
+  return { authManager, dataDir, partition, setAccount, restart, safeStorage, file: snapshotPath('kugou') };
+}
+
+function accountWrites(partition) {
+  return partition.set.filter(cookie => cookie.name === 'KuGoo');
+}
+
+async function assertKugouStaysSignedOut(manager, dataDir, partition) {
+  await manager.restoreMusicCookieSnapshot('kugou', dataDir);
+  const { state, cookieHeader } = await manager.getMusicRequestSession('kugou');
+  assert.equal(state.loggedIn, false);
+  assert.equal(cookieHeader, '');
+  assert.equal(accountWrites(partition).length, 0);
+}
+
+function failSnapshotIO(t, method, file, code) {
+  const original = fs[method];
+  return t.mock.method(fs, method, (target, ...args) => {
+    const blocked = method === 'writeFileSync' ? target.startsWith(`${file}.pending.`) : target === file;
+    if (blocked) throw Object.assign(new Error(code), { code });
+    return original(target, ...args);
+  });
+}
+
+test('a normally cancelled anonymous Kugou QR reservation leaves the original backup recoverable', async t => {
+  const { authManager, dataDir, partition, setAccount, restart, file } = kugouSnapshotFixture(t);
+  setAccount(42, 'synthetic-saved');
+  await authManager.persistMusicCookieSnapshot('kugou', dataDir);
+  const saved = fs.readFileSync(file, 'utf8');
+  assert.doesNotMatch(saved, /synthetic-saved|KugooID/);
+  await partition.cookies.remove(KUGOU_SITE, 'KuGoo');
+  const qr = createMusicLoginFixture({ authManager, dataDir, cookies: partition.cookies });
+  const completion = qr.open('kugou');
+  await new Promise(setImmediate);
+  assert.equal(fs.readFileSync(`${file}.pending`, 'utf8'), 'replace');
+  // Cookies confined to the QR host cannot change the account used at the site root.
+  await partition.cookies.set({ url: 'https://login-user.kugou.com/', name: 'KuGoo', value: 'unrelated' });
+  qr.window.close();
+  const result = await completion;
+  assert.equal(result.snapshot, null);
+  assert.equal(result.state.encryptedSnapshotExists, true);
+  assert.equal(partition.cookies.listenerCount('changed'), 0);
+  assert.equal(fs.readFileSync(file, 'utf8'), saved);
+  const next = restart({ loseSiteCookie: true });
+  await next.restoreMusicCookieSnapshot('kugou', dataDir);
+  assert.match(await next.getMusicCookieHeader('kugou'), /token=synthetic-saved$/);
+});
+
+test('a signed-out Kugou main record retires the previous backup', async t => {
+  const { authManager, dataDir, partition, setAccount, file } = kugouSnapshotFixture(t);
+  setAccount(42, 'synthetic-saved');
+  await authManager.persistMusicCookieSnapshot('kugou', dataDir);
+  const saved = fs.readFileSync(file);
+  setAccount(42, '0');
+  assert.equal(await authManager.persistMusicCookieSnapshot('kugou', dataDir), null);
+  assert.equal(fs.existsSync(file), false);
+
+  // Simulate a restart before the previous process saved the signed-out record.
+  fs.writeFileSync(file, saved);
+  assert.equal(await authManager.restoreMusicCookieSnapshot('kugou', dataDir), null);
+  assert.equal(accountWrites(partition).length, 0);
+  assert.equal(fs.existsSync(file), false);
+});
+
+for (const reason of ['previous marker', 'live at open', 'appeared then removed', 'lost receipt', 'new matching pair',
+  'unreadable site at open', 'unreadable receipt at close']) {
+  test(`anonymous Kugou close cannot release the old backup after ${reason}`, async t => {
+    const { authManager, dataDir, partition, setAccount, restart, file } = kugouSnapshotFixture(t);
+    setAccount(41, 'fixture-A');
+    await authManager.persistMusicCookieSnapshot('kugou', dataDir);
+    if (reason !== 'live at open') await partition.cookies.remove(KUGOU_SITE, 'KuGoo');
+    if (reason === 'previous marker') fs.writeFileSync(`${file}.pending`, 'replace');
+    const failedStart = reason === 'unreadable site at open' && t.mock.method(partition.cookies, 'get', async () => {
+      throw new Error('fixture site unavailable');
+    });
+    const login = await authManager.prepareKugouLoginWindow(dataDir);
+    if (failedStart) failedStart.mock.restore();
+    if (reason === 'appeared then removed') {
+      await partition.cookies.set({ url: KUGOU_SITE, name: 'KuGoo', value: 'KugooID=12&t=0' });
+      partition.set.length = 0;
+    }
+    await partition.cookies.remove(KUGOU_SITE, 'KuGoo');
+    if (reason === 'lost receipt') await partition.clearStorageData({ storages: ['cookies'] });
+    if (reason === 'new matching pair') {
+      const replacement = createSafeStorage(true).encryptString(JSON.stringify({ cookies: [] })).toString('base64');
+      fs.writeFileSync(file, replacement);
+      const value = createHash('sha256').update(replacement).digest('hex');
+      await partition.cookies.set({ url: RECEIPT_URL, name: RECEIPT_NAME, value });
+    }
+    await partition.cookies.flushStore();
+    const get = partition.cookies.get;
+    const unavailable = reason === 'unreadable receipt at close' && t.mock.method(partition.cookies, 'get', filter => {
+      if (filter.url === RECEIPT_URL) throw new Error('fixture receipt read failure');
+      return get(filter);
+    });
+    const save = authManager.persistMusicCookieSnapshot('kugou', dataDir, login?.cancelAnonymous);
+    if (unavailable) {
+      await assert.rejects(save, /fixture receipt read failure/);
+      unavailable.mock.restore();
+    } else await save;
+    login?.dispose();
+    assert.equal(fs.readFileSync(`${file}.pending`, 'utf8'), 'replace');
+    await assertKugouStaysSignedOut(restart(), dataDir, partition);
+  });
+}
+
+test('Kugou recovers the live replacement account and its rotated token after losing only the site cookie', async t => {
+  const { authManager, dataDir, partition, setAccount, restart, file } = kugouSnapshotFixture(t);
+  setAccount(41, 'fixture-A');
+  await authManager.persistMusicCookieSnapshot('kugou', dataDir);
+  for (const token of ['fixture-B', 'fixture-B-renewed']) {
+    setAccount(42, token);
+    const manager = restart();
+    await manager.restoreMusicCookieSnapshot('kugou', dataDir);
+    assert.equal(accountWrites(partition).length, 0, 'startup must never replay cookies over a live account');
+    assert.ok((await manager.getMusicRequestSession('kugou')).cookieHeader.endsWith(`userid=42; token=${token}`));
+  }
+  const manager = restart({ loseSiteCookie: true });
+  const [receipt] = await partition.cookies.get({ url: RECEIPT_URL, name: RECEIPT_NAME });
+  const digest = createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  assert.equal(receipt?.value, digest);
+  assert.ok(receipt.httpOnly && receipt.secure);
+  assert.ok(receipt.expirationDate > Date.now() / 1000);
+  await partition.cookies.set({ url: RECEIPT_URL, name: 'another-local-cookie', value: 'fixture' });
+  const get = partition.cookies.get;
+  const unreadable = t.mock.method(partition.cookies, 'get', async filter => {
+    if (filter.url === KUGOU_SITE) throw new Error('unreadable site cookies');
+    return get(filter);
+  });
+  assert.equal(await manager.restoreMusicCookieSnapshot('kugou', dataDir), null);
+  assert.equal(accountWrites(partition).length, 0);
+  unreadable.mock.restore();
+  await manager.restoreMusicCookieSnapshot('kugou', dataDir);
+  assert.deepEqual(accountWrites(partition).map(cookie => cookie.value), ['KugooID=42&t=fixture-B-renewed']);
+  const { cookieHeader, state } = await manager.getMusicRequestSession('kugou', dataDir);
+  assert.ok(state.loggedIn && cookieHeader.endsWith('userid=42; token=fixture-B-renewed'));
+  const publicState = await manager.getMusicAuthState('kugou', dataDir);
+  for (const output of [cookieHeader, JSON.stringify(publicState)]) {
+    assert.ok(!output.includes(RECEIPT_NAME) && !output.includes(digest));
+  }
+});
+
+test('clearing the whole Kugou partition requires a new login even with an intact encrypted backup', async t => {
+  const { authManager, dataDir, partition, setAccount, restart, file } = kugouSnapshotFixture(t);
+  setAccount(41, 'fixture-A');
+  await authManager.persistMusicCookieSnapshot('kugou', dataDir);
+  const backup = fs.readFileSync(file);
+  await partition.clearStorageData({ storages: ['cookies'] });
+  await partition.cookies.flushStore();
+  assert.ok(fs.readFileSync(file).equals(backup));
+  await assertKugouStaysSignedOut(restart(), dataDir, partition);
+});
+
+test('a stale local receipt or a matching cookie on the Kugou site cannot authorize a different backup', async t => {
+  const { authManager, dataDir, partition, setAccount, restart } = kugouSnapshotFixture(t);
+  const filter = { url: RECEIPT_URL, name: RECEIPT_NAME };
+  setAccount(41, 'fixture-A');
+  await authManager.persistMusicCookieSnapshot('kugou', dataDir);
+  const [oldReceipt] = await partition.cookies.get(filter);
+  setAccount(42, 'fixture-B');
+  await authManager.persistMusicCookieSnapshot('kugou', dataDir);
+  const [currentReceipt] = await partition.cookies.get(filter);
+  assert.notEqual(oldReceipt.value, currentReceipt.value);
+  await partition.cookies.set({ ...oldReceipt, url: RECEIPT_URL });
+  await partition.cookies.set({ url: KUGOU_SITE, name: RECEIPT_NAME, value: currentReceipt.value, secure: true });
+  await partition.cookies.flushStore();
+  await assertKugouStaysSignedOut(restart({ loseSiteCookie: true }), dataDir, partition);
+});
+
+test('Kugou cannot replay account A after refreshing the backup for live account B fails', async t => {
+  const { authManager, dataDir, safeStorage, partition, setAccount, restart } = kugouSnapshotFixture(t);
+  setAccount(41, 'fixture-A');
+  await authManager.persistMusicCookieSnapshot('kugou', dataDir);
+  setAccount(42, 'fixture-B');
+  safeStorage.available = false;
+  const manager = restart();
+  await manager.restoreMusicCookieSnapshot('kugou', dataDir);
+  assert.match(await manager.getMusicCookieHeader('kugou'), /token=fixture-B$/);
+  safeStorage.available = true;
+  assert.equal(await restart({ loseSiteCookie: true }).restoreMusicCookieSnapshot('kugou', dataDir), null);
+  assert.equal(accountWrites(partition).length, 0);
+});
+
+test('a full disk before the first KuGou replacement marker cannot revive the previous account', async t => {
+  const { authManager, dataDir, partition, setAccount, restart, file } = kugouSnapshotFixture(t);
+  setAccount(41, 'fixture-A');
+  await authManager.persistMusicCookieSnapshot('kugou', dataDir);
+  failSnapshotIO(t, 'writeFileSync', file, 'ENOSPC');
+  const lock = failSnapshotIO(t, 'rmSync', file, 'EBUSY');
+  // The desktop must reserve a change before a new QR window can establish another identity.
+  const login = loginWithWindowGuard(t, authManager);
+  await assert.rejects(login(null, 'kugou', dataDir), { code: 'KUGOU_BACKUP_LOCKED' });
+  lock.mock.restore();
+  setAccount(42, 'fixture-B');
+  const live = restart();
+  await live.restoreMusicCookieSnapshot('kugou', dataDir);
+  assert.match(await live.getMusicCookieHeader('kugou'), /token=fixture-B$/);
+  await assertKugouStaysSignedOut(restart({ loseSiteCookie: true }), dataDir, partition);
+  assert.equal(fs.existsSync(file), false);
+});
+
+for (const loss of ['whole partition', 'only the site session cookie']) {
+  test(`a Kugou backup surviving three I/O failures cannot log back in after losing ${loss}`, async t => {
+    const { authManager, dataDir, partition, setAccount, restart, file } = kugouSnapshotFixture(t);
+    setAccount(41, 'fixture-A');
+    await authManager.persistMusicCookieSnapshot('kugou', dataDir);
+    const backup = fs.readFileSync(file);
+    setAccount(42, 'fixture-B');
+    const locks = [
+      failSnapshotIO(t, 'writeFileSync', file, 'ENOSPC'),
+      failSnapshotIO(t, 'rmSync', file, 'EBUSY'),
+      failSnapshotIO(t, 'truncateSync', file, 'EACCES'),
+    ];
+    const manager = restart();
+    await manager.restoreMusicCookieSnapshot('kugou', dataDir);
+    const locked = { code: 'KUGOU_BACKUP_LOCKED' };
+    await assert.rejects(manager.getMusicRequestSession('kugou'), locked);
+    const login = loginWithWindowGuard(t, manager);
+    await assert.rejects(login(null, 'kugou', dataDir), locked);
+    for (const lock of locks) {
+      assert.ok(lock.mock.calls.some(call => call.error), 'the injected file error must have been reached');
+      lock.mock.restore();
+    }
+    assert.ok(fs.readFileSync(file).equals(backup));
+    if (loss === 'whole partition') {
+      await partition.clearStorageData({ storages: ['cookies'] });
+      await partition.cookies.flushStore();
+    }
+    const next = restart({ loseSiteCookie: loss !== 'whole partition' });
+    assert.equal((await partition.cookies.get({ url: RECEIPT_URL, name: RECEIPT_NAME })).length, 0);
+    await assertKugouStaysSignedOut(next, dataDir, partition);
+  });
+}
+
+test('a failed Kugou receipt flush keeps the live account usable and a surviving old receipt cannot restore it', async t => {
+  const { authManager, dataDir, partition, setAccount, restart, file } = kugouSnapshotFixture(t);
+  setAccount(41, 'fixture-A');
+  await authManager.persistMusicCookieSnapshot('kugou', dataDir);
+  const filter = { url: RECEIPT_URL, name: RECEIPT_NAME };
+  const [original] = await partition.cookies.get(filter);
+  setAccount(42, 'fixture-B');
+  const failedFlush = t.mock.method(partition.cookies, 'flushStore', async () => { throw new Error('jar locked'); });
+  const manager = restart();
+  await manager.restoreMusicCookieSnapshot('kugou', dataDir);
+  failedFlush.mock.restore();
+  assert.match((await manager.getMusicRequestSession('kugou')).cookieHeader, /token=fixture-B$/);
+  assert.equal(fs.readFileSync(`${file}.pending`, 'utf8'), 'replace');
+  const next = restart({ loseSiteCookie: true });
+  assert.equal((await partition.cookies.get(filter))[0]?.value, original.value);
+  await assertKugouStaysSignedOut(next, dataDir, partition);
+});
+
+test('a failed receipt removal with a durable replace marker can retry the live account backup', async t => {
+  const { authManager, dataDir, partition, setAccount, restart } = kugouSnapshotFixture(t);
+  setAccount(41, 'fixture-A');
+  await authManager.persistMusicCookieSnapshot('kugou', dataDir);
+  setAccount(42, 'fixture-B');
+  const failed = t.mock.method(partition.cookies, 'remove', async () => { throw new Error('temporary'); });
+  const manager = restart();
+  await manager.restoreMusicCookieSnapshot('kugou', dataDir);
+  failed.mock.restore();
+  assert.match((await manager.getMusicRequestSession('kugou')).cookieHeader, /token=fixture-B$/);
+  await manager.persistMusicCookieSnapshot('kugou', dataDir);
+  const next = restart({ loseSiteCookie: true });
+  await next.restoreMusicCookieSnapshot('kugou', dataDir);
+  assert.match(await next.getMusicCookieHeader('kugou'), /token=fixture-B$/);
+});
+
+test('Kugou resumes an interrupted logout before a surviving live account can be used or saved', async t => {
+  const { authManager, dataDir, partition, setAccount, restart, file } = kugouSnapshotFixture(t);
+  setAccount(41, 'fixture-A');
+  await authManager.persistMusicCookieSnapshot('kugou', dataDir);
+  const interrupted = t.mock.method(partition, 'clearStorageData', async () => { throw new Error('interrupted'); });
+  await assert.rejects(authManager.logoutMusicAccount('kugou', dataDir), /interrupted/);
+  assert.equal(await authManager.getMusicCookieHeader('kugou'), '');
+  const manager = restart();
+  const read = fs.readFileSync;
+  const locked = t.mock.method(fs, 'readFileSync', (target, ...args) => {
+    if (target === `${file}.pending`) throw new Error('locked intent');
+    return read(target, ...args);
+  });
+  await manager.restoreMusicCookieSnapshot('kugou', dataDir);
+  assert.equal(await manager.getMusicCookieHeader('kugou'), '');
+  locked.mock.restore();
+  await manager.restoreMusicCookieSnapshot('kugou', dataDir);
+  assert.equal((await manager.getMusicSessionState('kugou')).loggedIn, false);
+  assert.equal(await manager.persistMusicCookieSnapshot('kugou', dataDir), null);
+  interrupted.mock.restore();
+  await restart().restoreMusicCookieSnapshot('kugou', dataDir);
+  assert.equal(partition.cookieList.length, 0);
+  assert.equal(accountWrites(partition).length, 0);
+  assert.equal(fs.existsSync(file), false);
+});
+
+test('Kugou keeps an undeletable backup revoked until logout succeeds on retry', async t => {
+  const { authManager, dataDir, partition, setAccount, restart, file } = kugouSnapshotFixture(t);
+  setAccount(41, 'fixture-A');
+  await authManager.persistMusicCookieSnapshot('kugou', dataDir);
+  const remove = fs.rmSync;
+  const locked = t.mock.method(fs, 'rmSync', (target, options) => {
+    if (target === file) throw Object.assign(new Error('locked backup'), { code: 'EBUSY' });
+    return remove(target, options);
+  });
+  await assert.rejects(authManager.logoutMusicAccount('kugou', dataDir), /locked backup/);
+  assert.ok(fs.existsSync(file));
+  const manager = restart();
+  await manager.restoreMusicCookieSnapshot('kugou', dataDir);
+  const request = await manager.getMusicRequestSession('kugou', dataDir);
+  assert.equal(request.cookieHeader, '');
+  assert.equal(request.state.encryptedSnapshotExists, false);
+  assert.equal(accountWrites(partition).length, 0);
+  locked.mock.restore();
+  const state = await manager.logoutMusicAccount('kugou', dataDir);
+  assert.equal(state.loggedIn, false);
+  assert.equal(state.encryptedSnapshotExists, false);
+  const next = restart();
+  await assertKugouStaysSignedOut(next, dataDir, partition);
+  setAccount(42, 'fixture-new-login');
+  await next.persistMusicCookieSnapshot('kugou', dataDir);
+  await restart({ loseSiteCookie: true }).restoreMusicCookieSnapshot('kugou', dataDir);
+  assert.deepEqual(accountWrites(partition).map(cookie => cookie.value), ['KugooID=42&t=fixture-new-login']);
+});
+
+test('a delayed Kugou cookie read cannot recreate a backup after confirmed logout', async t => {
+  const { authManager, dataDir, partition, setAccount, file } = kugouSnapshotFixture(t);
+  setAccount(41, 'fixture-before-logout');
+  const oldCookies = await partition.cookies.get({ url: KUGOU_SITE });
+  const read = Promise.withResolvers();
+  const get = partition.cookies.get;
+  const delayed = t.mock.method(partition.cookies, 'get', filter => {
+    if (filter.url !== KUGOU_SITE) return get(filter);
+    delayed.mock.restore();
+    return read.promise;
+  });
+  const save = authManager.persistMusicCookieSnapshot('kugou', dataDir);
+  assert.equal((await authManager.logoutMusicAccount('kugou', dataDir)).loggedIn, false);
+  read.resolve(oldCookies);
+  assert.equal(await save, null);
+  assert.equal(fs.existsSync(file), false);
+});
 
 test('music cookie snapshots are never written without safeStorage encryption', async (t) => {
   const { authManager, dataDir, snapshotPath } = snapshotFixture(t, { available: false });

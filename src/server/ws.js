@@ -18,7 +18,9 @@ const SUBSCRIPTION_TOPICS = new Set(['danmaku']);
 // These owners already publish every change; negotiated clients need a full
 // music baseline only when connecting, not again on unrelated gift snapshots.
 const MUSIC_EVENT_FIELDS = ['lyricState', 'lyricTimeline', 'nowPlaying', 'lyricSource', 'weSing'];
+const ACCOUNT_AVATAR_REASON = 'settings:account-avatar';
 const HOT_SNAPSHOT_FIELDS = {
+  [ACCOUNT_AVATAR_REASON]: ['settings'],
   'bilibili:gift': ['gifts', 'giftSprint', 'giftDetection', 'blindBoxMapping', 'overtime', 'danmakuFeed', 'bilibiliDiagnostics'],
   'bilibili:danmaku': ['queue', 'danmakuFeed', 'bilibiliDiagnostics'],
   'bilibili:superchat': ['queue', 'superChats', 'danmakuFeed', 'bilibiliDiagnostics'],
@@ -392,13 +394,16 @@ function createWebSocketHub(options = {}) {
       pendingSnapshot = null;
       if (!next || sockets.size === 0) return;
       const reasons = [...next.reasons];
+      // The desktop admin consumes settings patches. Full-snapshot clients such as gift audit do not use the avatar.
+      const sharedReasons = next.reasons.has(ACCOUNT_AVATAR_REASON)
+        ? reasons.filter(reason => reason !== ACCOUNT_AVATAR_REASON) : reasons;
       const bounded = reasons.every(value => Object.hasOwn(HOT_SNAPSHOT_FIELDS, value));
       const byScope = new Map();
       const recipients = [...sockets].filter(socket => {
-        if (socket._wsPrincipal.type === 'admin') return true;
+        if (socket._wsPrincipal.type === 'admin') return socket._wsMusicEvents || sharedReasons.length > 0;
         const scope = socket._wsPrincipal.scope;
-        if (socket._wsDanmakuEvents && reasons.length === 1 && !receivesOverlaySnapshot(scope, reasons[0], true)) return false;
-        if (!byScope.has(scope)) byScope.set(scope, reasons.filter(reason => receivesOverlaySnapshot(scope, reason)));
+        if (socket._wsDanmakuEvents && sharedReasons.length === 1 && !receivesOverlaySnapshot(scope, sharedReasons[0], true)) return false;
+        if (!byScope.has(scope)) byScope.set(scope, sharedReasons.filter(reason => receivesOverlaySnapshot(scope, reason)));
         return byScope.get(scope).length > 0;
       });
       if (!recipients.length) return;
@@ -408,9 +413,12 @@ function createWebSocketHub(options = {}) {
         reason: next.reason,
         state: readSnapshot(next.context, recipients, true, changed),
       };
+      const sharedPayload = next.reason === ACCOUNT_AVATAR_REASON
+        ? { ...payload, reason: sharedReasons.at(-1) } : payload;
       const frames = new Map();
       for (const socket of recipients) {
-        if (!sendWebSocket(socket, payload, frames, changed, byScope.get(socket._wsPrincipal.scope) ?? reasons)) dropSocket(socket);
+        const message = socket._wsMusicEvents ? payload : sharedPayload;
+        if (!sendWebSocket(socket, message, frames, changed, byScope.get(socket._wsPrincipal.scope) ?? reasons)) dropSocket(socket);
       }
     });
   }
@@ -457,7 +465,8 @@ function readSnapshot(context, sockets, incremental = false, changed = null) {
   let admin = false;
   for (const socket of sockets) {
     if (socket._wsPrincipal?.type === 'admin') {
-      if (!incremental || !socket._wsMusicEvents) return context.getState();
+      if (!socket._wsMusicEvents) return context.getState();
+      if (!incremental) return context.getState(undefined, { musicEvents: true });
       admin = true;
       continue;
     }

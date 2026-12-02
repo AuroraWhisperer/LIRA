@@ -25,8 +25,11 @@ export const giftAnalysis = (() => {
     page: 1,
     requestId: 0,
     controller: null,
+    pendingOrder: null,
     refreshTimer: null,
     midnightTimer: null,
+    today: '',
+    sourceResetPending: false,
     refreshPending: false,
     returnFocus: null,
   };
@@ -81,6 +84,14 @@ export const giftAnalysis = (() => {
       // An open shared select menu consumes Escape before the workspace closes.
       if (event.key === 'Escape' && state.open && !event.defaultPrevented) close();
     });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        if (state.open) cancelRefresh();
+        return;
+      }
+      applySourceReset();
+      if (state.open) void load({ quiet: true, ...state.pendingOrder });
+    });
     eventBus.on(Events.GIFT_RECEIVED, refreshIfOpen);
   }
 
@@ -88,6 +99,7 @@ export const giftAnalysis = (() => {
     const workspace = get('blindBoxAnalysisWorkspace');
     if (!workspace) return;
     closeCompetingLayers();
+    applySourceReset();
     state.returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     state.viewer = typeof filters.viewer === 'string' ? filters.viewer : '';
     state.viewerLabel = '';
@@ -115,6 +127,16 @@ export const giftAnalysis = (() => {
     const workspace = get('blindBoxAnalysisWorkspace');
     if (!workspace || !state.open) return;
     state.open = false;
+    cancelRefresh();
+    state.pendingOrder = null;
+    datePicker.close();
+    workspace.hidden = true;
+    document.body.classList.remove('blind-analysis-open');
+    if (restoreFocus) state.returnFocus?.focus?.();
+  }
+
+  function cancelRefresh() {
+    state.requestId += 1;
     state.controller?.abort();
     state.controller = null;
     clearTimeout(state.refreshTimer);
@@ -122,14 +144,17 @@ export const giftAnalysis = (() => {
     state.refreshPending = false;
     clearTimeout(state.midnightTimer);
     state.midnightTimer = null;
-    datePicker.close();
-    workspace.hidden = true;
-    document.body.classList.remove('blind-analysis-open');
-    if (restoreFocus) state.returnFocus?.focus?.();
   }
 
   function giftViewRevision() {
     return stateService.getAppState()?.gifts?.viewRevision ?? null;
+  }
+
+  function applySourceReset() {
+    if (!state.sourceResetPending) return;
+    state.sourceResetPending = false;
+    datePicker.setSelection(null);
+    render({ sort: state.sort, direction: state.direction });
   }
 
   function refreshIfOpen({ reason } = {}) {
@@ -138,10 +163,17 @@ export const giftAnalysis = (() => {
     if (sourceChanged || reason === 'gift:source' || reason === 'connect') {
       state.viewRevision = revision;
       state.dateRange = null;
-      datePicker.setSelection(null);
       const keepSort = reason === 'connect' && revision && !sourceChanged;
-      render(keepSort ? { sort: state.sort, direction: state.direction } : {});
-      if (state.open) void load();
+      if (!keepSort) {
+        state.sort = '';
+        state.direction = 'desc';
+      }
+      state.pendingOrder = null;
+      state.sourceResetPending = true;
+      if (!document.hidden) {
+        applySourceReset();
+        if (state.open) void load();
+      }
       return;
     }
     if (!state.open) return;
@@ -150,7 +182,7 @@ export const giftAnalysis = (() => {
   }
 
   function scheduleRefresh() {
-    if (!state.open || !state.refreshPending || state.controller || state.refreshTimer !== null) return;
+    if (!state.open || document.hidden || !state.refreshPending || state.controller || state.refreshTimer !== null) return;
     state.refreshTimer = setTimeout(() => {
       state.refreshTimer = null;
       void load({ quiet: true });
@@ -159,14 +191,18 @@ export const giftAnalysis = (() => {
 
   async function load({ quiet = false, sort = state.sort, direction = state.direction } = {}) {
     if (!state.open) return;
+    state.pendingOrder = { sort, direction };
+    if (document.hidden) return;
     clearTimeout(state.midnightTimer);
     state.midnightTimer = null;
     if (!state.dateRange) {
       const midnight = new Date();
+      const today = midnight.toDateString();
+      if (state.today && state.today !== today) state.page = 1;
+      state.today = today;
       midnight.setHours(24, 0, 0, 0);
       state.midnightTimer = setTimeout(() => {
         state.midnightTimer = null;
-        state.page = 1;
         void load();
       }, midnight.getTime() - Date.now());
     }
@@ -200,10 +236,12 @@ export const giftAnalysis = (() => {
       });
       const payload = await readJsonResponse(response, '盲盒分析读取失败');
       assertApiResponse(response, payload, '盲盒分析读取失败');
-      if (requestId !== state.requestId || !state.open) return;
+      if (requestId !== state.requestId || document.hidden) return;
+      state.pendingOrder = null;
       render(payload.data);
     } catch (error) {
-      if (error.name === 'AbortError' || requestId !== state.requestId || !state.open) return;
+      if (error.name === 'AbortError' || requestId !== state.requestId || document.hidden) return;
+      state.pendingOrder = null;
       renderError(error.message || '数据读取失败', () => load({ sort, direction }));
     } finally {
       if (requestId === state.requestId) {

@@ -67,3 +67,55 @@ test('final installer rejects missing runtime dependencies even when every resou
     execFileSync('tar', ['-cf', artifact, '-C', appOutDir, 'resources'], { windowsHide: true });
     await assert.rejects(verifyInstaller(artifact, metadata), /qrc-decoder\/package.json -> pako/);
   });
+
+test('the hardware channel checks the final archive, the pinned helper and its exact update publisher',
+  { skip: process.platform !== 'win32' }, async t => {
+    const { appOutDir, sourceDir, resourcesDir, pack } = await createPackagedApp(t, { '': { liraWindowsTpm: true } });
+    const metadata = { appVersion: '1.0.0', platform: 'win32', arch: 'x64' };
+    const pin = 'a'.repeat(64);
+    const publisher = 'CN=Fixture, O=Fixture Studio';
+    const artifact = path.join(appOutDir, 'installer.exe');
+    const helper = path.join(resourcesDir, 'app.asar.unpacked/windows-tpm/Lira.WindowsTpm.dll');
+    const pins = path.join(sourceDir, 'src/electron/license/windows-tpm-release.json');
+    const config = path.join(resourcesDir, 'app-update.yml');
+    const content = Buffer.from('synthetic helper');
+    const digest = require('node:crypto').hash('sha256', content);
+    const signatures = t.mock.method(require('../../scripts/build-windows-tpm'), 'pinnedPublisher', (_file, actualPin) => {
+      assert.equal(actualPin, pin);
+      return publisher;
+    });
+    await fs.mkdir(path.dirname(pins), { recursive: true });
+    await fs.mkdir(path.dirname(helper), { recursive: true });
+    await fs.writeFile(path.join(appOutDir, 'LIRA.exe'), 'synthetic host');
+    await fs.writeFile(helper, content);
+    await fs.writeFile(pins, JSON.stringify({ signerSha256: pin, helperSha256: digest }));
+    async function archive() {
+      await pack();
+      await generateManifest({ resourcesDir, ...metadata });
+      execFileSync('tar', ['-cf', artifact, '-C', appOutDir, 'LIRA.exe', 'resources'], { windowsHide: true });
+    }
+    await fs.writeFile(config, `publisherName:\n  - "${publisher}"\n`);
+    await archive();
+    await verifyInstaller(artifact, metadata, pin);
+    assert.deepEqual(signatures.mock.calls.map(call => path.basename(call.arguments[0])), ['Lira.WindowsTpm.dll', 'LIRA.exe', 'installer.exe']);
+    for (const invalid of ['provider: generic\n', 'publisherName: "CN=Other"\n', `publisherName: ["${publisher}", "CN=Other"]\n`]) {
+      await fs.writeFile(config, invalid);
+      await archive();
+      await assert.rejects(verifyInstaller(artifact, metadata, pin), { code: 'UPDATE_PUBLISHER_MISMATCH' });
+    }
+    await fs.writeFile(config, `publisherName:\n  - "${publisher}"\n`);
+    for (const [signerSha256, helperSha256] of [['b'.repeat(64), digest], [pin, '0'.repeat(64)]]) {
+      await fs.writeFile(pins, JSON.stringify({ signerSha256, helperSha256 }));
+      await archive();
+      await assert.rejects(verifyInstaller(artifact, metadata, pin), { code: 'TPM_MANIFEST_INVALID' });
+    }
+    await fs.writeFile(pins, JSON.stringify({ signerSha256: pin, helperSha256: digest }));
+    await fs.writeFile(path.join(sourceDir, 'package.json'), JSON.stringify({ liraWindowsTpm: false }));
+    await archive();
+    await assert.rejects(verifyInstaller(artifact, metadata, pin), { code: 'TPM_RELEASE_INCOMPLETE' });
+    await fs.writeFile(path.join(sourceDir, 'package.json'), JSON.stringify({ liraWindowsTpm: true }));
+    await fs.unlink(helper);
+    await fs.unlink(pins);
+    await archive();
+    await assert.rejects(verifyInstaller(artifact, metadata, pin));
+  });

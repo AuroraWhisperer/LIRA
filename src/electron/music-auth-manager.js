@@ -5,13 +5,18 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { safeStorage, session } = require('electron');
+const { workspacePartition } = require('./account-workspace');
 const { matchesCookieDomains } = require('./cookie-details');
 const { persistCookieSnapshot, restoreCookieSnapshot, getCookieSnapshotMetadata } = require('./cookie-snapshot');
+const {
+  KUGOU_LOGIN_CONFIG, getKugouCookies, kugouCookieHeader, persistKugouSnapshot,
+  restoreKugouSnapshot, getKugouSnapshotMetadata, logoutKugouAccount, prepareKugouLogin,
+} = require('./kugou-music-auth');
 
 const MUSIC_LOGIN_CONFIG = {
   qq: {
     name: 'QQ音乐',
-    partition: 'persist:music-qq',
+    get partition() { return workspacePartition('music-qq'); },
     loginUrl: 'https://y.qq.com/',
     allowedHosts: [
       'y.qq.com',
@@ -40,7 +45,7 @@ const MUSIC_LOGIN_CONFIG = {
   },
   netease: {
     name: '网易云音乐',
-    partition: 'persist:music-netease',
+    get partition() { return workspacePartition('music-netease'); },
     loginUrl: 'https://music.163.com/',
     allowedHosts: [
       'music.163.com',
@@ -54,6 +59,7 @@ const MUSIC_LOGIN_CONFIG = {
     keyCookies: ['MUSIC_U', '__csrf'],
     authCookies: ['MUSIC_U'],
   },
+  kugou: KUGOU_LOGIN_CONFIG,
 };
 
 function normalizeMusicPlatform(value) {
@@ -61,7 +67,7 @@ function normalizeMusicPlatform(value) {
     .trim()
     .toLowerCase();
   if (!Object.hasOwn(MUSIC_LOGIN_CONFIG, platform)) {
-    throw new Error('音乐平台只能是 qq 或 netease。');
+    throw new Error('音乐平台只能是 qq、netease 或 kugou。');
   }
   return platform;
 }
@@ -74,33 +80,47 @@ function getMusicCookieSnapshotPath(dataDir, platform) {
   return path.join(getMusicAuthDir(dataDir), `${platform}.cookies.enc`);
 }
 
+function prepareKugouLoginWindow(dataDir, signal) {
+  return prepareKugouLogin(getMusicCookieSnapshotPath(dataDir, 'kugou'), session.fromPartition(KUGOU_LOGIN_CONFIG.partition), signal);
+}
+
 async function getAllowedMusicCookies(platform) {
   platform = normalizeMusicPlatform(platform);
   const loginSession = session.fromPartition(MUSIC_LOGIN_CONFIG[platform].partition);
+  if (platform === 'kugou') return getKugouCookies(loginSession);
   const cookies = await loginSession.cookies.get({});
   return cookies.filter((cookie) => matchesCookieDomains(cookie, MUSIC_LOGIN_CONFIG[platform].cookieDomains));
 }
 
-async function persistMusicCookieSnapshot(platform, dataDir) {
+async function persistMusicCookieSnapshot(platform, dataDir, cancelAnonymous) {
   platform = normalizeMusicPlatform(platform);
-  const cookies = await getAllowedMusicCookies(platform);
-  return persistCookieSnapshot(getMusicCookieSnapshotPath(dataDir, platform), cookies, safeStorage, { platform });
+  const snapshotPath = getMusicCookieSnapshotPath(dataDir, platform);
+  if (platform === 'kugou') {
+    const loginSession = session.fromPartition(KUGOU_LOGIN_CONFIG.partition);
+    return persistKugouSnapshot(snapshotPath, await getKugouCookies(loginSession), safeStorage, loginSession, cancelAnonymous);
+  }
+  return persistCookieSnapshot(snapshotPath, await getAllowedMusicCookies(platform), safeStorage, { platform });
 }
 
 async function restoreMusicCookieSnapshot(platform, dataDir) {
   platform = normalizeMusicPlatform(platform);
-  return restoreCookieSnapshot(getMusicCookieSnapshotPath(dataDir, platform),
-    () => session.fromPartition(MUSIC_LOGIN_CONFIG[platform].partition), safeStorage);
+  const snapshotPath = getMusicCookieSnapshotPath(dataDir, platform);
+  if (platform === 'kugou') {
+    return restoreKugouSnapshot(snapshotPath, session.fromPartition(KUGOU_LOGIN_CONFIG.partition), safeStorage);
+  }
+  return restoreCookieSnapshot(snapshotPath, () => session.fromPartition(MUSIC_LOGIN_CONFIG[platform].partition), safeStorage);
 }
 
-function musicSessionState(platform, cookies) {
+function musicSessionState(platform, cookies, cookieHeader) {
   const config = MUSIC_LOGIN_CONFIG[platform];
   const cookieNames = new Set(cookies.map((c) => c.name));
   const presentKeyCookies = config.keyCookies.filter((name) => cookieNames.has(name));
   const authCookieNames = Array.isArray(config.authCookies) ? config.authCookies : config.keyCookies;
-  const loggedIn = authCookieNames.some((name) =>
-    cookies.some((cookie) => cookie.name === name && typeof cookie.value === 'string' && cookie.value.length > 0),
-  );
+  const loggedIn = platform === 'kugou'
+    ? Boolean(cookieHeader ?? kugouCookieHeader(cookies))
+    : authCookieNames.some((name) =>
+      cookies.some((cookie) => cookie.name === name && typeof cookie.value === 'string' && cookie.value.length > 0),
+    );
 
   return { platform, name: config.name, loggedIn, cookieCount: cookies.length, keyCookieNames: presentKeyCookies };
 }
@@ -113,10 +133,11 @@ async function getMusicSessionState(platform) {
 async function getMusicRequestSession(platform, backupDirectory) {
   platform = normalizeMusicPlatform(platform);
   const cookies = await getAllowedMusicCookies(platform);
-  const state = musicSessionState(platform, cookies);
+  const cookieHeader = musicCookieHeader(platform, cookies);
+  const state = musicSessionState(platform, cookies, cookieHeader);
   return {
     state: backupDirectory === undefined ? state : withBackupState(state, backupDirectory),
-    cookieHeader: musicCookieHeader(cookies),
+    cookieHeader,
   };
 }
 
@@ -125,7 +146,9 @@ async function getMusicAuthState(platform, dataDir) {
 }
 
 function withBackupState(state, dataDir) {
-  const snapshotMeta = getCookieSnapshotMetadata(getMusicCookieSnapshotPath(dataDir, state.platform), safeStorage);
+  const snapshotPath = getMusicCookieSnapshotPath(dataDir, state.platform);
+  const snapshotMeta = state.platform === 'kugou'
+    ? getKugouSnapshotMetadata(snapshotPath, safeStorage) : getCookieSnapshotMetadata(snapshotPath, safeStorage);
 
   return {
     ...state,
@@ -135,7 +158,8 @@ function withBackupState(state, dataDir) {
   };
 }
 
-function musicCookieHeader(cookies) {
+function musicCookieHeader(platform, cookies) {
+  if (platform === 'kugou') return kugouCookieHeader(cookies);
   return cookies
     .filter((c) => c.name && c.value)
     .map((c) => `${c.name}=${c.value}`)
@@ -143,17 +167,22 @@ function musicCookieHeader(cookies) {
 }
 
 async function getMusicCookieHeader(platform) {
-  return musicCookieHeader(await getAllowedMusicCookies(platform));
+  platform = normalizeMusicPlatform(platform);
+  return musicCookieHeader(platform, await getAllowedMusicCookies(platform));
 }
 
 async function logoutMusicAccount(platform, dataDir) {
   platform = normalizeMusicPlatform(platform);
   const loginSession = session.fromPartition(MUSIC_LOGIN_CONFIG[platform].partition);
-  await loginSession.clearStorageData({
-    storages: ['cookies', 'localstorage', 'indexdb', 'websql'],
-  });
   const snapshotPath = getMusicCookieSnapshotPath(dataDir, platform);
-  if (fs.existsSync(snapshotPath)) fs.unlinkSync(snapshotPath);
+  if (platform === 'kugou') {
+    await logoutKugouAccount(snapshotPath, loginSession);
+  } else {
+    await loginSession.clearStorageData({
+      storages: ['cookies', 'localstorage', 'indexdb', 'websql'],
+    });
+    if (fs.existsSync(snapshotPath)) fs.unlinkSync(snapshotPath);
+  }
   return getMusicAuthState(platform, dataDir);
 }
 
@@ -183,4 +212,5 @@ module.exports = {
   getAllowedMusicCookies,
   logoutMusicAccount,
   clearMusicBrowserCache,
+  prepareKugouLoginWindow,
 };

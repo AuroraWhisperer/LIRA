@@ -12,7 +12,7 @@ const samples = readServerFixture('test/fixtures/password-compatibility.json');
 
 for (const sample of samples) {
   test(`license form preserves shared password sample: ${sample.id}`, async () => {
-    const page = createLicensePage({
+    const page = await createLicensePage({
       state: 'needs_activation',
       error: 'INVALID_CREDENTIALS',
     });

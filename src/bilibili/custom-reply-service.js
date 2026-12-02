@@ -16,6 +16,8 @@ function createCustomReplyService(dependencies = {}) {
   let cloudRevision = -1;
   let cachedRuleText = null;
   let cachedRules = [];
+  let lastMatchText = null;
+  let lastMatch = null;
 
   function findCurrentRule(simplified) {
     const current = typeof settings === 'function' ? settings() : {};
@@ -26,8 +28,14 @@ function createCustomReplyService(dependencies = {}) {
     if (value !== cachedRuleText) {
       cachedRules = compileCustomReplyRules(value);
       cachedRuleText = value;
+      lastMatchText = null;
     }
-    return matchCustomReplyRule(text, cachedRules);
+    // Ingress classification and dispatch use the same text but each sees the current settings.
+    if (text !== lastMatchText) {
+      lastMatch = matchCustomReplyRule(text, cachedRules);
+      lastMatchText = text;
+    }
+    return lastMatch;
   }
 
   return {

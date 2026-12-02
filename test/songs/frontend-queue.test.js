@@ -19,7 +19,8 @@ test('queue reconnect renders new requests and visible identity changes once', a
   const applyState = evaluate('applyState');
   const item = { id: 1, song_name: '相同歌曲', requester_name: '相同观众', requester_guard_level: 0,
     requester_medal_level: 0, requester_medal_name: '' };
-  const apply = (current, style = 'identity') => applyState({ queue: { current, waiting: [] }, settings: { overlayQueueStyle: style } });
+  const apply = (current, style = 'identity', superChats = []) =>
+    applyState({ queue: { current, waiting: [] }, settings: { overlayQueueStyle: style }, superChats });
   apply(item); apply(structuredClone(item));
   assert.equal(renders, 1, 'identical snapshots preserve playback');
   apply({ ...item, id: 2, requester_guard_level: 3, requester_medal_level: 21, requester_medal_name: '粉丝牌' });
@@ -28,6 +29,8 @@ test('queue reconnect renders new requests and visible identity changes once', a
   const before = renders;
   apply({ ...item, requester_medal_level: 30 }, 'classic');
   assert.equal(renders, before, 'classic ignores identity fields it does not display');
+  apply(item, 'classic', [{ price: 30, message: '应援' }]);
+  assert.equal(renders, before, 'a hidden Super Chat preserves the song rows');
   apply({ ...item, is_live: true }, 'classic');
   assert.equal(renders, before + 1, 'LIVE updates even when the queue order stays the same');
   apply(item, 'classic');

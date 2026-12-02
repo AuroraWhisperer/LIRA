@@ -125,6 +125,49 @@ test('admin subscribers retain full reads alongside overlay subscribers', async 
   assert.equal(messages(socket).at(-1).state.arbitrarySecret, 'private-root');
 });
 
+test('avatar publication reads settings only for the admin app and skips overlays, gift audit and scenes', async t => {
+  const { hub, socket: blindbox } = overlayConnection(t, 'blindbox');
+  const getState = t.mock.fn(() => ({ ...fullState, settings: { accountAvatar: 'otter' } }));
+  const notifySceneOutput = t.mock.fn();
+  const transport = createRuntimeTransport({
+    getHost: () => '127.0.0.1', getStartedPort: () => 3000, getSessionToken: () => ADMIN_TOKEN,
+    getWebSocketHub: () => hub, getState, notifySceneOutput,
+  });
+  const connectAdmin = url => {
+    const socket = new FakeSocket();
+    hub.handleUpgrade(transport.getWebSocketContext(), webSocketUpgradeRequest({
+      url, headers: { authorization: `Bearer ${ADMIN_TOKEN}` },
+    }), socket);
+    t.after(() => socket.destroy());
+    socket.writes = [];
+    return socket;
+  };
+  const audit = connectAdmin('/ws');
+  blindbox.writes = [];
+  getState.mock.resetCalls();
+  transport.broadcastSnapshot('settings:account-avatar');
+  await new Promise(queueMicrotask);
+  assert.equal(getState.mock.callCount(), 0);
+
+  const admin = connectAdmin('/ws?snapshot=music-events-v1');
+  getState.mock.resetCalls();
+  transport.broadcastSnapshot('settings:account-avatar');
+  await new Promise(queueMicrotask);
+  assert.deepEqual(getState.mock.calls.map(call => call.arguments[0]), [['settings']]);
+  assert.deepEqual(messages(admin), [{ type: 'snapshot:patch', reason: 'settings:account-avatar',
+    state: { settings: { accountAvatar: 'otter' } } }]);
+  assert.equal(messages(audit).length, 0);
+  assert.equal(messages(blindbox).length, 0);
+  assert.equal(notifySceneOutput.mock.callCount(), 0);
+
+  transport.broadcastSnapshot('settings');
+  transport.broadcastSnapshot('settings:account-avatar');
+  await new Promise(queueMicrotask);
+  assert.deepEqual(messages(audit).map(message => message.reason), ['settings']);
+  assert.deepEqual(messages(blindbox).map(message => message.reason), ['settings']);
+  assert.deepEqual(notifySceneOutput.mock.calls.map(call => call.arguments[0]), [{ types: undefined, invalidateTypes: ['blindbox'] }]);
+});
+
 test('legacy game contexts read only their game baseline and skip unrelated hot snapshots', async (t) => {
   const reads = [];
   const { hub, socket } = overlayConnection(t, 'games', { context: { getState(fields) {
@@ -319,6 +362,11 @@ test('only negotiated danmaku subscribers skip a pure gift baseline and mixed ba
     await new Promise(queueMicrotask);
     assert.deepEqual(messages(socket).map(payload => payload.type), expected);
     assert.equal(reads, expected.includes('snapshot') ? 2 : 1);
+    const beforeAvatar = reads;
+    hub.broadcastSnapshot(context, 'bilibili:gift');
+    hub.broadcastSnapshot(context, 'settings:account-avatar');
+    await new Promise(queueMicrotask);
+    assert.equal(reads - beforeAvatar, expected.includes('snapshot') ? 1 : 0);
     socket.writes = [];
     hub.broadcastSnapshot(context, 'live:status');
     hub.broadcastSnapshot(context, 'bilibili:gift');

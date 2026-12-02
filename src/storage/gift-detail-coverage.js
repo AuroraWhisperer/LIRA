@@ -14,13 +14,17 @@ function publishDetailCoverage(db, sourceId, state, active, staging, cursor) {
   const full = staging.member_snapshot_id === staging.id;
   const continuous = active?.sync_epoch === staging.sync_epoch && state.sync_epoch === staging.sync_epoch &&
     (!full || (state.final_cursor !== null && state.final_cursor >= cursor));
-  if (!continuous) db.prepare('DELETE FROM gift_local_detail_coverage WHERE source_id=?').run(sourceId);
   const start = continuous && !full ? active.summarized_before : staging.detail_start;
   const end = staging.summarized_before;
-  if (!start || !end || start >= end) return;
+  const hasRange = start && end && start < end;
+  if (continuous && !hasRange) return;
+  const ranges = continuous
+    ? db.prepare('SELECT start_at,end_at FROM gift_local_detail_coverage WHERE source_id=? AND sync_epoch=? ORDER BY start_at')
+      .all(sourceId, staging.sync_epoch)
+    : [];
+  db.prepare('DELETE FROM gift_local_detail_coverage WHERE source_id=?').run(sourceId);
+  if (!hasRange) return;
   const cutoff = localDetailStart(staging);
-  const ranges = db.prepare('SELECT start_at,end_at FROM gift_local_detail_coverage WHERE source_id=? AND sync_epoch=? ORDER BY start_at')
-    .all(sourceId, staging.sync_epoch);
   ranges.push({ start_at: start, end_at: end });
   ranges.sort((a, b) => a.start_at.localeCompare(b.start_at));
   const merged = [];
@@ -31,7 +35,6 @@ function publishDetailCoverage(db, sourceId, state, active, staging, cursor) {
     if (previous && range.start_at <= previous.end_at) previous.end_at = previous.end_at > range.end_at ? previous.end_at : range.end_at;
     else merged.push(range);
   }
-  db.prepare('DELETE FROM gift_local_detail_coverage WHERE source_id=?').run(sourceId);
   const insert = db.prepare('INSERT INTO gift_local_detail_coverage VALUES (?,?,?,?)');
   for (const range of merged) insert.run(sourceId, staging.sync_epoch, range.start_at, range.end_at);
 }

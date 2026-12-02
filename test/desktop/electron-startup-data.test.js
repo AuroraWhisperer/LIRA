@@ -79,9 +79,30 @@ test('main locks the durable root before migration and separates browser paths b
   assert.equal(profile.value, path.join(root, 'browser'));
   assert.equal(events.at(-1).type, 'ready');
   await h.start();
-  assert.equal(h.runtimeOptions.dataDir, root);
-  assert.equal(h.logDirectory, path.join(path.dirname(root), 'logs'));
+  assert.equal(h.runtimeOptions.dataDir, path.join(root, 'account-workspaces', 'signed-out', 'data'));
+  assert.equal(h.runtimeOptions.publicResourceDataDir, root);
+  assert.equal(h.runtimeOptions.deviceDataDir, undefined);
+  assert.equal(h.logDirectory, path.join(root, 'account-workspaces', 'signed-out', 'logs'));
 });
+
+for (const ready of [true, false]) {
+  test(`an indexed workspace uses the device budget only when the storage owner reports ready=${ready}`, async () => {
+    const owner = { origin: 'https://auth.example.test', streamerId: 12 };
+    let checkedRoot;
+    const h = createShutdownHarness({ workspaceOwner: owner, workspaceReady(root, dataDir, selected) {
+      assert.deepEqual(selected, owner);
+      assert.equal(dataDir, require('../../src/electron/account-workspace').accountWorkspace(root, owner).dataDir);
+      checkedRoot = root;
+      return ready;
+    } });
+    await h.start();
+    assert.ok(checkedRoot);
+    assert.deepEqual(h.licenseOptions.workspaceOwner, ready ? owner : null);
+    assert.equal(h.runtimeOptions.deviceDataDir, ready ? checkedRoot : undefined);
+    const expected = require('../../src/electron/account-workspace').accountWorkspace(checkedRoot, ready ? owner : null);
+    assert.equal(h.runtimeOptions.dataDir, expected.dataDir);
+  });
+}
 
 test('a locked legacy source stops before target locking, profile migration or runtime startup', async () => {
   const h = createShutdownHarness({ legacyMigrationError: new Error('Close the running LIRA before migrating legacy storage.') });
@@ -117,19 +138,16 @@ test('failed profile migration stops before Chromium ready and backend initializ
   assert.equal(h.count('app:exit'), 1);
 });
 
-test('failed legacy partition migration exits before account sessions or runtime initialize', async () => {
+test('an unavailable account profile stops startup before any account sessions or runtime initialize', async () => {
   const h = createShutdownHarness({
-    partitionMigrationError: new Error('partition copy failed'),
+    workspacePartitionError: new Error('account partition unavailable'),
     expectedExitCode: 1,
-    startupReportError: new Error('error dialog unavailable'),
   });
   await h.start({ expectStartupError: true });
-  await h.shutdownPromise;
   assert.equal(h.startupErrors.length, 1);
   assert.equal(h.count('music:restore-cookies'), 0);
   assert.equal(h.count('bilibili:restore-cookies'), 0);
   assert.equal(h.count('runtime:start'), 0);
-  assert.equal(h.count('auth:dispose'), 1);
   assert.equal(h.count('app:exit'), 1);
   assert.equal(h.clock.pending, 0);
 });

@@ -6,7 +6,7 @@ const {
   DEFAULT_OPENING_TRACK_MOTION, normalizeOpeningTrackMotion, cleanOpeningText,
 } = require('./opening-contract');
 const { normalizeSettingsPatch } = require('./settings-contract');
-const { OPENING_DEFAULTS, openingStyleSettingsPatch } = require('../../public/js/shared/opening-settings');
+const { OPENING_DEFAULTS, openingStyleSettingsPatch, readBunnyOpeningSettings } = require('../../public/js/shared/opening-settings');
 const { normalizeStoredFileName, normalizeStoredCharacterFileName,
   musicFileExists, characterFileExists, saveOpeningMediaFile, removeOpeningMediaFile } = require('./opening-media-store');
 const { pruneUploadedMedia } = require('./uploaded-media-retention');
@@ -21,12 +21,19 @@ const MAX_TEXT_LENGTHS = Object.freeze({
   footer: 48,
 });
 
-function resolveOpeningMediaSlot(kind, style = DEFAULT_OPENING_STYLE) {
+const BUNNY_SLOTS = { logo: 'openingBunnyLogo', pet: 'openingBunnyPet' };
+
+function resolveOpeningMediaSlot(kind, style = DEFAULT_OPENING_STYLE, slot = null) {
+  const normalizedStyle = normalizeOpeningStyle(style);
+  if (normalizedStyle === 'bunny-loading') {
+    if (kind !== 'character' || !Object.hasOwn(BUNNY_SLOTS, slot)) return null;
+    return { kind: 'bunny', settingPrefix: BUNNY_SLOTS[slot] };
+  }
+  if (slot !== null) return null;
   if (kind === 'music') {
     const settingPrefix = style === 'classic' ? 'openingAudio' : style === 'pixel-cassette' ? 'openingPixelAudio' : null;
     return settingPrefix ? { kind, settingPrefix } : null;
   }
-  const normalizedStyle = normalizeOpeningStyle(style);
   if (!normalizedStyle) return null;
   return { kind, settingPrefix: normalizedStyle === 'pixel-cassette' ? 'openingPixelCharacter' : 'openingCharacter' };
 }
@@ -37,6 +44,7 @@ function saveOpeningMedia(context, slot, upload) {
   const fileName = saveOpeningMediaFile(system.dataDir, slot.kind, upload);
   try {
     settings.setMany({
+      ...(slot.kind === 'bunny' && { [slot.settingPrefix]: 'custom' }),
       [`${slot.settingPrefix}File`]: fileName,
       [`${slot.settingPrefix}Name`]: upload.name,
     });
@@ -52,10 +60,14 @@ function saveOpeningMedia(context, slot, upload) {
 function clearOpeningMedia(context, slot) {
   pruneUploadedMedia(context);
   const { settings, system, broadcastSnapshot } = context;
-  settings.setMany({
+  const values = {
     [`${slot.settingPrefix}File`]: '',
     [`${slot.settingPrefix}Name`]: '',
-  });
+  };
+  if (slot.kind === 'bunny' && settings.get()[slot.settingPrefix] === 'custom') {
+    values[slot.settingPrefix] = settings.defaults[slot.settingPrefix];
+  }
+  settings.setMany(values);
   broadcastSnapshot('settings');
   return getOpeningConfig({ settings, system });
 }
@@ -74,20 +86,21 @@ function updateOpeningStyleSettings({ settings, system, broadcastSnapshot }, sty
   return getOpeningConfig({ settings, system });
 }
 
+function bunnyMedia(settings, dataDir, prefix) {
+  const file = normalizeStoredCharacterFileName(settings[`${prefix}File`], 'bunny');
+  if (!characterFileExists(dataDir, file)) return { url: '', name: '' };
+  return { url: `/opening-character/${encodeURIComponent(file)}`, name: cleanOpeningText(settings[`${prefix}Name`], 160) || file };
+}
+
 function getOpeningConfig({ settings: settingsStore, system }) {
   const settings = settingsStore.get();
+  const dataDir = system?.dataDir;
   const audioFile = normalizeStoredFileName(settings.openingAudioFile);
-  const hasUploadedAudio = Boolean(
-    audioFile && musicFileExists(system.dataDir, audioFile),
-  );
+  const hasUploadedAudio = musicFileExists(dataDir, audioFile);
   const characterFile = normalizeStoredCharacterFileName(settings.openingCharacterFile);
-  const hasUploadedCharacter = Boolean(
-    characterFile && characterFileExists(system.dataDir, characterFile),
-  );
+  const hasUploadedCharacter = characterFileExists(dataDir, characterFile);
   const pixelCharacterFile = normalizeStoredCharacterFileName(settings.openingPixelCharacterFile);
-  const hasUploadedPixelCharacter = Boolean(
-    pixelCharacterFile && characterFileExists(system.dataDir, pixelCharacterFile),
-  );
+  const hasUploadedPixelCharacter = characterFileExists(dataDir, pixelCharacterFile);
   const volume = Number(settings.openingAudioVolume);
   const footer = cleanOpeningText(settings.openingFooter, MAX_TEXT_LENGTHS.footer);
   const classic = {
@@ -118,7 +131,7 @@ function getOpeningConfig({ settings: settingsStore, system }) {
     hasUploadedPixelCharacter,
   };
   const pixelAudioFile = normalizeStoredFileName(settings.openingPixelAudioFile);
-  const pixelAudioExists = Boolean(pixelAudioFile && musicFileExists(system.dataDir, pixelAudioFile));
+  const pixelAudioExists = musicFileExists(dataDir, pixelAudioFile);
   const pixelVolume = Number(settings.openingPixelAudioVolume ?? 0.35);
   const pixel = { ...classic, style: 'pixel-cassette',
     quality: QUALITY_VALUES.has(settings.openingPixelQuality) ? settings.openingPixelQuality : OPENING_DEFAULTS.quality,
@@ -127,8 +140,16 @@ function getOpeningConfig({ settings: settingsStore, system }) {
     audioName: pixelAudioExists ? cleanOpeningText(settings.openingPixelAudioName, 160) || pixelAudioFile : '',
     hasUploadedAudio: pixelAudioExists,
   };
-  const styles = { classic: { ...classic, style: 'classic' }, 'pixel-cassette': pixel };
-  return { ...(classic.style === 'pixel-cassette' ? pixel : classic), styles };
+  const logo = bunnyMedia(settings, dataDir, BUNNY_SLOTS.logo);
+  const pet = bunnyMedia(settings, dataDir, BUNNY_SLOTS.pet);
+  const bunny = {
+    enabled: classic.enabled, style: 'bunny-loading', ...readBunnyOpeningSettings(settings),
+    audio: 'none', audioUrl: '',
+    bunnyLogoUrl: logo.url, bunnyLogoName: logo.name,
+    bunnyPetUrl: pet.url, bunnyPetName: pet.name,
+  };
+  const styles = { classic: { ...classic, style: 'classic' }, 'pixel-cassette': pixel, 'bunny-loading': bunny };
+  return { ...(styles[classic.style] || classic), styles };
 }
 
 function parseBoolean(value, fallback) {

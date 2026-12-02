@@ -28,11 +28,22 @@ function createGiftImageResources({ imageCache, getCatalog, getRevision, now = D
     }
     const match = catalogIndex.gifts.get(parsed.href);
     const gift = match?.gift;
-    const imagePath = imageCache.getSourceImagePath(parsed.href, gift);
+    const load = match?.unique ? () => imageCache.cacheGiftImage(gift) : () => imageCache.cacheSourceImage(parsed.href, gift);
+    return register(imageCache.getSourceImagePath(parsed.href, gift), load, match?.unique === true);
+  }
+
+  function resolveGift(gift) {
+    if (stopped) return '';
+    return register(imageCache.getPrimaryGiftImagePath(gift), () => imageCache.cacheGiftImage(gift));
+  }
+
+  function register(imagePath, load, allowLastGood) {
     if (!imagePath) return '';
-    const entry = resources.get(imagePath) || { source: parsed.href, gift, retryAt: 0, fallback: '' };
-    entry.unique = match?.unique === true;
-    if (!entry.unique && entry.fallback !== imagePath) entry.fallback = '';
+    const entry = resources.get(imagePath) || { allowLastGood: false, retryAt: 0, fallback: '' };
+    entry.load = load;
+    // Only a unique source may redirect a shared HTTP path to an older image.
+    if (allowLastGood !== undefined) entry.allowLastGood = allowLastGood;
+    if (!entry.allowLastGood && entry.fallback !== imagePath) entry.fallback = '';
     resources.delete(imagePath);
     resources.set(imagePath, entry);
     if (resources.size > MAX_RESOURCES) resources.delete(resources.keys().next().value);
@@ -44,10 +55,9 @@ function createGiftImageResources({ imageCache, getCatalog, getRevision, now = D
     if (stopped || !entry) return '';
     if (entry.pending) return entry.pending;
     if (entry.retryAt > now()) return entry.fallback;
-    const download = entry.unique ? imageCache.cacheGiftImage(entry.gift) : imageCache.cacheSourceImage(entry.source, entry.gift);
-    entry.pending = download.catch(() => '').then(result => {
+    entry.pending = entry.load().catch(() => '').then(result => {
       // Several variants may share today's source but have different last-good images.
-      if (!entry.unique && result !== imagePath) result = '';
+      if (!entry.allowLastGood && result !== imagePath) result = '';
       entry.retryAt = result === imagePath ? 0 : now() + RETRY_DELAY_MS;
       entry.fallback = result;
       return result;
@@ -55,7 +65,7 @@ function createGiftImageResources({ imageCache, getCatalog, getRevision, now = D
     return entry.pending;
   }
 
-  return { resolveSource, ensureImage, dispose() { stopped = true; resources.clear(); catalogIndex = null; } };
+  return { resolveSource, resolveGift, ensureImage, dispose() { stopped = true; resources.clear(); catalogIndex = null; } };
 }
 
 module.exports = { createGiftImageResources };

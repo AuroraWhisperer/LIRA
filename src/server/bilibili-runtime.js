@@ -11,9 +11,24 @@ const { publicBilibiliErrorMessage } = require('../bilibili/api-error');
 const { logBilibiliDiagnostic, summarizeConnectionAuth } = require('../bilibili/diagnostics');
 const { createRoomGuardService } = require('../bilibili/room-guard-service');
 
+const MONITORING_KEYS = ['roomId', 'danmakuMonitoringEnabled', 'enableBilibili'];
+const LISTENER_SETUP_KEYS = [...MONITORING_KEYS, 'paused', 'onlyFromLibrary'];
+const UNAVAILABLE_AUTH = Object.freeze({ cookieHeader: '', uid: 0 });
+
+function monitoringTarget(settings) {
+  const roomId = normalizeRoomInput(settings.roomId);
+  const enabled = (settings.danmakuMonitoringEnabled ?? settings.enableBilibili) === 'true' && Boolean(roomId);
+  return { roomId, enabled };
+}
+
+function authUnavailableError(cause) {
+  return Object.assign(new Error('直播账号凭据读取失败，请稍后重试。', { cause }), { code: 'BILIBILI_AUTH_UNAVAILABLE' });
+}
+
 function createBilibiliRuntime(options) {
   const { settingsStore, domainServices, broadcastSnapshot, buildClient, setActiveDanmakuRoom = () => {} } = options;
   const liveStatus = {
+    revision: 0,
     connected: false,
     enabled: false,
     roomId: '',
@@ -55,6 +70,8 @@ function createBilibiliRuntime(options) {
   });
   let stopped = false;
   let clientGeneration = 0;
+  let disabledRoomId = null;
+  let listenerBinding = null;
   let replaceClientChain = Promise.resolve();
   let authRetryTimer = null;
   let authRetryAttempts = 0;
@@ -203,28 +220,42 @@ function createBilibiliRuntime(options) {
     authProvider = nextAuthProvider || null;
   }
 
-  function configure(force = false) {
+  function readMonitoringSettings() {
+    return monitoringTarget(settingsStore.getSettings(MONITORING_KEYS));
+  }
+
+  function disableMonitoring(roomId) {
+    disconnect();
+    updateStatus({
+      connected: false,
+      enabled: false,
+      roomId,
+      mode: 'disabled',
+      message: roomId ? '未启用弹幕监听' : '未设置直播间',
+    });
+    disabledRoomId = roomId;
+  }
+
+  function configure(force = false, { onlyIfNeeded = false } = {}) {
     if (stopped) return;
-    const settings = settingsStore.getSettings();
-    const roomId = normalizeRoomInput(settings.roomId);
+    applyMonitoringSettings(readMonitoringSettings(), force, onlyIfNeeded);
+  }
+
+  function applyMonitoringSettings({ roomId, enabled }, force, onlyIfNeeded = false) {
+    const listeningHere = enabled && listenerBinding?.roomId === roomId &&
+      listenerBinding.authRevision === authProvider?.getSessionRevision?.() && (client || listenerBinding.restart);
+    // Even an unchanged settings save can restore a listener after auth retries run out.
+    if (!force && onlyIfNeeded && (enabled ? listeningHere : disabledRoomId === roomId)) return;
     roomGuard.configure(roomId, force);
-    const enabled = (settings.danmakuMonitoringEnabled ?? settings.enableBilibili) === 'true' && roomId;
     options.onRealtimeStatus?.();
     setActiveDanmakuRoom(enabled ? roomId : '');
 
     if (!enabled) {
-      disconnect();
-      updateStatus({
-        connected: false,
-        enabled: false,
-        roomId,
-        mode: 'disabled',
-        message: roomId ? '未启用弹幕监听' : '未设置直播间',
-      });
+      disableMonitoring(roomId);
       return;
     }
 
-    if (!force && client && client.roomId === roomId) return;
+    if (!force && listeningHere) return;
 
     replaceClient(roomId).catch((error) => {
       if (stopped) return;
@@ -242,42 +273,49 @@ function createBilibiliRuntime(options) {
   async function reconnect() {
     if (stopped) throw new Error('Bilibili runtime is shutting down.');
     authRetryAttempts = 0;
-    const settings = settingsStore.getSettings();
-    const roomId = normalizeRoomInput(settings.roomId);
-    const enabled = (settings.danmakuMonitoringEnabled ?? settings.enableBilibili) === 'true' && roomId;
-    logBilibiliDiagnostic('refresh-requested', {
-      roomId,
-      enabled: Boolean(enabled),
-    });
+    const { roomId, enabled } = readMonitoringSettings();
+    logBilibiliDiagnostic('refresh-requested', { roomId, enabled });
     options.onRealtimeStatus?.();
     setActiveDanmakuRoom(enabled ? roomId : '');
 
-    if (!enabled) {
-      configure(true);
-      return { liveStatus };
-    }
-
     roomGuard.configure(roomId, true);
-    await replaceClient(roomId, true);
+    if (enabled) await replaceClient(roomId, true);
+    else disableMonitoring(roomId);
     return { liveStatus };
   }
 
   function replaceClient(roomId, restart = false) {
     disconnect();
     const generation = clientGeneration;
+    const binding = { roomId, restart, ready: false, authRevision: authProvider?.getSessionRevision?.() };
+    listenerBinding = binding;
     const isCurrent = () => !stopped && generation === clientGeneration;
     const run = async () => {
       if (!isCurrent()) return;
-      await refreshAuthCache();
+      await refreshAuthCache(false, binding);
       if (!isCurrent()) return;
-      authRetryAttempts = 0;
+      // A concurrent sender read can invalidate the cache before this continuation installs the client.
+      if (authCache === UNAVAILABLE_AUTH || binding.authRevision !== authProvider?.getSessionRevision?.()) {
+        throw authUnavailableError();
+      }
+      // A successful credential read ends its backoff. A separately scheduled recovery keeps its own budget.
+      if (!authRetryTimer) authRetryAttempts = 0;
+      const settings = settingsStore.getSettings(LISTENER_SETUP_KEYS);
+      const { paused, onlyFromLibrary } = settings;
+      const target = monitoringTarget(settings);
+      if (!matchesListener(target)) {
+        listenerBinding = null;
+        // A pending retry owns reconciliation. Otherwise switch directly to the newly committed target.
+        if (!authRetryTimer) applyMonitoringSettings(target, false);
+        return;
+      }
       logBilibiliDiagnostic('listener-created', {
         roomId,
         clientGeneration: generation,
         trigger: restart ? 'refresh' : 'configure',
         ...summarizeConnectionAuth(authCache),
-        requestsPaused: settingsStore.getSettings().paused === 'true',
-        onlyFromLibrary: settingsStore.getSettings().onlyFromLibrary === 'true',
+        requestsPaused: paused === 'true',
+        onlyFromLibrary: onlyFromLibrary === 'true',
       });
       const nextClient = buildClient(roomId, {
         isShuttingDown: () => !isCurrent(),
@@ -347,31 +385,82 @@ function createBilibiliRuntime(options) {
       } else {
         nextClient.start();
       }
+      if (isCurrent() && client === nextClient && binding.authRevision === authProvider?.getSessionRevision?.()) {
+        binding.ready = true;
+        settleListenerRecovery();
+      }
     };
     const result = replaceClientChain.then(run, run).catch((error) => {
       if (!isCurrent()) return;
+      if (!client) listenerBinding = null;
+      if (error?.code === 'BILIBILI_AUTH_UNAVAILABLE') scheduleAuthRecovery();
       throw error;
     });
     replaceClientChain = result.catch(() => {});
     return result;
   }
 
-  function scheduleAuthRecovery() {
-    const settings = settingsStore.getSettings();
-    if (stopped || authRetryTimer || authRetryAttempts >= 3 ||
-      (settings.danmakuMonitoringEnabled ?? settings.enableBilibili) !== 'true' || !getConfiguredRoomId()) return;
-    const generation = clientGeneration;
-    authRetryTimer = setTimeout(() => {
-      authRetryTimer = null;
-      if (!stopped && generation === clientGeneration) configure(true);
-    }, 1000 * (2 ** authRetryAttempts++));
-    authRetryTimer.unref?.();
+  function readRecoverySettings() {
+    try {
+      return readMonitoringSettings();
+    } catch {
+      return null; // Keep the bounded retry until the current configuration can be verified.
+    }
   }
 
-  async function refreshAuthCache(includeState = false) {
+  function cancelAuthRecovery() {
+    if (authRetryTimer) clearTimeout(authRetryTimer);
+    authRetryTimer = null;
+  }
+
+  function matchesListener(settings) {
+    return settings?.enabled && listenerBinding?.roomId === settings.roomId &&
+      listenerBinding.authRevision === authProvider?.getSessionRevision?.();
+  }
+
+  function settleListenerRecovery() {
+    if (authRetryTimer) {
+      if (!matchesListener(readRecoverySettings())) return;
+      cancelAuthRecovery();
+    }
+    authRetryAttempts = 0;
+  }
+
+  function scheduleAuthRecovery() {
+    if (stopped || authRetryTimer || authRetryAttempts >= 3 || readRecoverySettings()?.enabled === false) return;
+    armAuthRecovery();
+  }
+
+  function armAuthRecovery() {
+    const generation = clientGeneration;
+    function retry(canWait = true) {
+      if (stopped || generation !== clientGeneration || authRetryTimer !== timer) return;
+      const settings = readRecoverySettings();
+      const sameListener = matchesListener(settings);
+      if (canWait && sameListener && !listenerBinding.ready) {
+        // Preserve the result of a pending reconnect only while its room and session are still wanted.
+        replaceClientChain.then(() => setImmediate(() => retry(false)));
+        return;
+      }
+      authRetryTimer = null;
+      if (!settings) {
+        if (authRetryAttempts < 3) armAuthRecovery();
+      } else if (sameListener && listenerBinding.ready) {
+        authRetryAttempts = 0;
+      } else {
+        applyMonitoringSettings(settings, true);
+      }
+    }
+    const timer = setTimeout(retry, 1000 * (2 ** authRetryAttempts++));
+    authRetryTimer = timer;
+    timer.unref?.();
+  }
+
+  async function refreshAuthCache(includeState = false, listenerRead) {
     const provider = authProvider;
     if (!provider) return { loggedIn: false, uid: 0 };
     const revision = provider.getSessionRevision?.();
+    if (listenerRead) listenerRead.authRevision = revision;
     const generation = clientGeneration;
     try {
       const [cookieHeader, uid, state] = await Promise.all([
@@ -392,29 +481,31 @@ function createBilibiliRuntime(options) {
       options.onRealtimeStatus?.();
       return state;
     } catch (cause) {
+      const error = authUnavailableError(cause);
       if (provider === authProvider && revision === provider.getSessionRevision?.() && generation === clientGeneration) {
-        authCache = { cookieHeader: '', uid: 0 };
+        if (listenerBinding?.ready) settleListenerRecovery();
+        authCache = UNAVAILABLE_AUTH;
         authFailureRevision += 1;
         client?.apiClient?.updateAuth('', 0);
         stopClient();
-        updateStatus({ connected: false, message: '直播账号凭据读取失败，请稍后重试。' });
+        updateStatus({ connected: false, message: error.message });
         scheduleAuthRecovery();
       }
       logBilibiliDiagnostic('auth-read-failed', { clientGeneration });
-      throw Object.assign(new Error('直播账号凭据读取失败，请稍后重试。', { cause }), {
-        code: 'BILIBILI_AUTH_UNAVAILABLE',
-      });
+      throw error;
     }
   }
 
   function updateStatus(nextStatus) {
     if (stopped) return;
+    disabledRoomId = null;
     if (Object.hasOwn(nextStatus, 'roomId') && String(nextStatus.roomId) !== String(liveStatus.roomId)) {
       liveStatus.ownerName = '';
       liveStatus.ownerAvatarUrl = '';
     }
     Object.assign(liveStatus, {
       ...nextStatus,
+      revision: liveStatus.revision + 1,
       updatedAt: sharedUtils.now(),
     });
     options.onRealtimeStatus?.();
@@ -423,14 +514,16 @@ function createBilibiliRuntime(options) {
 
   function stopClient() {
     if (!client) return;
+    listenerBinding = null;
     lastRealtimeRoom = client.getRealtimeState?.().roomId || lastRealtimeRoom;
     client.stop();
     client = null;
   }
 
   function disconnect() {
-    if (authRetryTimer) clearTimeout(authRetryTimer);
-    authRetryTimer = null;
+    disabledRoomId = null;
+    listenerBinding = null;
+    cancelAuthRecovery();
     clientGeneration += 1;
     stopClient();
     options.onRealtimeStatus?.();

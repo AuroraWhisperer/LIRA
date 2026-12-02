@@ -1,11 +1,12 @@
 {
   "name": "lira",
-  "version": "6.4.3",
+  "version": "6.4.4",
   "private": true,
   "license": "UNLICENSED",
   "description": "LIRA - Live Interactive Room Assistant",
   "author": "Aurora",
   "main": "src/electron/entry.js",
+  "liraWindowsTpm": false,
   "scripts": {
     "build:audio-assistant": "node scripts/build-audio-assistant.js",
     "test:audio-native": "node scripts/verify-audio-assistant-native.js",
@@ -28,6 +29,7 @@
     "diagnose:wesing": "node scripts/inspect-wesing-playback.js",
     "make:icon": "node scripts/create-icon.js",
     "dist:win": "npm run make:icon && electron-builder --win nsis --x64 --publish never",
+    "dist:win:tpm": "npm run make:icon && electron-builder --win nsis --x64 --publish never --config scripts/windows-tpm-builder-config.js",
     "dist:win:local": "npm run make:icon && set ELECTRON_SKIP_BINARY_DOWNLOAD=1 && electron-builder --win nsis --x64 --publish never --config.electronDist=node_modules/electron/dist",
     "release:win": "node scripts/publish-release.js",
     "test:offline": "node scripts/run-tests.js offline",
@@ -179,6 +181,7 @@
   },
   "overrides": {
     "js-yaml": "^4.3.2",
-    "minimatch@>=7 <11.0.1": "11.0.1"
+    "minimatch@>=7 <11.0.10": "11.0.10",
+    "tar@7": "8.0.5"
   }
 }

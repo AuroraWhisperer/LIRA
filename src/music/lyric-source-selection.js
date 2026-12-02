@@ -1,6 +1,6 @@
 'use strict';
 
-const LYRIC_SOURCES = ['internal', 'qq-client', 'netease-client', 'wesing'];
+const LYRIC_SOURCES = ['internal', 'qq-client', 'netease-client', 'wesing', 'kugou-client'];
 
 function chooseLyricSource(selection, current, candidates) {
   const playingSources = LYRIC_SOURCES.filter((source) => candidates[source].playing);

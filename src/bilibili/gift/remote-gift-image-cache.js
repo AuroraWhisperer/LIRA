@@ -178,10 +178,10 @@ function createRemoteGiftImageCache(options = {}) {
     return imagePath;
   }
 
-  function getSourceImagePath(source, gift) {
-    const candidate = sourceImageCandidate(source, gift, safeImageBaseUrl());
-    if (candidate) rememberImage(candidate.basename);
-    return candidate ? `${LOCAL_IMAGE_PREFIX}${candidate.basename}` : '';
+  function localCandidatePath(candidate) {
+    if (!candidate) return '';
+    rememberImage(candidate.basename);
+    return `${LOCAL_IMAGE_PREFIX}${candidate.basename}`;
   }
 
   async function cacheSourceImage(source, gift) {
@@ -277,7 +277,8 @@ function createRemoteGiftImageCache(options = {}) {
     getRevision: () => `${revision}:${Math.floor((options.now || Date.now)() / 1000)}:${safeImageBaseUrl()}`,
     cacheGifts,
     cacheGiftImage,
-    getSourceImagePath,
+    getSourceImagePath: (source, gift) => localCandidatePath(sourceImageCandidate(source, gift, safeImageBaseUrl())),
+    getPrimaryGiftImagePath: gift => localCandidatePath(giftImageCandidates(gift, safeImageBaseUrl())[0]),
     cacheSourceImage,
     getCachedGiftImagePath,
     getSnapshotGiftImagePath,
@@ -297,7 +298,10 @@ async function downloadImage(url, fetchImage, timeoutMs, extraHeaders, signal) {
       ...extraHeaders,
     },
   });
-  if (!response || response.ok !== true) throw new Error(`image request failed: HTTP ${response?.status || 0}`);
+  if (response?.ok !== true || response.status === 206) {
+    await response?.body?.cancel?.();
+    throw new Error(`image request failed: HTTP ${response?.status || 0}`);
+  }
   if (response.redirected === true) throw new Error('image redirects are not allowed');
   const bytes = await readResponseBytes(response);
   if (bytes.length > MAX_IMAGE_BYTES) throw new Error('image exceeds size limit');

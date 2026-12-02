@@ -37,7 +37,7 @@
 
 | 事实 | 值 | 出处 |
 | --- | --- | --- |
-| 默认端口 | `START_PORT = 3000` | [server.js](../../../src/server.js) |
+| 本机端口 | 独立 Node 入口默认 `3000`。桌面登录页用系统分配的临时端口，已核实的旧账号沿用 `3000`，其余账号各自分配并持久保留一个 `16000` 至 `31999` 的端口。切回原账号后 OBS 和哔哩哔哩直播姬可以继续使用先前复制的地址 | [server.js](../../../src/server.js)、[account-workspace-ports.js](../../../src/electron/account-workspace-ports.js) |
 | 默认主机 | `127.0.0.1`；`localhost` 经 `normalizeServerHost` 归一化 | [runtime-config.js](../../../src/server/runtime-config.js) |
 | **主机验证** | `validateServerHost` 仅接受 `127.0.0.1` 或 `localhost`；拒绝非环回地址及其他主机名 | [runtime-config.js](../../../src/server/runtime-config.js) |
 | 监听方式 | `lifecycle.listenExactly` 绑定指定端口，失败即报错；桌面、Node 调试与兼容入口均走此路径 | [server.js](../../../src/server.js)、[lifecycle.js](../../../src/server/lifecycle.js) |
@@ -57,9 +57,9 @@ Windows 兼容旧版本的进程归属校验由 [local-process-owner.js](../../.
 
 ### 客户端外观 HTML 快照
 
-`createServerRuntime({ getClientTheme, getClientFont })` 将主进程提供的只读外观回调传入 [runtime-transport.js](../../../src/server/runtime-transport.js) 与 [page-assets.js](../../../src/server/page-assets.js)。每次生成管理页（`/`、`/admin`、`/settings`、`/songs`）、组件预览（含静态 HTML 别名）或已授权 `/pages/gift-audit.html` 响应时，在 `<html>` 写入经过白名单校验的 `data-client-theme`、`data-client-theme-mode`、`data-client-theme-surface` 和 `data-client-font`，并在 `<head>` 注入 `/js/shared/client-theme-runtime.js` 与 `/js/shared/client-font-runtime.js`。配色随首帧生效，客户端字体在所选字族的本机资源就绪后应用。缺少回调或值非法时，配色使用 `terracotta`（暖陶，浅色实底），字体使用 `system`。模板与管理页片段缓存保持无请求状态，响应维持 `Cache-Control: no-store`。
+`createServerRuntime({ getClientTheme, getClientFont })` 将主进程提供的只读外观回调传入 [runtime-transport.js](../../../src/server/runtime-transport.js) 与 [page-assets.js](../../../src/server/page-assets.js)。每次生成管理页（`/`、`/admin`、`/settings`、`/songs`）、组件预览（含静态 HTML 别名）、已授权 `/pages/gift-audit.html` 或本机授权有效的 `/license?view=switch` 响应时，在 `<html>` 写入经过白名单校验的 `data-client-theme`、`data-client-theme-mode`、`data-client-theme-surface` 和 `data-client-font`，并在 `<head>` 注入 `/js/shared/client-theme-runtime.js` 与 `/js/shared/client-font-runtime.js`。配色随首帧生效，客户端字体在所选字族的本机资源就绪后应用。缺少回调或值非法时，配色使用 `terracotta`（暖陶，浅色实底），字体使用 `system`。模板与管理页片段缓存保持无请求状态，响应维持 `Cache-Control: no-store`。
 
-该属性仅用于外观呈现，不授予权限；原有 `gift-audit` 授权检查保持不变，不注入管理员令牌。不向 `license`、`scene` 或任何叠加层注入主题，也不新增写 API、服务端通知或轮询。同一浏览器会话内已打开的工具分别通过 `BroadcastChannel` 实时接收新的配色与字体选择，其他会话在下次请求页面时读取已保存的外观。主进程存储与生命周期见 [desktop/main.md](../desktop/main.md)。
+该属性仅用于外观呈现，不授予权限；原有 `gift-audit` 授权检查保持不变，不注入管理员令牌。普通 `/license`、`scene` 和叠加层使用各自的外观，也不新增写 API、服务端通知或轮询。同一浏览器会话内已打开的工具分别通过 `BroadcastChannel` 实时接收新的配色与字体选择，其他会话在下次请求页面时读取已保存的外观。主进程存储与生命周期见 [desktop/main.md](../desktop/main.md)。
 
 ## 3. 环境变量
 
@@ -83,7 +83,7 @@ Windows 兼容旧版本的进程归属校验由 [local-process-owner.js](../../.
 4. **Origin 验证**（H06）：对状态变更请求（`POST`/`PUT`/`DELETE`/`PATCH`），检查 `req.headers.origin` 是否在允许列表内（当前仅运行时 `baseUrl`）。无 Origin 头的非浏览器客户端（如 `curl`）放行；不匹配返回 403。不透明源（`Origin: null`）的 API 请求交由下述 scope 鉴权处理，绝不视为普通受信任来源。
 5. `pathname === '/ws'` → 直接返回 400（提示使用 WebSocket 客户端；协议升级走 `server.on('upgrade')`）；升级入口捕获 URL 解析异常，畸形 Host 或请求 URL 返回 400 并关闭连接，不影响服务进程。
 6. `pathname.startsWith('/api/')` → 经 [inflight-tracker.js](../../../src/server/inflight-tracker.js) 接纳并跟踪，再调用 [api-routes.js](../../../src/server/api-routes.js) 的 `handleApi`，传入领域 context、预览会话及场景输出的许可/生命周期状态读取回调。
-7. 场景文本图片、组件素材/导入网页、开播媒体/人物图及礼物图片缓存由各自 handler 直接读取 `dataDir` 下资源，不经过 `publicDir` 静态文件解析。组件导入网页的 CSP 与资源契约见 [组件样式库](api.md#组件样式库)。
+7. 场景文本图片、组件素材、导入网页和开播媒体的处理器读取已授权工作区。授权失效时，私有媒体与业务 API 都返回 423。平台礼物图片、公共资源及字体从设备缓存读取。共享礼物图片清理须取得各工作区保留的公开图片文件名，任一工作区异常中断且引用尚待核对时，推迟清理。组件导入网页的 CSP 与资源契约见 [组件样式库](api.md#组件样式库)。
 8. 其余路径 → 传输适配器的 `servePageOrAsset`，再交由 [page-assets.js](../../../src/server/page-assets.js) 处理。
 
 `server.on('upgrade')` 复用步骤 1–2 的严格 Host 校验与阶段门禁（`starting`/`quiescing` 返回 503，Host 不匹配返回 400），通过许可门后将 `/ws` 交由 `webSocketHub.handleUpgrade` 继续独立校验 Origin 与凭据；无 Origin 的非浏览器客户端同样必须匹配运行时 Host。`inflight-tracker` 仅统计进入 `quiescing` 前已接纳的 API handler，之后的 health/503 请求不进入排空集合。

@@ -12,7 +12,7 @@ function finite(value, fallback) {
 
 // Timing remains attached to the supplied word. Fractions describe a geometric
 // sweep through that word, not newly inferred syllable timestamps.
-export function createAdvancedLyricText(line) {
+export function createAdvancedLyricText(line, { keepWordRuns = false } = {}) {
   const text = String(line?.text || '');
   if (!text) return [];
   const startMs = finite(line.startMs, 0);
@@ -49,17 +49,45 @@ export function createAdvancedLyricText(line) {
       fillStart: neighbour.fillStart, fillEnd: neighbour.fillEnd, timed: true });
   });
   if (units.length <= MAX_TEXT_UNITS) return units;
+  let parts = units;
+  if (keepWordRuns) {
+    // A long English line often fits the node budget as source words even when
+    // it cannot fit as individual letters. Keep word boundaries for tracking.
+    const words = [];
+    for (const unit of units) {
+      const previous = words.at(-1);
+      if (unit.token !== undefined && previous?.token === unit.token) {
+        previous.text += unit.text;
+        previous.fillEnd = unit.fillEnd;
+      } else {
+        words.push({ ...unit });
+      }
+    }
+    if (words.length <= MAX_TEXT_UNITS) return words;
+    parts = words;
+  }
   // Extremely long lines retain every character without creating thousands of
   // independently composited glyphs. Ordinary song lines remain per-grapheme.
-  const chunkSize = Math.ceil(units.length / MAX_TEXT_UNITS);
+  const chunkSize = Math.ceil(parts.length / MAX_TEXT_UNITS);
   const grouped = [];
-  for (let index = 0; index < units.length; index += chunkSize) {
-    const chunk = units.slice(index, index + chunkSize);
+  for (let index = 0; index < parts.length; index += chunkSize) {
+    const chunk = parts.slice(index, index + chunkSize);
     const first = chunk[0], last = chunk.at(-1);
-    grouped.push({ text: chunk.map(unit => unit.text).join(''), offset: first.offset,
+    const run = { text: chunk.map(unit => unit.text).join(''), offset: first.offset,
       startMs: first.startMs + (first.endMs - first.startMs) * first.fillStart,
       endMs: last.startMs + (last.endMs - last.startMs) * last.fillEnd,
-      fillStart: 0, fillEnd: 1, revealAsRun: true, timed: chunk.every(unit => unit.timed) });
+      fillStart: 0, fillEnd: 1, revealAsRun: true, timed: chunk.every(unit => unit.timed) };
+    if (keepWordRuns) {
+      // The DOM run is only a paint envelope. Keep source words and their
+      // separators so the rail can locate real intervals inside the same node.
+      run.railParts = chunk;
+      const sung = chunk.filter(part => part.token != null && part.text.trim());
+      if (sung.length) {
+        run.startMs = sung[0].startMs;
+        run.endMs = sung.at(-1).endMs;
+      }
+    }
+    grouped.push(run);
   }
   return grouped;
 }
@@ -169,13 +197,31 @@ function group(range, x, y, width, size = 1, extra = {}) {
   return { ...range, x, y, width, size, rotation: 0, source: 'current', ...extra };
 }
 
-export function buildAdvancedLyricLayout(layout, units, { profile = describeAdvancedLyricLine(units) } = {}) {
+export function buildAdvancedLyricLayout(layout, units, { profile = describeAdvancedLyricLine(units), dialWholeLine = false } = {}) {
   if (!units.length) return [];
   layout = resolveAdvancedLyricLayout(layout, profile);
   const all = { start: 0, end: units.length };
   const split = (count, byCharacter = false) => partitionAdvancedLyricText(units, count, byCharacter);
   let items;
   switch (layout) {
+    case 'subtitle-pair':
+      items = [group(all, 50, 50, 90, 1.2, { maxHeight: 48 })];
+      break;
+    case 'escapement':
+      items = adaptivePhrases(units, dialWholeLine ? 1 : 3).map(range =>
+        group(range, 0, 50, 100, 1, { choreography: layout, align: 'left' }));
+      break;
+    case 'ink-sweep':
+    case 'word-rail': {
+      const rail = layout === 'word-rail';
+      items = adaptivePhrases(units, rail ? 1 : 3).map((range, index, parts) => {
+        const final = advancedLyricComposition(layout, index, parts.length - 1, parts.length, profile);
+        return group(range, final.x, final.y, rail ? 92 : 79, 1.45,
+          { choreography: layout, fitScale: final.scale, maxHeight: parts.length === 1 ? 50 : 24,
+            ...(layout === 'ink-sweep' ? { plate: 'sweep', tone: index % 2 ? 'secondary' : 'accent' } : {}) });
+      });
+      break;
+    }
     case 'paper-fold':
     case 'ink-trace':
     case 'echo-trail':

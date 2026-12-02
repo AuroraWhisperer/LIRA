@@ -242,10 +242,11 @@ export class QueueManager {
    * 将请求返回的曲目去重后补充到电台队列
    * @param {Array} tracks - 曲目列表
    */
-  refillRadioQueue(tracks) {
+  refillRadioQueue(tracks, resolvingTrack) {
     const before = this.state.radioQueue.length;
     const recentIds = new Set(this.state.history.slice(-30).map((track) => track.id));
     if (this.state.current) recentIds.add(this.state.current.id);
+    if (resolvingTrack) recentIds.add(resolvingTrack.id);
     for (const track of tracks) {
       if (!recentIds.has(track.id) && !this.state.radioQueue.some((item) => item.id === track.id)) {
         this.state.radioQueue.push(track);
@@ -324,10 +325,8 @@ export class QueueManager {
     this.state.radioQueue = [];
   }
 
-  insertAndPlayTrack(track) {
-    if (!track) return null;
+  insertPlayingTrack(track) {
     this.state.requestedQueue = [];
-    const origin = 'normal';
 
     if (this.state.queueType === 'playlist' && this.state.current) {
       const insertAt = Math.max(0, Math.min(this.state.normalQueueTracks.length, this.state.playlistIndex + 1));
@@ -335,14 +334,6 @@ export class QueueManager {
       this.state.normalQueueTracks.splice(insertAt, 0, { ...track });
       this.state.playlistIndex = insertAt;
       this.state.radioQueue = [];
-    } else if (this.state.queueType === 'radio') {
-      const historyTracks = [track, ...this.state.displayHistory.filter((item) => item.id !== track.id)];
-      return {
-        shouldStartCollection: true,
-        tracks: historyTracks,
-        queueType: 'playlist',
-        title: '历史播放',
-      };
     } else {
       this.state.queueType = 'queue';
       this.state.queueTitle = '播放队列';
@@ -352,7 +343,7 @@ export class QueueManager {
       this.state.playlistIndex = -1;
     }
     this.rebuildShuffleOrder();
-    return { track, origin };
+    return track;
   }
 
   takeQueueTrack(origin, index) {

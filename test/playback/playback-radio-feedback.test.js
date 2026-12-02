@@ -189,6 +189,21 @@ test('radio refill keeps its provider when another music tab is selected', async
   ], 'QQ returns new tracks without the NetEase page-prefix trimming');
 });
 
+test('a KuGou radio refills from its own platform while browsing QQ', async () => {
+  const { state, startRadio, refill, requests } = await createRadioFixture();
+  startRadio('kugou');
+  state.selectedSource = 'qq';
+  const filling = refill();
+  assert.equal(requests[0].body.platform, 'kugou');
+  const hash = '01A3456789ABCDEF0123456789ABCDEF';
+  requests[0].resolve({ ok: true, data: { tracks: [{ source: 'kugou', sourceTrackId: hash }] } });
+  await filling;
+  const next = state.radioQueue.at(-1);
+  assert.equal(next.id, `kugou:${hash}`);
+  assert.equal(next.source, 'kugou');
+  assert.equal(next.sourceTrackId, hash);
+});
+
 test('NetEase radio resumes within a refill window and wraps the provider page limit', async () => {
   const { state, startRadio, refill, requests } = await createRadioFixture();
   startRadio('netease');

@@ -75,7 +75,8 @@ export class FullscreenPlayer {
     this.lyricNodes = null;
     this._extraLyricLines = undefined;
     this.lyricOffsetMs = 0;
-    this.lyricCueTimer = 0;
+    this.lyricMediaLimit = Infinity;
+    this.pendingLyricCue = null;
     this.scrollDeadlineMs = Infinity;
     this.lyricMode = 'none'; // 'none' | 'trans' | 'roma'
     this._lastLyricTrackId = null;
@@ -128,6 +129,7 @@ export class FullscreenPlayer {
     this.romaToggleBtn?.addEventListener('click', () => this._toggleLyricMode('roma'));
     this.translationToggleBtn?.addEventListener('click', () => this._toggleLyricMode('trans'));
     initPlayerAppearance(this.fsEl, { onTypographyChange: () => this.scrollToActiveLyric() });
+    window.addEventListener('pagehide', () => this.clearLyricCue(), { once: true });
   }
 
   /**
@@ -136,11 +138,6 @@ export class FullscreenPlayer {
    * @param {HTMLAudioElement} audio - 音频元素
    */
   render(track, audio) {
-    if (this.lyricCueTimer) {
-      window.clearTimeout(this.lyricCueTimer);
-      this.lyricCueTimer = 0;
-    }
-
     // 无论全屏是否打开，始终更新封面、歌曲信息和背景主题
     // 这样退出重进后打开全屏时，唱片机上已经有缓存的信息展示
     this.renderTrackInfo(track);
@@ -150,7 +147,10 @@ export class FullscreenPlayer {
     if (!this.fsEl) return;
     // 外观预览在大播放器收起时也跟随唱片与唱臂的播放状态。
     this.updateVinylAnimation(Boolean(audio && !audio.paused));
-    if (!this.fsEl.classList.contains('open')) return;
+    if (!this.fsEl.classList.contains('open')) {
+      this.clearLyricCue();
+      return;
+    }
 
     const lyricTrackId = track?.id ?? '';
     if (this._lastLyricTrackId !== lyricTrackId) {
@@ -246,6 +246,7 @@ export class FullscreenPlayer {
     if (!this.lyricsContainer) return;
 
     this.lyricOffsetMs = PlaybackUtils.getPlaybackLyricOffsetMs(track);
+    this.lyricMediaLimit = PlaybackUtils.getPlaybackMediaLimit(track);
     const lines = track && track.lyrics && Array.isArray(track.lyrics.lines) ? track.lyrics.lines : [];
     const lyricsChanged = this._lastLyricLines !== lines;
 
@@ -253,6 +254,7 @@ export class FullscreenPlayer {
     this._lastLyricLines = lines;
 
     if (!lines.length) {
+      this.clearLyricCue();
       this.setManualBrowsing(false);
       if (!this.lyricsContainer.querySelector('.player-fs-lyrics-empty')) {
         this.lyricsContainer.innerHTML = '<div class="player-fs-lyrics-empty">暂无歌词</div>';
@@ -262,7 +264,7 @@ export class FullscreenPlayer {
       return;
     }
 
-    const currentMs = audio && Number.isFinite(audio.currentTime) ? audio.currentTime * 1000 + this.lyricOffsetMs : 0;
+    const currentMs = audio && Number.isFinite(audio.currentTime) ? Math.min(audio.currentTime, this.lyricMediaLimit) * 1000 + this.lyricOffsetMs : 0;
 
     // 找到当前行索引
     const currentIndex = this.findCurrentLyricIndex(lines, currentMs);
@@ -291,15 +293,32 @@ export class FullscreenPlayer {
     // Native timeupdate can miss a short breath. Wake only for the next cue or scroll deadline.
     const nextCue = getLyricDisplayCues(lines)[currentIndex + 1];
     const nextMs = Math.min(nextCue?.displayMs ?? Infinity, this.scrollDeadlineMs);
-    if (audio && !audio.paused && this.fsEl?.classList.contains('open') && Number.isFinite(nextMs)) {
-      const sampledTime = audio.currentTime;
-      this.lyricCueTimer = window.setTimeout(() => {
-        this.lyricCueTimer = 0;
-        if (!audio.paused && audio.currentTime > sampledTime && this.fsEl.classList.contains('open')) {
-          this.renderLyrics(track, audio);
-        }
-      }, Math.max(16, Math.ceil((nextMs - currentMs) / rate)));
+    if (!audio || audio.paused || !this.fsEl?.classList.contains('open') || !Number.isFinite(nextMs)) {
+      this.clearLyricCue();
+      return;
     }
+    const mediaMs = nextMs - this.lyricOffsetMs;
+    const delay = Math.max(16, Math.ceil((nextMs - currentMs) / rate));
+    const dueAt = Date.now() + delay;
+    const pending = this.pendingLyricCue;
+    // A stall or a discontinuous media clock can move the same cue to a different wall-clock deadline.
+    if (pending?.mediaMs === mediaMs && pending.rate === rate && pending.track === track
+      && !lyricsChanged && Math.abs(pending.dueAt - dueAt) < 16) return;
+    this.clearLyricCue();
+    const sampledTime = audio.currentTime;
+    const timer = window.setTimeout(() => {
+      this.pendingLyricCue = null;
+      if (!audio.paused && audio.currentTime > sampledTime && this.fsEl.classList.contains('open')) {
+        this.renderLyrics(track, audio);
+      }
+    }, delay);
+    this.pendingLyricCue = { timer, mediaMs, dueAt, rate, track };
+  }
+
+  clearLyricCue() {
+    if (!this.pendingLyricCue) return;
+    window.clearTimeout(this.pendingLyricCue.timer);
+    this.pendingLyricCue = null;
   }
 
   /**
@@ -386,7 +405,7 @@ export class FullscreenPlayer {
     if (!audio) return;
 
     const seekTime = (startMs - this.lyricOffsetMs) / 1000;
-    if (seekTime < 0 || (Number.isFinite(audio.duration) && seekTime > audio.duration)) return;
+    if (seekTime < 0 || seekTime > this.lyricMediaLimit || (Number.isFinite(audio.duration) && seekTime > audio.duration)) return;
     if (await this.onSeek?.(seekTime)) this.setManualBrowsing(false);
   }
 
@@ -402,7 +421,7 @@ export class FullscreenPlayer {
     const lines = this._lastLyricLines;
     if (lines?.length > 0) {
       const audio = document.getElementById('music-player');
-      const currentMs = audio && Number.isFinite(audio.currentTime) ? audio.currentTime * 1000 + this.lyricOffsetMs : 0;
+      const currentMs = audio && Number.isFinite(audio.currentTime) ? Math.min(audio.currentTime, this.lyricMediaLimit) * 1000 + this.lyricOffsetMs : 0;
       const currentIndex = this.findCurrentLyricIndex(lines, currentMs);
       this.renderLyricLines(lines);
       this.updateLyricHighlight(currentIndex);

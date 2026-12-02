@@ -7,12 +7,18 @@ const { toSimplifiedChinese } = require('../shared/chinese-text');
 const { normalizeGuardLevel } = require('../shared/bilibili-value-contract');
 const { rememberRandomRequest } = require('./queue-history-store');
 
-// 快照与完成队首必须使用相同顺序；身份优先由领域层传入。
+// 快照、完成队首和 LIVE 使用相同顺序，身份优先由领域层传入。
 const ACTIVE_QUEUE_ORDER = `queue.is_live DESC, queue.is_pinned DESC,
   julianday(NULLIF(queue.pinned_at, '')) DESC,
   CASE WHEN ? = 1 AND queue.requester_guard_level IN (1, 2, 3)
     THEN queue.requester_guard_level ELSE 4 END ASC,
   julianday(queue.created_at) ASC, queue.id ASC`;
+const FIRST_ACTIVE_ID = `SELECT id FROM queue WHERE status IN ('current', 'waiting')
+  ORDER BY ${ACTIVE_QUEUE_ORDER} LIMIT 1`;
+const ACTIVE_QUEUE_ROWS = `SELECT queue.*, requests.message AS request_message,
+    requests.identity_type AS requester_identity_type
+  FROM queue LEFT JOIN requests ON requests.queue_id = queue.id
+  WHERE queue.status IN ('current', 'waiting')`;
 
 function createQueueStore(
   songDb,
@@ -196,16 +202,7 @@ function createQueueStore(
     },
 
     completeNext(updatedAt, guardPriority = false) {
-      const first = songDb
-        .prepare(
-          `
-        SELECT id FROM queue
-        WHERE status IN ('current', 'waiting')
-        ORDER BY ${ACTIVE_QUEUE_ORDER}
-        LIMIT 1
-      `,
-        )
-        .get(guardPriority ? 1 : 0);
+      const first = songDb.prepare(FIRST_ACTIVE_ID).get(guardPriority ? 1 : 0);
       if (!first) return false;
       updateStatus('queue.id = ?', [first.id], 'done', updatedAt);
       return true;
@@ -226,9 +223,10 @@ function createQueueStore(
         .run(pinned ? 1 : 0, pinnedAt, updatedAt, id);
     },
 
-    setLive(id, live, updatedAt) {
-      songDb.prepare('UPDATE queue SET is_live = ?, updated_at = ? WHERE id = ?')
-        .run(live ? 1 : 0, updatedAt, id);
+    setLiveIfFirst(id, live, updatedAt, guardPriority) {
+      const result = songDb.prepare(`UPDATE queue SET is_live = ?, updated_at = ?
+        WHERE id = ? AND id = (${FIRST_ACTIVE_ID})`).run(live ? 1 : 0, updatedAt, id, guardPriority ? 1 : 0);
+      return result.changes > 0;
     },
 
     setStatus(id, status, updatedAt) {
@@ -236,19 +234,14 @@ function createQueueStore(
     },
 
     listActive(guardPriority = false) {
-      return songDb
-        .prepare(
-          `
-        SELECT queue.*, requests.message AS request_message,
-          requests.identity_type AS requester_identity_type
-        FROM queue
-        LEFT JOIN requests ON requests.queue_id = queue.id
-        WHERE status IN ('current', 'waiting')
-        ORDER BY ${ACTIVE_QUEUE_ORDER}
-      `,
-        )
-        .all(guardPriority ? 1 : 0)
-        .map(normalizeQueueRow);
+      return songDb.prepare(`${ACTIVE_QUEUE_ROWS} ORDER BY ${ACTIVE_QUEUE_ORDER}`)
+        .all(guardPriority ? 1 : 0).map(normalizeQueueRow);
+    },
+
+    listActiveByRequester({ uid, type }) {
+      // 保留原候选顺序：旧行时间无法解析时，撤歌的时间比较会回退到 ID。
+      return songDb.prepare(`${ACTIVE_QUEUE_ROWS} AND queue.requester_uid = ? AND requests.identity_type = ?
+        ORDER BY ${ACTIVE_QUEUE_ORDER}`).all(uid, type, 0).map(normalizeQueueRow);
     },
 
     normalizeCurrentToWaiting(updatedAt) {

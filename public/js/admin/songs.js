@@ -181,9 +181,19 @@ export function createSongs({ state = stateService, utils = songUtils } = {}) {
               </svg>
             </button>
             <div id="song-actions-${song.id}" class="song-actions-list" role="menu" aria-label="歌曲操作" popover="manual" hidden>
-              <button type="button" role="menuitem" data-edit-song="${song.id}" title="加载到编辑表单">编辑</button>
-              <button type="button" role="menuitem" data-add-song="${song.id}" title="以主播身份加入点歌队列">加入点歌队列</button>
-              <button class="danger" type="button" role="menuitem" data-delete-song="${song.id}" title="从歌库中移除该歌曲">删除</button>
+              <button type="button" role="menuitem" data-edit-song="${song.id}" title="加载到编辑表单">
+                <svg aria-hidden="true" focusable="false"><use href="/img/admin/workbench-icons.svg#pencil"></use></svg>
+                编辑
+              </button>
+              <button type="button" role="menuitem" data-add-song="${song.id}" title="以主播身份加入点歌队列">
+                <svg aria-hidden="true" focusable="false"><use href="/img/admin/workbench-icons.svg#list-plus"></use></svg>
+                加入点歌队列
+              </button>
+              <hr>
+              <button class="danger" type="button" role="menuitem" data-delete-song="${song.id}" title="从歌库中移除该歌曲">
+                <svg aria-hidden="true" focusable="false"><use href="/img/admin/workbench-icons.svg#trash"></use></svg>
+                删除
+              </button>
             </div>
           </div>
         </td>

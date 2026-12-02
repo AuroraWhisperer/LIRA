@@ -26,12 +26,15 @@ async function fixture(t) {
   const attachmentId = randomUUID();
   await server.post({ action: 'attach', id: session.id, attachmentId, previousAttachmentId: null }, session.token);
   const query = new URLSearchParams({ id: session.id, attachmentId });
-  async function request(kind, { patch, style = 'pixel-cassette', file, method = patch || file ? 'POST' : 'GET', token = session.token, origin } = {}) {
+  async function request(kind, { patch, style = 'pixel-cassette', slot, file, method = patch || file ? 'POST' : 'GET', token = session.token, origin } = {}) {
     let body;
     const headers = { Authorization: `Bearer ${token}`, ...(origin ? { Origin: origin } : {}) };
     if (file) { body = new FormData(); body.append('file', new Blob([file.bytes]), file.name); }
     else if (patch) { headers['Content-Type'] = 'application/json'; body = JSON.stringify(patch); }
-    const response = await fetch(`${server.origin}/api/component-preview/opening/${kind}?${query}&style=${style}`, { method, headers, body });
+    const params = new URLSearchParams(query);
+    params.set('style', style);
+    if (slot !== undefined) params.set('slot', slot);
+    const response = await fetch(`${server.origin}/api/component-preview/opening/${kind}?${params}`, { method, headers, body });
     return { status: response.status, ...await response.json() };
   }
   return { ...server, dataDir, values, session, query, request };
@@ -82,6 +85,7 @@ test('canvas opening rejects unrelated fields, bad uploads and unauthorized call
   assert.equal((await f.request('config', { patch: { title: '新标题' }, style: 'classic' })).status, 200);
   assert.equal(f.values.openingTitle, '新标题');
   assert.equal((await f.request('config', { patch: { quality: 'low' }, style: 'moonlit-fan' })).status, 400);
+  assert.equal((await f.request('config', { style: 'bunny-loading', patch: { bunnyPetUrl: '/opening-character/other.png' } })).status, 400);
   assert.equal((await f.request('character', { file: { name: 'fake.png', bytes: Buffer.from('invalid') } })).status, 400);
   assert.equal(fs.existsSync(path.join(f.dataDir, 'opening-character')), false);
   assert.equal((await f.request('config', { token: 'bad' })).status, 403);
@@ -106,8 +110,77 @@ test('canvas opening keeps unsupported methods and media styles outside the writ
   assert.equal(f.values.openingCharacterFile, '');
 });
 
-for (const [kind, name, bytes] of [['character', 'avatar.png', png], ['music', 'opening.mp3', Buffer.from('music')]]) {
-  test(`revoking a canvas during ${kind} upload prevents storage and settings changes`, async t => {
+test('desktop and canvas share independent bunny slots and serve only their current files', async t => {
+  const f = await fixture(t);
+  const style = 'bunny-loading';
+  const body = new FormData();
+  const webm = fs.readFileSync(path.resolve(__dirname, '../fixtures/gift-effect-alpha.webm'));
+  body.append('file', new Blob([webm]), '名牌.WebM');
+  const result = await fetch(`${f.origin}/api/opening/character?style=${style}&slot=logo`, { method: 'POST',
+    headers: { Authorization: `Bearer ${f.token}` }, body });
+  assert.equal(result.status, 200);
+  const logo = (await result.json()).data.styles[style];
+  assert.equal(logo.bunnyLogo, 'custom');
+  assert.equal(logo.bunnyLogoName, '名牌.WebM');
+  const direct = await fetch(`${f.origin}/api/settings`, { method: 'POST',
+    headers: { Authorization: `Bearer ${f.token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ openingBunnyLogoFile: 'other.webm' }) });
+  assert.equal(direct.status, 400);
+  const range = await fetch(f.origin + logo.bunnyLogoUrl, { headers: { Range: 'bytes=2-6' } });
+  assert.equal(range.status, 206);
+  assert.equal(range.headers.get('Content-Type'), 'video/webm');
+  assert.deepEqual(Buffer.from(await range.arrayBuffer()), webm.subarray(2, 7));
+
+  const saved = await f.request('character', { style, slot: 'pet', file: { name: '进度头.APNG', bytes: png } });
+  assert.equal(saved.status, 200, saved.error);
+  assert.equal(saved.data.style, 'classic');
+  const bunny = saved.data.styles[style];
+  assert.equal(bunny.bunnyLogoUrl, logo.bunnyLogoUrl);
+  assert.equal(bunny.bunnyPet, 'custom');
+  assert.match(bunny.bunnyPetUrl, /^\/opening-character\/[^/]+\.png$/);
+  assert.equal((await fetch(f.origin + bunny.bunnyPetUrl, { method: 'HEAD' })).headers.get('Content-Type'), 'image/png');
+  await f.request('config', { style, patch: { bunnyPet: 'cat' } });
+  f.values.openingStyle = style;
+  const current = (await f.request('config')).data;
+  assert.equal(current.bunnyPet, 'cat');
+  assert.equal(current.bunnyPetUrl, bunny.bunnyPetUrl);
+  assert.equal(current.audio, 'none');
+  const cleared = (await f.request('character', { style, slot: 'logo', method: 'DELETE' })).data;
+  assert.equal(cleared.bunnyLogoUrl, '');
+  assert.equal(cleared.bunnyLogo, 'none');
+  assert.equal((await fetch(f.origin + logo.bunnyLogoUrl)).status, 404);
+  assert.equal((await fetch(f.origin + cleared.bunnyPetUrl)).status, 200);
+});
+
+test('bunny uploads match container and extension, enforce image size, and keep legacy character slots image-only', async t => {
+  const f = await fixture(t);
+  const style = 'bunny-loading';
+  // Minimal file-type boxes for the shared ISO container, with AVIF in the compatible brands.
+  const avif = Buffer.from('00000018667479706d696631000000006d69616661766966', 'hex');
+  const mp4 = Buffer.from('000000186674797069736f6d0000020069736f6d6d703432', 'hex');
+  for (const [slot, name, bytes, mime] of [['pet', '宠物.M4V', mp4, 'video/mp4'], ['logo', '名牌.AVIF', avif, 'image/avif']]) {
+    const result = await f.request('character', { style, slot, file: { name, bytes } });
+    assert.equal(result.status, 200, result.error);
+    const url = result.data.styles[style][slot === 'pet' ? 'bunnyPetUrl' : 'bunnyLogoUrl'];
+    assert.equal((await fetch(f.origin + url, { method: 'HEAD' })).headers.get('Content-Type'), mime);
+  }
+  const before = fs.readdirSync(path.join(f.dataDir, 'opening-character'));
+  for (const [profile, slot, name, bytes] of [[style, 'logo', '名牌.mp4', avif], [style, 'pet', '进度头.avif', mp4],
+    ['classic', undefined, '名牌.mp4', mp4], [style, undefined, '头像.png', png], ['classic', 'pet', '头像.png', png]]) {
+    assert.equal((await f.request('character', { style: profile, slot, file: { name, bytes } })).status, 400);
+  }
+  const oversized = new FormData();
+  oversized.append('file', new Blob([Buffer.alloc(16 * 1024 * 1024 + 1)]), '大图.png');
+  const rejected = await fetch(`${f.origin}/api/opening/character?style=${style}&slot=pet`, {
+    method: 'POST', headers: { Authorization: `Bearer ${f.token}` }, body: oversized,
+  });
+  assert.equal(rejected.status, 413);
+  assert.deepEqual(fs.readdirSync(path.join(f.dataDir, 'opening-character')), before);
+});
+
+for (const [kind, name, bytes, target] of [['character', 'avatar.png', png, 'style=pixel-cassette'],
+  ['music', 'opening.mp3', Buffer.from('music'), 'style=pixel-cassette'], ['character', 'pet.apng', png, 'style=bunny-loading&slot=pet']]) {
+  test(`revoking a canvas during ${name} upload prevents storage and settings changes`, async t => {
     const { handleCanvasOpening } = require('../../src/server/routes/opening-preview-routes');
     const dataDir = createScratchDirectory('opening-revoked-upload-', t);
     const sessions = createComponentPreviewSessions();
@@ -119,7 +192,7 @@ for (const [kind, name, bytes] of [['character', 'avatar.png', png], ['music', '
     const res = { setHeader() {}, writeHead(status) { this.status = status; }, end(body) { this.body = JSON.parse(body); } };
     const pending = handleCanvasOpening({ componentPreviews: sessions, system: { dataDir }, settings: {
       setMany() { assert.fail('A revoked upload cannot change settings'); },
-    } }, req, res, new URL(`http://localhost/api/component-preview/opening/${kind}?id=${opened.id}&attachmentId=${attachmentId}&style=pixel-cassette`));
+    } }, req, res, new URL(`http://localhost/api/component-preview/opening/${kind}?id=${opened.id}&attachmentId=${attachmentId}&${target}`));
     req.write(`--test\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: application/octet-stream\r\n\r\n`);
     sessions.revoke(opened.id);
     req.end(Buffer.concat([bytes, Buffer.from('\r\n--test--\r\n')]));

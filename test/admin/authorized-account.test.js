@@ -50,3 +50,29 @@ test('account observers share initialization and reject a late initial snapshot 
   assert.equal(stopCount, 1);
   assert.equal(second.length, 4);
 });
+
+test('snapshot subscribers receive initial failures and a later logout supersedes the cached failure', async () => {
+  const { observeLicenseState } = await loadModuleExports(path.resolve(__dirname, '../../public/js/admin/authorized-account.js'));
+  const initial = Promise.withResolvers();
+  let emit;
+  let stops = 0;
+  const bridge = {
+    getState: () => initial.promise,
+    onStateChanged(fn) { emit = fn; return () => { stops++; }; },
+  };
+  const events = [];
+  const first = observeLicenseState(bridge, state => events.push(state.state), () => events.push('failed'));
+  initial.reject(new Error('offline'));
+  await first.ready;
+  const late = observeLicenseState(bridge, state => events.push(`late:${state.state}`), () => events.push('stale failure'));
+  emit({ state: 'unauthorized' });
+  await late.ready;
+  first.unsubscribe();
+  assert.equal(stops, 0);
+  const next = observeLicenseState(bridge, state => events.push(`next:${state.state}`));
+  await next.ready;
+  late.unsubscribe();
+  next.unsubscribe();
+  assert.deepEqual(events, ['failed', 'unauthorized', 'late:unauthorized', 'next:unauthorized']);
+  assert.equal(stops, 1);
+});

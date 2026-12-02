@@ -10,7 +10,7 @@ import * as PlaybackUtils from '../utils.js';
  * @returns {Object} 搜索处理函数集合
  */
 export function createSearchHandler(deps) {
-  const { searchService, value, toast, renderPlaybackSearchResults } = deps;
+  const { searchService, getPendingAccountChange, value, toast, renderPlaybackSearchResults } = deps;
   let searchGeneration = 0;
 
   /**
@@ -24,6 +24,11 @@ export function createSearchHandler(deps) {
     if (resultNode) resultNode.textContent = '正在搜索...';
     try {
       const limit = Number(value('playbackSearchLimit') || 9);
+      const accountChange = getPendingAccountChange?.();
+      if (accountChange) {
+        await accountChange;
+        if (generation !== searchGeneration) return;
+      }
       await searchService.search(keyword, limit);
       if (generation !== searchGeneration) return;
       renderPlaybackSearchResults();
@@ -37,9 +42,13 @@ export function createSearchHandler(deps) {
    * 清除搜索
    */
   function clearPlaybackSearch() {
-    searchGeneration += 1;
     const keywordInput = document.getElementById('playbackSearchKeyword');
     if (keywordInput) keywordInput.value = '';
+    resetPlaybackSearchResults();
+  }
+
+  function resetPlaybackSearchResults() {
+    searchGeneration += 1;
     searchService.clearResults();
     renderPlaybackSearchResults();
   }
@@ -88,6 +97,7 @@ export function createSearchHandler(deps) {
   return {
     runPlaybackSearch,
     clearPlaybackSearch,
+    resetPlaybackSearchResults,
     handlePlaybackSearchAction,
   };
 }

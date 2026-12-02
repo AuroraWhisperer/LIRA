@@ -81,6 +81,27 @@ for (const result of ['success', 'failure']) {
   });
 }
 
+test('canceling a KuGou guest login lets the pending guest stream start', async () => {
+  const pending = Promise.withResolvers();
+  const state = { platform: 'kugou', loggedIn: false };
+  const hash = 'AB'.repeat(16);
+  const recording = { ...track(`kugou:${hash}`, '匿名点播'), source: 'kugou', sourceTrackId: hash };
+  const app = await createPlaybackApp({ current: recording, selectedSource: 'kugou', volume: 0.75, mode: 'sequence' }, {
+    resolveStream: () => pending.promise,
+    authState: state,
+    login: () => ({ platform: 'kugou', snapshot: null, state }),
+  });
+  await app.init();
+  await flushAsyncWork();
+  const playing = app.emit('playbackPlayPause', 'click');
+  await flushAsyncWork();
+  await app.emit('playbackLoginBtn', 'click');
+  pending.resolve({ url: 'https://example.test/guest.mp3' });
+  await playing;
+  assert.equal(app.element('music-player').src, 'https://example.test/guest.mp3');
+  assert.equal(app.audioPlayCalls(), 1);
+});
+
 test('NetEase login keeps an in-flight stream request belonging to QQ Music', async () => {
   const pending = Promise.withResolvers();
   const app = await createPlayingApp(pending, { currentSource: 'netease', selectedSource: 'netease' });

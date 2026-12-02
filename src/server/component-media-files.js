@@ -38,8 +38,13 @@ async function identifyMedia(file, extension, { packageResource = false } = {}) 
     const stat = await fs.promises.stat(file);
     if (stat.size > 1024 * 1024) throw invalid('套装字体或矢量图过大。');
     const bytes = await fs.promises.readFile(file);
-    const valid = ext === 'woff2' ? bytes.length >= 48 && bytes.toString('ascii', 0, 4) === 'wOF2'
-      : /^\s*(?:<\?xml[^>]*\?>\s*)?<svg[\s>]/.test(bytes.toString('utf8')) && !/<!DOCTYPE|<!ENTITY/i.test(bytes.toString('utf8'));
+    let valid;
+    if (ext === 'woff2') {
+      valid = bytes.length >= 48 && bytes.toString('ascii', 0, 4) === 'wOF2';
+    } else {
+      const svg = bytes.toString('utf8');
+      valid = /^\s*(?:<\?xml[^>]*\?>\s*)?<svg[\s>]/.test(svg) && !/<!DOCTYPE|<!ENTITY/i.test(svg);
+    }
     if (!valid) throw invalid('套装字体或矢量图格式无效。');
     return { extension: ext, kind: ext === 'svg' ? 'image' : 'font' };
   }
@@ -77,7 +82,8 @@ async function serveComponentMedia(dataDir, req, res, url) {
   const filename = path.join(directory, match[2]);
   let stat;
   try {
-    if (!(await fs.promises.lstat(directory)).isDirectory() || (await fs.promises.lstat(directory)).isSymbolicLink()) throw invalid('Invalid directory');
+    const directoryStat = await fs.promises.lstat(directory);
+    if (!directoryStat.isDirectory() || directoryStat.isSymbolicLink()) throw invalid('Invalid directory');
     stat = await fs.promises.lstat(filename);
     if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_MEDIA_BYTES) throw invalid('Invalid media');
   } catch { return sendJson(res, 404, { ok: false }); }

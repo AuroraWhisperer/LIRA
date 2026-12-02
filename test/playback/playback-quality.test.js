@@ -2,6 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const path = require('node:path');
+const { loadModuleExports } = require('../helpers/frontend-modules');
 const { closestTarget, createPlaybackApp, flushAsyncWork, track } = require('../helpers/playback-app');
 
 test('quality switching preserves a seek made while its stream URL is pending', async () => {
@@ -115,6 +117,38 @@ test('quality options follow provider changes and restore each provider preferen
   assert.equal(app.savedState().qualityPreferences.netease, 'hires');
   assert.equal(app.savedState().qualityPreferences.qq, 'lossless');
   assert.equal(app.resolveStreamRequestCount(), 0, 'without a current track, only the default changes');
+});
+
+test('KuGou playback and quality switching request standard and surface an entitlement denial', async () => {
+  const hash = '0123456789ABCDEF0123456789ABCDEF';
+  const denial = '此酷狗账号没有该录音的播放权益';
+  const requests = [];
+  const errors = [];
+  const [{ StreamService }, { getQualityOptions }] = await loadModuleExports([
+    path.resolve('public/js/playback/services/stream-service.js'), path.resolve('public/js/playback/utils.js'),
+  ], {
+    fetch: async (_url, options) => {
+      const { track, quality } = JSON.parse(options.body);
+      requests.push([track.source, track.sourceTrackId, quality]);
+      return Response.json({ ok: false, error: denial }, { status: 403 });
+    },
+  });
+  const { createPlaybackControls } = await loadModuleExports(path.resolve('public/js/playback/features/playback-controls.js'));
+  const current = { id: `kugou:${hash}`, source: 'kugou', title: '当前录音' };
+  const state = { selectedSource: 'qq', current, qualityPreferences: { qq: 'lossless' } };
+  const audio = { src: '' };
+  const controls = createPlaybackControls({
+    playbackState: state, getPlaybackAudio: () => audio, streamService: new StreamService(),
+    showError: (error) => errors.push(error.message), renderPlayback() {},
+  });
+  assert.deepEqual(Array.from(getQualityOptions('kugou'), (option) => option.id), ['standard']);
+  assert.equal(await controls.playPlaybackTrack(current), false);
+  await controls.changePlaybackQuality('high');
+  await controls.changePlaybackQuality('standard');
+  assert.deepEqual(requests, [['kugou', hash, 'standard'], ['kugou', hash, 'standard']]);
+  assert.deepEqual(errors, [denial, denial]);
+  assert.equal(audio.src, '');
+  assert.equal(state.qualityPreferences.qq, 'lossless');
 });
 
 const changedExcerpt = { name: 'changed excerpt', before: 30000, after: 45000, position: 20, expected: 5 };

@@ -2,7 +2,7 @@
 
 **Status:** Awaiting Verification.
 
-**复核日期：** 2026-09-28。实现和自动化已有记录；正式签名安装包验收尚未完成，依赖签名接入。
+**复核日期：** 2026-12-02。实现和自动化已有记录。待在隔离安装环境验收离线资源检查和桌面交互。
 
 当前依据：[所属规格或参考](../client-resource-integrity-design.md)。状态索引见 [计划入口](README.md)。
 
@@ -86,6 +86,6 @@
 ## Remaining Acceptance
 
 - [x] 用最终代码再次构建隔离无签名 Windows x64 NSIS 安装包，并记录最终载荷门禁结果。
-- [ ] 使用正式签名构建，在隔离安装环境完成安装后资源检查、断网场景与真实桌面交互验收；在此之前不把设计规格标记为 Implemented。
+- [ ] 使用正式发布的安装包，在隔离环境完成安装后资源检查、断网场景与真实桌面交互验收；在此之前不把设计规格标记为 Implemented。
 - [x] 最终检查任务 diff、`git diff --check` 和工作区状态。
 - [ ] 临时产物清理受环境策略阻止：构建目录 `C:/Users/Tom/AppData/Local/Temp/lira-integrity-build-83f3a62960474f7a8614f93694868674`，测试日志 `C:/Users/Tom/AppData/Local/Temp/lira-resource-integrity-final-tests-20260926.log`。未重新尝试删除。

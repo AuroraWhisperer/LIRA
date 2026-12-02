@@ -9,12 +9,13 @@ const { projectGuardExpiry } = require('../fans/guard-expiry');
 const { identity } = require('../fans/validation');
 const { fetchBilibiliFormerNames } = require('../shared/bilibili-former-names');
 const { readAuthorizedIdentity } = require('./authorized-identity');
+const { accountScope } = require('../shared/account-scope');
 
 const AUTOMATIC_UPDATE_TIME = '00:10:00+08:00';
 
 function fanScopeFor(licenseManager) {
   const identity = readAuthorizedIdentity(licenseManager);
-  return identity ? JSON.stringify([identity.origin, String(identity.streamerId)]) : null;
+  return identity ? accountScope(identity.origin, identity.streamerId) : null;
 }
 
 function createFanProfileController({

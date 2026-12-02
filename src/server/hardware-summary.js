@@ -54,9 +54,10 @@ function createHardwareSummaryService(options = {}) {
 }
 
 function readOsSnapshot() {
+  const cpus = os.cpus();
   return {
-    cpuModel: os.cpus()[0]?.model || '',
-    logicalCpuCount: os.cpus().length,
+    cpuModel: cpus[0]?.model || '',
+    logicalCpuCount: cpus.length,
     totalMemoryBytes: os.totalmem(),
     osName: os.version(),
     osBuild: process.platform === 'win32' ? os.release().split('.')[2] : '',

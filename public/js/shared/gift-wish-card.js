@@ -57,7 +57,7 @@ export function createGiftWishCard(wish, documentRef = document) {
   };
   const card = element('article', `wish-card${wish.completed ? ' is-complete' : ''}`);
   card.dataset.wishId = wish.id;
-  card.setAttribute('aria-label', [WISH_PERIODS[wish.period], wish.giftName, wish.label].filter(Boolean).join(' · '));
+  card.setAttribute('aria-label', [WISH_PERIODS[wish.period], wish.giftName].filter(Boolean).join(' · '));
   if (wish.displayStyle === 'moonlit') return mountMoonlitGiftWish(card, wish, documentRef);
   if (wish.displayStyle === 'ribbon') return mountRibbonGiftWish(card, wish, documentRef);
   if (wish.displayStyle === 'text') {

@@ -89,6 +89,8 @@ API 模式主生成与工具后续请求的输出 token 上限按思考模式切
 
 [conversation-context.js](../../../src/ai/conversation-context.js) 规范化旧单轮载荷与新版 `{version: 2, sessionId, exchanges, truncated}`。历史最多保留 20 组（开场 + 最近 19 组，短会话不重复开场）；每段问题/答案最多 500 个 Unicode 字符，总文本最多 12,000 字符，超限时整组裁去最旧的非开场问答。历史仅保存已送达的正文，不存思考过程、审核结果或工具中间输出，也不额外调用模型做摘要。由于超长对话会按轮裁剪，中途约定可能被裁去；提示词要求模型仅依据可见历史衔接或简短确认，不要假装记得已裁掉的内容。
 
+读取持久化历史时，本地安全规则检查原文，以及去空白或截短后发生变化的正文。问题与回答各自计算字符数，两者都计入总长度。任一保留问答未通过时，本轮从空历史开始。送达后追加问答时，已校验且内容稳定的只读问答可直接复用，本轮问题与实际送达的回答仍须通过检查。
+
 同一房间/UID 从生成到交付结束占用一个协调器分组；其他观众可并发生成，所有回复仍按入队顺序交付。等待同组的任务不占生成槽位，交付或错误处理的 `finally` 释放分组并重新调度，使下一问读取到上一问实际送达的历史；生成失败、发送失败或关闭不会阻塞后续任务。
 
 `contextTtlSeconds` 默认 600 秒、范围 60–86400 秒，保留显式已保存值；设置页“空闲多久后结束对话（分钟）”换算读写同一字段并兼容非整分钟旧值。仅成功交付给明确观众的对话触发续期，普通观察、群聊自动回复、拒绝、失败和入队均不续期（单人自动回复归属见 §3.4）。任务开始读取时若已过期则新建；已读到有效历史的在途任务跨过期后仍可完成，成功后再续期。修改时长仅影响之后的成功交付，不追溯修改旧 `expires_at`。
@@ -227,7 +229,7 @@ Kimi 官方预设为 `https://api.moonshot.cn/v1` + Chat Completions，模型来
 
 | 工具名 | 提供者 | 上游接口/行为 | 出处 |
 | --- | --- | --- | --- |
-| `get_weather` | 和风天气 qweather | `air` 仅支持当前观测。`today`、「今日」「当前」等当前时间表达，以及北京时间当天的 `YYYY-MM-DD`、`YYYY年M月D日` 或 `M月D日` 均可查询。其他日期在查询地点前返回 `air_forecast_unavailable`。支持的查询先走 `/geo/v2/city/lookup`（取前 5，重名跨省返回候选）。普通天气按日期走 `/v7/weather/now` 或 `/v7/weather/3d`，当前空气质量和预警分别走 `/v7/air/now`、`/v7/warning/now` | [qweather-tool.js](../../../src/ai/tools/qweather-tool.js) |
+| `get_weather` | 和风天气 qweather | `air` 仅支持当前观测。`today`、「今日」「当前」等当前时间表达，以及北京时间当天的 `YYYY-MM-DD`、`YYYY年M月D日` 或 `M月D日` 均可查询。其他日期在查询地点前返回 `air_forecast_unavailable`。支持的查询先走 `/geo/v2/city/lookup`（取前 5，重名跨省返回候选）。普通天气的「现在」「此刻」「当前」均走 `/v7/weather/now`，预报走 `/v7/weather/3d`，当前空气质量和预警分别走 `/v7/air/now`、`/v7/warning/now` | [qweather-tool.js](../../../src/ai/tools/qweather-tool.js) |
 | `search_places` | 高德 amap | `/v3/place/text`（`city`/`district`/`location` 可选，`offset=5`，`extensions=base`），取前 5 POI | [amap-tool.js:37-49](../../../src/ai/tools/amap-tool.js#L37-L49) |
 | `resolve_location` | 高德 amap | `/v3/geocode/geo` 解析地址 → `{formattedAddress, province, city, district, adcode, location}`；多结果标记 `ambiguous` | [amap-tool.js:27-35](../../../src/ai/tools/amap-tool.js#L27-L35) |
 | `get_route` | 高德 amap | 起终点经 `ensureCoordinate` 统一为坐标；`transit` 走 `/v3/direction/transit/integrated`，其余走 `/v3/direction/<mode>`；取第一条 `paths[0]` / `transits[0]` 的距离与时长 | [amap-tool.js:51-62](../../../src/ai/tools/amap-tool.js#L51-L62)、[104-113](../../../src/ai/tools/amap-tool.js#L104-L113) |

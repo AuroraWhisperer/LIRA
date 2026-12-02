@@ -11,7 +11,7 @@ export async function requestComponentStyles(action, { file, description, id, id
   if (action === 'inspect' && target !== undefined) url.searchParams.set('target', target);
   if (action !== 'list') headers['Content-Type'] = file ? 'application/octet-stream' : 'application/json';
   const response = await fetch(url, { method: action === 'list' ? 'GET' : 'POST', headers,
-    body: action === 'list' ? undefined : file || JSON.stringify(action === 'pick-web' ? { kind, description } : action === 'config' ? { id, patch } : action === 'install' ? { id, target } : action === 'cleanup' ? { ids } : { id }), signal, credentials: 'omit', cache: 'no-store' });
+    body: action === 'list' ? undefined : file || JSON.stringify(action === 'pick-web' ? { kind, description } : ['config', 'gift-trigger'].includes(action) ? { id, patch } : action === 'install' ? { id, target } : action === 'cleanup' ? { ids } : { id }), signal, credentials: 'omit', cache: 'no-store' });
   if (action === 'pick-web' && response.ok && response.headers.get('Content-Type') === 'application/octet-stream') {
     return { file: new File([await response.blob()], decodeURIComponent(response.headers.get('X-Lira-Filename'))) };
   }

@@ -4,11 +4,12 @@ import { api, readJsonResponse, showError, toast } from '../shared/utils.js';
 import { createDrawWordPicker } from './games-word-picker.js';
 import { observePanelVisibility } from './panel-visibility.js';
 
-export function createDrawAdmin({ startSession, onSession, onRefreshFailure, onRefreshSuccess }) {
+export function createDrawAdmin({ startSession, refreshSession, onSession, onHostStatus }) {
   // Only syncSession replaces this snapshot; action responses go back through the page owner.
   let sessionSnapshot = null;
   let interactionCollecting = false;
-  let hostStateRequest = 0;
+  let hostRead = null;
+  let connectionGeneration = 0;
   let drawClock = null;
   let drawClockTimer = null;
   let stopVisibility;
@@ -22,11 +23,11 @@ export function createDrawAdmin({ startSession, onSession, onRefreshFailure, onR
       const result = await api('/api/games/session/move', { value }, { notifyError: false });
       if (sessionSnapshot?.sessionId !== value.sessionId || sessionSnapshot?.state?.round !== value.round) return;
       if (result.data.eventRevision >= sessionSnapshot.eventRevision) onSession(result.data);
-      await refreshHostState().catch(onRefreshFailure);
+      await syncHostState().catch(() => false);
       toast('题词已选定，开始作画');
     },
   });
-  byId('drawOpenWordPickerBtn').addEventListener('click', () => refreshHostState().then(() => drawWordPicker.open()).catch(showError));
+  byId('drawOpenWordPickerBtn').addEventListener('click', () => openWordPicker().catch(showError));
   byId('drawCardTrigger').addEventListener('click', toggleDrawDetails);
   byId('drawFinishRoundBtn').addEventListener('click', () => controlDrawRound('finish-round').catch(showError));
   byId('drawRevealAnswerBtn').addEventListener('click', () => controlDrawRound('reveal-answer').catch(showError));
@@ -34,19 +35,72 @@ export function createDrawAdmin({ startSession, onSession, onRefreshFailure, onR
   byId('drawSelectAllCategoriesBtn').addEventListener('click', () => setAllDrawCategories(true));
   byId('drawClearCategoriesBtn').addEventListener('click', () => setAllDrawCategories(false));
 
-  async function refreshHostState() {
-    const request = ++hostStateRequest;
-    const sessionId = sessionSnapshot?.sessionId;
-    const round = sessionSnapshot?.state?.round;
-    const phase = sessionSnapshot?.state?.phase;
-    if (sessionSnapshot?.game !== 'draw-guess') return;
-    const response = await fetch('/api/games/host-state', { cache: 'no-store' });
-    const payload = await readJsonResponse(response, '读取你画我猜题词失败');
-    if (request !== hostStateRequest || sessionId !== sessionSnapshot?.sessionId || round !== sessionSnapshot?.state?.round || phase !== sessionSnapshot?.state?.phase) return;
-    if (!payload.ok) throw new Error(payload.error || '读取你画我猜题词失败');
-    if (payload.data?.game !== 'draw-guess' || payload.data.round !== round) return;
-    renderHostState(payload.data);
-    onRefreshSuccess();
+  function refreshHostState() {
+    if (sessionSnapshot?.game !== 'draw-guess') return Promise.resolve(false);
+    const read = { revision: sessionSnapshot.eventRevision, generation: connectionGeneration, pending: true, failed: false };
+    hostRead = read;
+    read.promise = loadHostState(read, sessionSnapshot);
+    return read.promise;
+  }
+
+  async function loadHostState(read, { sessionId, state: { round, phase } }) {
+    try {
+      const response = await fetch('/api/games/host-state', { cache: 'no-store' });
+      const payload = await readJsonResponse(response, '读取你画我猜题词失败');
+      if (hostRead !== read) return false;
+      if (!payload.ok) throw new Error(payload.error || '读取你画我猜题词失败');
+      if (payload.data?.game !== 'draw-guess' || payload.data.round !== round
+        || (payload.data.sessionId && payload.data.sessionId !== sessionId)
+        || (payload.data.phase && payload.data.phase !== phase)) {
+        drawWordPicker.sync(null);
+        onHostStatus(true);
+        return false;
+      }
+      renderHostState(payload.data);
+      onHostStatus(false);
+      return true;
+    } catch (error) {
+      if (hostRead === read) {
+        read.failed = true;
+        onHostStatus(true);
+        throw error;
+      }
+      return false;
+    } finally {
+      read.pending = false;
+    }
+  }
+
+  function needsHostState() {
+    return sessionSnapshot?.game === 'draw-guess' && (hostRead?.generation !== connectionGeneration || hostRead.failed);
+  }
+
+  async function syncHostState() {
+    const read = hostRead;
+    const sameRevision = read && Number.isSafeInteger(read.revision) && read.revision === sessionSnapshot?.eventRevision;
+    if (read && (read.pending || (!needsHostState() && sameRevision))) {
+      read.generation = connectionGeneration;
+      // A start acknowledgement and its broadcast share even an already-applied read.
+      // Only a transport/API failure calls for a retry. A mismatched host response needs public reconciliation.
+      try {
+        return await read.promise;
+      } catch {
+        if (hostRead !== read) return false;
+      }
+    }
+    return refreshHostState();
+  }
+
+  async function openWordPicker() {
+    const pending = refreshHostState();
+    const read = hostRead;
+    let ready = await pending;
+    if (read !== hostRead || disposed) return;
+    if (!ready && sessionSnapshot?.game === 'draw-guess' && sessionSnapshot.state.phase === 'choosing') {
+      if (!await refreshSession(() => read === hostRead && !disposed)) return;
+      ready = hostRead === read ? await refreshHostState() : await syncHostState();
+    }
+    if (ready && sessionSnapshot?.state.phase === 'choosing') drawWordPicker.open();
   }
 
   function refreshDrawCategories() {
@@ -143,8 +197,8 @@ export function createDrawAdmin({ startSession, onSession, onRefreshFailure, onR
       categoryIds,
     });
     if (!session) return;
-    await refreshHostState();
-    if (sessionSnapshot?.sessionId === session.sessionId && sessionSnapshot.state.round === session.state.round
+    const ready = await syncHostState().catch(() => false);
+    if (ready && sessionSnapshot?.sessionId === session.sessionId && sessionSnapshot.state.round === session.state.round
       && sessionSnapshot.state.phase === 'choosing') toast('请选择本局题词');
   }
 
@@ -156,7 +210,7 @@ export function createDrawAdmin({ startSession, onSession, onRefreshFailure, onR
     if (!sessionSnapshot || sessionSnapshot.sessionId !== sessionId || result.data?.sessionId !== sessionId
       || result.data.eventRevision < sessionSnapshot.eventRevision) return;
     onSession(result.data);
-    await refreshHostState();
+    if (!await syncHostState()) return;
     if (action !== 'reveal-answer') {
       toast(action === 'finish-round' ? '作画已结束，请公布答案' : '请选择下一题的题词');
     }
@@ -176,8 +230,11 @@ export function createDrawAdmin({ startSession, onSession, onRefreshFailure, onR
 
   function syncSession(session, collecting) {
     if (session?.game === 'draw-guess' && session.sessionId !== sessionSnapshot?.sessionId) setDrawDetails(true);
-    if (session?.sessionId !== sessionSnapshot?.sessionId || session?.state?.round !== sessionSnapshot?.state?.round || session?.state?.phase !== sessionSnapshot?.state?.phase) {
-      hostStateRequest += 1;
+    if (session?.sessionId !== sessionSnapshot?.sessionId || session?.state?.round !== sessionSnapshot?.state?.round
+      || session?.state?.phase !== sessionSnapshot?.state?.phase
+      || Boolean(session?.state?.answerRevealed) !== Boolean(sessionSnapshot?.state?.answerRevealed)) {
+      hostRead = null;
+      onHostStatus(false);
       byId('drawHostWord').textContent = session?.game === 'draw-guess'
         ? session.state.phase === 'choosing' ? '请选择本局题词' : '正在读取题词…'
         : '开始游戏后选择题词';
@@ -290,8 +347,9 @@ export function createDrawAdmin({ startSession, onSession, onRefreshFailure, onR
     }
   }
 
-  return { syncSession, start, refreshHostState, refreshCategories: refreshDrawCategories,
-    dispose() { disposed = true; syncDrawClockTimer(); } };
+  return { syncSession, start, syncHostState, needsHostState,
+    beginConnection() { connectionGeneration++; }, refreshCategories: refreshDrawCategories,
+    dispose() { disposed = true; hostRead = null; syncDrawClockTimer(); } };
 }
 
 function byId(id) {

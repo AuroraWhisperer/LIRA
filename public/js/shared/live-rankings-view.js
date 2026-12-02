@@ -165,9 +165,11 @@ export function createRankingsView(host, { scrollable = false, statusExternallyR
   }
   function update(data, appearance = config) {
     const bottomAnchors = getBottomAnchors();
-    snapshot = data;
     config = { ...rankingDefaults(), ...appearance };
     const key = JSON.stringify(config);
+    const contextChanged = key !== configKey || snapshot?.room?.roomId !== data?.room?.roomId
+      || snapshot?.status !== data?.status || snapshot?.message !== data?.message;
+    snapshot = data;
     if (key !== configKey) {
       configKey = key; pageStarted = now();
       host.dataset.theme = config.theme;
@@ -180,6 +182,9 @@ export function createRankingsView(host, { scrollable = false, statusExternallyR
       if (!config[RANKING_FLAGS[board.id]]) continue;
       visible.add(board.id);
       const card = cards.get(board.id) || createCard(board.id);
+      // A disconnected scene can mark the same published board stale locally.
+      if (!contextChanged && !card.root.hidden && board.version && board.version === card.board?.version
+        && board.status === card.board.status) continue;
       setHidden(card.root, false); card.board = board;
       write(card.title, board.title);
       if (card.configure) writeAttribute(card.configure, 'aria-label', `配置${board.title}直播画面`);

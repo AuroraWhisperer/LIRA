@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
+const { atomicWrite } = require('../shared/atomic-write');
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const indexes = new Map();
 
@@ -19,21 +20,6 @@ function validateIndex(index) {
       || !pack.styles.length || pack.styles.some(style => !UUID.test(style?.id) || typeof style.type !== 'string'))
     || new Set(index.packages.map(pack => pack.id)).size !== index.packages.length) throw unavailable();
   return index;
-}
-
-function atomicWrite(root, filename, text) {
-  fs.mkdirSync(root, { recursive: true });
-  const temporary = path.join(root, `${randomUUID()}.tmp`);
-  try {
-    fs.writeFileSync(temporary, text, { flag: 'wx', mode: 0o600, flush: true });
-    for (let attempt = 0; ; attempt++) {
-      try { fs.renameSync(temporary, path.join(root, filename)); break; }
-      catch (error) {
-        if (attempt >= 4 || !['EPERM', 'EBUSY'].includes(error.code)) throw error;
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50 * (attempt + 1));
-      }
-    }
-  } finally { fs.rmSync(temporary, { force: true }); }
 }
 
 function createComponentStyleIndex(root) {

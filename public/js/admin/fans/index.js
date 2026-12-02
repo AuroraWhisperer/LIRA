@@ -137,6 +137,7 @@ function createFanUi() {
       state.profile = null;
       state.selection++;
       state.tab = 'overview';
+      get('fanPageError').hidden = true;
       get('fanRosterHelp').hideTooltip?.();
       get('fanRosterHelp').hidden = true;
       get('fanRosterResult').textContent = '';
@@ -298,6 +299,7 @@ function createFanUi() {
   }
 
   async function filterList() {
+    clearTimeout(searchTimer);
     if (!state.contextId) return load({ refreshReminders: false });
     const sequence = state.sequence;
     if (state.expiry.badges.length && expiryIsStale()) {
@@ -353,8 +355,21 @@ function createFanUi() {
     const contextChanged = contextId !== state.contextId;
     const currentRows = contextChanged ? action === 'open' : revision === listRevision;
     if (sequence !== state.sequence || !currentRows) return;
-    state.profiles = data.profiles;
     state.settings = data.settings;
+    if (contextChanged && revision !== listRevision) {
+      // A filter submitted during open used the old account. Read its rows in the new context.
+      const latest = listPayload();
+      const sameQuery = latest.query.trim().toLocaleLowerCase() === payload.query.trim().toLocaleLowerCase();
+      const sameFilters = latest.filters.length === payload.filters.length &&
+        latest.filters.every(filter => payload.filters.includes(filter));
+      if (!sameQuery || !sameFilters || latest.archived !== payload.archived) {
+        clearTimeout(searchTimer);
+        state.profiles = [];
+        state.listStatus = 'loading';
+        return readList(sequence, latest);
+      }
+    }
+    state.profiles = data.profiles;
     state.listStatus = 'ready';
     renderList();
     return true;
@@ -656,13 +671,15 @@ function createFanUi() {
       return;
     }
     if (name.startsWith('reminder-')) {
+      const selection = state.selection;
+      const profileId = element.dataset.profileId;
       await request('reminder-state', {
-        profileId: element.dataset.profileId,
+        profileId,
         key: element.dataset.reminderKey,
         status: name.slice(9),
       });
       reminderRevision++;
-      await Promise.all([loadReminders(), readList(state.sequence, listPayload())]);
+      await Promise.all([loadReminders(), readList(state.sequence, listPayload()), refreshSelected(profileId, selection)]);
       return;
     }
     if (!state.profile) return;

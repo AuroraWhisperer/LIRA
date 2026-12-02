@@ -256,3 +256,18 @@ test('blind box analysis bounds pagination and ignores unsupported sort fields',
   assert.equal(result.items.length, 1);
   assert.equal(f.db.giftDb.prepare('SELECT COUNT(*) AS count FROM gift_events').get().count, 3);
 });
+
+test('record pages use rounded sort values and cleaned viewer ties before reading prize names', () => {
+  let namesRead = 0;
+  const rows = [[4, 'Zoe', 1.004], [3, 'A  Li', 1.002], [2, 'A Li', 1.004], [1, 'Amy', 3]].map(
+    ([id, user_name, blind_profit]) => ({
+      id, user_name, blind_profit,
+      get gift_name() { namesRead++; return `Prize ${id}`; },
+    }),
+  );
+  const result = getBlindBoxAnalysis({ queryStore: { listBlindBoxRows: () => rows } }, {
+    view: 'records', sort: 'profit', page: 2, limit: 2,
+  });
+  assert.deepEqual(result.items.map(item => item.giftName), ['Prize 2', 'Prize 4']);
+  assert.equal(namesRead, 2);
+});

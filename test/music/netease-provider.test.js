@@ -222,6 +222,24 @@ test('NetEase embedded liked pages only wait for a network slot when they need a
   assert.equal(enriched.coverUrl, cover);
 });
 
+test('NetEase liked cursors cross a filtered page and stop on a full final page', async () => {
+  const songs = [1, 2, 3, 4].map(id => ({ id, name: id > 2 ? `Song ${id}` : '', al: { picUrl: 'about:blank' } }));
+  for (const playlist of [{ trackIds: songs.map(song => song.id) }, { tracks: songs }]) {
+    const provider = createProvider();
+    provider.getLikedPlaylistId = async () => '12';
+    provider.requestJson = async (pathname, params) => pathname === indexPath
+      ? { playlist } : { songs: JSON.parse(params.ids).map(id => songs[Number(id) - 1]) };
+    const page = offset => getMusicHomeContent({ get: () => provider },
+      { platform: 'netease', action: 'liked', limit: 2, loadingSession: 'filtered', offset });
+    const first = await page(0);
+    assert.equal(first.tracks.length, 0);
+    assert.equal(first.nextOffset, 2);
+    const last = await page(first.nextOffset);
+    assert.deepEqual(last.tracks.map(track => track.sourceTrackId), ['3', '4']);
+    assert.equal(last.nextOffset, null);
+  }
+});
+
 test('NetEase playlist loading rejects incomplete indices and missing song details', async () => {
   const provider = createProvider();
   for (const playlist of [{ trackCount: 200, tracks: [{ id: 1 }] }, { trackCount: 200, trackIds: [] }]) {
@@ -415,7 +433,7 @@ test('Netease lyrics retain YRC timing, spaces and literal parentheses when LRC 
   provider.requestJson = async () => ({
     lrc: { lyric: '[00:01.40]Hello world\n[00:04.50]下一句' },
     tlyric: { lyric: '[00:01.40]旧译文' },
-    yrc: { lyric: '[1000,2000](1000,700,0)Hello (echo) (1700,1300,0)(world)\n[4000,1000](4000,1000,0)下一句' },
+    yrc: { lyric: '[1000,2000](1000,650,0)Hello (echo)(1650,50,0) (1700,1300,0)(world)\n[4000,1000](4000,1000,0)下一句' },
     ytlrc: { lyric: '[00:01.00]你好世界' },
     yromalrc: { lyric: '[00:04.00]xia yi ju' },
   });
@@ -425,7 +443,8 @@ test('Netease lyrics retain YRC timing, spaces and literal parentheses when LRC 
   assert.equal(result.lines[0].text, 'Hello (echo) (world)');
   assert.equal(result.lines[0].translation, '你好世界');
   assert.deepEqual(result.lines[0].words, [
-    { startMs: 1000, endMs: 1700, text: 'Hello (echo) ' },
+    { startMs: 1000, endMs: 1650, text: 'Hello (echo)' },
+    { startMs: 1650, endMs: 1700, text: ' ' },
     { startMs: 1700, endMs: 3000, text: '(world)' },
   ]);
   assert.equal(result.lines[1].roma, 'xia yi ju');
@@ -784,6 +803,25 @@ test('Netease provider checks the complete playlist track id list', async () => 
 
   assert.equal(await provider.playlistContainsTrack('123456', { sourceTrackId: '789012' }), true);
   assert.equal(await provider.playlistContainsTrack('123456', { sourceTrackId: '345678' }), false);
+});
+
+test('NetEase playlist picker preserves positive index hits and marks contradictory misses unknown', async () => {
+  const provider = createProvider();
+  const indexes = {
+    '1': { trackCount: 2, trackIds: [101, 102] },
+    '2': { trackCount: 2, trackIds: [{ id: 102 }] },
+    '3': { trackCount: 2, trackIds: [101] },
+    '4': { trackCount: 1, trackIds: [101, 103] },
+  };
+  provider.getCreatedPlaylists = async () => Object.keys(indexes).map(id => ({ id }));
+  provider.requestJson = async (pathname, { id }) => {
+    assert.equal(pathname, indexPath);
+    return { playlist: indexes[id] };
+  };
+  const result = await getMusicHomeContent({ get: () => provider }, {
+    platform: 'netease', action: 'created-playlists', track: { sourceTrackId: '102' },
+  });
+  assert.deepEqual(result.playlists.map(row => row.containsTrack), [true, true, null, null]);
 });
 
 test('NetEase membership uses complete embedded tracks and retries a truncated playlist', async () => {

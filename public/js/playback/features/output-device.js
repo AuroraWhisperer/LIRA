@@ -200,8 +200,11 @@ export function getPlaybackOutput(audio, options = {}) {
   const unsubscribe = bridge?.onState((state) => {
     if (state.revision && state.revision < assistantRevision) return;
     assistantRevision = state.revision || assistantRevision;
-    recoveryPending = Boolean(state.internalSource && state.pendingRecovery && state.recoveryDeferred !== true);
-    processing = Boolean(state.starting || state.internalSource && state.running || recoveryPending);
+    const nextRecovery = Boolean(state.internalSource && state.pendingRecovery && state.recoveryDeferred !== true);
+    const nextProcessing = Boolean(state.starting || state.internalSource && state.running || nextRecovery);
+    if (nextRecovery === recoveryPending && nextProcessing === processing) return;
+    recoveryPending = nextRecovery;
+    processing = nextProcessing;
     applyDeferred();
     publish();
   });
@@ -213,16 +216,22 @@ export function getPlaybackOutput(audio, options = {}) {
     select,
     refresh,
     subscribe(listener) { listeners.add(listener); listener(snapshot()); return () => listeners.delete(listener); },
-    async prepare() {
-      await waitForOutput();
-      if (blocked) throw new Error('内置播放器输出通道不可用，请到「百宝箱 → 设置」重新选择。');
-      try { await native?.prepare(); }
-      catch {
-        blocked = true;
-        audio.pause();
-        message = '输出设备无法启动，请重新选择输出通道。';
-        publish();
-        throw new Error(message);
+    async prepare(onReady) {
+      for (;;) {
+        const request = revision;
+        await pending;
+        if (request !== revision) continue;
+        if (blocked || disposed) throw new Error('内置播放器输出通道不可用，请到「百宝箱 → 设置」重新选择。');
+        try { await native?.prepare(); }
+        catch {
+          if (request !== revision) continue;
+          blocked = true;
+          audio.pause();
+          message = '输出设备无法启动，请重新选择输出通道。';
+          publish();
+          throw new Error(message);
+        }
+        if (request === revision && !blocked) return onReady?.();
       }
     },
     async lockWhile(task) {
@@ -254,8 +263,8 @@ export function getPlaybackOutput(audio, options = {}) {
   return output;
 }
 
-export function preparePlaybackOutput(audio) {
-  return getPlaybackOutput(audio).prepare();
+export function preparePlaybackOutput(audio, onReady) {
+  return getPlaybackOutput(audio).prepare(onReady);
 }
 
 export function withPlaybackOutputLocked(audio, task) {

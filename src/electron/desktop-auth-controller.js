@@ -287,6 +287,7 @@ function createDesktopAuthController({ BrowserWindow, shell, getMainWindow, getD
     getBilibiliSessionState,
     getBilibiliAccountProfile,
     getBilibiliCookieHeader,
+    getBilibiliUploadCookie: bilibiliAuth.getBilibiliUploadCookie,
     getBilibiliUid,
     getBilibiliSessionRevision,
     getBilibiliRequestIdentity,

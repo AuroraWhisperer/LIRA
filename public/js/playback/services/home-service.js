@@ -3,8 +3,13 @@
 'use strict';
 
 import { assertApiResponse } from '../../shared/json-response.js';
+import { MAX_MUSIC_HOME_PAGE, PERSONALIZED_PAGE_SIZE, feedPageOptions } from '../../shared/music-feed-page.js';
 import { getHomeActionTitle } from '../utils.js';
-import { CACHEABLE_ACTIONS, PERSONALIZED_PAGE_SIZE } from '../content/loader.js';
+import { CACHEABLE_ACTIONS, FEED_ACTIONS } from '../content/loader.js';
+
+export function isKugouAccessDenied(platform, error) {
+  return platform === 'kugou' && [401, 403, 409].includes(error?.status);
+}
 
 /**
  * 首页服务类
@@ -27,6 +32,7 @@ export class HomeService {
   }
 
   _beginRequest() {
+    if (this.state?.selectedSource === 'kugou') this.contentLoader?.clearHomeContent();
     this._openingContent = null;
     this._requestGeneration += 1;
     return this._requestGeneration;
@@ -40,11 +46,18 @@ export class HomeService {
     return { stale: true };
   }
 
-  _setContent({ items, itemType, action, nextPage }) {
+  _handleReadError(generation, error) {
+    if (!this._isCurrentRequest(generation)) return this._staleResult();
+    if (isKugouAccessDenied(this.state?.selectedSource, error)) this.clearHomeState();
+    else this.onError(error);
+    throw error;
+  }
+
+  _setContent({ items, itemType, action, page = 1, nextPage }) {
     this.homeItems = items;
     this.homeItemType = itemType;
     this.homeAction = action;
-    this.homePage = 1;
+    this.homePage = page;
     this.nextDailyPage = nextPage;
   }
 
@@ -61,14 +74,15 @@ export class HomeService {
   /**
    * 加载首页内容
    * @param {string} action - 动作类型
+   * @param {number} [page] - 从详情返回时重新读取的页码
    * @returns {Promise<Object>} {items, itemType, action}
    */
-  loadContent(action) {
-    return this._trackOpening(action, undefined, this._loadContent(action));
+  loadContent(action, page) {
+    return this._trackOpening(action, undefined, this._loadContent(action, page));
   }
 
-  async _loadContent(action) {
-    const generation = this._beginRequest();
+  async _loadContent(action, page) {
+    const generation = this.state?.selectedSource === 'kugou' ? this.clearHomeState() : this._beginRequest();
 
     // 本地历史记录特殊处理
     if (action === 'recent') {
@@ -82,6 +96,7 @@ export class HomeService {
 
     try {
       const result = await this.contentLoader.loadHomeContent(action, {
+        page,
         requestGeneration: generation,
       });
       if (!this._isCurrentRequest(generation) || result?.stale) {
@@ -145,6 +160,8 @@ export class HomeService {
     }
 
     const previousState = this.getHomeState();
+    // KuGou Back rereads the directory. Keep only the selected playlist for the active playback context.
+    if (this.state.selectedSource === 'kugou') previousState.items = [playlist];
 
     try {
       const result = await this.contentLoader.loadHomeContent('playlist-tracks', {
@@ -166,9 +183,7 @@ export class HomeService {
         title: playlist.title || playlist.id,
       };
     } catch (error) {
-      if (!this._isCurrentRequest(generation)) return this._staleResult();
-      this.onError(error);
-      throw error;
+      return this._handleReadError(generation, error);
     }
   }
 
@@ -180,6 +195,7 @@ export class HomeService {
   getPlaylistRemovalTarget(action) {
     if (action !== 'liked' && action !== 'playlist-tracks') return null;
     const platform = this.state.selectedSource;
+    if (platform === 'kugou') return null;
     const playlist = action === 'liked' ? { id: 'liked' } : this.getCurrentPlaylist();
     if (!playlist) return null;
     if (platform === 'qq' && action === 'playlist-tracks' &&
@@ -253,14 +269,12 @@ export class HomeService {
 
         return this.getHomeState();
       } catch (error) {
-        if (!this._isCurrentRequest(generation)) return this._staleResult();
-        this.onError(error);
-        throw error;
+        return this._handleReadError(generation, error);
       }
     }
 
     // —— 推荐/每日/电台：翻页换一批 ——
-    if (!['personalized', 'daily', 'radio'].includes(action)) {
+    if (!FEED_ACTIONS.has(action)) {
       throw new Error('当前内容不支持刷新');
     }
 
@@ -268,8 +282,10 @@ export class HomeService {
     let nextPage = this.homePage + 1;
     if (action === 'daily' && platform === 'qq' && this.nextDailyPage !== undefined) {
       nextPage = this.nextDailyPage;
-    } else if (action === 'personalized' && platform === 'netease' &&
-      (this.homeItems.length < PERSONALIZED_PAGE_SIZE || this.homePage >= 50)) {
+    } else if (action === 'personalized' && (
+      (platform === 'netease' && this.homeItems.length < PERSONALIZED_PAGE_SIZE) ||
+      ((platform === 'netease' || platform === 'kugou') && this.homePage >= MAX_MUSIC_HOME_PAGE)
+    )) {
       nextPage = 1;
     }
 
@@ -281,9 +297,7 @@ export class HomeService {
         body: JSON.stringify({
           platform,
           action,
-          limit: action === 'personalized' ? PERSONALIZED_PAGE_SIZE : 100,
-          page: nextPage,
-          refresh: true,
+          ...feedPageOptions(action, nextPage),
         }),
       });
 
@@ -308,9 +322,8 @@ export class HomeService {
 
       return this.getHomeState();
     } catch (error) {
-      if (!this._isCurrentRequest(generation)) return this._staleResult();
-      this.onError(error);
-      throw error;
+      if (this.state.selectedSource !== platform) return this._staleResult();
+      return this._handleReadError(generation, error);
     }
   }
 
@@ -380,11 +393,13 @@ export class HomeService {
    * 清空首页状态
    */
   clearHomeState() {
-    this._beginRequest();
-    this.homeItems = [];
-    this.homeItemType = '';
-    this.homeAction = '';
-    this.homePage = 1;
+    const generation = this._beginRequest();
+    this._setContent({ items: [], itemType: '', action: '' });
+    if (this.state?.selectedSource === 'kugou') {
+      this._currentPlaylistId = '';
+      this.clearHistory();
+    }
+    return generation;
   }
 
   /**
@@ -400,12 +415,13 @@ export class HomeService {
    * @returns {Object|null}
    */
   goBack() {
-    this._beginRequest();
-    if (this.drawerHistory.length === 0) {
-      return null;
-    }
-
     const previous = this.drawerHistory.pop();
+    if (previous && this.state?.selectedSource === 'kugou') {
+      this.clearHomeState();
+      return { action: previous.action, page: previous.page, reload: true };
+    }
+    this._beginRequest();
+    if (!previous) return null;
 
     this.homeItems = previous.items;
     this.homeItemType = previous.itemType;

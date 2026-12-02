@@ -1,5 +1,6 @@
 import { setEditorPageContext } from './danmaku-editor-pagination.js';
 import { createAutosave } from './settings-autosave.js';
+import { observeLicenseState } from './authorized-account.js';
 
 export function initDanmakuViewerNames({
   documentRef = globalThis.document,
@@ -228,17 +229,16 @@ export function initDanmakuViewerNames({
   get('BlockedWordsSave').addEventListener('click', saveBlockedWords);
   get('Refresh').addEventListener('click', refresh);
   root.addEventListener('fixed-reply:select', select);
-  const unsubscribe = bridge?.onStateChanged?.(account);
-  const initial = generation;
-  Promise.resolve(bridge?.getState?.()).then((snapshot) => {
-    if (generation === initial) account(snapshot);
-  }).catch(() => { if (!disposed && generation === initial) { notice = '账号信息读取失败，请重新连接账号。'; controls(); } });
+  const { unsubscribe } = observeLicenseState(bridge, account, () => {
+    notice = '账号信息读取失败，请重新连接账号。';
+    controls();
+  });
   controls();
   function dispose() {
     disposed = true;
     autosave.dispose();
     generation++;
-    unsubscribe?.();
+    unsubscribe();
     root.removeEventListener('fixed-reply:select', select);
     windowRef.removeEventListener('pagehide', dispose);
   }

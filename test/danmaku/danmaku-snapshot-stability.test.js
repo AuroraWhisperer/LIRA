@@ -76,7 +76,7 @@ async function fixture({ scene = false } = {}) {
     addEventListener(name, callback) {
       this.listeners[name] = callback;
     }
-    emit(name, value) {
+    emit(name, value = { type: name, timeStamp: now }) {
       this.listeners[name]?.(value);
     }
   }
@@ -260,6 +260,9 @@ test('local SC deletion removes rendered and queued cards without rebuilding adj
   f.flush();
   assert.deepEqual(f.root.children, [retained]);
   assert.equal(f.root.replacements, replacements);
+  f.append(queued);
+  f.flush();
+  assert.equal(f.root.children.length, 2, 'a removed queued ID can be delivered again');
 });
 
 test('cloud SC deletion removes rendered and queued cards without rebuilding adjacent messages', async () => {
@@ -340,6 +343,7 @@ test('reconnect restores new snapshot contents, and the message window remains b
   f.flush();
   f.sockets[0].emit('close');
   f.advance(800);
+  assert.equal(f.sockets.length, 2);
   f.sockets.at(-1).emit('open');
   f.snapshot([first, message('two')]);
   f.flush();
@@ -353,4 +357,9 @@ test('reconnect restores new snapshot contents, and the message window remains b
   f.snapshot(items);
   f.flush();
   assert.equal(f.root.children.at(-1), retained);
+  f.append(items[0]);
+  f.append(items[0]);
+  f.flush();
+  assert.equal(f.root.children.length, 50);
+  assert.equal(f.root.children.at(-2), retained, 'eviction releases the ID for one new delivery');
 });

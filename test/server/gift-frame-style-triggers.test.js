@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 const { createScratchDirectory } = require('../helpers/scratch-directory');
-const { migrateGiftFrameStyleTriggers, listGiftFrameTriggerStyleIds } = require('../../src/server/gift-frame-style-triggers');
+const { migrateGiftFrameStyleTriggers, listGiftFrameTriggerStyleIds, patchGiftFrameStyleTrigger } = require('../../src/server/gift-frame-style-triggers');
 const { createComponentStyleStore } = require('../../src/storage/component-style-store');
 
 const id = (digit) => `${digit.repeat(8)}-${digit.repeat(4)}-4${digit.repeat(3)}-8${digit.repeat(3)}-${digit.repeat(12)}`;
@@ -20,6 +20,25 @@ function settingsStore(values) {
   const settings = { giftFrameStyleTriggers: '', ...values };
   return { settings, getSettings: () => ({ ...settings }), setSetting: (key, value) => { settings[key] = value; } };
 }
+
+test('card and canvas patches merge into the live per-style settlement thresholds', t => {
+  const { buildGiftFrameStyleEvent } = require('../../src/bilibili/gift/frame-config');
+  const dataDir = createScratchDirectory('gift-frame-editors-', t);
+  const ids = [id('2'), id('3')];
+  writeLibrary(dataDir, [{ id: id('1'), styles: ids.map(id => ({ id, type: 'gift-frame', config: { mediaStyle: { id } } })) }]);
+  const settings = { giftFrameStyleTriggers: '{}' };
+  const ctx = { system: { dataDir }, settings: { get: () => settings, setMany: patch => Object.assign(settings, patch) } };
+  patchGiftFrameStyleTrigger(ctx, ids[0], { enabled: true });
+  patchGiftFrameStyleTrigger(ctx, ids[1], { enabled: true, thresholdRmb: '0' });
+  patchGiftFrameStyleTrigger(ctx, ids[0], { thresholdRmb: '16' });
+  const matches = (total_price, detection_status = 'final') =>
+    buildGiftFrameStyleEvent({ id: 8, total_price, detection_status }, settings, ids)?.styleIds || [];
+  assert.deepEqual(matches(16), ids);
+  assert.deepEqual(matches(15.99), [ids[1]]);
+  assert.deepEqual(matches(0), []);
+  assert.deepEqual(matches(16, 'progress'), []);
+  assert.throws(() => patchGiftFrameStyleTrigger(ctx, id('4'), { enabled: true }));
+});
 
 test('upgrade copies the shared 林间花信 trigger to existing imported media styles once', (t) => {
   const directory = createScratchDirectory('gift-frame-triggers-', t);

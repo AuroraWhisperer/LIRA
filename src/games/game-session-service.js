@@ -252,7 +252,8 @@ function createGameSessionService(options = {}) {
 
   function getHostState() {
     materializeDrawGuessDeadline();
-    return session?.game === 'draw-guess' ? drawGuess.getHostDrawGuessState(session.state) : null;
+    return session?.game === 'draw-guess'
+      ? { sessionId: session.sessionId, ...drawGuess.getHostDrawGuessState(session.state) } : null;
   }
 
   function listDrawGuessCategories() {

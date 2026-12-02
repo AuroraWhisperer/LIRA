@@ -17,7 +17,7 @@
               <h3 id="giftDropTitle">礼物掉落<span class="gift-effect-tag">内置</span><lira-help>收到礼物后从画面顶部掉落并堆积在底部。每次送礼结算触发一批，掉落张数按设定的「掉落数量」生成（不乘送礼连击份数），到时间后自动消失。同屏最多容纳 400 个图标，尺寸按 1920×1080 画布比例缩放。</lira-help></h3>
               <div class="gift-motion-source"><button id="giftDropCopyBtn" class="copy-url" type="button" aria-label="复制礼物掉落浏览器源地址" title="点击复制浏览器源地址"></button></div>
             </div>
-            <div class="gift-motion-actions">
+            <div class="gift-effect-head-actions">
               <label class="gift-frame-switch switch-control gift-effect-switch"><input id="giftDropEnabled" type="checkbox" aria-label="启用礼物掉落" /><span class="switch-track"></span><span>启用</span></label>
               <button id="giftDropPreviewBtn" class="secondary" type="button">预览</button>
             </div>
@@ -33,7 +33,7 @@
               <h3 id="giftSwingTitle">礼物摇摇乐<span class="gift-effect-tag">内置</span><lira-help>收到礼物后在画面底部升起摇摆立牌，随节奏左右摇晃、上下起伏，到时间后自动收起。可自由开关送礼人、礼物名和数量，也能和「礼物掉落」同时开启。尺寸按 1920×1080 画布比例缩放。</lira-help></h3>
               <div class="gift-motion-source"><button id="giftSwingCopyBtn" class="copy-url" type="button" aria-label="复制礼物摇摇乐浏览器源地址" title="点击复制浏览器源地址"></button></div>
             </div>
-            <div class="gift-motion-actions">
+            <div class="gift-effect-head-actions">
               <label class="gift-frame-switch switch-control gift-effect-switch"><input id="giftSwingEnabled" type="checkbox" aria-label="启用礼物摇摇乐" /><span class="switch-track"></span><span>启用</span></label>
               <button id="giftSwingPreviewBtn" class="secondary" type="button">预览</button>
             </div>
@@ -47,40 +47,38 @@
             <img id="giftFrameThumb" class="gift-effect-thumb" alt="" hidden />
             <span id="giftFrameIcon" class="gift-effect-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 3.5 7.5v9L12 21l8.5-4.5v-9L12 3Z"/><path d="m3.5 7.5 8.5 4.5 8.5-4.5M12 12v9"/></svg></span>
             <div class="gift-effect-card-title">
-              <h3 id="giftFrameSettingsTitle">林间花信<span id="giftFrameTag" class="gift-effect-tag">样式包</span></h3>
-              <p>全屏花叶感谢动画，每次 8 秒，显示观众头像、礼物和数量。 <lira-help>连续触发会依次播放，最多排队 50 条；队列已满时忽略新的触发，已排队的不会过期。</lira-help></p>
+              <h3 id="giftFrameSettingsTitle">林间花信<span id="giftFrameTag" class="gift-effect-tag">样式包</span><lira-help>每次播放 8 秒，显示观众头像、礼物和数量。连续触发时依次播放，最多排队 50 条。队列满时忽略新的触发，已排队的不会过期。在画布中预览会选中同款图层并播放示例，当前草稿中没有时会新建图层。</lira-help></h3>
             </div>
-            <label class="gift-frame-switch switch-control gift-effect-switch"><input id="giftFrameEnabled" type="checkbox" aria-label="启用林间花信" /><span class="switch-track"></span><span>启用</span></label>
+            <div class="gift-effect-head-actions">
+              <label class="gift-frame-switch switch-control gift-effect-switch"><input id="giftFrameEnabled" type="checkbox" aria-label="启用林间花信" /><span class="switch-track"></span><span>启用</span></label>
+              <button id="giftFramePreviewBtn" class="secondary" type="button">在画布中预览</button>
+            </div>
           </header>
           <div class="gift-effect-fields">
             <label class="gift-effect-field"><span class="gift-effect-field-label">触发金额</span><span class="lira-number-field gift-effect-threshold"><input id="giftFrameThresholdRmb" aria-label="触发金额（元及以上）" aria-describedby="giftEffectThresholdHelp" type="number" min="0" step="0.01" inputmode="decimal" value="20" /><span class="lira-number-field-unit" aria-hidden="true">元及以上</span></span></label>
-            <div class="gift-effect-sample" role="group" aria-labelledby="giftFramePreviewTitle">
-              <span id="giftFramePreviewTitle" class="gift-effect-sample-label">预览示例 <lira-help>只用于「在画布中预览」，不会保存。</lira-help></span>
-              <div class="gift-effect-sample-fields">
-                <label class="gift-effect-field"><span class="gift-effect-field-label">观众</span><input id="giftFramePreviewUser" type="text" value="观众A" maxlength="80" /></label>
-                <label class="gift-effect-field"><span class="gift-effect-field-label">礼物</span><input id="giftFramePreviewGift" type="text" value="林间花信" maxlength="80" /></label>
-                <label class="gift-effect-field"><span class="gift-effect-field-label">数量</span><input id="giftFramePreviewNum" class="gift-effect-sample-count" type="number" min="1" step="1" value="2" /></label>
-              </div>
-            </div>
+            <label class="gift-effect-field"><span class="gift-effect-field-label">示例观众</span><input id="giftFramePreviewUser" type="text" value="观众A" maxlength="80" /></label>
+            <label class="gift-effect-field"><span class="gift-effect-field-label">示例礼物</span><input id="giftFramePreviewGift" type="text" value="林间花信" maxlength="80" /></label>
+            <label class="gift-effect-field"><span class="gift-effect-field-label">示例数量</span><input id="giftFramePreviewNum" type="number" min="1" step="1" value="2" /></label>
           </div>
           <p id="giftFrameStyleState" class="hint gift-effect-notice" role="status" hidden></p>
           <footer class="gift-effect-card-foot">
             <p id="giftFrameSaveState" class="hint gift-frame-status" role="status" aria-live="polite"></p>
             <div class="gift-effect-actions">
               <span id="giftFrameStyleActions" class="gift-effect-style-actions"></span>
-              <button id="giftFramePreviewBtn" class="secondary" type="button">在画布中预览</button>
-              <button id="giftFrameSaveBtn" class="primary" type="button">保存设置</button>
+              <button id="giftFrameSaveBtn" class="primary" type="button" hidden>重试保存</button>
             </div>
           </footer>
         </section>
-        <section id="giftFrameAddStyle" class="gift-effect-add" aria-labelledby="giftFrameAddTitle">
-          <span class="gift-effect-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span>
-          <div class="gift-effect-add-copy">
-            <h3 id="giftFrameAddTitle">添加样式</h3>
-            <p>导入作者提供的 ZIP 样式包（如「林间花信」，无需解压），或图片、视频、网页素材。添加后会作为新的一项出现在上方，单独开启和设置。</p>
-          </div>
+        <div id="giftFrameAddStyle" class="gift-effect-add">
+          <template>
+            <span class="gift-effect-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span>
+            <span class="gift-effect-add-copy">
+              <strong id="giftFrameAddTitle">添加样式</strong>
+              <span class="gift-effect-add-hint" hidden>选择 ZIP（无需解压）、图片、视频、CSS 或网页素材。导入单个样式会打开当前画布草稿。</span>
+            </span>
+          </template>
           <div id="giftFrameStyleLibrary" class="gift-effect-library"></div>
-        </section>
+        </div>
       </div>
     </div>
   </div>

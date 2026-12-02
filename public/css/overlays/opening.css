@@ -611,9 +611,34 @@ body.opening-disabled,
 .opening-pixel { image-rendering: pixelated; }
 .opening-stage[data-style='pixel-cassette'] { background: #f6dce5; animation: none; }
 .opening-stage[data-style='moonlit-fan'] { background: #f0f4fa; animation: none; }
+.opening-stage[data-style='bunny-loading'] { background: #e7e0fa; animation: none; }
 .opening-stage[data-style='pixel-cassette'] > .opening-pixel,
 .opening-stage[data-style='moonlit-fan'] > .opening-moon-fan { display: block; }
-.opening-stage:is([data-style='pixel-cassette'], [data-style='moonlit-fan']) > :is(
+.opening-stage:is([data-style='pixel-cassette'], [data-style='moonlit-fan'], [data-style='bunny-loading']) > :is(
   .opening-backdrop, .opening-particles, .opening-eq, .opening-copy,
   .opening-character, .opening-notes, .opening-footer
 ) { display: none; }
+
+.opening-bunny,
+.opening-bunny-stage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.opening-bunny-logo,
+.opening-bunny-pet {
+  position: absolute;
+}
+.opening-bunny-logo {
+  aspect-ratio: 2;
+}
+.opening-bunny :is(.opening-bunny-logo, .opening-bunny-pet) > :is(img, video, canvas) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.opening-bunny .opening-bunny-pet[data-original-rabbit] > img { object-fit: fill; }
+.opening-bunny .is-green-keyed > :is(img, video, canvas) { filter: url('#opening-bunny-green'); }

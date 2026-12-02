@@ -70,7 +70,7 @@ function createView(root) {
 }
 
 export function renderHeartBoxCollection(root, data, { displayStyle = 'task', backgroundStyle = 'white', showRewards = true } = {}) {
-  root.hidden = !data;
+  if (root.hidden !== !data) root.hidden = !data;
   if (!data) return;
   let view = views.get(root);
   if (!view) {
@@ -78,7 +78,12 @@ export function renderHeartBoxCollection(root, data, { displayStyle = 'task', ba
     views.set(root, view);
   }
   const compact = displayStyle === 'compact';
-  root.dataset.background = Object.hasOwn(HEART_COLLECTION_BACKGROUNDS, backgroundStyle) ? backgroundStyle : 'white';
+  const background = Object.hasOwn(HEART_COLLECTION_BACKGROUNDS, backgroundStyle) ? backgroundStyle : 'white';
+  const displayKey = JSON.stringify([compact, background, showRewards, data.count, data.target, data.status, data.completed,
+    data.stages.map(stage => [stage.target, stage.unlocked, stage.multiplier, stage.castles])]);
+  if (view.displayKey === displayKey) return;
+  view.displayKey = displayKey;
+  root.dataset.background = background;
   root.classList.toggle('is-compact', compact);
   root.classList.toggle('is-ended', data.status === 'ended');
   root.classList.toggle('is-complete', data.completed);

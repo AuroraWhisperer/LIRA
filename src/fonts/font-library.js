@@ -144,8 +144,8 @@ function createFontLibrary({ dataDir, publicDir, fonts = catalog.fonts, fetch, t
   }
 
   function stylesheet() {
+    const cachedFaces = resources && resources.getState().status !== 'idle';
     return fonts.flatMap(font => {
-      const cachedFaces = resources && resources.getState().status !== 'idle';
       const ready = cachedFaces ? font.bundled.length > 0 && font.bundled.every(file => resources.resolveAsset(`fonts/${file.path}`))
         : bundled.has(font.id) && !installed[font.id];
       const faces = ready ? font.bundled.map(file => ({

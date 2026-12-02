@@ -48,7 +48,7 @@ Node测试沿用仓库runner或 `node --experimental-vm-modules --test <所属�
 
 E2复用已有干净检出 `tmp/v6.1.5-server-contract`，固定HEAD为锁文件中的 `67119e81a3f5f49470ed2b191f6552556d0a704e`。设置本次进程 `LIRA_SERVER_ROOT` 后 `npm run verify:contracts` 的10份fixtures全部通过，锁文件未改。
 
-E1已确认：用户明确回复「暂无证书，保留为发布前待办」。本次不接入正式签名，后续仍由 [Windows签名计划](../windows-code-signing.md) 跟踪发布者、证书与执行策略；该计划和当前索引已按用户决定标为Deferred。CF-03只纠正旧gift-audit诊断页的支持范围和来源缓存限制，不新增入口、扩大授权或改写未支持的页面。
+E1已确认：用户明确回复「暂无证书，保留为发布前待办」。本次不接入正式签名，后续仍由 [Windows签名计划](https://github.com/AuroraWhisperer/LIRA/blob/v6.4.3/specs/plans/windows-code-signing.md) 跟踪发布者、证书与执行策略；该计划和当前索引已按用户决定标为Deferred。CF-03只纠正旧gift-audit诊断页的支持范围和来源缓存限制，不新增入口、扩大授权或改写未支持的页面。
 
 SS-03重新核对后不实施：现有Admin没有改密入口，退出清Cookie符合当前契约。新增账号撤销/改密命令和旧JWT失效规则属于新功能，风险依赖令牌复制等前提，不能将它冒充已存在的功能bug；按用户避免不必要代码的要求保留为审计后续建议。未增加HMAC版本、表结构、命令或强制重新登录；初始实施设想由此收窄。
 

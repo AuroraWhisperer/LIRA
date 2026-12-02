@@ -3,9 +3,10 @@
 const { dailyBotCommand } = require('../bilibili/danmaku/command-text');
 const { toSimplifiedChinese } = require('../shared/chinese-text');
 const { handleDanmakuMessage, logDanmakuCommand } = require('../bilibili/bilibili-message-handler');
+const { createNumberRangeReplyLimiter } = require('../bilibili/numbered-song-request');
 
 function createMessageApplication({ getSettings, getDefaultSettings, userRequestCooldown,
-  addQueueItem, cancelQueueItem, resolveSongRequest, pickRandomSong,
+  addQueueItem, cancelQueueItem, resolveSongRequest, lookupSongNumber, pickRandomSong,
   recordRequestResult, customReplies }) {
   const songRequests = {
     settings: getSettings,
@@ -14,6 +15,8 @@ function createMessageApplication({ getSettings, getDefaultSettings, userRequest
     addQueueItem,
     cancelQueueItem,
     resolveSongRequest,
+    lookupSongNumber,
+    allowNumberRangeReply: createNumberRangeReplyLimiter(),
     pickRandomSong,
   };
 

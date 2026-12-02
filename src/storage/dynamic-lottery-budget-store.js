@@ -47,12 +47,13 @@ function createRequestBudgetStore(db) {
     `,
   );
   const readRowStatement = db.prepare('SELECT * FROM lottery_request_budget WHERE scope_key = ?');
+  const separateHolds = readRowStatement.columns().some(column => column.name === 'manual_hold_reason');
   const saveRowStatement = db.prepare(
     `
       UPDATE lottery_request_budget
       SET request_times_json = ?, consecutive_count = ?,
           last_finished_at_ms = ?, earliest_resume_at_ms = ?,
-          hold_reason = ?, rate_limit_strikes = ?, updated_at_ms = ?
+          hold_reason = ?, rate_limit_strikes = ?, updated_at_ms = ?${separateHolds ? ', manual_hold_reason = ?' : ''}
       WHERE scope_key = ?
     `,
   );
@@ -67,6 +68,7 @@ function createRequestBudgetStore(db) {
   }
 
   function normalizeRow(row, nowMs) {
+    const deadline = Number(row.earliest_resume_at_ms);
     return {
       scopeKey: row.scope_key,
       times: parseTimes(row.request_times_json).filter(
@@ -74,36 +76,34 @@ function createRequestBudgetStore(db) {
       ),
       consecutiveCount: Number(row.consecutive_count),
       lastFinishedAtMs: Number(row.last_finished_at_ms),
-      earliestResumeAtMs: Number(row.earliest_resume_at_ms),
-      holdReason: row.hold_reason,
+      earliestResumeAtMs: deadline > nowMs ? deadline : 0,
+      holdReason: deadline > nowMs ? row.hold_reason : '',
+      manualHoldReason: row.manual_hold_reason ?? (deadline === 0 ? row.hold_reason : ''),
       rateLimitStrikes: Number(row.rate_limit_strikes),
     };
   }
 
   function saveRow(row, nowMs) {
+    // The standalone lottery_db still uses its original single-hold representation.
+    const legacyManual = !separateHolds && row.manualHoldReason;
     saveRowStatement.run(
       JSON.stringify(row.times),
       row.consecutiveCount,
       row.lastFinishedAtMs,
-      row.earliestResumeAtMs,
-      row.holdReason,
+      legacyManual ? 0 : row.earliestResumeAtMs,
+      legacyManual || row.holdReason,
       row.rateLimitStrikes,
       nowMs,
+      ...(separateHolds ? [row.manualHoldReason] : []),
       row.scopeKey,
     );
   }
 
   function evaluate(row, nowMs) {
-    if (row.holdReason && row.earliestResumeAtMs === 0) {
-      return { reason: row.holdReason, waitUntilMs: null };
+    if (row.manualHoldReason) {
+      return { reason: row.manualHoldReason, waitUntilMs: row.earliestResumeAtMs || null };
     }
-    let waitUntilMs = 0;
-    if (row.earliestResumeAtMs > nowMs) {
-      waitUntilMs = row.earliestResumeAtMs;
-    } else if (row.earliestResumeAtMs > 0) {
-      row.earliestResumeAtMs = 0;
-      row.holdReason = '';
-    }
+    let waitUntilMs = row.earliestResumeAtMs;
     if (row.times.length >= HOURLY_REQUEST_LIMIT) {
       waitUntilMs = Math.max(waitUntilMs, row.times[0] + HOUR_MS);
     }
@@ -158,6 +158,14 @@ function createRequestBudgetStore(db) {
     });
   }
 
+  function setCooldown(row, untilMs, reason) {
+    if (!separateHolds) row.manualHoldReason = '';
+    if (!separateHolds || untilMs >= row.earliestResumeAtMs) {
+      row.earliestResumeAtMs = untilMs;
+      row.holdReason = reason;
+    }
+  }
+
   function finish({ scope, finishedAtMs: rawFinishedAtMs, status, retryAfterMs }) {
     const finishedAtMs = normalizeMs(rawFinishedAtMs, 'request finish time');
     const statusCode = Number(status) || 0;
@@ -166,22 +174,21 @@ function createRequestBudgetStore(db) {
       for (const row of rows) {
         row.lastFinishedAtMs = finishedAtMs;
         if (statusCode === 429) {
-          if (row.rateLimitStrikes >= 1) {
-            row.holdReason = 'RATE_LIMIT_REPEATED';
-            row.earliestResumeAtMs = 0;
-            row.rateLimitStrikes += 1;
-          } else {
+          const repeated = row.rateLimitStrikes >= 1;
+          if (!repeated || (separateHolds && Number(retryAfterMs) > 0)) {
             const cooldown = Math.max(DEFAULT_RATE_LIMIT_COOLDOWN_MS, Number(retryAfterMs) || 0);
-            row.holdReason = 'RATE_LIMIT_COOLDOWN';
-            row.earliestResumeAtMs = finishedAtMs + cooldown;
-            row.rateLimitStrikes = 1;
+            setCooldown(row, finishedAtMs + cooldown, 'RATE_LIMIT_COOLDOWN');
           }
+          if (repeated) row.manualHoldReason = 'RATE_LIMIT_REPEATED';
+          row.rateLimitStrikes += 1;
         } else if ([403, 412].includes(statusCode) && row.scopeKey !== 'local') {
-          row.holdReason = 'VERIFICATION_REQUIRED';
-          row.earliestResumeAtMs = 0;
+          row.manualHoldReason = 'VERIFICATION_REQUIRED';
         } else if (statusCode >= 200 && statusCode < 400) {
-          if (row.holdReason.startsWith('RATE_LIMIT_')) row.holdReason = '';
-          row.earliestResumeAtMs = 0;
+          if (!separateHolds) {
+            row.earliestResumeAtMs = 0;
+            row.holdReason = '';
+            if (row.manualHoldReason.startsWith('RATE_LIMIT_')) row.manualHoldReason = '';
+          }
           row.rateLimitStrikes = 0;
         }
         saveRow(row, finishedAtMs);
@@ -196,8 +203,8 @@ function createRequestBudgetStore(db) {
     transaction(db, () => {
       const scopeKey = scope === '*' ? 'local' : `account:${requiredText(scope, 'budget scope')}`;
       const row = normalizeRow(ensureRow(scopeKey, nowMs), nowMs);
-      row.holdReason = holdReason;
-      row.earliestResumeAtMs = resumeAtMs;
+      if (resumeAtMs) setCooldown(row, resumeAtMs, holdReason);
+      else row.manualHoldReason = holdReason;
       saveRow(row, nowMs);
     });
   }
@@ -212,9 +219,14 @@ function createRequestBudgetStore(db) {
           code: 'LOTTERY_COOLING_DOWN',
         });
       }
-      row.holdReason = '';
-      row.earliestResumeAtMs = 0;
-      row.rateLimitStrikes = 0;
+      if (!separateHolds) {
+        row.earliestResumeAtMs = 0;
+        row.holdReason = '';
+        row.rateLimitStrikes = 0;
+      } else if (row.manualHoldReason && !row.earliestResumeAtMs) {
+        row.rateLimitStrikes = 0;
+      }
+      row.manualHoldReason = '';
       saveRow(row, nowMs);
     });
   }
@@ -235,4 +247,4 @@ function createRequestBudgetStore(db) {
   return { reserve, finish, setHold, clearHold, get };
 }
 
-module.exports = { createRequestBudgetStore };
+module.exports = { createRequestBudgetStore, parseTimes };

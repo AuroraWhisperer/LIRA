@@ -1,13 +1,16 @@
 'use strict';
 
 import { createPixelOpening } from './opening-pixel.js';
-import { MOONLIT_OPENING_DEFAULTS, resolveOpeningAppearance } from '../shared/opening-appearance.js';
+import { BUNNY_OPENING_DEFAULTS, MOONLIT_OPENING_DEFAULTS, resolveOpeningAppearance } from '../shared/opening-appearance.js';
 import { OPENING_DEFAULTS } from '../shared/opening-settings.js';
 import { createMoonFanOpening } from './opening-moon-fan.js';
 import { createMediaEventPlayer } from './component-media.js';
 import { createComponentPreviewClient, isComponentPreview } from './component-preview-client.js';
+import { createOverlaySocket } from './socket-client.js';
 
 const DEFAULTS = OPENING_DEFAULTS;
+const ACCESS_REVOKED = Symbol('opening-access-revoked');
+const RENDER_FIELDS = [...Object.keys(DEFAULTS), ...Object.keys(BUNNY_OPENING_DEFAULTS)];
 
 const MAX_LENGTHS = Object.freeze({
   title: 20,
@@ -57,7 +60,7 @@ function normalizeTrackMotion(value) {
 }
 
 function normalizeStyle(value) {
-  return value === 'pixel-cassette' || value === 'moonlit-fan' ? value : DEFAULTS.style;
+  return ['pixel-cassette', 'moonlit-fan', 'bunny-loading'].includes(value) ? value : DEFAULTS.style;
 }
 
 function parseConfig(search = typeof location === 'undefined' ? '' : location.search) {
@@ -150,6 +153,10 @@ function createOpeningRuntime() {
   let disposed = false;
   let pixel = null;
   let moonFan = null;
+  let bunny = null;
+  let bunnyModule = null;
+  let createBunny = null;
+  let playbackActive = true;
 
   const updateMotion = () => {
     if (!config) return;
@@ -174,6 +181,21 @@ function createOpeningRuntime() {
       paused,
       reducedMotion: Boolean(reducedMotion?.matches),
     });
+    if (config.enabled && config.style === 'bunny-loading') {
+      if (createBunny) {
+        bunny ??= createBunny(stage);
+        bunny.update(config, paused || !playbackActive || reducedMotion?.matches);
+      } else {
+        bunnyModule ??= import('./opening-bunny.js').then(module => {
+          if (disposed) return;
+          createBunny = module.createBunnyOpening;
+          updateMotion();
+        }, error => console.warn('[opening-overlay] bunny stage unavailable', error));
+      }
+    } else if (bunny) {
+      bunny.dispose();
+      bunny = null;
+    }
     if (paused || config.style !== 'classic' || reducedMotion?.matches || config.quality === 'low') {
       trackSvg?.pauseAnimations?.();
     } else {
@@ -209,8 +231,9 @@ function createOpeningRuntime() {
   reducedMotion?.addEventListener?.('change', updateMotion);
 
   return {
-    apply(nextConfig) {
-      if (disposed || (config && Object.keys(DEFAULTS).every((key) => config[key] === nextConfig[key]))) return;
+    apply(nextConfig, active = true) {
+      if (disposed || (config && playbackActive === active && RENDER_FIELDS.every(key => config[key] === nextConfig[key]))) return;
+      playbackActive = active;
       const previous = config;
       config = nextConfig;
       setText('openingTitle', config.title);
@@ -232,7 +255,7 @@ function createOpeningRuntime() {
       document.documentElement.classList.toggle('opening-disabled', !config.enabled);
       document.body.classList.toggle('opening-disabled', !config.enabled);
       if (nameRow) nameRow.hidden = config.name.length === 0;
-      const characterUrl = safeCharacterUrl(config.characterUrl);
+      const characterUrl = config.style === 'bunny-loading' ? '' : safeCharacterUrl(config.characterUrl);
       stage.classList.toggle('no-character', !characterUrl);
       if (avatar && (avatar.getAttribute('src') || '') !== characterUrl) {
         avatar.hidden = !characterUrl;
@@ -252,6 +275,7 @@ function createOpeningRuntime() {
       trackSvg?.pauseAnimations?.();
       pixel?.dispose();
       moonFan?.dispose();
+      bunny?.dispose();
       if (audio) {
         audio.pause();
         audio.removeAttribute('src');
@@ -276,6 +300,7 @@ function safeCharacterUrl(value) {
 async function loadSavedConfig(signal) {
   try {
     const response = await fetch('/api/opening/config', { cache: 'no-store', signal });
+    if ([401, 403, 423].includes(response.status)) return ACCESS_REVOKED;
     if (!response.ok) return null;
     const payload = await response.json();
     return payload && payload.ok && payload.data ? payload.data : null;
@@ -288,16 +313,17 @@ function mergeConfig(
   remote,
   query,
   params = new URLSearchParams(typeof location === 'undefined' ? '' : location.search),
+  appearance = {},
 ) {
-  const remoteSource = remote && typeof remote === 'object' ? remote : {};
-  const style = normalizeStyle(params.has('style') ? query.style : remoteSource.style);
-  const source = { ...remoteSource, ...remoteSource.styles?.[style], enabled: remoteSource.enabled };
+  const source = resolveOpeningAppearance(remote,
+    params.has('style') ? { ...appearance, style: normalizeStyle(query.style) } : appearance);
+  const style = normalizeStyle(source.style);
   const defaults = style === 'moonlit-fan' ? { ...DEFAULTS, ...MOONLIT_OPENING_DEFAULTS } : DEFAULTS;
   const textWithDefault = (key) => style === 'moonlit-fan' && typeof source[key] === 'string'
     ? cleanText(source[key], MAX_LENGTHS[key]) : cleanText(source[key], MAX_LENGTHS[key]) || defaults[key];
-  const merged = { ...DEFAULTS, ...source, ...query };
+  const merged = { ...DEFAULTS, ...(style === 'bunny-loading' ? BUNNY_OPENING_DEFAULTS : {}), ...source, ...query };
   if (!params.has('enabled')) merged.enabled = Boolean(source.enabled ?? DEFAULTS.enabled);
-  merged.style = normalizeStyle(params.has('style') ? query.style : source.style);
+  merged.style = style;
   if (!params.has('title')) merged.title = textWithDefault('title');
   if (!params.has('subtitle')) merged.subtitle = textWithDefault('subtitle');
   if (!params.has('name')) merged.name = cleanText(source.name, MAX_LENGTHS.name);
@@ -331,6 +357,7 @@ function initOpeningOverlay() {
     let enabled = false;
     let replayTimer = null;
     let mediaGeneration = 0;
+    let playbackActive = true;
     const stopMedia = () => {
       mediaGeneration += 1;
       window.clearTimeout(replayTimer);
@@ -348,13 +375,10 @@ function initOpeningOverlay() {
     const render = () => {
       if (appearance.mediaStyle) {
         runtime.apply({ ...DEFAULTS, enabled: false });
-        if (data?.preview) mediaPlayer.setMuted(data.audio === 'none');
+        if (data?.preview) mediaPlayer.setMuted(data.previewMuted === true);
         if (!data?.enabled) stopMedia();
         else if (!enabled) { enabled = true; void playMedia(); }
-      } else runtime.apply(mergeConfig(
-        resolveOpeningAppearance(data, appearance),
-        parseConfig(''), new URLSearchParams(),
-      ));
+      } else runtime.apply(mergeConfig(data, parseConfig(''), new URLSearchParams(), appearance), playbackActive);
     };
     createComponentPreviewClient({
       onConfig: (config) => {
@@ -368,6 +392,10 @@ function initOpeningOverlay() {
         return mediaPlayer?.ready();
       },
       onData: (config) => { data = config; render(); },
+      onPlaybackActive: (active) => {
+        playbackActive = active;
+        if (!appearance.mediaStyle) render();
+      },
       onDispose: () => { stopMedia(); mediaPlayer?.dispose(); runtime.dispose(); },
     });
     return;
@@ -378,12 +406,30 @@ function initOpeningOverlay() {
   let pollTimer = null;
   let controller = null;
   let stopped = false;
+  let visible = false;
+  let misses = 0;
 
-  const render = () => runtime.apply(
-    previewConfig
+  const render = () => {
+    if (!visible && !previewConfig) {
+      runtime.apply({ ...DEFAULTS, name: '', title: '', subtitle: '', audio: 'none', enabled: false });
+      return;
+    }
+    runtime.apply(previewConfig
       ? mergeConfig({ ...remoteConfig, ...previewConfig }, queryConfig, new URLSearchParams())
-      : mergeConfig(remoteConfig, queryConfig),
-  );
+      : mergeConfig(remoteConfig, queryConfig));
+  };
+  // The independent browser source polls settings. Its scoped socket delivers
+  // account shutdown immediately, including while audio is playing between polls.
+  const lifecycle = window.parent === window && typeof globalThis.WebSocket === 'function'
+    ? createOverlaySocket({ onWorkspaceEnd() {
+      stopped = true;
+      window.clearTimeout(pollTimer);
+      controller?.abort();
+      visible = false;
+      remoteConfig = null;
+      render();
+    } }) : null;
+  lifecycle?.start();
 
   const refreshConfig = async () => {
     if (stopped || previewConfig) return;
@@ -393,7 +439,14 @@ function initOpeningOverlay() {
     try {
       const saved = await loadSavedConfig(request.signal);
       if (!stopped) {
-        if (saved && !request.signal.aborted) remoteConfig = saved;
+        if (saved === ACCESS_REVOKED || (!saved && ++misses >= 2)) {
+          remoteConfig = null;
+          visible = false;
+        } else if (saved && !request.signal.aborted) {
+          remoteConfig = saved;
+          visible = true;
+          misses = 0;
+        }
         render();
       }
     } finally {
@@ -427,6 +480,7 @@ function initOpeningOverlay() {
     'pagehide',
     () => {
       stopped = true;
+      lifecycle?.dispose();
       window.clearTimeout(pollTimer);
       controller?.abort();
       window.removeEventListener('message', receivePreview);

@@ -20,7 +20,7 @@
 - 「完成队首」捕获点击时已渲染的队首 ID，经既有 `done` 动作提交；请求期间禁止重复点击，空队列不发送请求。请求途中身份优先或置顶改变顺序时，不会误完成新队首；失败提示一次并恢复按钮供重试。
 - `live-status-presentation.js` 统一识别长连失败、断开及两种重连失败的四条降级消息，供顶栏、新手引导、礼物统计状态和弹幕工具发送状态共用。降级时显示历史消息监听及可能延迟，不显示长连正常；弹幕工具读取发送状态接口已有的 `liveMessage`，降级时显示黄色「可发送，弹幕可能延迟」。
 - `topbar-status.js` 负责顶栏的紧凑状态条与非模态详情浮层，由 `state-renderer.js` 转发直播字段和本机连接事件。点击浮层与状态按钮以外区域或窗口失焦时，详情自动收起。常态下显示昵称与「已开播 / 未开播」（昵称超长截断、窄窗口隐藏，完整信息保留在详情中）；未开播使用中性色，且不以 `connected` 推断已开播。本机断连或退出时优先覆盖顶栏短状态，详情中将直播状态标注为「上次状态」；仅在状态切换时通过既有 toast 栈提示断连或恢复（重复事件不重复提醒），恢复后重新同步最新直播快照。`settings-operations.js` 在手动刷新期间禁用按钮并更新可访问名称，图标匀速旋转，结束时顺当前方向在 240ms 内停至正位；成功结果复用 toast 栈紧凑勾选，开启「减弱动态效果」时不旋转或描画勾选。顶栏详情仅展示主播、直播间、简短弹幕状态与本机服务状态，与电音助手快捷面板共用 `--color-quick-panel-surface` 与浮层阴影，快捷面板参数文字使用 `--color-primary-text`。
-- 礼物面板将 `changedKeys` 分发至检测状态、诊断、冲刺统计和最近礼物；仅诊断或直播状态变化不重建两个礼物列表。目录事件独立刷新图片和盲盒，配置输入与展开操作直接刷新盲盒列表，`blindBoxMapping` 独立更新映射状态文字。礼物统计状态同时读取监控礼物开关：关闭时显示黄色「已停收礼物」，长连降级时显示黄色「连接恢复中」，未开播的正常历史监听显示「待开播」。最近礼物图片目录的成功空结果可缓存，失败不写入空缓存且相邻重试间隔至少 5 秒、并发复用在途请求；冷启动时图片索引与官方盲盒奖池共用一次本地目录 GET，房间在售刷新与全量推送按到达顺序合并保留图片。今日盲盒盈亏与分析工作区的刷新/取消规则见 §5。
+- 礼物面板将 `changedKeys` 分发至检测状态、诊断、冲刺统计和最近礼物；最近礼物隐藏时只保留最后一份原始列表，重新显示时才排列盲盒连击，后台礼物通知仍逐次处理。仅诊断或直播状态变化不重建两个礼物列表。目录事件独立刷新图片和盲盒，配置输入与展开操作直接刷新盲盒列表，`blindBoxMapping` 独立更新映射状态文字。礼物统计状态同时读取监控礼物开关：关闭时显示黄色「已停收礼物」，长连降级时显示黄色「连接恢复中」，未开播的正常历史监听显示「待开播」。最近礼物图片目录的成功空结果可缓存，失败不写入空缓存且相邻重试间隔至少 5 秒、并发复用在途请求；冷启动时图片索引与官方盲盒奖池共用一次本地目录 GET，房间在售刷新与全量推送按到达顺序合并保留图片。今日盲盒盈亏与分析工作区的刷新/取消规则见 §5。
 
 **自动保存与配置控制器协同**（竞争确认机制统一见 §7）：
 
@@ -54,7 +54,7 @@
 
 加班机礼物选择与图片索引的身份 key 由 `overtime-gift-picker.js` 内部维护，选择 key 与图片 key 保留不同语义，不单独导出选择器的行节点解析。
 
-AI 平台选择等候首次配置和状态加载。失败后可重试加载两者并保留草稿，切换接入方式会清除上一方式的连接测试结果。AI 配置读取记录开始时的写入代次；表单、开关或角色成功保存后，早先读取的晚到结果和错误不再回填界面，后续刷新仍正常读取新配置。AI 预设删除和恢复默认前先临时关闭原生编辑对话框，确认结束后重新打开；取消或失败保留未保存草稿。豆包 / ChatGPT 账号状态仅在百宝箱主页面激活、弹幕互动面板可见且文档未隐藏时每 3 秒轮询，切走或隐藏时停止，恢复时立即刷新；若页面切换时已有在途的完整配置与状态请求，直接复用该次结果而不额外查询账号。登录、退出与切换平台的刷新不变，OAuth 与会话由独立后端模块处理；页面释放时清理定时器、可见性监听和观察器，已有在途读取完成后不重启轮询。
+首次显示「AI 助手」子页时才读取配置与状态，平台选择控件等待该次加载。失败后可重试加载两者并保留草稿，切换接入方式会清除上一方式的连接测试结果。AI 配置读取记录开始时的写入代次；表单、开关或角色成功保存后，早先读取的晚到结果和错误不再回填界面，后续刷新仍正常读取新配置。AI 预设删除和恢复默认前先临时关闭原生编辑对话框，确认结束后重新打开；取消或失败保留未保存草稿。豆包 / ChatGPT 账号状态在 AI 子页可见时每 3 秒轮询。从其他主页面或功能面板返回 AI 子页时，完整配置读取一并提供账号状态。在同一弹幕面板切回 AI 分类或恢复窗口时，只核对当前提供方的账号。豆包登录或退出成功后，以操作回执更新账号，迟到的状态读取仍可更新其余有效字段。登录、退出与切换平台的刷新不变，OAuth 与会话由独立后端模块处理；页面释放时清理定时器、可见性监听和观察器，已有在途读取完成后不重启轮询。
 
 ## 1. 页面结构
 
@@ -75,7 +75,7 @@ topbar: 品牌 Logo + 主页面 Tab（点歌 / 播放 / 礼物 / 组件 / 百宝
 ├── #playbackAssistantPage 播放助手（#playback）
 ├── #giftAssistantPage     礼物面板（#gifts）：礼物检测/提示/最近/今日盲盒盈亏/盲盒映射
 ├── #liveComponentsPage    组件（#components）：实时榜单/弹幕姬/礼物姬/音乐展示/文本框/加班机/时钟/开播动画/弹幕投票/观众评分
-│     └── 音乐展示：desktopLyricPage（直播歌词） / nowPlayingPage（歌曲信息）
+│     └── 音乐展示：desktopLyricPage（歌词组件） / nowPlayingPage（歌曲信息）
 └── #otherAssistantPage    百宝箱（#other）：弹幕互动/PK 算分/动态抽奖/小游戏/礼物特效/电音助手/粉丝档案/主播工作台/世界地图/设置/性能/使用文档
 ```
 
@@ -102,7 +102,7 @@ topbar: 品牌 Logo + 主页面 Tab（点歌 / 播放 / 礼物 / 组件 / 百宝
 | EventBus | [shared/event-bus.js](../../../public/js/shared/event-bus.js) | 应用内事件总线（`on`/`off`/`once`/`emit`/`clear`），通过具名 ESM 导入同一单例与 `Events` 常量；调试日志直接调用共享 logger |
 | StateService | [admin/state.js](../../../public/js/admin/state.js) | 全局状态唯一入口：WS 客户端 + `/api/state` + `/api/songs` 加载，快照经 EventBus 派发 `STATE_LOADED`/`SONG_UPDATED`，同时以 `CustomEvent`（`app:wesing-state` 等）广播实时状态（详见 [comms.md](comms.md) §3） |
 | FormsService | [admin/forms.js](../../../public/js/admin/forms.js) | 通用控件：`range` ↔ `number` 双向绑定、参数滑块刷新和选项卡；不读取业务设置 |
-| StateRenderer | [admin/state-renderer.js](../../../public/js/admin/state-renderer.js) | 快照分发、普通设置回填和队列/SC 组合刷新；保留焦点与未保存修改字段，各独立表单由自己的控制器回填 |
+| StateRenderer | [admin/state-renderer.js](../../../public/js/admin/state-renderer.js) | 按变化字段分发快照、回填普通设置，保留焦点与未保存修改字段。各独立表单由自己的控制器回填 |
 | PlayerWorkspace | [admin/player-workspace.js](../../../public/js/admin/player-workspace.js) | 播放器工作区：`initWorkspaceControls` 绑定全屏开关、ESC/空格快捷键与 dock 展开/收起（手动状态保存在本机 `lira-player-dock-collapsed`，首次默认收起），管理全屏焦点及收起时依赖弹窗的联动关闭 |
 | Logger | [shared/logger.js](../../../public/js/shared/logger.js) | 默认仅 `localhost`/`127.0.0.1` 启用 debug，可通过具名导入实例的 `enabled` 显式设置；不读取 Admin 状态 |
 | Theme | [shared/theme.js](../../../public/js/shared/theme.js) | `loadThemeConfig()` 拉取 `/data/theme-presets.json`，具名导出经典/歌单板预设、色板、标签访问器 |
@@ -146,6 +146,10 @@ topbar: 品牌 Logo + 主页面 Tab（点歌 / 播放 / 礼物 / 组件 / 百宝
 
 **客户端设置与主题状态机**（视觉规范与二十四套色板定义见 [pages.md](pages.md#客户端设置与外观)）：
 
+- 「账号与连接」的头像右下角带常驻铅笔标记。十张内置头像用图片和选中勾号呈现，指针悬停和屏幕阅读器可获取名称。用户选定预设或本机 PNG、JPEG、WebP 后先预览，点「保存头像」写入当前账号设置。[头像选择器](../../../public/js/admin/settings-account-avatar.js) · [图片处理](../../../public/js/admin/account-avatar-image.js)
+- 普通注册与密码登录共用分段和主按钮的位置。密码登录时，可选码的留空提示在输入框内。服务端要求验证时，原输入框改为本次必填。选「使用管理员恢复码」会清空旧码并说明用途。用户名、密码、码和账号下拉框共用高度。内容超过窗口高度时，标题栏下方的整块登录区域可以滚动。选择器显示本机记住的用户名与头像。「忘记此账号」的确认框按所选账号说明后果。[账号表单](../../../public/js/license-account-form.js) · [通用下拉菜单](../../../public/js/shared/select-menu.js)
+- 主进程已取消账号切换、打开目标页失败时，登录页收起账号表单并将焦点移到「重新打开账号页」。点击后由主进程按当时的授权状态选择目标页。[登录页控制器](../../../public/js/license.js) · [账号操作 IPC](../desktop/preload.md)
+
 - 客户端配色目录由 [shared/client-theme.js](../../../public/js/shared/client-theme.js)（ESM 单一真源，[src/shared/client-theme.js](../../../src/shared/client-theme.js) 以 CJS 薄壳复导出）唯一维护 24 套主题的 ID、显示名称、明暗分组（`mode`）、六大色系分类（`category`）、表面材质（`surface`）、日夜配对族（`family`）、色温（`temperature`）、默认项和原生窗口底色；`src/server/admin-page.js` 基于共享 `<template data-client-theme-option-template>` 与分类模板安全转义展开设置页色系胶囊和浅色/深色选项，`admin/client-appearance.js` 读取生成的单选项并维护明暗×色系联动筛选、交叉计数、空结果恢复、已选主题隐藏定位以及色板区无滚动条柔和边缘渐隐。点选立即保存，保存期间禁用非当前选项且不接受第二次请求，主进程确认保存后通过 [shared/client-theme-runtime.js](../../../public/js/shared/client-theme-runtime.js) 原子更新 `data-client-theme` / `data-client-theme-mode` / `data-client-theme-surface` 并经 `BroadcastChannel('lira-client-theme')` 同步同会话内已打开的工具页，失败回滚原选择。
 - `shared/client-font-theme.js` 定义可独立绘制中英数的客户端字体 ID。首次打开界面字体菜单时，`admin/client-font-settings.js` 启用共享字体预览，并用默认正文字体的 CSS 字宽检测逐项确认五个系统候选，以中文名显示可用项。`shared/client-font-runtime.js` 先加载共享字体的全部分片或确认所选系统字族可用，再将已保存的字族应用于正文、标题与控件，并通知同一会话内已打开的工具。工具页所在设备缺少该字体时使用默认排版。共享字体在冷启动后就绪时会自动恢复。
 - 「百宝箱 → 设置」由 [client-settings.js](../../../public/js/admin/client-settings.js) 管理「外观主题」「声音与通知」「账号与连接」「系统与关于」四个页签的切换、方向键/Home/End 导航及旧更新页迁移；「系统与关于」中的更新和本地维护由 `desktop.js` 编排，资源检查由 `desktop-resource-integrity.js` 维护状态、订阅与视图，`settings-license.js` 让「用户协议」「隐私政策」共用原生 `dialog` 读取 `/pages/admin/toolbox/user-agreement.txt` 与 `privacy-policy.txt`（按文档缓存、过滤晚到读取，同意门槛见[构建参考](../engineering/build.md)）。
@@ -176,7 +180,7 @@ topbar: 品牌 Logo + 主页面 Tab（点歌 / 播放 / 礼物 / 组件 / 百宝
 6. `stateService.connectSocket()` + `await stateService.reloadAll()`（先 WS 后 HTTP 兜底）
 7. 渲染主题预设卡片
 
-开播动画编辑器由 [start-animation.js](../../../public/js/admin/start-animation.js) 在激活后读取 `/api/opening/config`：成功读取前禁用编辑、整套特效开关和媒体修改，失败持续显示错误并提供「重新读取」（保持单个在途读取，成功恢复后才开放自动保存）。开播页由 `opening-style-picker.js` 将内置与导入样式置于同一选择区（经典舞台保留文案、轨道、人物、音乐；像素卡带展示画质、装饰、头像和音乐；导入资源样式经 `resource-style-settings.js` 复用原生参数面板）。画布 `opening-canvas-settings.js` 提供同步参数与图片/音乐上传清除，自动保存到同一样式的共享设置（经典 1 用完整人物图、像素卡带用大头贴，默认均无图且不互退；位置、尺寸与图层样式归场景草稿）。内置「预览」添加或选中 `opening` 图层，导入样式「在画布中使用」先保存公共参数再创建保留样式身份的场景实例。字段与播放归属见[开播配置合同](../backend/api.md#21-开播动画域opening)。
+开播动画编辑器由 [start-animation.js](../../../public/js/admin/start-animation.js) 在激活后读取 `/api/opening/config`：成功读取前禁用编辑、整套特效开关和媒体修改，失败持续显示错误并提供「重新读取」（保持单个在途读取，成功恢复后才开放自动保存）。开播页由 `opening-style-picker.js` 将内置与导入样式置于同一选择区（经典舞台保留文案、轨道、人物、音乐；像素卡带展示画质、装饰、头像和音乐；导入资源样式经 `resource-style-settings.js` 复用原生参数面板）。画布 `opening-canvas-settings.js` 提供同步参数与图片/音乐上传清除，自动保存到同一样式的共享设置（经典 1 用完整人物图、像素卡带用大头贴，默认均无图且不互退；位置、尺寸与图层样式归场景草稿）。「打开画布」为内置款式添加或选中 `opening` 图层。选用导入的款式时，先保存其可编辑的公共参数，再选中同款图层，当前草稿缺少时才新建。字段与播放归属见[开播配置合同](../backend/api.md#21-开播动画域opening)。
 
 ## 4. 点歌主页面模块
 
@@ -188,7 +192,7 @@ topbar: 品牌 Logo + 主页面 Tab（点歌 / 播放 / 礼物 / 组件 / 百宝
 
 ### 4.1 `queue.js` 与 `superchat.js`（点歌队列与 SC）
 
-- **渲染与空态**：`queue.js` 将点歌队列 `current + waiting` 拼表，显示置顶、序号、来源标签（`admin`/`danmaku`/`superchat`/`random:<scope>`/`history`）、长歌名字号和管理员队列字体预览；空点歌队列根据「暂停点歌」和「弹幕监控」显示真实接收状态，且仅在队列变化或暂停/监控设置变化时刷新，其他设置保存或仅点歌结果提示变化时复用现有行和按钮；「导入播放器」复用播放队列的匹配流程。`superchat.js` 按快照顺序显示 SC 价格、留言及已处理状态。两者由 `state-renderer.js` 分别调度，需要组合刷新时使用 `renderQueuePanels()`。
+- **渲染与空态**：`queue.js` 将点歌队列 `current + waiting` 拼表，显示置顶、序号、来源标签（`admin`/`danmaku`/`superchat`/`random:<scope>`/`history`）、长歌名字号和管理员队列字体预览。空点歌队列根据「暂停点歌」和「弹幕监控」显示真实接收状态。「导入播放器」复用播放队列的匹配流程。`superchat.js` 按快照顺序显示 SC 价格、留言及已处理状态。两张列表由 `state-renderer.js` 分别调度，共用的行渲染器逐行比较内容与位次，按记录 ID 复用行和按钮，仅在成员或顺序改变时核对 DOM 顺序。`StateService` 在同一连接代次内优先接收更高的直播状态 `revision`，包括早发晚到的重连回执。旧协议的 WebSocket 推送按交付顺序应用；HTTP 读取以请求起点、代次和状态时间戳防止回退。单独的直播状态变化只通知对应视图。
 - **操作与 SC 撤销**：点歌队列经 `/api/queue/action` 提交 `done`/`clear`/`pin`/`unpin`/`live`/`unlive`/`delete`，成功后 `reloadState()` 刷新；清空走 `dangerConfirm`，未置顶首行不显示置顶按钮，仅首行显示 LIVE 切换（`aria-pressed`），标记后保留第 1 位，取消恢复规则排序。SC 标记处理走 `/api/superchats/action`，删除与撤销分别走 `/api/superchats/delete` 和 `/api/superchats/undo`。SC 行内删除后，会在「清空 SC 记录」左侧展示本批次删除数量与「撤销」按钮（沿用客户端配色令牌）：连续删除合并为同一批次，自最后一次删除起 10 秒失效，进退场各做 1 秒淡入淡出（开启「减弱动态效果」时跳过渐变），失效后立即禁用按钮并在淡出结束后隐藏；恢复请求串行执行，清空记录时直接调用该模块取消当前撤销提示（后端恢复条件见[醒目留言服务](../backend/bilibili/gift.md)）。撤销令牌、批次代次、过期与退场计时器由 `superchat.js` 统一管理，`app.js` 显式初始化并在退出页面时释放，释放后的排队操作与晚到响应不能修改下一轮视图。
 - **状态条归属**：`queue.js` 更新队列计数 `#queueSize`；歌库计数 `#songCount` 与 `#liveStatus` 由 `state-renderer.js` 按对应字段变化更新。
 - **滚轮处理**：SC 与点歌队列共用 [queue-list-view.js](../../../public/js/admin/queue-list-view.js) 的复制按钮绑定和 `bindQueueWheel`，按 `deltaMode` 换算后以 0.3 倍速度滚动列表。触底后拦截当前向下滚动，750 毫秒后放行外层页面；若相邻纵向滚轮事件间隔达到 180 毫秒，视为新手势并提前放行，后续连续输入保持放行。首次在已触底列表上滚动也进入缓冲；反向滚动或列表重新可向下滚动时重置缓冲。空列表、无需滚动的短列表及顶部向上滚动直接交给页面；两个队列分别维护缓冲状态，滚轮绑定返回释放函数。
@@ -199,7 +203,7 @@ topbar: 品牌 Logo + 主页面 Tab（点歌 / 播放 / 礼物 / 组件 / 百宝
 
 `songs.js` 负责列表渲染、菜单和行操作。[song-editor.js](../../../public/js/admin/song-editor.js) 独立负责编辑草稿、正在编辑的歌曲提示、价格输入、保存代次与放弃确认：同一编辑器只允许一个在途保存，保存及列表刷新完成前禁用提交，保存失败恢复提交并保留草稿；保存期间继续输入保留新草稿，切换歌曲后的旧保存结果不能重置当前表单。删除成功后，仅在表单仍编辑被删歌曲时重置（等待删除期间已切换歌曲则保留新草稿）；清空或替换歌库后，若不带筛选的完整歌库里已没有正在编辑的歌曲同样重置（刚保存、尚未出现在列表中的新歌不按删除处理，筛选结果缺项也不清空编辑器）。
 
-没有保存请求在途时，同 ID 歌曲的列表刷新按字段与上一次已知歌库基线比较：未修改字段采用最新值，已修改字段保留草稿及输入选区，最新歌库值成为下一次比较的基线。因此只改备注再保存不会撤销已收到的导入价格或可点状态；同一字段也有本地修改时，保留本地草稿供用户保存或放弃。
+没有保存请求在途时，同 ID 歌曲的列表刷新按字段与上一次已知歌库基线比较。未修改字段采用最新值，已修改字段保留草稿及输入选区，最新歌库值成为下一次比较的基线。保存现有歌曲时，编辑器提交相对该基线的 `editedFields`。即使歌曲已离开筛选结果，只改备注也会保留导入后的价格和可点状态。
 
 - **渲染与列显隐**：`/api/songs` 列表包含首字母、歌名、歌手、曲风、标签、语言、可点状态、点歌价格和核对备注。歌手、曲风、标签和语言固定显示；仅点歌价格和核对备注在当前列表或筛选结果中整列为空（含纯空白）时隐藏列头和单元格，有内容时恢复（数值 `0` 不当作空值）。首字母、歌名、状态和操作始终保留，空列表提示跨八个固定列。歌名下可展开歌切纯文本。行操作包括编辑（载入表单）、入队（`/api/queue/add`，`source=admin`）和删除（`dangerConfirm` + `/api/songs/delete`）。
 - **价格与歌切**：始终显示自由文本输入，编辑完整回填 `request_price`/`song_clip`，保存传 `requestPrice`/`songClip`；显式空值清空，表单重置清除 ID、价格、歌切和快捷状态。价格快捷填写为免费/舰长/提督/总督/可编辑 SC 文本，显示 UTF-16 码元长度，超过 1000 通过输入有效性阻止提交（历史超长回填不截断）。停用说明歌曲不出现在公开歌单；保存反馈仅确认本地成功，网页更新以云端同步结果为准。验收见 [点歌资料规范](../../../specs/song-request-metadata.md)。
@@ -263,8 +267,8 @@ topbar: 品牌 Logo + 主页面 Tab（点歌 / 播放 / 礼物 / 组件 / 百宝
 | [gift-frame.js](../../../public/js/admin/gift-frame.js) | 礼物姬中特效 1 · 林间花信的开关、金额阈值与画布模拟预览 | `/api/settings`、`app:settings-state` |
 | [gift-guard-thanks.js](../../../public/js/admin/gift-guard-thanks.js) | 礼物姬「大航海感谢」开关、默认动画文字与画布预览入口 | `/api/settings`、`app:settings-state` |
 
-- **礼物历史跨页框选与导出**：礼物历史按 `eventId` 跨页保留选择。普通框选替换本页选区，按住 Ctrl 从礼物行或勾选框起拖可追加；拖动时的新增条数以按下鼠标时的选区为准，缩小选框重新计算，松手确认、中断恢复原选择。「导出所选」将选中记录 ID 传给桌面导出预览（见[礼物历史框选](../../../public/js/admin/gifts/history-selection.js)）。预览右侧记忆输出方式、图片背景、排序、词条间距、合并同种礼物、卡片样式和保存文件夹。「卡片样式」默认跟随滚动礼物，也可就地选择导出专用的外形、纹理和金额分界。修改样式时直接更新当前页的卡片。卡片先按合并设置成卡，再按时间或总金额降序分页。当前长图有两张或更多卡片时，拖动间距会即时更新当前页的画面和尺寸，松手后保存设置并刷新导出预览。点击「词条间距」旁的圆箭头可恢复并保存默认间距 16 px。预览显示原始选择条数、卡片数和 PNG 数，导出期间禁用设置。见[桌面导出接口](../desktop/preload.md#6-礼物导出任务与取消)。
-- **今日盲盒盈亏与分析工作区刷新**：今日盲盒盈亏仅在礼物主页可见、面板展开且未打开分析工作区时读取汇总与前 10 位观众；隐藏时取消在途读取并保留刷新标记，恢复可见后补读一次，旧响应不能覆盖恢复后的结果。盲盒分析仅在工作区打开时响应收礼事件，将持续事件合并为每轮最多一次的 500ms 延迟刷新（事件不反复推迟已排定任务，已有读取先完成、期间的新事件在完成后补刷新）；手动筛选与翻页取消旧请求，关闭工作区停止刷新。观众和盲盒下拉仅在选项值、名称或顺序改变时重建。礼物来源变化或连接恢复时，两处立即清除旧结果并使旧请求失效，分析同步清除观众、盒型、日期和分页筛选（可见摘要与已打开分析重新读取，隐藏摘要待可见后补读，关闭的分析不主动请求）。
+- **礼物历史跨页框选与导出**：礼物历史按 `eventId` 跨页保留选择。普通框选替换本页选区，按住 Ctrl 从礼物行或勾选框起拖可追加；拖动时的新增条数以按下鼠标时的选区为准，缩小选框重新计算，松手确认、中断恢复原选择。「导出所选」将选中记录 ID 传给桌面导出预览（见[礼物历史框选](../../../public/js/admin/gifts/history-selection.js)）。预览右侧记忆输出方式、图片背景、排序、词条间距、合并同种礼物、卡片样式和保存文件夹。「卡片样式」默认跟随滚动礼物，也可就地选择导出专用的外形、纹理和金额分界。修改样式时直接更新当前页的卡片。更换保存目录或图片背景时保留当前页及其卡片。卡片先按合并设置成卡，再按时间或总金额降序分页。当前长图有两张或更多卡片时，拖动间距会即时更新当前页的画面和尺寸，松手后保存设置并刷新导出预览。点击「词条间距」旁的圆箭头可恢复并保存默认间距 16 px。预览显示原始选择条数、卡片数和 PNG 数，导出期间禁用设置。见[桌面导出接口](../desktop/preload.md#6-礼物导出任务与取消)。
+- **今日盲盒盈亏与分析工作区刷新**：今日盲盒盈亏仅在礼物主页可见、面板展开且未打开分析工作区时读取汇总与前 10 位观众；隐藏时取消在途读取并保留刷新标记，恢复可见后补读一次，旧响应不能覆盖恢复后的结果。盲盒分析在工作区打开且文档可见时，将收礼事件合并为每轮最多一次的 500ms 延迟刷新（事件不反复推迟已排定任务，已有读取先完成、期间的新事件在完成后补刷新）。隐藏文档会取消分析读取与定时器，重新可见时按当前筛选与排序读取一次。「今天」跨本地午夜回到第一页，指定日期保留页码。手动筛选与翻页取消旧请求，关闭工作区停止刷新。观众和盲盒下拉仅在选项值、名称或顺序改变时重建。礼物来源变化或连接恢复时，两处使旧请求失效，分析清除观众、盒型、日期和分页筛选。可见时同步清除旧结果，隐藏的分析在重显时先清除再读取，关闭的分析不主动请求。
 
 ## 6. 组件与百宝箱
 
@@ -272,19 +276,19 @@ topbar: 品牌 Logo + 主页面 Tab（点歌 / 播放 / 礼物 / 组件 / 百宝
 
 - [组件页面](../../../public/pages/admin/live-components/page.html)通过既有组装器组合各项设置面板：`#components` 默认选中弹幕姬；弹幕画面片段独立于百宝箱的发送、AI 与机器人回复片段。`createFeatureNavigation` 为组件页与百宝箱建立独立实例，分别用 `admin.liveComponentsSelectedFeature` 与 `admin.toolboxSelectedFeature` 记住选中项（旧百宝箱缓存若指向已迁移组件则回落到首个可用工具）。
 - `toolbox-navigation.js` 仅负责功能导航（侧栏折叠、分组与子导航折叠、方向键/WAI-ARIA tab 模式、localStorage 记忆），[toolbox-selection-motion.js](../../../public/js/admin/toolbox-selection-motion.js) 负责桌面百宝箱侧栏的选中卡片弹性滑移与图标方向性变色协同；[shell-start.html](../../../public/pages/admin/toolbox/shell-start.html) 按互动娱乐、主播工具（分组 ID `streamer-work`）、应用支持三组呈现。桌面百宝箱侧栏共用一个带图标底槽的选中卡片，切换时按物理阻尼弹簧滑向目标行并随滑移抵达触发新旧 SVG 图标的同向扫色与微回弹（连续改选保留速度平滑转向，用户点击或方向键切入且启动弹簧动效时将右侧面板显隐延后一帧以优先提交合成器滑移，程序化选择及系统开启「减弱动态效果」或处于交互引导时同步直接定位）。
-- **实时榜单**：由 `app.js` 在首次切到组件标签时按需加载 `admin/live-rankings.js`。[live-rankings-client.js](../../../public/js/admin/live-rankings-client.js) 合并管理页与画布预览的订阅，每 500ms 拉取一次管理快照；所有订阅退出后停止轮询，画布订阅同时受编辑页连接状态和榜单图层可见性约束。呈现、滚动与配置契约见[实时榜单](overlays.md#实时榜单)。
+- **实时榜单**：由 `app.js` 在首次切到组件标签时按需加载 `admin/live-rankings.js`。[live-rankings-client.js](../../../public/js/admin/live-rankings-client.js) 合并管理页与画布预览的订阅，每 500ms 拉取一次管理快照；所有订阅退出后停止轮询，画布订阅同时受编辑页连接状态和榜单图层可见性约束。连续断网只发布一次中断快照，新订阅者立即收到当前快照。同版本恢复会重新发布最近成功的快照，撤权则清空旧房间和榜单。呈现、滚动与配置契约见[实时榜单](overlays.md#实时榜单)。
 - **弹幕投票与观众评分**：分别由 `livePollFeature`、`liveRatingFeature` 承载，片段位于 `public/pages/admin/live-components/interactions.html`，由 `public/js/admin/interactions.js` 按需初始化一次。切换入口复用同一编辑器、外观草稿与状态订阅，保留两类表单的未提交内容；另一种互动占用会话时提示返回对应组件结束或关闭结果。共同文本校验与布局估算由 `shared/interaction-rules.js` 负责，同步代次由 `interaction-client.js` 负责，安全文本结果行由 `interaction-view.js` 负责；后台人数轮询随面板可见性启停，投票与评分进行中与小游戏互斥（结果可同时保留展示），完整展示规则见 [overlays.md](overlays.md#投票与评分-interactions)。
 
 **礼物姬六个子页**：
 
 - 礼物姬在组件页左侧作为默认展开的可折叠导航组，包含「全屏礼物感谢」「滚动礼物」「礼物许愿」「月底冲刺」「盲盒盈亏榜」「大航海感谢」六个独立面板（以及紧随许愿的「心动盲盒」菜单，见下），分别由 `otherGiftFeature`、`giftDisplayFeature`、`giftWishesFeature`、`giftSprintFeature`、`giftBlindboxFeature`、`guardThanksFeature` 承载。组名仅控制子导航展开，折叠保留当前内容；业务初始化分别由 [gift-assistant.js](../../../public/js/admin/gift-assistant.js)（滚动礼物、许愿、冲刺、心动盲盒）、`initGiftFrame()`、`initGuardThanks()` 与 `blindboxSettings.init()` 负责，许愿与心动盲盒的订阅/轮询按主页面与面板实际可见性启停。
-- **全屏礼物感谢**：`#giftFramePanel`（`toolbox/gift.html`）以自适应两列卡片依次展示礼物掉落、礼物摇摇乐（标注「内置」）、已导入的林间花信（`#giftFrameSettings`）、其他导入样式（`gift-frame-styles.js`）及末位「添加样式」（`#giftFrameAddStyle`）。两张内置卡片顶部提供启用开关、预览与可点击复制的完整网址，参数区按卡片宽度排为 3/2/1 列（仅触发金额保留 88px 原生校验输入框，其余使用带 `output` 的共享参数滑块；掉落默认 30 个/1–100，停留默认 20 秒/1–30，摇摇乐三项显示勾选映射至 `giftSwingTextMode`），修改自动保存；导入的图片/视频开关与金额写入 `giftFrameStyleTriggers`，林间花信写入 `giftFrameEnabled`/`giftFrameThresholdRmb`，样式库挂载在 `#giftFrameStyleLibrary`（缩略图隐藏，按钮嵌入对应卡片）。
+- **全屏礼物感谢**的 `#giftFramePanel`（`toolbox/gift.html`）依次展示礼物掉落、礼物摇摇乐、已导入的林间花信（`#giftFrameSettings`）、其他导入样式（`gift-frame-styles.js`）和「添加样式」（`#giftFrameAddStyle`）。卡片共用标题、问号、页头操作区和自适应的 3/2/1 列参数区。支持触发的款式在页头提供启用和预览，内置两款还提供可复制的完整网址。内置动效使用带 `output` 的参数滑块，掉落数量默认 30 个（1–100），停留默认 20 秒（1–30），摇摇乐三项显示勾选映射至 `giftSwingTextMode`。内置两款和林间花信自动保存，林间花信写入 `giftFrameEnabled`/`giftFrameThresholdRmb`。其他导入图片和视频的开关与金额由卡片的保存按钮提交，写入 `giftFrameStyleTriggers`。带触发示例的导入卡片提供「在画布中预览」，其余款式提供「打开画布」。独立样式可从卡片移除。「添加样式」整行可点，分类为空时显示支持的文件格式。
 - **滚动礼物**：提供显示行数、滚动速度（1–50，线性对应每行 5–0.1 秒，默认 12）、浏览器源地址、共用词条价格配色和卡片外观（见[礼物横幅](overlays.md#16-本日礼物-gift-feed)）；草稿在切换分区时保留，保存后生效。
 - **礼物许愿**：管理片段 `toolbox/gift-wishes.html`，`admin/gifts/wishes.js` 管理长效/本日/本场三周期增改删，`wish-picker.js` 基于共享 `gifts/gift-picker-dialog.js` 复用在售/全库目录，`shared/gift-wish-card.js` 与叠加层共用展示。每条许愿可选「礼物卡片」「文字版」「圆形徽章」（月渡花汀在导入套装后作为画布样式使用）：
   - **文字版模板块**：将 `{图片}`、`{礼物}`、`{已收}`、`{目标}` 显示为不可拆开的中文内容块（默认「许愿{礼物}（{已收}/{目标}）」），支持插入按钮、即时预览、原生撤销/重做、整块删除、复制/剪切及纯文本粘贴（粘贴已知标记自动恢复块）；保留 `textTemplate` 与可选 `textRuns` 分段格式。与文本框共用 `admin/rich-text-toolbar.js`（字体、字号、粗斜下划线、颜色、描边、阴影，默认不描边），`shared/text-format.js` 与 `shared/text-style.js` 校验并复用样式。旧 `textImagePosition`（`before`/`after`/`inline`）由共享读取函数自动迁移为 `{图片}` 标记并在保存时清为 `none`；含图片标记时可选动态原图或静态 PNG（经 `shared/gift-image.js` 的 `setGiftArtwork` 渲染）。颜色依据服务端 `todayCount` 默认未收到雾蓝 `#3b6ea8`、已收到翠绿 `#21815c`，可分别自定义 `textPendingColor`/`textReceivedColor` 与选区局部设色。
 - **心动盲盒**：片段 `live-components/heart-box-collection.html`、控制器 `admin/gifts/heart-box-collection.js`。显示本期日期、累计进度、固定奖励节点及刷新/复制/打开画布入口；右侧「本期累计」支持填入实际总数并点击「校准进度」（来源或周期过期时自动刷新回填，保存失败保留输入）。「背景样式」与「显示倍率和限开数量」自动保存并与画布及未指定 URL 覆盖的独立来源同步（渲染规则见[心动盲盒收集组件](overlays.md#心动盲盒收集组件)）。
 - **月底冲刺与盲盒盈亏榜**：分属 `live-components/gift-sprint.html` 与 `live-components/blindbox.html`。「月底冲刺」由 `admin/gifts/sprint.js` 渲染 `giftSprint` 快照与文字预览（与投屏共用 `shared/gift-sprint-text.js`），直接编辑目标；「盲盒盈亏榜」配置见 §4.3。
-- **大航海感谢**：独立面板位于 `toolbox/gift.html`，辉光与经典分别保存 `guardThanksAuroraEnabled/TextMode` 与 `guardThanksClassicEnabled/TextMode`（旧 `guardThanksStyle` 仅用于兼容未独立保存配置），支持预览等级与月数（1–999，经典另有昵称），预览传给画布复用或添加对应风格图层；已导入的大航海配套与图片/视频样式紧随两套内置设置排列，末位提供「＋ 添加样式」。
+- **大航海感谢**位于 `toolbox/gift.html`。辉光与经典分别保存 `guardThanksAuroraEnabled/TextMode` 与 `guardThanksClassicEnabled/TextMode`（旧 `guardThanksStyle` 兼容未独立保存的配置），支持预览等级与月数（1–999，经典另有昵称）。`component-resource-settings-panel.js` 让导入样式复用此页的卡片标题和画布操作行。航海旗帜可用「在画布中预览」试播上舰示例。普通素材的「打开画布」选中当前草稿的同款图层，缺少时新建。末位提供「＋ 添加样式」。
 
 **加班机**：
 
@@ -312,11 +316,12 @@ topbar: 品牌 Logo + 主页面 Tab（点歌 / 播放 / 礼物 / 组件 / 百宝
 | 使用文档 / 系统与关于 | `usage-guide*.js` / [desktop.js](../../../public/js/desktop.js) | 目录锚点定位、阅读位置与上下章、截图原生 `<dialog>` 大图查看；软件更新检查/下载/安装与重启确认 |
 | 首次启动引导 | [interactive-tour.js](../../../public/js/admin/interactive-tour.js) | 聚光灯首次启动引导与手动重看入口，完整流程与旧弹窗退役规则见 [interactive-tour.md](interactive-tour.md) |
 
-### 音乐展示（直播歌词与歌曲信息）
+### 音乐展示（歌词组件与歌曲信息）
 
-- **导航与模块分工**：「组件 → 音乐展示」为可展开导航组，包含「直播歌词」（保留 `desktopLyricPage` 标识与 `#desktopLyricPage`/`#desktop-lyric`/`#lyrics` 兼容入口）与「歌曲信息」（`#now-playing` 直达），两个子页独立选择与记忆。整套歌词或播放器外观恢复默认前需确认，单组设置不增加确认；删除云端背景时明确其范围。
-- **直播歌词编辑与预览**：[desktop-lyric.js](../../../public/js/admin/desktop-lyric.js) 组织基础／高级编辑页签和共用音乐跟随（宽窗口左设置、右预览上限 396px，窄窗口预览置顶）。高级分类编辑与自存搭配由 [advanced-lyric-editor.js](../../../public/js/admin/advanced-lyric-editor.js) 负责，按「搭配 / 编排 / 外观 / 动效」吸顶组织。自动保存复用 `component-config-controller.js`（500ms 防抖、`change` 立即提交、串行写入、跳过通用 `state-renderer.fillSettings`，竞争确认见 §7；恢复默认保留全民 K 歌歌词源设置）。[desktop-lyric-preview.js](../../../public/js/admin/desktop-lyric-preview.js) 使用实时歌词驱动 `desktopLyricRenderer`（不提供示例试播），随页签切换 `/lyrics?layer=basic` 与 `/lyrics?layer=advanced` 预览和复制地址（基础在管理页按 65% 字号显示，高级支持拖动定位与水平/垂直居中/重置）。
-- **音乐跟随控件**：[lyric-source-controls.js](../../../public/js/admin/lyric-source-controls.js) 独立管理一级来源（「内置播放器 / 外部播放器 / 全民 K 歌」）、外部子选项（「智能 / QQ 音乐 / 网易云音乐」）及客户端检测/重检，不触发外观自动保存；选中全民 K 歌时展开智能匹配与首选歌词源设置。播放上报与服务端仲裁见 [playback.md](playback.md#3-歌词链路) 与[音乐服务 §13](../backend/music/services.md#13-歌词状态与时间轴lyric-statejs--lyric-timelinejs)。
+- **导航与模块分工**：「组件 → 音乐展示」为可展开导航组，包含「歌词组件」（保留 `desktopLyricPage` 标识与 `#desktopLyricPage`/`#desktop-lyric`/`#lyrics` 兼容入口）与「歌曲信息」（`#now-playing` 直达），两个子页独立选择与记忆。整套歌词或播放器外观恢复默认前需确认，单组设置不增加确认；删除云端背景时明确其范围。
+- **歌词组件编辑与预览**：[desktop-lyric.js](../../../public/js/admin/desktop-lyric.js) 在共用音乐跟随下组织基础样式、高级样式和桌面歌词三个页签。三个页签共用直播画面预览，宽窗口中预览位于设置右侧，窄窗口中预览置顶。选中桌面歌词时，预览和浏览器源地址沿用最近选中的基础或高级样式。高级分类编辑与自存搭配由 [advanced-lyric-editor.js](../../../public/js/admin/advanced-lyric-editor.js) 负责，按「搭配 / 编排 / 外观 / 动效」吸顶组织。自动保存复用 `component-config-controller.js`（500ms 防抖、`change` 立即提交、串行写入、跳过通用 `state-renderer.fillSettings`，竞争确认见 §7；恢复默认保留全民 K 歌歌词源设置）。[desktop-lyric-preview.js](../../../public/js/admin/desktop-lyric-preview.js) 使用实时歌词驱动 `desktopLyricRenderer`（不提供示例试播），随基础或高级样式切换 `/lyrics?layer=basic` 与 `/lyrics?layer=advanced` 预览和复制地址（基础在管理页按 65% 字号显示，高级支持拖动定位与水平/垂直居中/重置）。
+- **桌面歌词**：选中页签即打开本机透明窗口，直接在桌面查看调整效果。管理页在窗口打开时交付当前歌词快照并转发现有实时事件。方向、句数、字体配色等外观单独保存。竖排从右列起交替接唱，逐字填色沿阅读方向推进。双句模式可开启 `dimNextLine`（默认关闭）来弱化预告句及其译文。悬浮窗尺寸、权限、锁定和生命周期见[桌面窗口参考](../desktop/windows.md)。
+- **音乐跟随控件**：[lyric-source-controls.js](../../../public/js/admin/lyric-source-controls.js) 独立管理一级来源（「内置播放器 / 外部播放器 / 全民 K 歌」）、外部子选项（「智能 / QQ 音乐 / 网易云音乐 / 酷狗音乐」）及客户端检测/重检，不触发外观自动保存；选中全民 K 歌时展开智能匹配与首选歌词源设置。播放上报与服务端仲裁见 [playback.md](playback.md#3-歌词链路) 与[音乐服务 §13](../backend/music/services.md#13-歌词状态与时间轴lyric-statejs--lyric-timelinejs)。
 - **歌曲信息**：通过 `createSceneExtraPreview` 与 `createNowPlayingRenderer` 分别提供唱片、歌名／歌手的设置、预览、「在画布中调整」与复制入口（「调整音乐来源」跳转同组歌词来源控件）。外观保存于本机 `nowPlayingAppearance`，画布各图层保留各自的 `nowPlayingPart`、样式身份与几何状态；保存默认唱片样式不批量改写已有图层。`now-playing-canvas-data.js` 复用管理页 `app:now-playing` 订阅，无曲目时仅画布预览展示示例。输出与接口见[歌曲信息](overlays.md#歌曲信息now-playing)与 [API §2.6](../backend/api.md#26-正在播放配置now-playing)。
 
 ### 6.2 统一画布与本机样式库
@@ -336,8 +341,10 @@ topbar: 品牌 Logo + 主页面 Tab（点歌 / 播放 / 礼物 / 组件 / 百宝
 
 **添加组件、本机样式库、套装与素材管理**：
 
-- **添加组件与导入权限**：画布「添加组件」按用途合并内置、单独导入和套装成员（`component-preview-picker.js` 按客户端组件顺序组织左栏，弹幕姬复用 `bindDanmakuStyleFilters` 组合筛选，添加时确定样式、右侧不切换样式）。`component-style-library.js` 的 `canImportComponentStyle` 统一控制新增入口：滚动礼物、礼物许愿、心动盲盒、月底冲刺和盲盒盈亏榜不显示「添加样式」与「更换样式 / 添加素材」；已有导入样式保留兼容。
-- **导入与编辑**：`component-style-client.js` 在时钟、弹幕、全屏礼物感谢、大航海感谢与点歌板提供「＋ 添加样式」，浏览器源页提供「样式与套装」；`component-source-import.js` 在桌面端用 `pick-web` 自动收集 HTML/CSS 配套资源，浏览器画布通过「选择文件」或「更多设置 → 选择整个素材文件夹」上传。`component-style-editor.js` 支持上传前预览与内容区拖拽缩放，`component-style-inspector.js` 编辑普通媒体/CSS 实例参数；更换样式仅替换外观，锁定图层不可替换；独立样式 × 确认后仅移出库列表，不影响已有场景。
+- **添加组件与导入权限**：画布「添加组件」按用途合并内置、单独导入和套装成员（`component-preview-picker.js` 按客户端组件顺序组织左栏，弹幕姬内置样式复用 `bindDanmakuStyleFilters` 组合筛选，在添加时选定）。`component-style-library.js` 的 `canImportComponentStyle` 统一控制新增入口：滚动礼物、礼物许愿、心动盲盒、月底冲刺和盲盒盈亏榜不显示「添加样式」与「更换样式 / 添加素材」；已有导入样式保留兼容。
+- `component-style-client.js` 负责组件设置页的**样式导入与选用**。时钟使用左图右名的选项，弹幕使用缩略图和名称，点歌板使用双行文字。全屏礼物和大航海感谢各用本页的效果卡片，开播动画由 `opening-style-picker.js` 接入。`component-source-import.js` 在桌面端用 `pick-web` 收集 HTML/CSS 配套资源，浏览器画布通过「选择文件」或「更多设置 → 选择整个素材文件夹」上传。`component-style-editor.js` 支持上传前预览与内容区拖拽缩放，`component-style-inspector.js` 编辑普通媒体/CSS 实例参数。
+- 从组件分类**新装或恢复单款样式**时，客户端打开当前画布，画布在当前场景草稿中按已安装样式选中图层，保留已有的布局和参数，缺少时新增并选中一层。从未锁定图层的「更换样式 / 添加素材」发起这次导入，则替换该层外观。两条路径都由用户「保存并应用」发布布局。效果卡片的「在画布中预览」另用示例数据演示触发效果。
+- 同类多款样式入库后由用户选用。「素材管理 → 更新素材包」只更新库，「从备份恢复为副本」恢复素材及场景副本。重复 ZIP 返回 `alreadyInstalled` 时只显示提示。普通图片、视频或 HTML/CSS 重新上传可取得新的样式 ID。安装成功但画布打开或放置失败时，用户可从已有卡片继续。画布「移除组件」只作用于当前草稿，客户端或画布确认「删除样式」则从共用本机库撤下卡片，已放置的图层保留。
 - **套装导入与素材管理弹窗**：套装导入先检查 ZIP（服务端核对包分类）并确认安装到本机库（不编辑场景）；画布「添加组件 → 套装」按已安装包分组并提供「更新套装」「删除套装」（规则见[存储合同](../backend/storage.md#本地组件样式库)与[套装指南](../../guides/component-style-packages.md)）。`component-library-manager.js` 在客户端「组件」导航底部与画布顶部统一提供「素材管理」弹窗（已导入素材、存储空间、备份与恢复分区，处理中禁用并行操作；画布经 `preset refresh` 请求桌面刷新列表，不获得管理凭据）。
 
 **中继通信、舞台性能与释放**：
@@ -350,7 +357,9 @@ topbar: 品牌 Logo + 主页面 Tab（点歌 / 播放 / 礼物 / 组件 / 百宝
 
 「互动回复」和「欢迎答谢」的功能行分两行显示标题和摘要。标题旁的问号始终提供功能说明。有待处理状态时，问号右侧另显示红色三角，悬停或键盘聚焦可单独查看状态提示。签到、抽签的账号与同步问题显示在各自的三角提示中。
 
-- **四分类与侧栏分页**：「百宝箱 → 弹幕互动」顶部保留连接状态，下方由 `danmaku-tabs.js` 按「互动回复」「欢迎答谢」「弹幕发送」「AI 助手」切换分类（不重新初始化业务模块或触发保存）。「互动回复」含完整匹配回复、关键词回复、签到、抽签、点歌与查询；「欢迎答谢」含进场欢迎、PK 播报与欢迎、礼物答谢、点赞／分享／关注感谢和昵称管理；「弹幕发送」含手动发送、自动钓鱼／打劫（一次 15 条，同按钮可停止后续发送，已发或发送中不撤回）与定时／随机弹幕。进入页面仅在已配置房间且监控开启时静默恢复连接；百宝箱设置提供 B 站设置跳转。`danmaku-fixed-replies.js` 以 `#otherDanmakuFeature` 为事件根管理功能行与右侧 `#danmakuFixedEditorDialog` 原生 dialog（点击外部、Esc 或关闭图标收起且保留草稿），[danmaku-editor-pagination.js](../../../public/js/admin/danmaku-editor-pagination.js) 按可用高度统一分页（昵称按服务端每批 20 人读取，批内按高度分页，缩放不请求服务器）。
+签到与抽签、进场欢迎、PK 播报、云回复、观众昵称和礼物答谢通过 [authorized-account.js](../../../public/js/admin/authorized-account.js) 共享本页的一次授权初读和状态订阅。编辑器各自处理业务设置、读取失败和草稿。切换账号或退出的通知优先于迟到的初读回执。
+
+- **四分类与侧栏分页**：「百宝箱 → 弹幕互动」顶部保留连接状态，下方由 `danmaku-tabs.js` 按「互动回复」「欢迎答谢」「弹幕发送」「AI 助手」切换分类（不重新初始化业务模块或触发保存）。「互动回复」含完整匹配回复、关键词回复、签到、抽签、点歌与查询；「欢迎答谢」含进场欢迎、PK 播报与欢迎、礼物答谢、点赞／分享／关注感谢和昵称管理；「弹幕发送」含手动发送、自动钓鱼／打劫（一次 15 条，同按钮可停止后续发送，已发或发送中不撤回）与定时／随机弹幕。弹幕互动面板实际显示时核对发送状态，重复选择当前入口会保留现有状态。已配置房间、监控开启且连接断开时静默重连并回读发送状态；百宝箱设置提供 B 站设置跳转。`danmaku-fixed-replies.js` 以 `#otherDanmakuFeature` 为事件根管理功能行与右侧 `#danmakuFixedEditorDialog` 原生 dialog（点击外部、Esc 或关闭图标收起且保留草稿），[danmaku-editor-pagination.js](../../../public/js/admin/danmaku-editor-pagination.js) 按可用高度统一分页（昵称按服务端每批 20 人读取，批内按高度分页，缩放不请求服务器）。
 - **进场欢迎、互动感谢与礼物答谢**：欢迎词库页「时段欢迎」在普通词库与北京时间 5 段×20 条分时段词库间切换（`danmaku-welcome-library.js` 独立保存各时段草稿，见[进场欢迎设置](../desktop/main.md#服务器进场欢迎设置)）。`danmaku-interaction-thanks.js` 在「欢迎答谢」管理点赞、分享、关注三项开关与独立词库（每类上限 30 条、每条 120 字，独立防抖自动保存）。`danmaku-gift-thanks.js` 在「欢迎答谢 → 礼物答谢」管理开关与文案库（礼物页仅留跳转）：`gift-thanks-library.js` 负责礼物/舰长/提督/总督场景切换与普通／@ 选择，`gift-thanks-text-editor.js` 负责纯文本与原子中文参数块编辑，校验与分段共用 `shared/gift-thanks-templates.js`。
 - **云端精确回复、定时弹幕与查询回复**：`danmaku-cloud-replies.js` 管理精确回复（首行只读展示内置「菜单」触发词与固定正文）与定时／随机弹幕的云端设置（见[桌面固定回复设置](../desktop/main.md#服务器固定回复设置)）；定时编辑器在停止修改 600ms 后自动保存间隔模式、秒数、选词与词库（未保存时读服务器内置 199 句 B 站文案，上限 300 条，旧客户端上限 100 条），`danmaku-scheduled-library.js` 提供跨页草稿与搜索分页。查询回复由 `danmaku-query-replies.js` 展示三类共 12 行只读指令（具体月份合并为 `x月` 与 `2026年x月` 示例），`gifts/interaction-controls.js` 在「互动回复 → 查询回复」管理 `giftStatsQueryEnabled` 开关。「刷新云端状态」同时读取签到/抽签、欢迎、PK、查询/答谢和两项新云配置；关键词和点歌回复要求客户端在线（开关代表本地设置，未登录仍可编辑；`canSend` 仅控制手动发送与自动钓鱼／打劫），签到/抽签/昵称/礼物答谢全天可用，其余直播回复与互动感谢仅直播中生效。`danmaku-libraries.js` 在无未保存修改或保存中时跳过相同原始输入，保留现有行节点。
 - **云端签到与抽签**：由 `public/js/admin/danmaku-daily-bots.js` 独立初始化（不读取本地 `canSend`），`danmaku-daily-library.js` 为两项共用词库编辑器（`toolbox/danmaku-daily-library.html`），按实际行高自动分页。搜索与翻页在本地完成，编辑先更新草稿，通过校验后自动保存当前词库。主进程按当前授权上下文条件缓存；渲染进程保留会话草稿，关闭页面或切换账号时清空草稿并隔离晚到响应。授权快照为 `authorized` 且含账号名即读取云端设置（不要求 `songPageUrl`）。
@@ -358,7 +367,7 @@ topbar: 品牌 Logo + 主页面 Tab（点歌 / 播放 / 礼物 / 组件 / 百宝
 
 ### 周表生成器
 
-正常退出桌面应用时，已打开的周表编辑器立即保存待写修改，跳过平时的 300ms 防抖。若同一版本已在写入，编辑器等待该 IndexedDB 事务提交。等待期间又有修改时，编辑器继续保存最新版本，再向播放器的退出处理器报告结果。见[桌面关闭时序](../desktop/main.md#7-关闭序列与播放状态冲刷)。
+正常退出桌面应用或 Windows 查询会话结束时，已打开的周表编辑器跳过平时的 300ms 防抖，等待在途选图完成读取，并把产生的修改存入 IndexedDB。等待期间有新修改时，编辑器继续保存最新版本。播放器在周表与队列均成功后确认。每次保存复用同一图片的校验和字节数，IndexedDB 仍接收一条完整模板快照。见[桌面关闭时序](../desktop/main.md#7-关闭序列与播放状态冲刷)。
 
 入口为「百宝箱 → 主播工具 → 周表生成器」，`otherWeeklyScheduleFeature` 由 toolbox 按需加载 [weekly-schedule.js](../../../public/js/admin/weekly-schedule.js)。[editor.js](../../../public/js/admin/weekly-schedule/editor.js) 负责编辑与保存状态、异步素材代次和预览；[model.js](../../../public/js/admin/weekly-schedule/model.js) 统一字段、日期和模板操作；[renderer.js](../../../public/js/admin/weekly-schedule/renderer.js) 与 [weekly-schedule-art.css](../../../public/css/admin/toolbox/weekly-schedule-art.css) 为编辑器和内部导出页提供同一 1920×1080 成品画布。
 
@@ -407,8 +416,8 @@ topbar: 品牌 Logo + 主页面 Tab（点歌 / 播放 / 礼物 / 组件 / 百宝
 - **`component-config-controller.js` 竞争确认机制**：组件设置统一按字段编辑代次保留保存期间的新修改（含改回原值），串行写入并合并快照中的未编辑字段。保存期间若收到与 HTTP 回执不一致的权威快照，控制器经 `confirm`（默认复用 `read`）补读确认，不按通道抵达顺序盲目覆盖；点歌板、歌单板与时钟的确认适配器共用 `StateService.reloadState()` 排序（被后继读取取代时等待后继结果）。正常保存和自身广播回声不增加确认请求；若提交字段已被后续写入覆盖，则保留最新配置、返回 `false` 并提示确认，不误报「已应用」。
 - **各表单保存节奏**。歌单板和礼物动效卡片为 180ms，周表生成器为 300ms，点歌规则和直播歌词为 500ms，日常设置、点歌板主题和定时弹幕为 600ms。共享 `createAutosave` 的 `delay` 默认 600ms，点歌规则传入 500ms 并在输入法组词结束后调度。AI 互动助手为 700ms，仅在编辑代次仍匹配时解除草稿保护。账号登录页提交时保存。[settings-autosave.js](../../../public/js/admin/settings-autosave.js)
 - **跨模块请求代次与清空恢复**：
-  - `games.js` 将数字炸弹、五子棋与画猜的开始/结束统一纳入会话请求代次（不回退更高 `eventRevision`）；`games-draw-admin.js` 通过入口注入的 `startSession` 开局，私有题词读取按代次与会话/局次/阶段过滤，读取后仅在原会话仍处于该轮选词阶段时提示选词；`games-wheel.js` 在 WS 重连时补读独立转盘状态并按代次保护转动回执；[games-word-picker.js](../../../public/js/admin/games-word-picker.js) 仅负责选词 dialog 交互。
-  - 数字炸弹和五子棋决出结果后，管理页显示胜方或和棋，主播仍可结束当前会话。进入新的画猜会话时展开主持卡片，同一会话内保留主播的展开或收起选择。添加转盘选项时保留已有输入，只给新行填写默认份数。
+  - `games.js` 将数字炸弹、五子棋与画猜的开始/结束统一纳入会话请求代次（不回退更高 `eventRevision`）。懒加载游戏面板以当前直播间初始化观众名单，换房时清除已选对手。互动快照首次到达或投票、评分切入和退出收集阶段时更新游戏互斥控件。`games-draw-admin.js` 通过入口注入的 `startSession` 开局，同一会话、局次、阶段和事件版本的开局回执与广播共用一次私有题词读取。重连与手动开选词窗重新读取。私有题词请求失败后，同局同阶段的下一条有效得分补丁触发补读，连续补丁共用在途请求。读取后仅在原会话仍处于该轮选词阶段时提示选词。`games-wheel.js` 在 WS 重连时补读独立转盘状态并按代次保护转动回执。[games-word-picker.js](../../../public/js/admin/games-word-picker.js) 负责选词 dialog 交互。
+  - 数字炸弹和五子棋决出结果后，管理页显示胜方或和棋，主播仍可结束当前会话。进入新的画猜会话时展开主持卡片，同一会话内保留主播的展开或收起选择。转盘开始和结束时复用已有选项行，按转动状态锁定或解锁输入。添加转盘选项时保留已有输入，只给新行填写默认份数。
   - [ai-model-picker.js](../../../public/js/admin/ai-model-picker.js) 维护查询代次、服务签名与原生 Popover 模型菜单（复用 `select-menu-position.js`）；服务字段或账号变化时使旧请求失效。
   - `danmaku-tool.js` 发送成功只清除仍与本次提交一致的草稿，发送状态仅接受最新读取代次；输入框使用 `field-sizing: content` 自动增高，超过 40 字自动分段发送。
   - `settings-operations.js` 在清空全部发生部分提交时，按数据库提交、运行状态刷新和恢复写入三阶段列出结果：本机音乐缓存或播放副本清理失败时保留当前页并列出失败项，其余部分提交确认后重载；礼物导入和加班写入继续暂停，后端边界见[存储合同](../backend/storage.md#61-clear-all-matrix清空全部矩阵)。
@@ -423,7 +432,7 @@ topbar: 品牌 Logo + 主页面 Tab（点歌 / 播放 / 礼物 / 组件 / 百宝
 | --- | --- | --- |
 | [gift-audit.html](../../../public/pages/gift-audit.html) | **气泡 × WebSocket 交叉对比审计**：粘贴直播间气泡 HTML，读取本地状态及 WS 快照中的近期礼物缓存，比较一致、缺失与多出的记录；支持捕获时间与事件详情，不重放或手动投递业务事件 | WS `/ws` + `GET /api/state`（基线） |
 
-该页面是保留在源码中的旧诊断工具，HTML、CSS 与 ES Module 脚本均不分发到安装包；它未接入当前桌面管理窗口的授权导航、API/WS 凭据注入与正式入口。源码运行时未经授权访问 `/pages/gift-audit.html` 返回 401，即使取得页面，API/WS 仍需各自有效凭据，不能作为当前可用的主播排查操作（见 [pages.md](pages.md) §2）。在专用授权测试上下文中仍可用于历史诊断验证；页面隐藏时停止 WebSocket 重连与 5 秒兜底轮询并关闭连接。来源切换时旧缓存未按 `gifts.viewRevision` 隔离；诊断比较捕获提交时的 HTML、采集时间与操作代次，清空或再次比较后忽略过期响应。
+该页面是保留在源码中的旧诊断工具，HTML、CSS 与 ES Module 脚本均不分发到安装包；它未接入当前桌面管理窗口的授权导航、API/WS 凭据注入与正式入口。源码运行时未经授权访问 `/pages/gift-audit.html` 返回 401，即使取得页面，API/WS 仍需各自有效凭据，不能作为当前可用的主播排查操作（见 [pages.md](pages.md) §2）。在专用授权测试上下文中仍可用于历史诊断验证；页面隐藏时停止 WebSocket 重连与 5 秒兜底轮询并关闭连接。兜底状态读取最多一项在途，8 秒超时。收到实时快照后取消旧读取，连接栏采用新快照。来源切换时旧缓存未按 `gifts.viewRevision` 隔离；诊断比较捕获提交时的 HTML、采集时间与操作代次，清空或再次比较后忽略过期响应。
 
 ## 10. 共享字体与资源下载
 

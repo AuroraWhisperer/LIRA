@@ -3,6 +3,7 @@
 'use strict';
 
 import { PlaybackConfig } from '../config.js';
+import { getPlaybackMediaLimit } from '../utils.js';
 
 const MAX_SAVE_RETRIES = 3;
 let nextSenderGeneration = 0;
@@ -68,6 +69,7 @@ export function createStatePersistence(deps) {
         playbackTrial: track.playbackTrial,
         playbackTrialStartMs: Math.max(0, Number(track.playbackTrialStartMs) || 0),
       } : {}),
+      ...(Number.isFinite(getPlaybackMediaLimit(track)) ? { playbackTrialEndMs: Number(track.playbackTrialEndMs) } : {}),
       fileName: track.fileName,
       filePath: track.filePath || '',
       sourceTrackId: track.sourceTrackId,
@@ -113,7 +115,7 @@ export function createStatePersistence(deps) {
         .filter((item) => item.track),
       currentTime:
         audio && audio.readyState >= 1 && Number.isFinite(audio.currentTime)
-          ? audio.currentTime
+          ? Math.min(audio.currentTime, getPlaybackMediaLimit(playbackState.current))
           : playbackState.restoredTime,
       volume: playbackState.volume,
       mode: playbackState.mode,
@@ -149,9 +151,9 @@ export function createStatePersistence(deps) {
   /**
    * 立即执行状态保存
    */
-  async function flushPlaybackStateSave(retry = 0) {
-    const payload = takePendingPayload();
-    if (!payload) return;
+  async function flushPlaybackStateSave(retry = 0, checkpoint = false) {
+    const payload = checkpoint ? takeExplicitFlushPayload() : takePendingPayload();
+    if (!payload) return true;
     if (!playbackStateSaveInFlight ||
       playbackStateSaveInFlight.snapshotVersion.sequence <= payload.snapshotVersion.sequence) {
       playbackStateSaveInFlight = payload;
@@ -160,25 +162,35 @@ export function createStatePersistence(deps) {
     let stale = false;
     let retryable = false;
     try {
-      const response = await fetch('/api/playback/queue-state', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ clientId: playbackClientId, payload }),
-      });
-      const result = response.ok ? await response.json() : null;
-      saved = result?.ok === true && result.data?.saved === true;
-      stale = result?.data?.reason === 'stale-snapshot';
-      retryable = response.status >= 500;
+      if (checkpoint) {
+        try {
+          const result = await window.musicAPI?.savePlaybackState?.(playbackClientId, payload);
+          saved = result?.saved === true;
+        } catch (_) {}
+      }
+      if (!saved) {
+        const response = await fetch('/api/playback/queue-state', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ clientId: playbackClientId, payload }),
+          ...(checkpoint && { keepalive: true }),
+        });
+        const result = response.ok ? await response.json() : null;
+        saved = result?.ok === true && result.data?.saved === true;
+        stale = result?.data?.reason === 'stale-snapshot';
+        retryable = response.status >= 500;
+      }
     } catch (_) {
       retryable = true;
     } finally {
       if (playbackStateSaveInFlight === payload) playbackStateSaveInFlight = null;
     }
-    if (stale) return;
+    if (stale && !checkpoint) return false;
     if (!saved && retainPendingPayload(payload) && retryable && retry < MAX_SAVE_RETRIES && !flushingOnExit) {
       playbackStateSaveTimer = setTimeout(() => flushPlaybackStateSave(retry + 1), playbackStateSaveDebounceMs * 2 ** retry);
     }
-    reportSaveResult(payload, saved);
+    if (!checkpoint || !flushingOnExit) reportSaveResult(payload, saved);
+    return saved;
   }
 
   function reportSaveResult(payload, saved) {
@@ -223,7 +235,6 @@ export function createStatePersistence(deps) {
   }
 
   function takeExplicitFlushPayload() {
-    flushingOnExit = true;
     if (!playbackStateSaveDirty && !playbackStateSavePending && playbackState.current) {
       savePlaybackState();
     }
@@ -235,6 +246,7 @@ export function createStatePersistence(deps) {
    * 在页面卸载时通过 IPC 和 HTTP 兜底通道提交同一份快照。
    */
   function flushPlaybackStateOnUnload() {
+    flushingOnExit = true;
     const payload = takeExplicitFlushPayload();
     if (payload) sendUnloadSnapshot(payload);
   }
@@ -264,30 +276,10 @@ export function createStatePersistence(deps) {
     }
   }
 
-  /** Electron 关闭服务前等待最后一份状态写入 SQLite。 */
-  async function flushPlaybackStateForShutdown() {
-    const payload = takeExplicitFlushPayload();
-    if (!payload) return true;
-
-    if (window.musicAPI && typeof window.musicAPI.savePlaybackState === 'function') {
-      try {
-        const result = await window.musicAPI.savePlaybackState(playbackClientId, payload);
-        if (result?.saved === true) return true;
-      } catch (_) {}
-    }
-
-    try {
-      const response = await fetch('/api/playback/queue-state', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ clientId: playbackClientId, payload }),
-        keepalive: true,
-      });
-      const result = response.ok ? await response.json() : null;
-      if (result?.ok === true && result.data?.saved === true) return true;
-    } catch (_) {}
-    retainPendingPayload(payload);
-    return false;
+  /** Windows 的会话结束查询可能取消，此时仍需按正常策略重试。 */
+  function flushPlaybackStateForShutdown({ sessionQuery = false } = {}) {
+    if (!sessionQuery) flushingOnExit = true;
+    return flushPlaybackStateSave(0, true);
   }
 
   return {

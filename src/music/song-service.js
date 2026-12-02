@@ -5,10 +5,11 @@
 
 const { now, cleanText, cleanTextPreserveLines, getInitial } = require('../shared/utils');
 const { toSimplifiedChinese } = require('../shared/chinese-text');
+const { MAX_LIBRARY_SONGS } = require('../shared/cloud-song-snapshot');
 const { SONG_EXPORT_HEADERS, SONG_IMPORT_ALIASES, normalizeImportedSongRow } = require('./song-import-schema');
 const songInitialCollator = new Intl.Collator('zh-Hans-CN');
 const songNameCollator = new Intl.Collator('zh-Hans-CN-u-co-pinyin');
-const randomLibraries = new WeakMap();
+const requestLibraries = new WeakMap();
 const { filterRandomSongCandidates, randomLanguageAliases } = require('./random-song-filter');
 const {
   splitSongLanguages,
@@ -21,6 +22,9 @@ const {
 function saveSong(store, input) {
   const name = cleanText(input.name || input.songName);
   if (!name) throw new Error('歌曲名不能为空。');
+  if (input.editedFields !== undefined && (!input.id || !Array.isArray(input.editedFields))) {
+    throw new Error('按字段编辑需要歌曲 ID 和修改字段列表。');
+  }
 
   const hasRequestPrice =
     Object.prototype.hasOwnProperty.call(input, 'requestPrice') ||
@@ -31,6 +35,7 @@ function saveSong(store, input) {
 
   return store.saveSong({
     id: input.id ? Number(input.id) : null,
+    editedFields: input.editedFields,
     name,
     namePinyin: initial,
     nameInitial: initial,
@@ -64,8 +69,8 @@ function listSongs(
   const rows = store.listRows({
     query: cleanQuery,
     categories: categoryFilters,
-    language: languageFilter,
-    artist: artistFilter,
+    simplifiedLanguage: languageFilter,
+    simplifiedArtist: artistFilter,
     enabledOnly,
   });
   return rows
@@ -171,7 +176,7 @@ function importSongs(store, rows) {
 
 function replaceCloudSongs(store, rows, accountKey) {
   if (!Array.isArray(rows)) throw new Error('云端歌库格式无效。');
-  if (rows.length > 5000) throw new Error('云端歌库超过 5000 首限制。');
+  if (rows.length > MAX_LIBRARY_SONGS) throw new Error(`云端歌库超过 ${MAX_LIBRARY_SONGS} 首限制。`);
 
   const songsByIdentity = new Map();
   for (const rawRow of rows) {
@@ -204,10 +209,12 @@ function replaceCloudSongs(store, rows, accountKey) {
   };
 }
 
-function pickRandomSong(store, scopeText, filterCandidates = (songs) => songs) {
-  const matches = listRandomSongCandidates(store, scopeText);
+function pickRandomSong(store, scopeText, filter) {
+  const matches = readRandomSongCandidates(store, scopeText);
   if (matches.length === 0) return null;
-  const rows = filterCandidates(matches);
+  // Resolve the queue's current policy only for a nonempty pool. Legacy callbacks may edit their rows.
+  const filterCandidates = typeof filter === 'function' ? filter : filter?.getCandidateFilter();
+  const rows = filterCandidates ? filterCandidates(matches.map((song) => ({ ...song }))) : matches;
   if (rows.length === 0) {
     throw Object.assign(new Error('符合条件的歌曲都在冷却，请稍后再试。'), { code: 'SONG_COOLDOWN' });
   }
@@ -215,19 +222,33 @@ function pickRandomSong(store, scopeText, filterCandidates = (songs) => songs) {
   const recentNames = new Set(store.listRecentRandomSongNames());
   const candidates = rows.filter((row) => !recentNames.has(row.name));
   const pool = candidates.length > 0 ? candidates : rows;
-  return pool[Math.floor(Math.random() * pool.length)];
+  const selected = pool[Math.floor(Math.random() * pool.length)];
+  return filterCandidates ? selected : { ...selected };
 }
 
 function listRandomSongCandidates(store, scopeText) {
-  const scope = normalizeRandomScopeText(scopeText);
-  if (!store.getChangeToken) return filterRandomSongCandidates(store.listRandomRows(), scope);
-  const token = store.getChangeToken();
-  let library = randomLibraries.get(store);
-  if (!library || library.token !== token) {
+  return readRandomSongCandidates(store, scopeText).map((song) => ({ ...song }));
+}
+
+function readRandomSongCandidates(store, scopeText) {
+  const library = readRequestLibrary(store);
+  return filterRandomSongCandidates(library.songs, normalizeRandomScopeText(scopeText), library.prepared);
+}
+
+function readRequestLibrary(store) {
+  const token = store.getChangeToken?.();
+  let library = requestLibraries.get(store);
+  if (!library || token === undefined || library.token !== token) {
     library = { token, songs: store.listRandomRows(), prepared: new WeakMap() };
-    randomLibraries.set(store, library);
+    requestLibraries.set(store, library);
   }
-  return filterRandomSongCandidates(library.songs, scope, library.prepared).map((song) => ({ ...song }));
+  return library;
+}
+
+function lookupSongNumber(store, number) {
+  const { songs } = readRequestLibrary(store);
+  const song = songs[number - 1];
+  return { song: song ? { ...song } : null, count: songs.length };
 }
 
 module.exports = {
@@ -247,6 +268,7 @@ module.exports = {
   replaceCloudSongs,
   normalizeImportedSongRow,
   pickRandomSong,
+  lookupSongNumber,
   listRandomSongCandidates,
   randomLanguageAliases,
   normalizeRandomScopeText,

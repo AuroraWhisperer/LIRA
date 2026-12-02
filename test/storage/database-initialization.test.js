@@ -245,3 +245,19 @@ test('a future lottery schema stays unchanged while the required databases remai
   assert.equal(opened.songDb.prepare('SELECT COUNT(*) count FROM songs').get().count, 0);
   assert.deepEqual(fs.readFileSync(futurePath), before);
 });
+
+test('an unreadable device budget disables lottery requests even when the private task database opens', t => {
+  const root = createScratchDirectory('lira-device-budget-future-', t);
+  const database = require('../../src/storage/database');
+  const { createDynamicLotteryRuntime } = require('../../src/server/dynamic-lottery-runtime');
+  const filename = path.join(root, 'lottery-request-budget.db');
+  fs.writeFileSync(filename, 'damaged budget fixture');
+  t.mock.method(console, 'warn', () => {});
+  const opened = database.createDatabases({ dataDir: path.join(root, 'workspace'), deviceDataDir: root });
+  try {
+    assert.ok(opened.lotteryDb);
+    const lottery = createDynamicLotteryRuntime({ db: opened.lotteryDb, budgetDb: opened.lotteryBudgetDb, auth: {} });
+    assert.throws(() => lottery.getState(), { code: 'LOTTERY_STORAGE_UNAVAILABLE' });
+    assert.equal(fs.readFileSync(filename, 'utf8'), 'damaged budget fixture');
+  } finally { database.closeDatabases(opened); }
+});

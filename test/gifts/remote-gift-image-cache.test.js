@@ -639,6 +639,28 @@ function pngBytes() {
   return Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 }
 
+test('partial image bytes cannot replace the last good gift artwork or suppress a later download', async t => {
+  let requests = 0;
+  const bytes = Buffer.concat([webpBytes(), Buffer.alloc(64)]);
+  const cache = createRemoteGiftImageCache({
+    dataDir: createScratchDirectory('gift-image-partial-', t), logger: QUIET_LOGGER,
+    fetch: async () => ++requests === 2
+      ? new Response(bytes.subarray(0, 12), { status: 206, headers: { 'content-range': `bytes 0-11/${bytes.length}` } })
+      : new Response(bytes),
+  });
+  t.after(() => cache.dispose());
+  const gift = { id: '1', name: 'gift', variantId: `gv_${'a'.repeat(64)}`, sourceUrl: 'https://i0.hdslb.com/old.webp' };
+  const updated = { ...gift, sourceUrl: 'https://i0.hdslb.com/new.webp' };
+  const previous = await cache.cacheGiftImage(gift);
+  assert.ok(previous);
+  assert.equal(await cache.cacheGiftImage(updated), previous);
+  assert.equal(cache.isGiftImageCurrent(updated), false);
+  const repaired = await cache.cacheGiftImage(updated);
+  assert.notEqual(repaired, previous);
+  assert.deepEqual(await fs.promises.readFile(path.join(cache.cacheDir, path.posix.basename(repaired))), bytes);
+  assert.equal(requests, 3);
+});
+
 test('disposing the image cache aborts active downloads and does not start queued requests', async t => {
   const { createScratchDirectory } = require('../helpers/scratch-directory');
   const dataDir = createScratchDirectory('gift-image-stop-', t);

@@ -44,11 +44,11 @@ export function createDanmakuMessageFilter(options, fullscreen) {
 // Keep the desktop's staggered entrance and existing system-message appearance.
 export function createDanmakuMessageRenderer(options) {
   const render = createStyleRenderer(options);
-  return (item = {}, index = 0) => {
+  return (item = {}, index = 0, entry) => {
     if (item.kind === 'gift' && [1, 2, 3].includes(Number(item.giftGuardLevel))) {
       item = { ...item, giftImageUrl: options.style === 'twitter' ? '' : resolveGiftImageSource('', item.giftGuardLevel) };
     }
-    const node = render(item, index);
+    const node = render(item, index, entry);
     if (item.kind === 'superchat') node.dataset.scTier = String(getSuperChatTier(item.price));
     return node;
   };

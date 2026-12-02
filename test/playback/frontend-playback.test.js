@@ -15,6 +15,8 @@ test('match diagnosis uses import platform priority and fallback without scoring
     { title: 'equal fallback scores preserve priority', current: 'qq', selected: 'netease', qq: 60, netease: 60, searched: ['qq', 'netease'], chosen: 'qq' },
     { title: 'empty platforms explain no candidates', selected: 'netease', searched: ['netease', 'qq'] },
     { title: 'failed first platform continues to fallback', selected: 'qq', qq: 'error', netease: 95, searched: ['qq', 'netease'], chosen: 'netease' },
+    { title: 'selecting KuGou keeps a tentative match on KuGou', current: 'qq', selected: 'kugou', kugou: 60, searched: ['kugou'], chosen: 'kugou' },
+    { title: 'a current KuGou song keeps an empty search on KuGou', current: 'kugou', selected: 'netease', searched: ['kugou'] },
   ]) await t.test(scenario.title, async () => {
     const calls = [];
     const { MatchService } = await loadModuleExports(path.join(ROOT_DIR, 'public/js/playback/services/match-service.js'), {
@@ -32,6 +34,7 @@ test('match diagnosis uses import platform priority and fallback without scoring
     const service = new MatchService({ state: { current: { source: scenario.current }, selectedSource: scenario.selected }, readJsonResponse: (r) => r.payload });
     const diagnosis = await service.testMatch('歌名', '歌手', 180000);
     assert.deepEqual(calls.filter(({ url }) => url.endsWith('/search')).map(({ body }) => body.platform), scenario.searched);
+    if (scenario.searched.includes('kugou')) assert.match(diagnosis.searchSummary, /酷狗音乐/);
     assert.equal(calls[0].body.keyword, '歌名 歌手');
     for (const { body } of calls.filter(({ url }) => url.endsWith('/match-track'))) {
       assert.equal(body.durationMs, 180000);
@@ -42,7 +45,7 @@ test('match diagnosis uses import platform priority and fallback without scoring
       assert.equal(diagnosis.results[0].score, scenario[scenario.chosen]);
     } else {
       assert.equal(diagnosis.results.length, 0);
-      assert.equal(calls.length, 2, 'empty search results are not sent for scoring');
+      assert.equal(calls.length, scenario.searched.length, 'empty search results are not sent for scoring');
     }
   });
 });
@@ -300,7 +303,9 @@ test('fullscreen lyric lookup preserves boundaries and selects the last simultan
 test('fullscreen follows a short gap between media updates and leaves no wakeup on pause', async () => {
   const pending = new Map();
   let timer = 0;
+  let wallTime = 1000;
   const { FullscreenPlayer } = await loadModuleExports(path.join(ROOT_DIR, 'public/js/playback/ui/fullscreen.js'), {
+    Date: class extends Date { static now() { return wallTime; } },
     window: {
       setTimeout(callback, delay) { pending.set(++timer, { callback, delay }); return timer; },
       clearTimeout(id) { pending.delete(id); },
@@ -313,9 +318,17 @@ test('fullscreen follows a short gap between media updates and leaves no wakeup 
   player.updateLyricHighlight = () => {};
   player.scrollToActiveLyric = () => {};
   const track = { lyrics: { lines: [{ startMs: 0, endMs: 1000 }, { startMs: 1100 }] } };
-  const audio = { currentTime: 0.95, paused: false, playbackRate: 2 };
+  const audio = { currentTime: 0.15, paused: false, playbackRate: 2 };
+  player.renderLyrics(track, audio);
+  const firstTimer = timer;
+  wallTime += 100;
+  audio.currentTime += 0.2;
+  player.renderLyrics(track, audio);
+  assert.equal(timer, firstTimer, 'normal progress keeps the original cue');
+  audio.currentTime = 0.95;
   player.renderLyrics(track, audio);
   const wake = pending.get(timer);
+  assert.equal(pending.has(firstTimer), false, 'a time jump replaces the old deadline');
   assert.equal(wake.delay, 30);
   pending.delete(timer);
   audio.currentTime = 1.011;
@@ -436,6 +449,30 @@ test('fullscreen lyrics escape lyric text without changing source data', async (
   assert.deepEqual(line, original);
 });
 
+test('the KuGou account can read liked songs and playlist tracks without a playlist write target', async () => {
+  const recording = { source: 'kugou', sourceTrackId: '0123456789ABCDEF0123456789ABCDEF', title: '曲目' };
+  const [{ HomeService }, { ContentLoader }, { canAddTrackToPlaylist }] = await loadModuleExports(
+    ['services/home-service.js', 'content/loader.js', 'utils.js'].map(file => path.join(ROOT_DIR, 'public/js/playback', file)),
+    {
+      fetch: async (_url, options) => {
+        const { platform, action } = JSON.parse(options.body);
+        assert.equal(platform, 'kugou');
+        const data = action === 'created-playlists' ? { playlists: [{ id: '42', title: '歌单' }] } : { tracks: [recording] };
+        return Response.json({ ok: true, data });
+      },
+    },
+  );
+  const state = { selectedSource: 'kugou' };
+  const home = new HomeService({ state, contentLoader: new ContentLoader({ state }) });
+  await home.loadContent('liked');
+  assert.equal(home.getPlaylistRemovalTarget('liked'), null);
+  await home.loadContent('created-playlists');
+  const { items } = await home.loadPlaylistTracks(0);
+  assert.equal(items[0].sourceTrackId, recording.sourceTrackId);
+  assert.equal(canAddTrackToPlaylist(items[0]), false);
+  assert.equal(home.getPlaylistRemovalTarget('playlist-tracks'), null);
+});
+
 test('liked tracks continue past fifty full pages', async () => {
   let requestCount = 0;
   const { ContentLoader } = await loadModuleExports(
@@ -538,4 +575,29 @@ test('only the latest playback search updates state and renders', async () => {
 
   assert.equal(searchService.getResults()[0]?.id, 'new-result');
   assert.deepEqual(renderedIds, ['new-result']);
+});
+
+test('an overlapping playback search shares its failure and retries after settlement', async () => {
+  const requests = [];
+  const errors = [];
+  const { SearchService } = await loadModuleExports(path.join(ROOT_DIR, 'public/js/playback/services/search-service.js'), {
+    fetch() {
+      const request = Promise.withResolvers();
+      requests.push(request);
+      return request.promise;
+    },
+  });
+  const service = new SearchService({ state: { selectedSource: 'netease' },
+    readJsonResponse: result => result.payload, onError: error => errors.push(error) });
+  const first = service.search('song', 9);
+  const duplicate = service.search(' song ', '9');
+  assert.equal(requests.length, 1);
+  const failure = new Error('offline');
+  requests[0].reject(failure);
+  await Promise.all([assert.rejects(first, failure), assert.rejects(duplicate, failure)]);
+  assert.deepEqual(errors, [failure]);
+
+  const retry = service.search('song', 9);
+  requests[1].resolve(response({ ok: true, data: { tracks: [{ id: 'retry' }] } }));
+  assert.equal((await retry)[0].id, 'retry');
 });

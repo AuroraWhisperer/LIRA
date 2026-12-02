@@ -61,6 +61,24 @@ test('manual windowlight scenes switch without duplicating layers', async t => {
   assert.equal(await h.root.locator('*').count(), layerCount);
 });
 
+test('windowlight prepares public textures in a sandboxed scene frame', async t => {
+  const { page } = await harness(t);
+  const src = new URL('/background?componentPreview=1&sceneComponent=1', page.url()).href;
+  assert.equal((await fetch(src)).status, 200);
+  await page.evaluate(src => {
+    const frame = document.createElement('iframe');
+    window.addEventListener('message', event => {
+      if (event.source === frame.contentWindow && event.data?.type === 'component-preview:ready') {
+        frame.contentWindow.postMessage({ type: 'component-preview:init', config: { style: 'windowlight' } }, '*');
+      }
+    });
+    frame.setAttribute('sandbox', 'allow-scripts');
+    frame.src = src;
+    document.body.append(frame);
+  }, src);
+  await page.frameLocator('iframe').locator('#windowlightBackground[data-illumination]').waitFor({ timeout: 10000 });
+});
+
 test('automatic windowlight scenes start at the selection and loop in order every ten seconds', async t => {
   const h = await harness(t);
   await h.update({ windowScene: 'sunset', sceneMode: 'auto' });
@@ -73,6 +91,30 @@ test('automatic windowlight scenes start at the selection and loop in order ever
     await h.page.clock.runFor(10000);
     assert.equal(await h.scene(), expected);
   }
+});
+
+test('without WebGL only the rainy scene needs animation frames', async t => {
+  const h = await harness(t);
+  await h.page.evaluate(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function(type, ...args) {
+      return type === 'webgl' ? null : getContext.call(this, type, ...args);
+    };
+    const raf = window.requestAnimationFrame;
+    window.effectFrames = 0;
+    window.requestAnimationFrame = cb => raf.call(window, time => { effectFrames++; cb(time); });
+  });
+  const frameCount = () => h.page.evaluate(() => effectFrames);
+  await h.update({}, { reducedMotion: false });
+  await h.page.clock.runFor(100);
+  assert.equal(await frameCount(), 0);
+  await h.update({ windowScene: 'rainy' }, { reducedMotion: false });
+  await h.page.clock.runFor(100);
+  const count = await frameCount();
+  assert.ok(count > 0);
+  await h.update({ windowScene: 'night' }, { reducedMotion: false });
+  await h.page.clock.runFor(100);
+  assert.equal(await frameCount(), count);
 });
 
 test('appearance updates preserve the current scene, countdown and a single automatic rotation', async t => {

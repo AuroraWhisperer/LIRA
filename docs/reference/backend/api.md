@@ -20,15 +20,18 @@
 | `POST /api/component-styles/backup` | `POST /api/component-preview/styles/backup` | JSON `{}`，返回 `application/zip` 下载；包含可见样式库、当前账号已保存/已发布布局所引用的保留素材、最新资源参数和文本框图片；不含凭据、业务数据或未保存草稿，外部浏览器源及本地加班机背景路径排除。备份清单 v1 的包条目可带布尔值 `isSuite` 以保留套装身份。保存布局和发布快照合计超过 1,000 份时，发送 ZIP 前返回 HTTP 400 JSON |
 | `POST /api/component-styles/inspect-backup` | `POST /api/component-preview/styles/inspect-backup` | 原始备份 ZIP bytes，至多 2 GiB。记录接收方账号归属和授权代次，校验来包后暂存并返回 `{id,packages,scenes,bytes,warnings}`。预检阶段不创建场景 |
 | `POST /api/component-styles/restore-backup` | `POST /api/component-preview/styles/restore-backup` | JSON `{id}`。重验预检时的账号归属、授权代次、权限及来包摘要与引用，恢复新身份的副本并返回 `{created,existing,packages,warnings}`；原场景、输出绑定和直播凭据不变。同一备份在同账号重复恢复复用副本且不覆盖后续修改；发布布局作为未发布预设导入。账号变化返回 409，暂存可用 cancel 清理 |
-| `POST /api/component-styles/config` | `POST /api/component-preview/styles/config` | JSON `{id,patch}`（至多 64 KiB），修改已安装资源型样式的共享外观；禁止替换 `resourceStyle/mediaStyle/cssStyle`，合并后通过场景配置合同校验并原子保存；返回样式 `{id,type,name,config}`。第三方媒体/网页/CSS 不支持此操作，已移除样式返回 404；同 ID 的画布及发布实例跟随新值，场景 JSON 不批量改写 |
+| `POST /api/component-styles/config` | `POST /api/component-preview/styles/config` | JSON `{id,patch}`（至多 64 KiB），修改已安装资源型样式或带 `giftCaption` 的花环媒体的共享外观。媒体限 `showText/fontSize/textColor/inscription/inscriptionColor/amountColor/palette`。合并后校验并原子保存，返回样式 `{id,type,name,config}`。素材身份固定，已移除样式返回 404，同 ID 的画布及已发布实例读取新值 |
+| `POST /api/component-styles/gift-trigger` | 下述画布 `appearance` 接口 | 桌面 JSON `{id,patch}`，按已登记的礼物媒体样式 ID 合并 `enabled`（布尔值）或 `thresholdRmb`（非负人民币金额）。返回该款的 `{enabled,thresholdRmb}`。当前触发设置由客户端设置库持有 |
 | `POST /api/component-styles/add` | `POST /api/component-preview/styles/add` | 原始媒体 bytes；查询 `description` 为 URL 编码 JSON `{type,filename,name,width,height,media?}`。校验并安装一个样式，返回包 |
 | `POST /api/component-styles/web` | `POST /api/component-preview/styles/web` | 查询 `description` 为 URL 编码 JSON `{type,entry,name?,width?,height?}`；请求体第一行为 UTF-8 JSON 数组 `[{path,size}]` 加换行，随后按顺序拼接各文件 bytes。验证配套资源并原子安装，返回包。示例见[网页素材的配套文件](../../guides/component-style-packages.md#网页素材的配套文件) |
 | `POST /api/component-styles/pick-web` | `POST /api/component-preview/styles/pick-web` | JSON `{kind:"auto"或"html"或"css",description:{type,name?,width?,height?}}`；主进程打开文件选择器，HTML/CSS 复制配套目录并返回已安装样式；引用越界时须再明确选择包含入口及全部资源的独立素材根，确认前不读取越界资源。`auto` 选择图片/视频/ZIP 时返回 `application/octet-stream` 与 URL 编码的 `X-Lira-Filename` 文件名，客户端交给已有媒体编辑/ZIP 检查；大小沿用媒体 512 MiB、ZIP 1 GiB 上限。renderer 不提供或接收磁盘路径，读取前复核授权。取消返回 `data:null`；无桌面选择器返回 503 与 `code:"FILE_PICKER_UNAVAILABLE"`，供显式文件/文件夹选择回退 |
 | `POST /api/component-styles/inspect` | `POST /api/component-preview/styles/inspect` | 原始 ZIP bytes；必填查询 `target` 为当前组件类型或 `suite`。服务端校验包与入口匹配后暂存，返回临时 `id`、清单、`isSuite` 和 `replaces:[{id,name,version}]`（同 packageId 将被替换的已安装版本）；此时不修改已安装列表、不可用于场景 |
-| `POST /api/component-styles/install` | `POST /api/component-preview/styles/install` | JSON `{id,target}`，必填 `target` 为当前组件类型或 `suite`；每次安装尝试前按待安装包及当前历史成员重新核对入口，再原子登记套装并撤下同 packageId 其他版本，返回包及 `replaced` 数量；重复内容返回 `alreadyInstalled:true`，恢复已移除包或样式返回 `restored:true`；保留旧场景及资源 |
+| `POST /api/component-styles/install` | `POST /api/component-preview/styles/install` | JSON `{id,target}`，必填 `target` 为当前组件类型或 `suite`。每次安装前按待安装包及历史成员复核入口，再原子登记样式包或套装并撤下同 `packageId` 的其他版本。返回包及 `replaced` 数量，保留已有场景及资源 |
 | `POST /api/component-styles/remove` | `POST /api/component-preview/styles/remove` | JSON `{id}`，此处 id 为样式 ID；从库中移除，返回 `{id}`，保留场景引用文件 |
 | `POST /api/component-styles/remove-pack` | `POST /api/component-preview/styles/remove-pack` | JSON `{id}`，此处 id 为安装包 UUID；整包从库中移除，返回 `{id}`；重复删除安全，保留场景引用文件，可用原 ZIP 恢复 |
 | `POST /api/component-styles/cancel` | `POST /api/component-preview/styles/cancel` | JSON `{id}`，删除本次暂存包；返回 `{id}`，重复取消安全 |
+
+同一 `packageId` 和 `version` 再次安装时，`install` 会比较 ZIP 摘要。摘要一致且已安装记录无需更新时返回 `alreadyInstalled:true`，恢复已移除的包或成员时返回 `restored:true`。摘要不同则返回 HTTP 409。安装接口只更新本机样式库。导入后如何放置图层、何时发布布局，见[统一画布与本机样式库](../frontend/app.md#62-统一画布与本机样式库)。
 
 ZIP 的 `target` 缺失或无效返回 400 并提示重新选择导入入口；类型不匹配同样返回 400，`code:STYLE_IMPORT_TARGET_MISMATCH`、`importTarget` 与 `importTargetName` 提供服务端确定的正确入口，`error` 指明分类路径。客户端可跳转并复用已选文件，但检查及安装仍必须传入新入口并再次校验。同类多个变体仍是该组件的样式包；历史套装减少成员后仍走套装入口。检查失败清理本次暂存，安装拒绝不修改索引或现有版本，暂存仍可取消。旧调用方需补传 `target`，不能省略入口绕过检查；正在处理的暂存取消返回 409。
 
@@ -118,7 +121,7 @@ API 响应均为 `no-store`：400 为格式/清单/文件错误，401 为管理�
 
 素材 API 响应禁止缓存；400 格式或来源参数无效，401 桌面入口未认证，403 能力/Origin 无效，409 attachment 已替换或配置未读取，410 会话已结束，413 超过 5 MiB，503 租期暂停，500 存储或目录暂时不可用。图片通过 `/scene-text-images/<UUID v4>.<png|jpg|gif|webp>` 提供 GET/HEAD，支持匿名浏览器源读取，仍受本地 Host 闸门；严格匹配文件名并拒绝符号链接、非普通文件、超限及签名不符的文件，设置正确 MIME、nosniff 与 immutable 缓存。目录与保留规则见 [存储合同](storage.md#本地场景持久化)。
 
-管理接口沿用管理页鉴权，并由 main 当前授权的 Server origin 与 streamerId 决定归属。`document` 是展示文档；管理 DTO 为 `{document,revision,publishedVersion,hasPublication}`，普通读写不包含凭据。领域模型见 [场景规格](../../../specs/component-scenes.md)。
+管理接口沿用管理页鉴权，并由 main 当前授权的 Server origin 与 streamerId 决定归属。管理 DTO 为 `{document,revision,publishedVersion,hasPublication}`。列表和详情按当前账号解密 `document` 草稿中的浏览器源并校验绑定。输出端另行鉴权并校验实际返回的发布文档。普通读写不包含场景输出凭据。领域模型见 [场景规格](../../../specs/component-scenes.md)。
 
 客户端「点歌 → 浏览器源 → 直播场景」与场景编辑器共用同一绑定场景，显式复制时读取 `source`，不会自动保存或发布。复制前未应用时提示先编辑场景并保存应用；账号/在线来源变化清空客户端已显示的地址。
 
@@ -147,7 +150,7 @@ API 响应均为 `no-store`：400 为格式/清单/文件错误，401 为管理�
 
 可选 `dataVersions` 为最长 1024 字符的 JSON 对象，仅接受 `songlist`、`lyricTimeline`、`gift-feed`、`queue`、`wheel`、`games`、`blindbox`、`gift-frame`、`guard-thanks`、`gamesCanvas`、`gamesScores`、`live-rankings` 键及 1–128 字符的字母、数字、下划线或连字符版本值。首次传 `{}`，成功接收后回传响应版本；已确认且未变化的对应类型数据省略，播放状态仍更新。队列、转盘和游戏在对应通知后失效，账号 scope/epoch 变化也重建基线；即使漏通知，版本最多保留 5 秒后重读核对。盲盒核验账本、来源代次与本机日界变更标记；发布版本不匹配时忽略旧确认，非法值返回 `400 SCENE_INVALID_DATA_VERSION`。旧请求不带此参数时始终返回完整数据且不附加 `dataVersions`。
 
-`incrementalParts=1` 声明支持游戏嵌套数据与礼物事件基线的条件输出（须同时携带 `dataVersions`）：你画我猜的 `gamesCanvas` / `gamesScores` 版本匹配时分别省略 `canvas` 或 `correct`/`scores`（同会话同回合内合并，换回合、换账号、断线或重发布补齐）；`gift-frame` / `guard-thanks` 版本绑定账号 epoch 与共享事件序号，匹配时省略整段最多 200 条事件窗口，父页保留事件游标与待播事件。
+`incrementalParts=1` 声明支持游戏嵌套数据与礼物事件基线的条件输出（须同时携带 `dataVersions`）：你画我猜的 `gamesCanvas` / `gamesScores` 版本匹配时分别省略 `canvas` 或 `correct`/`scores`（同会话同回合内合并，换回合、换账号、断线或重发布补齐）；`gift-frame` / `guard-thanks` 版本绑定账号 epoch 和该类型最近一次新增或被淘汰时的共享序号。两类合计保留 200 条，已确认且该类型窗口未变时省略整段。完整响应仍给出共享序号，父页保留事件游标与待播事件。
 
 上述响应均禁止 HTTP 缓存。场景 Bearer 不属于通用 HTTP/WS principal，不能访问管理 API、旧 overlay API 或其他场景。通知使用 fetch SSE、`Authorization` 头与省略凭据模式（不接受 query token），40 ms 合并突发变化，每次通知与每秒心跳均复核访问与服务许可/生命周期；撤销发送 `revoked` 后关闭，不可用或关闭阶段直接断流，停机在 HTTP 排空前释放所有流。含弹幕的有效来源在成功发送 `ready`/`change` 或心跳时续期同一展示需求（独立 `/api/danmaku/events` 同理）。最后一次活动后，按单调时钟计满 15 秒即释放共享云连接。
 
@@ -268,7 +271,7 @@ Electron 主进程经 [remote-license-client.js](../../../src/electron/license/r
 | 端点                        | 请求                                                                                                                                                                      | 响应(data)                                                                                                                    | 错误码               |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | -------------------- |
 | `GET /api/health` | 匿名可用；有效管理 Bearer/query token 可读 ready 诊断详情；可选 `X-Lira-Instance-Challenge` | 匿名 `{serviceId,phase}`；详情与实例证明见 [server-core.md](server-core.md) §2/§7 | 400（Host 不匹配） |
-| `GET /api/state`            | 无                                                                                                                                                                        | 管理身份返回全量状态，overlay 返回 §0.0 的本页投影；管理数据与 WS 快照 `state` 一致(见 [ws.md](ws.md) §2)                                                      | —                    |
+| `GET /api/state` | 管理端可选请求头 `X-Lira-Snapshot: music-events-v1` | 默认返回全量管理状态，歌词为当前输出来源的归一化数据。携带请求头时，`lyricState` 和 `lyricTimeline` 各带发布时的 `timelineGeneration`，与协商后的 WS 连接快照一致。overlay 返回 §0.0 的本页投影。见 [WS 快照](ws.md) | — |
 | `GET /api/system/metrics`   | 查询参数 `windowMs`(可选,默认 5000)                                                                                                                                       | `getSystemMetrics` 采样窗口内 CPU/内存/GPU 指标(见 [server-core.md](server-core.md) §8)                                       | —                    |
 | `GET /api/system/hardware`  | 查询参数 `includeTemperatures=true`(可选)                                                                                                                                 | 本机操作系统版本、CPU/物理 GPU/内存型号与容量（排除虚拟显示适配器），以及当前显示器配置；仅显式传 `true` 时读取支持的 GPU 温度，结果不含序列号                 | —                    |
 | `POST /api/system/shutdown` | body `{confirm: true}`(必须)                                                                                                                                              | `{shuttingDown: true}`,随后延迟 250ms 关闭服务                                                                                | 400 `缺少退出确认。` |
@@ -296,7 +299,9 @@ Electron 主进程经 [remote-license-client.js](../../../src/electron/license/r
 
 | 键/组 | 接受输入与存储形态 |
 | --- | --- |
-| `danmakuMonitoringEnabled`、`giftMonitoringEnabled`、`enableBilibili`、`paused`、`scSongRequestEnabled`、`songRequestCancelEnabled`、`songRequestRequireSpace`、`onlyFromLibrary`、`allowDuplicate`、`guardPriorityEnabled`、`giftEffectDanmakuEnabled` | 仅 boolean、数字 0/1、精确字符串 `'true'/'false'/'0'/'1'`；存为 `'true'/'false'`，不接受任意 truthy 值 |
+| `accountAvatar` | 当前账号的本机头像。接受内置预设 ID 或尺寸、格式与长度均通过校验的 WebP 缩略图 data URL。非法值使整批设置返回 400。[尺寸与存储限制](storage.md#本机账号头像) |
+| `danmakuMonitoringEnabled`、`giftMonitoringEnabled`、`enableBilibili`、`paused`、`scSongRequestEnabled`、`songRequestCancelEnabled`、`songRequestNumberEnabled`、`songRequestRequireSpace`、`onlyFromLibrary`、`allowDuplicate`、`guardPriorityEnabled`、`giftEffectDanmakuEnabled` | 仅 boolean、数字 0/1、精确字符串 `'true'/'false'/'0'/'1'`；存为 `'true'/'false'`，不接受任意 truthy 值 |
+| `songRequestNumberEnabled` | 默认关闭，随账号同步。开启后本机使用可点歌库的连续编号处理「数字点歌 12」，详见[弹幕处理链](bilibili/danmaku.md#53-handledanmakumessage-处理链)。 |
 | `songRequestRequireSpace` | 默认关闭；按账号同步的可选 boolean 字段，旧快照省略保留本地值。开启后普通弹幕和已启用的 SC 点歌仅接受「点歌 歌名」，沿用既有空白归一化；紧连格式按非命令忽略，不记录点歌结果、不入队、不消耗冷却。随机点歌和取消点歌格式不变 |
 | `queueLimit` / `userCooldownSeconds` | number 或十进制数字字符串（可首尾空白）；整数分别 1–300 / 0–3600，存规范十进制字符串；`userCooldownSeconds` 另接受精确空串并保存为 `0`，界面以空白表示不限；不接受指数/小数/符号形式的字符串 |
 | `queueRequestRequesterColor` / `queueRequestSongColor` | 点歌结果提示中的点歌人 / 歌名颜色；仅接受 `#RRGGBB` 字符串，存为小写，不接受透明度或任意 CSS 值；非法批次整体拒绝。仅保存在本机，经 queue 展示白名单和场景共享外观交付；资源样式库不能单独覆盖这两项 |
@@ -329,7 +334,7 @@ Electron 主进程经 [remote-license-client.js](../../../src/electron/license/r
 
 盲盒配置归一化补充约束：旧版与 V2 数组均最多 100 盒，每盒 `outputs` 限 1–200 项，归一化后 JSON 体积 ≤ 64 KiB。旧版格式为 `{name, price, outputs}`（`outputs` 元素可为名称字符串或 `{name, price?}`），名称去空白后 ≤ 100 个 UTF-16 代码单元且禁止 NUL 和换行。V2 格式为 `{customId?, giftId: null | ID, name, price, outputs: [{giftId, name, price?}]}`：`customId` 须为合法 UUID（转小写），`giftId` 为 1–20 位非零开头数字，名称做 NFC 归一化并禁止 Unicode 控制字符（`Cc`）；V2 盒名、`customId` 与非空 `giftId` 不可重复，每盒 output `giftId` 不可重复。价格经 `Number` 转换后须有限、大于 0 且 ≤ 1,000,000 元（保留两位小数后仍大于 0），可选产物价为 `null`/`undefined` 时省略。以上仅定义可同步格式，不在客户端重建服务器收礼判定。
 
-路由仅负责读取请求与返回结果，`settings-service.applySettingsPatch` 通过显式注入的设置、采集、连接及通知端口执行应用逻辑，`clock-contract` 负责旧外观字段到当前时钟样式档案的合并。提交顺序：完整 normalize → 必要时 `weSing.prepareConfiguration` → `settings.setMany` → 必要时 `apply` → `bilibili.configure` → 广播 `settings` → 按实际 `changedKeys` 决定是否触发 settings 云同步。任一字段或 prepare 失败均在写库前中止，不提前启动新采集器；`setMany` 事务失败回滚全部设置与缓存。无变化或仅本机键变化不标记云端 dirty。测试见 [settings-contract.test.js](../../../test/settings/settings-contract.test.js)、[settings-bootstrap.test.js](../../../test/settings/settings-bootstrap.test.js)。
+路由仅负责读取请求与返回结果，`settings-service.applySettingsPatch` 通过显式注入的设置、采集、连接及通知端口执行应用逻辑，`clock-contract` 负责旧外观字段到当前时钟样式档案的合并。设置先完整归一化并按需准备 WeSing 采集，再由 `settings.setMany` 提交，随后应用已准备的采集配置并复核授权。实际设置有变更或应用了采集配置时，广播 `settings`。提交后的采集、监听协调或广播失败时，同一授权代次的后续保存可补发当前快照。普通同值保存核对当前房号、监听开关和运行时状态，同房间进行中的连接沿用原凭据会话和完成结果。缺少应启用的监听器时重新建立监听，包括自动凭据重试耗尽后的恢复。任一字段或 prepare 失败均在写库前中止。`setMany` 事务失败回滚全部设置与缓存。云同步按存储层实际标记的变更触发。测试见 [settings-contract.test.js](../../../test/settings/settings-contract.test.js)、[settings-service.test.js](../../../test/settings/settings-service.test.js)、[settings-bootstrap.test.js](../../../test/settings/settings-bootstrap.test.js)。
 
 ## 2.1 开播动画域（opening）
 
@@ -338,9 +343,9 @@ Electron 主进程经 [remote-license-client.js](../../../src/electron/license/r
 
 配置读取、样式媒体槽与保存/清除选择由 `opening-service` 负责，文件路径校验与临时文件原子重命名由 `opening-media-store` 负责。普通路由与画布预览路由各自负责 HTTP 与鉴权，共用上传解析器与应用服务，读取 body 后复核当前授权。
 
-`GET /api/opening/config` 的 `style` 返回 `classic` 或 `pixel-cassette`（缺省或非法回退 `classic`），`opening` 页面访问凭证的只读投影包含该字段；管理端经设置接口保存 `openingStyle`（非法返回 400）。
+`GET /api/opening/config` 的 `style` 标识当前内置样式 `classic`、`pixel-cassette`、`bunny-loading`，保留既有的 `moonlit-fan` 值。缺省或非法值回退 `classic`。`opening` 页面访问凭证的只读投影包含该字段。管理端经设置接口保存 `openingStyle`，非法输入返回 400。
 
-内置样式独立保存参数：经典舞台沿用 `opening*`，像素卡带使用 `openingPixelQuality`、`openingPixelShowNotes`、`openingPixelShowEq`、`openingPixelAudioVolume` 及独立音频文件/名称；画质默认与非法回退均为 `high`，`showNotes`/`showEq` 返回固定为 `true`（旧布尔键仍兼容保存）。配置顶层代表当前内置样式，`styles.classic` 与 `styles['pixel-cassette']` 分别给出清洗后配置；访问凭证投影仅含显示字段与当前媒体 URL（不含磁盘路径或原始文件名），总开关仍为共享的 `openingEnabled`。
+内置样式独立保存参数。经典舞台沿用 `opening*`，像素卡带使用 `openingPixelQuality`、`openingPixelShowNotes`、`openingPixelShowEq`、`openingPixelAudioVolume` 和独立音频文件。两者画质默认与非法回退均为 `high`，`showNotes`、`showEq` 固定返回 `true`，旧布尔键兼容保存。兔耳开播使用 `openingBunny*` 保存选材与名牌坐标、缩放、角度。配置顶层代表当前内置样式，`styles` 按样式名提供清洗后的配置。访问凭证投影只含显示字段和当前媒体 URL。三款共享总开关 `openingEnabled`。
 
 资源开播样式的 `config` 可携带 `title`/`subtitle`/`name`/`footer`/`quality`/`trackMotion`/`showNotes`/`showEq`；`moonlit-opening` 导入时合并默认文案与装饰配置（包内显式 config 优先）。
 
@@ -349,17 +354,17 @@ Electron 主进程经 [remote-license-client.js](../../../src/electron/license/r
 | `GET /api/opening/config` | 无；管理身份或 `opening` 访问凭证 | 已清洗的文案、画质、开关、音量、轨道动效 `trackMotion`（`heart`/`barber`/`progress`）、当前音频与人物图 URL（未上传或文件缺失时对应 URL/名称为空且 `hasUploaded` 为 `false`，非法轨道值回退 `heart`） | — |
 | `POST /api/opening/music` | `multipart/form-data`，字段 `file`；≤ 64 MB，限 `.mp3/.flac/.wav/.aac/.ogg/.m4a/.wma` | 保存至 `opening-music/` 并设为当前音频 | 400（缺少/不支持音频文件）、413（超限） |
 | `DELETE /api/opening/music` | 无 | 清除当前音乐选择（保留已上传文件） | — |
-| `POST /api/opening/character` | `multipart/form-data`，字段 `file`；≤ 16 MB，限 `.png/.jpg/.jpeg/.webp` 且匹配图片签名 | 保存至 `opening-character/` 并设为当前人物图 | 400（缺少、不支持或签名不匹配）、413（请求体超限） |
-| `DELETE /api/opening/character` | 无 | 清除当前人物图选择（保留已上传文件） | — |
+| `POST /api/opening/character` | `multipart/form-data` 的 `file` 字段。经典和像素支持 PNG、JPEG、WebP。兔耳开播要求 `style=bunny-loading` 且 `slot=logo` 或 `slot=pet`，两槽支持 PNG/APNG、JPEG、GIF、WebP、AVIF、MP4/M4V、WebM。图片 ≤ 16 MiB，视频 ≤ 64 MiB。检查文件签名 | 保存至 `opening-character/`，兔耳开播将对应槽位设为 `custom` | 400（缺少、不支持或签名不匹配）、413（超限） |
+| `DELETE /api/opening/character` | 与上传相同的样式和槽位查询参数 | 清除对应的当前文件选择。正在显示自定义名牌时恢复留空，自定义宠物恢复小兔。文件按现有保留规则回收 | — |
 
-上传文件使用随机文件名，音频与人物图仅允许当前设置指向的文件经 `/opening-media/` 与 `/opening-character/` 读取；选择或清除在同一设置事务内提交后再广播。人物图与音乐的上传/清除均支持查询参数 `style=pixel-cassette`（省略或 `classic` 操作经典舞台，其余返回 400），两款样式互不覆盖；配置附带 `pixelCharacterUrl`、`pixelCharacterName`、`hasUploadedPixelCharacter`（`opening` 访问凭证仅含图片 URL）。`/api/opening/*` 写接口仅限管理身份。
+上传文件使用随机文件名。`/opening-media/` 和 `/opening-character/` 只提供当前文件。人物图和音乐省略 `style` 时操作经典舞台，像素卡带使用 `style=pixel-cassette`。兔耳两槽分别返回 `bunnyLogoUrl`、`bunnyPetUrl`，管理身份还能读取 `bunnyLogoName`、`bunnyPetName`。文件与显示名由上传及清除操作在同一设置事务内提交后广播，经通用设置接口直接写入返回 400。`/api/opening/*` 写接口仅限管理身份。
 
 画布通过 [opening-preview-routes.js](../../../src/server/routes/opening-preview-routes.js) 操作相同的内置样式设置，全部接口要求 canvas 访问凭证、当前 `id` 与 `attachmentId`，读取请求体/上传完成后复核授权：
 
 | 端点 | 请求与效果 |
 | --- | --- |
 | `GET /api/component-preview/opening/config` | 返回管理侧开播配置及各样式当前媒体显示名称（不含磁盘路径） |
-| `POST /api/component-preview/opening/config` | `style=classic/pixel-cassette`；JSON 为参数增量（经典允许 `title`/`subtitle`/`name`/`footer`/`quality`/`trackMotion`/`showNotes`/`showEq`/`volume`，卡带仅允许 `quality`/`showNotes`/`showEq`/`volume`），经设置校验器原子保存并广播 `settings`，不允许修改总开关或客户端当前样式 |
+| `POST /api/component-preview/opening/config` | `style` 指定目标内置样式，JSON 为参数增量。经典支持文案、画质、轨道、装饰及音量，像素卡带支持 `quality/showNotes/showEq/volume`，兔耳开播支持 `bunnyPet/bunnyLogo/bunnyPetGreen/bunnyLogoGreen/bunnyLogoX/bunnyLogoY/bunnyLogoScale/bunnyLogoAngle`。经设置校验器保存并广播 `settings`。总开关和客户端当前样式由客户端单独管理。 |
 | `POST/DELETE /api/component-preview/opening/character` | 同人物图上传/清除契约，按 `style` 选择槽位 |
 | `POST/DELETE /api/component-preview/opening/music` | 同音乐上传/清除契约，按 `style` 选择槽位 |
 
@@ -456,6 +461,8 @@ Electron 主进程经 [remote-license-client.js](../../../src/electron/license/r
 > 模块文件:[src/server/routes/music-routes.js](../../../src/server/routes/music-routes.js)
 > 前缀:`/api/music/`(不含 `/api/music/wesing/`,见 §3)
 
+桌面播放页支持 `qq`、`netease` 和 `kugou`。酷狗支持搜索、首页和歌单读取、歌词、按录音哈希解析音源。歌单添加和移除适用于 QQ 与网易云。桌面各平台的「最近播放」都从当前工作区的播放历史读取。[音乐服务](music/services.md#33-酷狗桌面音源)
+
 无效音乐平台由归属模块标记为 **400**，登录、参数、播放权益及 Provider 已知业务失败保留 **501** `{ok:false,error}`（仅返回可公开提示）；QQ 加密媒体 URL 或重定向不符合 CDN 白名单时返回 **502**（不回传上游地址）；其余异常走 §0 通用错误映射。`GET /api/music/health` 仍要求 token。
 
 | 端点                                      | 请求                                                                                                                                                                                                                                                                          | 响应(data)                                                                                | 错误码                                                |
@@ -492,9 +499,9 @@ Electron 主进程经 [remote-license-client.js](../../../src/electron/license/r
 
 | 端点                                         | 请求                                                                       | 响应(data)                                                        | 错误码 |
 | -------------------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------- | ------ |
-| `GET /api/playback/lyric-source` | 无 | 当前 `{source, selection, playingSources, qqClient, neteaseClient, weSing}`；字段与选择规则见[音乐服务 §13](music/services.md#13-歌词状态与时间轴lyric-statejs--lyric-timelinejs) | 401 |
-| `POST /api/playback/lyric-source` | `{source}`：auto、internal、qq-client、netease-client 或 wesing | 修改跟随偏好并返回完整来源状态；只有一个播放器播放时仍自动跟随它；外部采集仅 Windows，偏好不持久化，不控制音频或启停采集 | 400/401 |
-| `POST /api/playback/lyric-source/refresh` | `{source?}`：qq-client、netease-client 或 wesing | 重检指定采集器；省略 source 时重检当前外部来源，当前为 internal 时重检全部受支持采集器；返回来源状态，不修改偏好 | 400/401 |
+| `GET /api/playback/lyric-source` | 无 | 当前 `{source, selection, playingSources, qqClient, neteaseClient, weSing, kugouClient}`。字段与选择规则见[音乐服务 §13](music/services.md#13-歌词状态与时间轴lyric-statejs--lyric-timelinejs) | 401 |
+| `POST /api/playback/lyric-source` | `{source}`：auto、internal、qq-client、netease-client、wesing 或 kugou-client | 修改跟随偏好并返回完整来源状态；只有一个播放器播放时仍自动跟随它；外部采集仅 Windows，偏好不持久化，不控制音频或启停采集 | 400/401 |
+| `POST /api/playback/lyric-source/refresh` | `{source?}`：qq-client、netease-client、wesing 或 kugou-client | 重检指定采集器；省略 source 时重检当前外部来源，当前为 internal 时重检全部受支持采集器；返回来源状态，不修改偏好 | 400/401 |
 | `POST /api/playback/lyric-state` | 归一化内置歌词状态；可选 `generation/sequence`；`coverUrl` 仅用于 now-playing 元数据 | 接受为 internal 候选后重新选择输出来源，仅实际输出 internal 时广播；旧版本返回最后接受的内置状态及 `nextGeneration`，歌词响应不含封面 | 400 |
 | `POST /api/playback/lyric-timeline` | 内置歌词时间轴 JSON，由服务端归一化；`coverUrl` 仅用于 now-playing 元数据 | 返回受预载预算限制的时间轴并缓存 internal 候选；仅实际输出 internal 时广播，歌词响应不含封面 | 400/413 |
 | `GET /api/playback/history`                  | 查询参数 `clientId?`、`limit?`(默认 500)                                   | `{tracks}`                                                        | 400    |
@@ -564,7 +571,7 @@ CSV/XLSX 端点走 `sendCsv`/`sendBuffer` 下载(带 BOM / `Content-Disposition`
 | `GET /api/songs/template.xlsx` | 无                                                                                                                                         | XLSX 导入模板(文件名 `song-import-template.xlsx`)                      | —                                                                                                                           |
 | `GET /api/songs/export.csv`    | 无                                                                                                                                         | 全量曲库 CSV(文件名 `songs-export.csv`)                                | —                                                                                                                           |
 | `GET /api/songs/export.xlsx`   | 无                                                                                                                                         | 全量曲库 XLSX(文件名 `songs-export.xlsx`)                              | —                                                                                                                           |
-| `POST /api/songs/save` | `{id?}`（有则更新，无则新建）、`name`/`songName`（必填）、`artist?`、`categoryName`/`category?`（默认“默认”，不存在自动建）、`isEnabled?`、`note?`、`tags?`、`language?`、`sourcePlatform?`；自动生成拼音/首字母 | 保存结果；广播 `songs:save` | 422 `SONG_IMPORT_LIMIT_EXCEEDED`；500（歌曲名为空/歌曲不存在） |
+| `POST /api/songs/save` | `{id?}`（有则更新，无则新建）、`name`/`songName`（必填）、`artist?`、`categoryName`/`category?`（默认“默认”，不存在自动建）、`isEnabled?`、`note?`、`tags?`、`language?`、`sourcePlatform?`，自动生成拼音/首字母。按 ID 更新可附 `editedFields` 字段名数组，事务只改写列出的可编辑字段。省略数组沿用整表单保存规则 | 保存结果，广播 `songs:save` | 422 `SONG_IMPORT_LIMIT_EXCEEDED`，500（歌曲名为空/歌曲不存在） |
 | `POST /api/songs/delete`       | `{id}`                                                                                                                                     | `{id}`;广播 `songs:delete`                                             | 500                                                                                                                         |
 | `POST /api/songs/toggle`       | `{id}`                                                                                                                                     | `{id}`;广播 `songs:toggle`                                             | **404**(`Song not found.`)、500                                                                                             |
 | `POST /api/songs/import`       | `{rows[]}`(歌曲对象数组,结构与 save 一致)                                                                                                  | 导入统计 `{total, inserted, duplicate, failed, …}`;广播 `songs:import` | 422 `SONG_IMPORT_LIMIT_EXCEEDED` / 500 |
@@ -847,13 +854,13 @@ ChatGPT 订阅端点沿用现有 AI 管理授权。不接受 URL、Cookie、acce
 
 ### 实时四榜
 
-`GET /api/bilibili/live-rankings?version=<上次版本>` 仅接受本机管理身份，返回 `{ok:true,data}` 并设置 `Cache-Control: no-store`。房间取当前授权账号保存的配置，不接受客户端指定房间。首次返回 `{version,room,intervalMs:500,status,message,boards,serverNow}`。各榜完成刷新即发布新的快照版本，其他榜可继续在途。客户端提交当前版本时只返回 `{unchanged:true,serverNow}`，仍续期消费需求。
+`GET /api/bilibili/live-rankings?version=<上次版本>` 仅接受本机管理身份，返回 `{ok:true,data}` 并设置 `Cache-Control: no-store`。房间取当前授权账号保存的配置，不接受客户端指定房间。首次返回 `{version,room,intervalMs:500,status,message,boards,serverNow}`。榜单服务在单榜数据或状态更新时发布新的 `boards[].version`，其他榜保留各自版本。各榜完成刷新即发布新的快照版本，其他榜可继续在途。客户端提交当前版本时只返回 `{unchanged:true,serverNow}`，仍续期消费需求。
 
 `boards` 的 ID 为 `hot`、`hot-new`、`popular`、`popular-area`，分别对应热门全站 / 新人 TOP50、人气全站 / 当前房间推荐分区 TOP100。分区来自 B 站 `getRankTabConfigWithList`，不是全站列表的筛选结果。每榜包含 `title,unit,limit,rows,current,eligible,status,message,updatedAt,requestMs,endsAt`；失败重试时可附 `retryAt`。行字段为 `roomId,uid,name,avatarUrl,rank,score,supporters,areaName,distance`，未知数值为 `null`，不附带播放地址或凭据。时间为本机毫秒时间戳；`endsAt` 根据上游剩余秒数和请求中点估算，不能作为 B 站权威结榜时刻。
 
 [live-rank-provider.js](../../../src/bilibili/live-rank-provider.js) 只读官方接口并投影字段；[live-rank-service.js](../../../src/bilibili/live-rank-service.js) 由 `scene-runtime.js` 持有。管理页、编辑器和场景输出共享四榜调度，以 500ms 为目标间隔，每榜最多一个请求在途。刷新、退避、房间分区上下文的一分钟有效期和三秒观看租约均按单调时钟计时。租约从最后一次读取或续期起算，到期停止刷新并取消在途请求，系统时间回拨也按时释放。账号 / 房间变化清空旧快照。每榜错误独立退避 1–30 秒，HTTP Retry-After 最多采用 60 秒，保留最后成功数据；恢复后回到 500ms。上游建议的 15 秒不替代用户选择的查询间隔，也不保证每次查询有新分值。
 
-浏览器源通过场景访问凭证读取同一快照，并以 `dataVersions['live-rankings']` 确认版本；该凭证不能访问管理端点。配置与呈现见 [榜单展示](../frontend/overlays.md#实时榜单)。画布预览的实时订阅启停由 `exchange`/`exchange-batch` 返回的 `attached` 状态控制，详见 [浏览器组件预览](#浏览器组件预览)。
+浏览器源通过场景访问凭证读取同一快照，并以 `dataVersions['live-rankings']` 确认版本。管理页、画布预览与场景共用榜单服务发布的单榜版本。场景凭证不能访问管理端点。配置与呈现见 [榜单展示](../frontend/overlays.md#实时榜单)。画布预览的实时订阅启停由 `exchange`/`exchange-batch` 返回的 `attached` 状态控制，详见 [浏览器组件预览](#浏览器组件预览)。
 
 > 模块文件：[src/server/routes/bilibili-routes.js](../../../src/server/routes/bilibili-routes.js)
 > 前缀：`/api/bilibili/`
@@ -864,7 +871,7 @@ ChatGPT 订阅端点沿用现有 AI 管理授权。不接受 URL、Cookie、acce
 | `GET /api/bilibili/auth/state` | 无 | 登录状态 `{loggedIn, uid, message}`；非 Electron 环境返回 `{loggedIn:false, uid:0, message:'Bilibili 登录仅在 Electron 桌面环境中可用。'}` | 500 |
 | `GET /api/bilibili/room/profile` | 无；只查询当前已保存直播间（管理身份或 `danmaku` overlay 凭据可读，后者禁止指定房间/主播） | 房主资料 `{roomId, uid, name, avatarUrl}`（`roomId` 为解析后标准长号；管理请求另含下文房间详情，overlay 仅含四字段） | 502（房间解析失败；可选详情不可用保留已知身份） |
 | `GET /api/bilibili/likes/state` | 无；仅本机管理身份 | `{roomId,count,updatedAt,connected}`：最近收到的房间累计点赞数及本机 ISO 时间（未连接或未收到为 `null`）；仅读内存 | 通用认证/授权错误 |
-| `POST /api/bilibili/reconnect` | 无 | 手动重连结果；失败时同步更新 `liveStatus` | **500** `{ok:false, error, detail, data:{liveStatus}}` |
+| `POST /api/bilibili/reconnect` | 无 | `data.liveStatus` 与全量状态和广播共用本机运行时内递增的 `revision`，可区分同一毫秒内的多次连接状态变化。失败时也更新直播状态 | **500** `{ok:false, error, detail, data:{liveStatus}}` |
 | `GET /api/bilibili/danmaku/state` | 无 | 弹幕发送器状态（含 `sendSession: string`）+ 设置 `checkinBlessings`/`fortunePool`/`customReplyRules` | 500 |
 | `POST /api/bilibili/danmaku/send` | `{message`（**必填**，去空格后非空，否则 400 `弹幕内容不能为空。`），`mentionRequester?`（`true` 时 `@` 点歌观众），`sendSession?`（自动批次传入状态接口返回的非空字符串）`}` | 发送结果 | 400、**502**（`{ok:false, error, detail}`，友好错误提示覆盖频率限制、未登录、房间错误、风控、网络异常及自动发送会话失效） |
 
@@ -897,7 +904,7 @@ ChatGPT 订阅端点沿用现有 AI 管理授权。不接受 URL、Cookie、acce
 | `GET /api/games/viewers` | 无（仅管理身份） | 合并 B 站在线榜贡献值/进房时间（各 ≤ 100 人，见 [danmaku.md §3](bilibili/danmaku.md#3-轮询器与缓存全部间隔速查)）与本连接最近 10 分钟弹幕观众，按 UID 去重保留最近时间。成功响应的顶层 `roomId` 是名单所属的已连接房号（字符串，未连接为空串）。刷新期间房号改变返回 409，无候选且在线榜失败返回 503 | 409、503 |
 | `GET /api/games/draw-guess/categories` | 无（仅管理身份） | 固定题库分类摘要 `[{id,label,count}]`（内置 9 类 × 100 词 = 900 词，不返回具体词条） | — |
 | `GET /api/games/session` | 无（管理身份或 `games` 访问凭证） | 当前公开游戏状态（不含炸弹位置或未公布题词/词表；胜利后附临时 `winner:{role,uid,name}`）；始终读取最新完整结果，不等待比分合批 | — |
-| `GET /api/games/host-state` | 无（仅管理身份，拒绝 `games` 访问凭证） | 你画我猜主持状态 `{game,word,category,categoryIds,phase,round,totalRounds,choices}`；`choosing` 阶段 `word` 为空、`choices` 含本场分类内未用题词 | 403 |
+| `GET /api/games/host-state` | 无（仅管理身份，拒绝 `games` 访问凭证） | 你画我猜主持状态 `{sessionId,game,word,category,categoryIds,phase,round,totalRounds,choices}`。`sessionId` 对应公开场次。`choosing` 阶段 `word` 为空，`choices` 含本场分类内未用题词 | 403 |
 | `GET /api/games/winner-profile` | 无（管理身份或 `games` 访问凭证） | 按当前 `winner` 临时查 B 站头像 `{avatarUrl,name}`（不入库，前端经 `GET /api/bilibili/avatar` 代取） | — |
 | `POST /api/games/session` | `{game, mode, targetUid, targetName, viewerRoomId?}`（`game` 为 `number-bomb\|gomoku\|draw-guess`；画猜另支持 `totalRounds` 1–12 默认 5、`roundDurationSeconds` 15–300 默认 90、`categoryIds`）；或 `{action:"stop", sessionId}` / `{action:"restart", sessionId}`（仅数字炸弹、五子棋结算后可重开） | 创建（画猜先入 `choosing` 等待选词）、结束或原子重开会话；已有会话时普通开始返回 409。指定观众开局时传名单返回的 `viewerRoomId`，与当前房号不符返回 409，旧调用省略时跳过此检查。结束和重开必须传操作者看到的 `sessionId`。缺失、过期或当前无会话均返回 409，不修改游戏 | 400、409 |
 | `POST /api/games/session/move` | 主播落子 `{value}`；画猜主持动作（仅管理身份）：`{value:{action:'choose-word',word,sessionId,round}}` 或 `{value:{action:'finish-round'\|'reveal-answer'\|'next-round',sessionId,round}}` | 画猜主持动作须匹配提交时看到的场次和局次，缺失或过期返回 400。选词进入 `drawing` 并启动本局倒计时；`next-round` 清画布入 `choosing` 并保留总分；`reveal-answer` 前不暴露答案 | 400 |

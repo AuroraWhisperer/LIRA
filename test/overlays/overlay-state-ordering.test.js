@@ -41,6 +41,7 @@ async function fixture(name) {
   const records = [];
   const context = vm.createContext({
     console: { warn() {} },
+    performance,
     URLSearchParams,
     location: { protocol: 'http:', host: 'localhost', search: '' },
     window: {
@@ -182,11 +183,34 @@ test('songs invalidation rejects in-flight content immediately and clear-all ref
   await pending;
   assert.deepEqual(f.read('songs'), []);
   await f.timer(220);
-  assert.equal(f.requests.length, 4);
-  f.requests[2].resolve({ settings: {} });
-  f.requests[3].resolve([]);
+  assert.deepEqual(f.requests.slice(2).map(request => request.url), ['/api/songs?enabledOnly=true']);
+  f.message(snapshot({ songBoardTitle: '清空后的设置' }));
+  f.requests[2].resolve([]);
   await flush();
   assert.deepEqual(f.read('songs'), []);
+  assert.equal(f.read('state').settings.songBoardTitle, '清空后的设置');
+});
+
+test('songs recover both HTTP baselines after losing the settings subscription during a library refresh', async () => {
+  const f = await fixture('songs');
+  f.call('connectSocket');
+  f.sockets[0].emit('open');
+  f.message(snapshot({ songBoardTitle: '断线前' }, 'songs:save'));
+  f.sockets[0].emit('close');
+  await f.timer(220);
+  const urls = ['/api/state', '/api/songs?enabledOnly=true'];
+  assert.deepEqual(f.requests.map(request => request.url), urls);
+  await f.timer(800);
+  f.sockets[1].emit('open');
+  assert.deepEqual(f.requests.slice(2).map(request => request.url), urls);
+  f.requests[2].resolve({ settings: { songBoardTitle: '已恢复' } });
+  f.requests[3].resolve([{ id: 2, name: '已恢复' }]);
+  await flush();
+  f.requests[0].resolve({ settings: { songBoardTitle: '过期' } });
+  f.requests[1].resolve([{ id: 1, name: '过期' }]);
+  await flush();
+  assert.equal(f.read('state').settings.songBoardTitle, '已恢复');
+  assert.equal(f.read('songs')[0].id, 2);
 });
 
 test('songs schedule a library reload for cloud and local song invalidations only', async () => {
@@ -349,6 +373,29 @@ for (const name of ['games', 'wheel']) {
     assert.equal(f.timers.size, 0);
   });
 
+  test(`${name} retires session reads and their retries as soon as the socket closes`, async () => {
+    const f = await fixture(name);
+    f.call('connectSocket');
+    f.sockets[0].emit('open');
+    f.requests[0].reject(new Error('temporary failure'));
+    await flush();
+    const [readRetry] = f.timers.keys();
+    assert.ok(readRetry);
+    f.sockets[0].emit('close');
+    assert.equal(f.timers.has(readRetry), false, 'the failed session read cannot retry after close');
+    await f.timer(800);
+    f.sockets[1].emit('open');
+    f.sockets[1].emit('close');
+    f.requests[1].resolve({ id: 'retired' });
+    await flush();
+    assert.equal(f.observed.length, 0);
+    await f.timer(1600);
+    f.sockets[2].emit('open');
+    f.requests[2].resolve({ id: 'current' });
+    await flush();
+    assert.deepEqual(f.observed.map((value) => value.id), ['current']);
+  });
+
   test(`${name} bounds REST retry work without reopening a healthy socket`, async () => {
     const f = await fixture(name);
     f.call('connectSocket');
@@ -397,6 +444,41 @@ for (const name of ['games', 'wheel']) {
     assert.equal(f.observed.at(-1).id, 'after-action');
   });
 }
+
+for (const name of ['wheel', 'interactions']) {
+  test(`${name} keeps its initial HTTP snapshot when the first socket fails before open`, async () => {
+    const f = await fixture(name);
+    if (name === 'wheel') f.handlers.get('DOMContentLoaded')();
+    f.sockets[0].emit('close');
+    if (name === 'wheel') {
+      f.requests[0].resolve({ id: 'initial' });
+      await flush();
+      assert.equal(f.observed[0]?.id, 'initial');
+    } else {
+      f.requests[0].resolve({ runtimeId: 'initial', revision: 0, session: null });
+      await flush();
+      assert.equal(f.element('interactionStage').hidden, true, 'the empty session reached the stage');
+    }
+  });
+}
+
+test('interactions retry only the current socket session read', async () => {
+  const f = await fixture('interactions');
+  f.sockets[0].emit('open');
+  f.requests[1].reject(new Error('temporary failure'));
+  await flush();
+  const [readRetry] = f.timers.keys();
+  assert.ok(readRetry);
+  f.sockets[0].emit('close');
+  assert.equal(f.timers.has(readRetry), false);
+  await f.timer(800);
+  f.sockets[1].emit('open');
+  f.requests[2].resolve({ runtimeId: 'current', revision: 0, session: null });
+  await flush();
+  f.requests[0].reject(new Error('late failure from startup'));
+  await flush();
+  assert.equal(f.timers.size, 0, 'a superseded rejection cannot schedule another GET');
+});
 
 test('games merge chat, avatar and score patches without reloading or replacing the canvas', async () => {
   const f = await fixture('games');

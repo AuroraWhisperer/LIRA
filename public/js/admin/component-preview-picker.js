@@ -83,6 +83,31 @@ function pickerIcon(path) {
   return icon;
 }
 
+function pickerCaption(label, iconPath) {
+  const caption = previewElement('span', 'preview-picker-caption');
+  if (iconPath) caption.append(pickerIcon(iconPath));
+  caption.append(previewElement('strong', '', label));
+  return caption;
+}
+
+function importedStyleCard({ style, card }) {
+  const button = card.querySelector('.component-style-select');
+  const category = style.category || style.type;
+  const textBox = category === 'text-box';
+  button.classList.add('preview-picker-style');
+  button.dataset.pickerComponent = category;
+  const media = button.firstElementChild;
+  const label = button.lastElementChild;
+  label.replaceWith(pickerCaption(label.textContent, textBox && CATEGORY_ICONS['text-box']));
+  if (textBox) {
+    button.classList.add('preview-picker-text-card');
+    media.remove();
+  } else {
+    media.classList.add('preview-picker-image');
+  }
+  return card;
+}
+
 export function mountComponentPreviewPicker({ components, source, add, report, getTextBoxes = () => [], requestStyles, favorites }) {
   const dialog = previewElement('dialog', 'preview-component-picker');
   dialog.setAttribute('aria-labelledby', 'componentPickerTitle');
@@ -138,9 +163,7 @@ export function mountComponentPreviewPicker({ components, source, add, report, g
       } else {
         button.dataset.pickerStyle = 'default';
       }
-      const caption = previewElement('span', 'preview-picker-caption');
-      caption.append(pickerIcon(item ? CATEGORY_ICONS['text-box'] : 'M12 5v14M5 12h14'),
-        previewElement('strong', '', item?.name || '新建文本框'));
+      const caption = pickerCaption(item?.name || '新建文本框', item ? CATEGORY_ICONS['text-box'] : 'M12 5v14M5 12h14');
       if (item) {
         button.title = item.name;
         caption.append(previewElement('span', 'preview-picker-add', '添加副本'));
@@ -201,17 +224,21 @@ export function mountComponentPreviewPicker({ components, source, add, report, g
     }
     content.setAttribute('aria-label', `${component.title}样式`);
     content.scrollTop = 0;
+    function placeStyle(style, reuseExisting = false) {
+      const config = style.type === component.id && component.pickerVariant
+        ? { ...style.config, ...COMPONENT_PREVIEW_DEFINITIONS[component.id].styleChange(style.config, component.pickerVariant) }
+        : style.config;
+      const media = componentStyleMedia(config);
+      add(components.find(entry => entry.id === style.type) || component, config,
+        { name: style.name, size: [media.width, media.height], reuseStyle: reuseExisting ? style : undefined });
+      dialog.close();
+    }
     styleLibrary = mountComponentStyleLibrary(styles, {
       type: component.id, request: requestStyles, inline: true,
       onImportTarget: importAtTarget, initialFile, updatePack,
       renderList: componentStyleList(component),
-      onUse(style) {
-        const config = style.type === component.id && component.pickerVariant
-          ? { ...style.config, ...COMPONENT_PREVIEW_DEFINITIONS[component.id].styleChange(style.config, component.pickerVariant) }
-          : style.config;
-        add(components.find(entry => entry.id === style.type) || component, config,
-          { name: style.name, size: [componentStyleMedia(config).width, componentStyleMedia(config).height] }); dialog.close();
-      },
+      onUse: placeStyle,
+      onImported: style => placeStyle(style, true),
     });
   }
 
@@ -255,7 +282,7 @@ export function mountComponentPreviewPicker({ components, source, add, report, g
       // The initial render runs before the library request has succeeded.
       if (importEmpty) importEmpty.hidden = firstRender || cards.length > 0;
       const builtinElements = danmaku && styleFavorites ? styleFavorites.elements : builtinCards;
-      list.replaceChildren(...(empty ? [empty] : []), ...(importEmpty ? [importEmpty] : []), ...builtinElements, ...cards.map(({ card }) => card));
+      list.replaceChildren(...(empty ? [empty] : []), ...(importEmpty ? [importEmpty] : []), ...builtinElements, ...cards.map(importedStyleCard));
       if (danmaku && !styleFavorites) {
         styleFavorites = bindDanmakuStyleFavorites({ root: list,
           cards: new Map(builtinCards.map(card => [card.dataset.pickerStyle, card])), favorites, report });
@@ -303,8 +330,7 @@ export function mountComponentPreviewPicker({ components, source, add, report, g
       const [x, y, width, height] = bounds;
       image.style.objectViewBox = `inset(${y / image.naturalHeight * 100}% ${(image.naturalWidth - x - width) / image.naturalWidth * 100}% ${(image.naturalHeight - y - height) / image.naturalHeight * 100}% ${x / image.naturalWidth * 100}%)`;
     }, { once: true });
-    const caption = previewElement('span', 'preview-picker-caption');
-    caption.append(previewElement('strong', '', label));
+    const caption = pickerCaption(label);
     if (component.id === 'danmaku') caption.append(previewElement('span', 'preview-picker-style-code', style));
     button.append(image, caption);
     button.addEventListener('click', () => {
@@ -330,6 +356,7 @@ export function mountComponentPreviewPicker({ components, source, add, report, g
     content.classList.remove('has-style-grid');
     styleLibrary = mountComponentStyleLibrary(styles, { request: requestStyles, suitesOnly: true,
       onImportTarget: importAtTarget, initialFile, updatePack,
+      renderList({ cards }) { cards.forEach(importedStyleCard); },
       onUse(style) {
         const component = components.find(entry => entry.id === style.type);
         if (!component) throw new Error('当前画布不支持这个组件，请重新打开。');
@@ -430,8 +457,8 @@ export function mountComponentPreviewPicker({ components, source, add, report, g
     });
   }
   return {
-    updatePackage(pack, file) {
-      importAtTarget(pack.importTarget, file, pack);
+    openImportTarget(target, file, pack) {
+      importAtTarget(target, file, pack);
       dialog.showModal();
     },
     open() {

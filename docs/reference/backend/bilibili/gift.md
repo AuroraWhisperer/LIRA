@@ -32,10 +32,12 @@ createGiftService (gift/index.js)                    ← domainServices.gifts
 **礼物感谢与大航海动效（`final` 回调）：**
 
 - **全屏礼物感谢（`src/bilibili/gift/frame-config.js`）**：内置主题「林间花信」（`themeId: 'woodland-bloom'`）由 `giftFrameEnabled` / `giftFrameThresholdRmb` 控制。金额直接读取 `final` 记录的权威 `total_price` 换算为整数分后比较门槛，不按 `unit_price * num` 重算，也不读取官方媒体映射；达标时以稳定 ID `gift-frame:<giftEventId>` 广播 `gift:frame`（开关关闭、非 `final`、金额为 0 或未达门槛时不广播）。导入的图片/视频样式在同一笔礼物内只解析一次 `giftFrameStyleTriggers`，经 `buildGiftFrameStyleEvent` 按各样式开关与含等号门槛筛选（候选 ID 来自本机样式库索引，含已从可选库移除但场景可能仍引用的样式），有达标样式时只生成一条 `gift-frame:<giftEventId>:imported`（`themeId: 'imported'`，附 `styleIds`，仅发布到场景窗口、不广播到旧 `/gift-effects` WS 页面；样式库读取失败时跳过且不影响林间花信及掉落/摇摇乐）。管理页预览通过 `/api/gifts/frame/preview` 使用独立预览 ID，不污染实时去重集合。事件 `avatarUrl` 取自 `final` 行已知头像并经 B 站头像白名单校验（见 [protocol.md](protocol.md) §2.3），缺失或不合法时置空，不额外补查。
-- **原生掉落与摇摇乐（`gift/motion-config.js`）**：在同一 `final` 入口分别按 `giftDropEnabled` / `giftDropThresholdRmb` 和 `giftSwingEnabled` / `giftSwingThresholdRmb` 匹配，同样以权威 `total_price` 转整数分比较（含等于门槛；门槛为 0 时仅放行金额大于 0 的礼物），`progress` 与历史重放不触发。两者可同时触发，独立于林间花信主题队列；事件 ID 为 `gift-motion:<gift-drop|gift-swing>:<final行ID>`，沿用 `gift:frame` 通道与来源隔离，新增 `startedAt` / `artworkPath` / `motion` 展示字段。`runtime-transport.publishGiftFlushed` 在入口固定本次本机时间戳，不受后续图片准备耗时影响；图片优先按 `gift_variant_id`、其次按稳定礼物 ID 复用 `hybrid-catalog.getArtworkResolver()` 索引与本地完整性缓存（不按名称猜测、不扫全库、不发远程下载，缺图回退礼物/舰队占位图）。单次事件参数随事件冻结，后续改配置不影响已展示动效的截止时间（播放与容量规则见 [礼物展示页](../../frontend/overlays.md#14-礼物四方边框gift-effects)）。
+- **原生掉落与摇摇乐（`gift/motion-config.js`）**：在同一 `final` 入口分别按 `giftDropEnabled` / `giftDropThresholdRmb` 和 `giftSwingEnabled` / `giftSwingThresholdRmb` 匹配，同样以权威 `total_price` 转整数分比较（含等于门槛；门槛为 0 时仅放行金额大于 0 的礼物），`progress` 与历史重放不触发。两者可同时触发，独立于林间花信主题队列；事件 ID 为 `gift-motion:<gift-drop|gift-swing>:<final行ID>`，沿用 `gift:frame` 通道与来源隔离，新增 `startedAt` / `artworkPath` / `motion` 展示字段。`runtime-transport.publishGiftFlushed` 在入口固定本次本机时间戳，不受后续图片准备耗时影响。`hybrid-catalog.getArtworkResolver()` 按 `gift_variant_id` 查图，结算缺少变体时才按唯一的礼物 ID 查找。有本地缓存就直接使用，缺图且身份明确时登记该款的本地图片地址，画面实际读取时由[共享图片缓存](../overtime.md#15-服务器全局礼物目录联动)补图。身份不明或取图失败时使用占位图。单次事件参数随事件冻结，后续改配置不影响已展示动效的截止时间（播放与容量规则见 [礼物展示页](../../frontend/overlays.md#14-礼物四方边框gift-effects)）。
 - **大航海感谢（`src/bilibili/gift/guard-thanks-config.js`）**：在同一 `final` 回调中生成，辉光与经典分别读取 `guardThanksAuroraEnabled/TextMode`、`guardThanksClassicEnabled/TextMode`（新键为空时按旧 `guardThanksEnabled/TextMode/Style` 兼容解析，仅旧选中风格继承开关）。先由 `guard-gift-aliases.js` 规范化礼物 ID（`guard-3/2/1` 及别名）识别舰长/提督/总督，ID 无法识别时仅接受完全等于「舰长」「提督」「总督」的礼物名。合格记录按启用的风格分别以稳定 ID `guard-thanks:<giftEventId>:<aurora|classic>` 广播 `gift:guard-thanks`（携带等级、昵称、月数即礼物 `num`、经白名单校验的头像及该风格 `style/textMode`；同时启用时按辉光、经典顺序入队并分别去重，不读金额阈值，不影响记账/统计/边框）。管理页预览经 `/api/gifts/guard-thanks/preview` 使用独立预览 ID。资源型航海旗帜由同模块 `buildNauticalGuardThanksEvent` 生成 `style=nautical`、ID 后缀 `:nautical` 的独立事件（配置与兼容规则见 [storage.md](../storage.md)，展示范围见 [资源型样式](../../frontend/overlays.md#资源型样式)）。
 
 ### 礼物许愿
+
+心愿的 `label` 是主播在管理页读写的私有备注。独立心愿浏览器源和正式场景共用展示字段投影，卡片的无障碍名称使用公开信息。
 
 同一轮快照按时间窗批量读取 `count` / `todayCount` 并复用 retention 快照；`hybrid-catalog.getArtworkResolver` 按房间、全局目录修订号及自定义盲盒配置复用礼物身份索引，仅对本轮实际使用的礼物检查本地图片。图片修订号变化只使已解析路径失效，不重建整份目录；下载完成后立即更新，外部删除或损坏在 1 秒复查窗口后重新检查。房间同 key 条目优先，完整目录 getter 返回副本并保留图片完整性检查。
 
@@ -84,7 +86,7 @@ createGiftService (gift/index.js)                    ← domainServices.gifts
 
 ### 2.4 桌面大额礼物通知的启用边界
 
-`remote-gift-controller.js` 经组合根把当前授权来源描述交给 `desktop-notifications.js`。启用、加载已启用设置或切换来源时，通知模块通过既有 `getGiftEventsInternal({limit: 1})`（不传 `after`）读取服务器原子账本快照的 `latestCursor`，以相同 `sourceId + syncEpoch + projectionGeneration` 内的定稿游标比较先后。该读取不下载礼物明细，不新增时间服务或轮询；普通追平仍保留原边界，无法取得边界时由既有同步恢复流程再次尝试。
+`remote-gift-controller.js` 经组合根把当前授权来源描述交给 `desktop-notifications.js`。启用、加载已启用设置或切换来源时，通知模块通过既有 `getGiftEventsInternal({limit: 1})`（不传 `after`）读取服务器原子账本快照的 `latestCursor`，以相同 `sourceId + syncEpoch + projectionGeneration` 内的定稿游标比较先后。该读取只取游标，共用同一来源的礼物恢复期限。基准读取、普通追平及 SSE 重连都会遵守服务端要求的最长等待时间。普通追平保留已取得的边界，尚未取得边界时由既有同步恢复流程再次尝试。
 
 `gift-sync-store.js` 将已校验的来源、纪元、投影代次与事件 `cursor` 作为内部 `remoteDelivery` 传给投影器；仅在原事务成功提交后，`final` 回调附带临时 `remote_delivery`。它不进入持久化格式、HTTP 或 WebSocket DTO。通知仅接收当前来源且游标严格大于启用边界的 `final`，并继续要求金额严格大于已保存门槛。旧来源、旧纪元、缺少证明、回滚和重复导入不触发；关闭、销毁及来源切换使迟到的边界响应失效。
 
@@ -114,6 +116,8 @@ createGiftService (gift/index.js)                    ← domainServices.gifts
 
 盲盒盈亏汇总、排行与分析读取 `final + is_blind_box=1 + blind_profit 非空` 的当前来源有效记录，包含离线或安装前由服务器记录、随后同步的历史明细，不受本机实时消费者的 `gift_stats_eligible` 限制。存在保留快照时沿用活动快照成员筛选，分批下载的历史在快照激活后才参与；无来源的旧本地记录仍要求原统计资格。统计按送礼时间归入本机当日，分析支持显式日期范围，由 [blind-box-analysis.js](../../../../src/bilibili/gift/blind-box-analysis.js) 的 `prepareBlindBoxQuery` 校验日期并计算本机日界（HTTP 参数与返回字段见 [api.md §10](../api.md#10-礼物域gifts)）。
 
+「开盒记录」按所选观众和盒型汇总整个筛选区间，包含符合条件的日归档。逐笔明细按所选字段排序，同值时按清理空白后的观众名升序，两者都相同则沿用账本查询顺序。分页后只为当页整理奖品名等展示字段。
+
 礼物首页展开「今日盲盒盈亏」时按本机午夜刷新，使用 `top=10&includeRecords=0` 读取汇总和观众前十名。查询服务在复制响应前省去 `records`，共用同一份当日统计缓存。管理接口省略 `includeRecords` 或传 `1` 时仍可取得最多 500 条逐笔明细。
 
 设备授权中断会清除只读盲盒映射摘要。同账号恢复后，云同步可用同一设置版本重新发布已确认的摘要。旧版本、待上传的本地编辑及账号切换沿用各自的同步校验。[云设置同步控制器](../../../../src/electron/cloud-settings-sync-controller.js)
@@ -128,7 +132,7 @@ createGiftService (gift/index.js)                    ← domainServices.gifts
 
 管理端可校准本期总数。`heart-box-collection-store.js` 保存「校准总数 − 保存时原始聚合」的差额，实际展示为 `max(0, 本期原始聚合 + 本期差额)`，后续定稿礼物继续累加，流水修正亦参与重算。每个来源只保存最近一次校准的周期与差额，重启与周五继续有效，下一周六自动作废；校准不改写礼物流水、盈亏或其他统计。保存前同步校验编辑时的来源修订号、周期起点及累计数量，防止被新礼物、其他校准、来源切换或跨周覆盖（持久化见 [storage.md](../storage.md)，接口见 [api.md §10](../api.md#10-礼物域gifts)）。
 
-图片由目录服务的 `getArtworkResolver` 按需检查：活动身份 key 优先，稳定礼物 ID 仅在索引唯一时作别名，歧义不猜图，不在每次刷新时全库扫描。缓存未就绪时组件以礼物盒 / 城堡线条图标承接缺图，不反复请求同一失败地址。
+校准通过上述三项校验后，用目标数量和当前素材生成一份响应快照，再同步保存差额。图片由目录服务的 `getArtworkResolver` 按需检查：活动身份 key 优先，稳定礼物 ID 仅在索引唯一时作别名，歧义不猜图，不在每次刷新时全库扫描。缓存未就绪时组件以礼物盒 / 城堡线条图标承接缺图，不反复请求同一失败地址。
 
 固定解锁档位为：20 个 → 4 倍限开 1 个、40 个 → 4 倍限开 2 个、80 个 → 5 倍限开 1 个、120 个 → 5 倍限开 2 个。服务返回下一未解锁档的目标及差额，全部解锁后目标保持 120、差额为 0，真实数量继续保留；倍率仅作任务奖励展示，不参与概率计算也不扣减已开城堡。来源不可用时返回 `GIFT_SOURCE_UNAVAILABLE`，同步未完成时标 `partial:true`（接口见 [api.md §10](../api.md#10-礼物域gifts)，展示与交互见 [心动收集组件](../../frontend/overlays.md#心动盲盒收集组件)）。
 
@@ -144,7 +148,7 @@ createGiftService (gift/index.js)                    ← domainServices.gifts
 
 `history-filters.js` 负责北京时间日期边界、独立用户/礼物名称过滤与来源版本。`getGiftHistory` 在完整有效流水上先筛选再分页，支持 `today` 和起止日期；游标绑定筛选、排序、`asOf` 与 `viewRevision`（包含 `source`、持久化投影代次及进程内来源切换代次）。排序保留勾选，筛选、清库/重建或切换来源使选择失效。
 
-礼物滚动的 `/api/gifts/history` 支持条件读取（`conditional=1`）与有序增量（`delta=1`，配合 `created_at asc`）：响应携带覆盖真实写入、外部提交、来源/连接、筛选与时间边界的 `contentRevision`（不同于仅表示来源代次的 `viewRevision`）。完整读取且跨页版本一致后，后续请求可命中 `unchanged:true` 或获取含 `items` / `removedEventIds` 的增量变更；发生跨页变动、基础版本丢失、物理删除、身份变化、外部提交或快照切换时自动回退全量分页（HTTP 参数与返回字段见 [api.md §10](../api.md#10-礼物域gifts)，变更追踪上限见 [storage.md](../storage.md#查询优化song-v7--gift-v12)）。
+礼物滚动的 `/api/gifts/history` 支持条件读取（`conditional=1`）与有序增量（`delta=1`，配合 `created_at asc`）：响应携带覆盖真实写入、外部提交、来源/连接、筛选与时间边界的 `contentRevision`（不同于仅表示来源代次的 `viewRevision`）。完整分页的明细、总数与保留期说明来自同一 SQLite 读事务，共用一次活动留存快照读取。完整读取且跨页版本一致后，后续请求可命中 `unchanged:true` 或获取含 `items` / `removedEventIds` 的增量变更；发生跨页变动、基础版本丢失、物理删除、身份变化、外部提交或快照切换时自动回退全量分页（HTTP 参数与返回字段见 [api.md §10](../api.md#10-礼物域gifts)，变更追踪上限见 [storage.md](../storage.md#查询优化song-v7--gift-v12)）。
 
 `gift-card-runtime.js` 对支持 `revision` 的远端 `gift-card-profiles` 执行同样的完整分页确认（旧服务无版本时全量读取）。远端版本按租户、北京时间日、`syncEpoch` 与账本变更生成，与普通弹幕/进场写入无关；资料未变时复用 UID/头像准备结果并仅重试仍缺失的 UID，头像补全后本地 `contentRevision` 随之更新。当服务端声明 `incremental:true` 时，客户端携带已完整接收的 `afterRevision` 拉取增量资料（带 `append:true` 时合入旧缓存，否则整批替换）：同次增量翻页固定基于同一基线版本，全部页的版本、日期、`syncEpoch` 与模式一致才提交；若出现重复 `eventId`、分页版本/模式混杂或请求失败，则保留旧缓存并标 `partial`，不发布不完整结果，也不原地修改已对外返回的数组。日期、来源、reset 或 `syncEpoch` 变化均触发缓存失效；服务端更正/删除历史、乱序终结或无法确认基线时自动回退全量，已协商服务端若拒收 `afterRevision` 最多回退重试一次全量读取（完整线路协议见 `lira-server` 的 `docs/protocol/client-server-api.md` 与 Device OpenAPI）。
 

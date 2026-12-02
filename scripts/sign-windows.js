@@ -57,8 +57,7 @@ exports.default = async function sign(configuration) {
     throw new Error(
       'Windows code signing certificate not configured.\n' +
         'Set either WINDOWS_CERT_FILE + WINDOWS_CERT_PASSWORD (for .pfx file)\n' +
-        'or WINDOWS_CERT_THUMBPRINT (for Windows certificate store).\n' +
-        'See docs/reference/engineering/code-signing.md for details.',
+        'or WINDOWS_CERT_THUMBPRINT (for Windows certificate store).',
     );
   }
 

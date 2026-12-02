@@ -4,8 +4,69 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const test = require('node:test');
 const { loadModuleExports } = require('../helpers/frontend-modules');
+const { createPlaybackApp, flushAsyncWork, track } = require('../helpers/playback-app');
 
 const ROOT_DIR = path.resolve(__dirname, '../..');
+
+test('KuGou login opens the selected account library and uses in-page search', async () => {
+  const actions = [];
+  let account;
+  const app = await createPlaybackApp({ selectedSource: 'kugou', mode: 'sequence', volume: 0.75 }, {
+    homeAction: 'created-playlists',
+    login(platform) { actions.push(['login', platform]); account = platform; },
+    authState: platform => ({ platform, loggedIn: account === platform }),
+    loadHome({ platform, action }) { actions.push([action, platform]); return { playlists: [] }; },
+    searchTracks({ platform, keyword }) { actions.push([keyword, platform]); return []; },
+  });
+  await app.init();
+  await flushAsyncWork();
+  await app.emit('playbackLoginBtn', 'click');
+  await app.emitHomeAction();
+  app.element('playbackSearchKeyword').value = '海阔天空';
+  await app.emit('playbackSearchKeyword', 'keydown', { key: 'Enter' });
+  await flushAsyncWork();
+  assert.deepEqual(actions, [['login', 'kugou'], ['created-playlists', 'kugou'], ['海阔天空', 'kugou']]);
+  assert.equal(app.element('playbackSourceStatus').hidden, false);
+});
+
+test('search submitted during music login or logout uses the settled account', async t => {
+  for (const operation of ['login', 'logout']) await t.test(operation, async () => {
+    const ipc = Promise.withResolvers();
+    const oldResponse = Promise.withResolvers();
+    let account = operation === 'login' ? 'guest' : 'member';
+    const initialAccount = account;
+    const sent = [];
+    const app = await createPlaybackApp({ selectedSource: 'netease', mode: 'sequence', volume: 0.75 }, {
+      authState: platform => ({ platform, loggedIn: account === 'member' }),
+      [operation]() {
+        account = operation === 'login' ? 'member' : 'guest';
+        return ipc.promise;
+      },
+      async searchTracks() {
+        const owner = account;
+        sent.push(owner);
+        if (owner === initialAccount) await oldResponse.promise;
+        return [track(owner, `result-${owner}`)];
+      },
+    });
+    await app.init();
+    await flushAsyncWork();
+    app.element('playbackSearchKeyword').value = 'same';
+    await app.emit('playbackSearchKeyword', 'keydown', { key: 'Enter' });
+    const change = app.emit(operation === 'login' ? 'playbackLoginBtn' : 'playbackLogoutBtn', 'click');
+    await flushAsyncWork();
+    const latest = app.emit('playbackSearchBtn', 'click');
+    oldResponse.resolve();
+    await flushAsyncWork();
+    const whileChanging = app.element('playbackSearchResults').innerHTML;
+    ipc.resolve();
+    await Promise.all([change, latest]);
+    await flushAsyncWork();
+    assert.ok(!whileChanging.includes(`result-${initialAccount}`));
+    assert.deepEqual(sent, [initialAccount, account]);
+    assert.ok(app.element('playbackSearchResults').innerHTML.includes(`result-${account}`));
+  });
+});
 
 test('WeSing health reads capture state without changing source preference or querying online providers', async () => {
   const selected = [];

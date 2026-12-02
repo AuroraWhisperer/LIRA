@@ -23,6 +23,15 @@ function qrcXml(content) {
   return `<?xml version="1.0" encoding="utf-8"?>\n<QrcInfos><LyricInfo><Lyric_1 LyricType="1" LyricContent="${content}"/></LyricInfo></QrcInfos>`;
 }
 
+test('QQ online search distinguishes an HTTP 200 business failure from an empty result', async (t) => {
+  const provider = new QQMusicProvider();
+  let reply = { code: 500 };
+  t.mock.method(globalThis, 'fetch', async () => Response.json(reply));
+  await assert.rejects(provider.searchTracks('synthetic'), { statusCode: 501 });
+  reply = { code: 0, data: { song: { list: [] } } };
+  assert.deepEqual(await provider.searchTracks('synthetic'), []);
+});
+
 test('QQ provider tells logged-out users to sign in when no stream is available', async () => {
   const provider = new QQMusicProvider({
     getAuthState: () => ({ loggedIn: false }),

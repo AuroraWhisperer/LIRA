@@ -89,13 +89,16 @@ function createOvertimeService(options = {}) {
     return state.enabled ? state.enableEpoch : 0;
   }
 
-  function getOverview() {
+  function getSettlementSummary() {
     return {
-      ...getSnapshot(),
       pendingCount: store.countPending(),
       quantityLimitedCount: store.countQuantityLimited(),
       settlements: store.listRecent(20),
     };
+  }
+
+  function getOverview() {
+    return { ...getSnapshot(), ...getSettlementSummary() };
   }
 
   function setTime(input) {
@@ -134,8 +137,7 @@ function createOvertimeService(options = {}) {
     const nextState = materialize();
     nextState.enabled = false;
     nextState.status = 'paused';
-    commit('manual', nextState, { ignorePending: true });
-    return getOverview();
+    return commit('manual', nextState, { ignorePending: true });
   }
 
   function start(input = {}) {
@@ -362,7 +364,17 @@ function createOvertimeService(options = {}) {
       clearRetryTimer();
       recoveryAfterId = 0;
     }
-    onUpdate({ reason, state: options.ignorePending ? getOverview() : getSnapshot() });
+    const snapshot = getSnapshot();
+    if (options.ignorePending) {
+      const version = store.getLedgerVersion?.();
+      const summary = getSettlementSummary();
+      onUpdate({ reason, state: { ...snapshot, ...structuredClone(summary) } });
+      const response = getSnapshot();
+      // A listener can re-enable the timer or clear gifts directly in the ledger.
+      const unchanged = state === committedState && version !== undefined && version === store.getLedgerVersion();
+      return { ...response, ...(unchanged ? summary : getSettlementSummary()) };
+    }
+    onUpdate({ reason, state: snapshot });
   }
 
   function recoverSettlements() {

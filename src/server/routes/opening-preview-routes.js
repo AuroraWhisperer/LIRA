@@ -7,6 +7,7 @@ const { readOpeningUpload, OPENING_UPLOAD_ERRORS } = require('../opening-upload'
 
 async function handleCanvasOpening(context, req, res, url) {
   const authorize = () => {
+    context.authorizeRequest?.();
     if (req.aborted || res.destroyed) throw Object.assign(new Error('操作已取消。'), { statusCode: 400 });
     const token = /^Bearer ([a-f0-9]{64})$/.exec(req.headers.authorization || '')?.[1];
     context.componentPreviews.authorizeCanvasMedia({ id: url.searchParams.get('id'),
@@ -30,16 +31,17 @@ async function handleCanvasOpening(context, req, res, url) {
     if (kind === 'config' || !['POST', 'DELETE'].includes(req.method)) {
       return sendJson(res, 405, { ok: false, error: '不支持的开播操作。' });
     }
-    const slot = resolveOpeningMediaSlot(kind, url.searchParams.get('style') ?? undefined);
+    const slot = resolveOpeningMediaSlot(kind, url.searchParams.get('style') ?? undefined, url.searchParams.get('slot'));
     if (!slot) return sendJson(res, 400, { ok: false, error: '不支持的开播动画样式。' });
     if (req.method === 'DELETE') {
       return sendJson(res, 200, { ok: true, data: clearOpeningMedia(context, slot) });
     }
-    const upload = await readOpeningUpload(req, kind);
+    const upload = await readOpeningUpload(req, slot.kind);
     authorize();
-    if (!upload) return sendJson(res, 400, { ok: false, error: OPENING_UPLOAD_ERRORS[kind] });
+    if (!upload) return sendJson(res, 400, { ok: false, error: OPENING_UPLOAD_ERRORS[slot.kind] });
     return sendJson(res, 200, { ok: true, data: saveOpeningMedia(context, slot, upload) });
   } catch (error) {
+    if (error.code === 'REQUEST_AUTHORIZATION_CHANGED' || error.code === 'REQUEST_BODY_TOO_LARGE') throw error;
     const status = [400, 403, 409, 410, 413, 503].includes(error.statusCode) ? error.statusCode : 500;
     return sendJson(res, status, { ok: false, error: status === 500 ? '开播设置暂时不可用，请重试。' : error.message });
   }

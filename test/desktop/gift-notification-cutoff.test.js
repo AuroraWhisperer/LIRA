@@ -37,6 +37,7 @@ function fixture(t, skewMs = 0) {
   let boundaryResponse = null;
   let historyResponse = null;
   let failBoundary = false;
+  let rateLimitedLimit;
   let failHistory = false;
   let failImport = null;
   let notificationSource = null;
@@ -86,6 +87,7 @@ function fixture(t, skewMs = 0) {
       const limit = Number(parsed.searchParams.get('limit'));
       const latestCursor = ledger.events.length;
       requests.push({ owner, after, limit, latestCursor });
+      if (limit === rateLimitedLimit) return new Response(null, { status: 429, headers: { 'Retry-After': '60' } });
       if (after === null && limit === 1 && failBoundary) throw new Error('synthetic offline boundary');
       const events = after === null ? [] : ledger.events.slice(after, after + limit);
       const nextCursor = after === null ? latestCursor : events.at(-1)?.cursor ?? after;
@@ -197,6 +199,7 @@ function fixture(t, skewMs = 0) {
       return started.promise;
     },
     failBoundary(value) { failBoundary = value; },
+    rateLimit(limit) { rateLimitedLimit = limit; },
     failHistory(value) { failHistory = value; },
     deferHistory(deferred) {
       const started = createDeferred();
@@ -294,6 +297,28 @@ test('an unavailable boundary stays silent and retries only on ordinary reconcil
   assert.match(f.shown[0].options.body, /with-boundary/);
   assert.equal(f.requests.filter(item => item.limit === 1).length, 2);
 });
+
+for (const first of ['cutoff', 'ordinary']) {
+  test(`429 on the ${first} cursor holds both reads until the source deadline`, async t => {
+    const f = fixture(t);
+    await f.controller.start();
+    const before = f.requests.length;
+    f.rateLimit(first === 'cutoff' ? 1 : 200);
+    if (first === 'ordinary') await f.reconcile();
+    await f.notifications.update({ largeGiftEnabled: true });
+    if (first === 'cutoff') {
+      f.setLocalTime(SOURCE_TIME + 10_000);
+      await f.reconcile();
+    }
+    assert.equal(f.requests.length, before + 1);
+    f.rateLimit(undefined);
+    f.setLocalTime(SOURCE_TIME + 60_000);
+    await f.reconcile(60_000);
+    assert.equal(f.requests.filter(r => r.limit === 1).length, first === 'cutoff' ? 2 : 1);
+    await f.deliver(f.append('after-cooldown'));
+    assert.equal(f.shown.length, 1);
+  });
+}
 
 test('cold loaded enablement waits for the source; the boundary describes finalization, not platform send time', async (t) => {
   const f = fixture(t, 60_000);

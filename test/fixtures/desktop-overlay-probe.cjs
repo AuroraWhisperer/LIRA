@@ -4,11 +4,21 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHttpServer } = require('../../src/server/http-server');
+const { createWebSocketHub } = require('../../src/server/ws');
 const { servePageOrAsset } = require('../../src/server/page-assets');
 const { createDesktopRequestAuth } = require('../../src/electron/desktop-request-auth');
 const { configureMediaRequestHeaders } = require('../../src/electron/media-request-headers');
 
-module.exports = async function verifyRealOverlays({ directory, createWindow, servers, waitFor }) {
+module.exports = async function verifyRealOverlays(probe) {
+  const hub = createWebSocketHub();
+  try {
+    await verifyOverlays(probe, hub);
+  } finally {
+    hub.stop();
+  }
+};
+
+async function verifyOverlays({ directory, createWindow, servers, waitFor }, hub) {
   const { nativeImage, session } = require('electron');
   const token = 'synthetic-overlay-parent-secret';
   const settings = {
@@ -37,6 +47,8 @@ module.exports = async function verifyRealOverlays({ directory, createWindow, se
   fs.writeFileSync(path.join(audioDirectory, 'fixture.wav'), audio);
   const avatar = nativeImage.createFromBitmap(Buffer.alloc(16, 255), { width: 2, height: 2 }).toPNG();
   const avatarRequests = [];
+  const sockets = new Set();
+  let authorized = true;
   let workerScriptRequests = 0;
   const context = {
     sessionToken: token,
@@ -55,7 +67,12 @@ module.exports = async function verifyRealOverlays({ directory, createWindow, se
     dataDir: directory,
     getPhase: () => 'ready',
     getStartedPort: () => server.address().port,
-    isLicenseAuthorized: () => true,
+    isLicenseAuthorized: () => authorized,
+    getSessionToken: () => token,
+    getWebSocketHub: () => hub,
+    getWebSocketContext: (baseUrl) => ({
+      sessionToken: token, allowedOrigins: [baseUrl], state: { sockets }, getState: () => ({ settings }),
+    }),
     inflightTracker: { run: (run) => run() },
     createApiContext: () => context,
     getSettings: () => settings,
@@ -190,7 +207,10 @@ module.exports = async function verifyRealOverlays({ directory, createWindow, se
   assert.ok((await previewResponse.json()).data.links.some(({ component }) => component === 'canvas'));
   context.scenes.getCanvas = () => { throw new Error('Synthetic scene read failure'); };
   await admin.webContents.executeJavaScript("window.dispatchEvent(new Event('focus'))");
-  await waitFor(() => admin.webContents.executeJavaScript("document.getElementById('liveCanvasSourceStatus').textContent.includes('场景暂时不可用')"));
+  // Consecutive focus events share a three-second delay before the scene read begins.
+  await waitFor(() => admin.webContents.executeJavaScript(
+    "document.getElementById('liveCanvasSourceStatus').textContent.includes('场景暂时不可用')",
+  ), 6000);
   assert.equal(await admin.webContents.executeJavaScript("document.getElementById('copyLiveCanvasUrl').disabled"), true);
   context.scenes.getCanvas = () => ({ outputId: canvasId, activeSceneId: null, publishedVersion: 0 });
   await admin.webContents.executeJavaScript("window.changeCanvasOwner({state:'unauthorized'})");
@@ -223,14 +243,55 @@ module.exports = async function verifyRealOverlays({ directory, createWindow, se
     async () => await frame.executeJavaScript("document.getElementById('clockLabel').textContent==='Updated preview'"),
   );
 
-  const opening = createWindow();
+  const opening = createWindow(undefined, { backgroundThrottling: false });
   await opening.loadURL(`${origin}/opening`);
-  await waitFor(
-    async () => await opening.webContents.executeJavaScript("document.getElementById('openingAudio')?.readyState>=1"),
-  );
+  const openingIsPlaying = () => opening.webContents.executeJavaScript(`(() => {
+    const audio = document.getElementById('openingAudio');
+    return audio?.readyState >= 1 && !audio.paused && getComputedStyle(document.getElementById('openingStage')).display !== 'none';
+  })()`);
+  await waitFor(openingIsPlaying);
   assert.equal(await opening.webContents.executeJavaScript('window.origin'), 'null');
   assert.equal(await opening.webContents.executeJavaScript("window.__API_TOKEN__.startsWith('ov1:opening:')"), true);
   assert.equal(await opening.webContents.executeJavaScript("fetch('/api/opening/config').then(r=>r.status)"), 200);
+  const openingSocket = () => [...sockets].find(socket =>
+    socket._wsPrincipal?.type === 'overlay' && socket._wsPrincipal.scope === 'opening');
+  await waitFor(openingSocket);
+  const connectedOpening = openingSocket();
+
+  // Observe the page's own polls and capture the result at the first audio clear, before any later poll.
+  await opening.webContents.executeJavaScript(`(() => {
+    const scopedFetch = window.fetch;
+    const denials = [];
+    window.fetch = (...args) => {
+      const pending = scopedFetch(...args);
+      if (args[0] === '/api/opening/config') {
+        pending.then(response => { if (!response.ok) denials.push(response.status); }, () => denials.push('unreadable'));
+      }
+      return pending;
+    };
+    const audio = document.getElementById('openingAudio');
+    const observer = new MutationObserver(() => {
+      if (audio.hasAttribute('src')) return;
+      observer.disconnect();
+      window.fetch = scopedFetch;
+      window.openingLockResult = {
+        denials, paused: audio.paused, stageDisplay: getComputedStyle(document.getElementById('openingStage')).display,
+      };
+    });
+    observer.observe(audio, { attributes: true, attributeFilter: ['src'] });
+  })()`);
+  authorized = false;
+  await waitFor(() => opening.webContents.executeJavaScript('Boolean(window.openingLockResult)'));
+  assert.deepEqual(await opening.webContents.executeJavaScript('window.openingLockResult'), {
+    denials: [423], paused: true, stageDisplay: 'none',
+  });
+  authorized = true;
+  await waitFor(openingIsPlaying);
+  assert.ok(sockets.has(connectedOpening), 'the same verified opening socket must receive account_changed');
+  hub.stop({ shutdownPayload: { type: 'shutdown', reason: 'account_changed' } });
+  await waitFor(() => opening.webContents.executeJavaScript(
+    "document.documentElement.style.display==='none' && !document.getElementById('openingAudio').hasAttribute('src')",
+  ));
 
   const exportWindow = createWindow(undefined, {
     sandbox: true,
@@ -269,4 +330,4 @@ module.exports = async function verifyRealOverlays({ directory, createWindow, se
   );
   assert.equal(capture.isEmpty(), false);
   assert.ok(capture.getSize().width > 0 && capture.getSize().height > 0);
-};
+}

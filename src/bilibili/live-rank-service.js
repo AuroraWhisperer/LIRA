@@ -5,6 +5,10 @@ const { RANK_BOARDS } = require('./live-rank-provider');
 
 const REFRESH_MS = 500;
 
+function versionBoard(board) {
+  return { ...board, version: randomUUID() };
+}
+
 // One demand-driven owner serves the admin, canvas previews and every scene source.
 function createLiveRankService({ provider, demand, getScope, getRoomProfile, onUpdate = () => {},
   now = Date.now, monotonicNow = () => performance.now(), timers = globalThis }) {
@@ -29,7 +33,7 @@ function createLiveRankService({ provider, demand, getScope, getRoomProfile, onU
     if (run?.key !== key) stop();
     if (!key || !active || disposed || run) return;
     run = { key, abort: new AbortController(), version: randomUUID(), context: null, contextAt: 0, loadingContext: false,
-      boards: RANK_BOARDS.map(({ id, title, limit, unit }) => ({ id, title, limit, unit, status: 'loading', rows: [], current: null })),
+      boards: RANK_BOARDS.map(({ id, title, limit, unit }) => versionBoard({ id, title, limit, unit, status: 'loading', rows: [], current: null })),
       due: new Map(), pending: new Set(), failures: new Map(), timer: null, error: '', contextFailures: 0 };
     void refresh(run);
   }
@@ -55,7 +59,7 @@ function createLiveRankService({ provider, demand, getScope, getRoomProfile, onU
     try {
       const board = await provider.getBoard(definition, entry.context, entry.abort.signal);
       if (!valid(entry)) { ensure(); return; }
-      entry.boards[index] = board;
+      entry.boards[index] = versionBoard(board);
       entry.failures.delete(id);
       entry.due.set(id, startedAt + REFRESH_MS);
     } catch (error) {
@@ -63,7 +67,7 @@ function createLiveRankService({ provider, demand, getScope, getRoomProfile, onU
       const failures = (entry.failures.get(id) || 0) + 1;
       const delay = retryDelay(failures, error);
       entry.failures.set(id, failures);
-      entry.boards[index] = { ...entry.boards[index], status: 'stale', message: '更新延迟，正在重试', retryAt: now() + delay };
+      entry.boards[index] = versionBoard({ ...entry.boards[index], status: 'stale', message: '更新延迟，正在重试', retryAt: now() + delay });
       entry.due.set(id, monotonicNow() + delay);
     } finally {
       entry.pending.delete(id);
@@ -82,7 +86,7 @@ function createLiveRankService({ provider, demand, getScope, getRoomProfile, onU
         const context = await provider.getContext(profile, entry.abort.signal);
         if (!valid(entry)) { ensure(); return; }
         if (entry.context && JSON.stringify(context.area) !== JSON.stringify(entry.context.area)) {
-          entry.boards[3] = { ...entry.boards[3], rows: [], current: null, status: 'loading', updatedAt: null };
+          entry.boards[3] = versionBoard({ ...entry.boards[3], rows: [], current: null, status: 'loading', updatedAt: null });
           entry.due.delete('popular-area');
         }
         entry.context = context;
@@ -102,7 +106,7 @@ function createLiveRankService({ provider, demand, getScope, getRoomProfile, onU
       if (!valid(entry)) { ensure(); return; }
       entry.loadingContext = false;
       entry.error = '直播间或榜单连接暂不可用，正在重试';
-      entry.boards = entry.boards.map(board => ({ ...board, status: 'stale' }));
+      entry.boards = entry.boards.map(board => versionBoard({ ...board, status: 'stale' }));
       publish(entry);
       schedule(entry, retryDelay(++entry.contextFailures, error));
     }

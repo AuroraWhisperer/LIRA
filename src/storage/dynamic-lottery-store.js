@@ -113,7 +113,7 @@ function normalizePage(page, source) {
   };
 }
 
-function createDynamicLotteryStore(lotteryDb) {
+function createDynamicLotteryStore(lotteryDb, budgetDb = lotteryDb) {
   if (!lotteryDb || typeof lotteryDb.prepare !== 'function') {
     throw new TypeError('A migrated lottery database is required.');
   }
@@ -327,15 +327,19 @@ function createDynamicLotteryStore(lotteryDb) {
         `,
       )
       .run(completed ? 'ready' : 'collecting', committedAtMs, taskId);
-    return getScan(scanId);
+    return scanId;
   }
 
   function commitPage(input) {
-    return transaction(lotteryDb, () => applyPage(input));
+    return transaction(lotteryDb, () => getScan(applyPage(input)));
   }
 
   function commitPages(inputs) {
-    return transaction(lotteryDb, () => inputs.map(applyPage).at(-1));
+    return transaction(lotteryDb, () => {
+      let lastScanId;
+      for (const input of inputs) lastScanId = applyPage(input);
+      return lastScanId ? getScan(lastScanId) : undefined;
+    });
   }
 
   function setScanStatus(taskId, status, reason, nowMs, sessionEpoch) {
@@ -375,7 +379,7 @@ function createDynamicLotteryStore(lotteryDb) {
     return getTask(normalizedTaskId);
   }
 
-  const requestBudget = createRequestBudgetStore(lotteryDb);
+  const requestBudget = createRequestBudgetStore(budgetDb);
   return {
     getChangeToken() {
       // A snapshot observed inside a transaction must never survive its rollback.
@@ -391,6 +395,12 @@ function createDynamicLotteryStore(lotteryDb) {
     getActiveScan,
     commitPage,
     commitPages,
+    getTaskForStreamer(streamerId, taskId) {
+      return toTask(
+        lotteryDb.prepare('SELECT * FROM lottery_tasks WHERE id = ? AND streamer_id = ?')
+          .get(requiredText(taskId, 'task ID'), requiredText(streamerId, 'streamer ID')),
+      );
+    },
     listTasks(streamerId) {
       return lotteryDb
         .prepare('SELECT * FROM lottery_tasks WHERE streamer_id = ? ORDER BY rowid DESC LIMIT 50')

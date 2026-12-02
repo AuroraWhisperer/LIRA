@@ -13,15 +13,23 @@ const { discoverWeSingCachePath } = require('../music/wesing-cache-discovery');
 const { createExternalClientLyricResolver } = require('../music/external-client-lyrics');
 const { createQQClientCapture } = require('../music/qq-client-capture');
 const { createNeteaseClientCapture } = require('../music/netease-client-capture');
+const { createTimedClientCapture } = require('../music/timed-client-capture');
+const { createKugouClientMonitor } = require('../music/kugou-client-monitor');
 const { LYRIC_SOURCES, chooseLyricSource } = require('../music/lyric-source-selection');
 
-function buildMusicRuntime({ dataDir, runtimeOptions = {}, settingsStore, webSocketHub, onLyricsChanged, onNowPlayingChanged }) {
+function buildMusicRuntime({ dataDir, runtimeOptions = {}, settingsStore, webSocketHub, onLyricsChanged, onNowPlayingChanged,
+  isAuthorized = () => true }) {
   const catalogService = createMusicCatalogService({ apiCacheDir: dataDir.apiCacheDir });
   const lyricsService = createLyricsService({ lyricCacheDir: dataDir.lyricCacheDir });
   let musicRegistry = createMusicProviderRegistry();
-  let lyricState = normalizeLyricState({});
-  let lyricTimeline = normalizeLyricTimeline({});
+  const candidates = Object.fromEntries(LYRIC_SOURCES.map((source) => [source, {
+    playing: false, available: false, coverUrl: '', state: normalizeLyricState({}), timeline: normalizeLyricTimeline({}),
+  }]));
+  let lyricState = candidates.internal.state;
+  let lyricTimeline = candidates.internal.timeline;
   let lastCheckedTimeline = lyricTimeline;
+  let deliveredState = { ...lyricState, timelineGeneration: 0 };
+  let deliveredTimeline = { ...lyricTimeline, timelineGeneration: 0 };
   let lyricGeneration = 0;
   let lyricSequence = 0;
   let internalGeneration = 0;
@@ -32,9 +40,6 @@ function buildMusicRuntime({ dataDir, runtimeOptions = {}, settingsStore, webSoc
   let started = false;
   let stopped = false;
   let sourceSnapshot = '';
-  const candidates = Object.fromEntries(LYRIC_SOURCES.map((source) => [source, {
-    playing: false, available: false, coverUrl: '', state: normalizeLyricState({}), timeline: normalizeLyricTimeline({}),
-  }]));
 
   function publishNowPlaying() {
     const candidate = candidates[lyricSource];
@@ -54,18 +59,22 @@ function buildMusicRuntime({ dataDir, runtimeOptions = {}, settingsStore, webSoc
       lyricSequence = 0;
     }
     lyricState = { ...candidates[lyricSource].state, generation: lyricGeneration, sequence: ++lyricSequence };
-    webSocketHub.broadcast({ type: 'lyric-state', state: lyricState });
+    // A baseline between timeline and state events must retain the sample's original pairing.
+    deliveredState = { ...lyricState, timelineGeneration: deliveredTimeline.timelineGeneration };
+    webSocketHub.broadcast({ type: 'lyric-state', state: deliveredState });
   }
 
   function publishCurrentTimeline(force = false) {
     const timeline = candidates[lyricSource].timeline;
     if (!force && timeline === lastCheckedTimeline) return false;
+    const previous = lastCheckedTimeline;
     lastCheckedTimeline = timeline;
-    if (!force && JSON.stringify(timeline) === JSON.stringify(lyricTimeline)) return false;
+    if (!force && JSON.stringify(timeline) === JSON.stringify(previous)) return false;
     lyricGeneration++;
     lyricSequence = 0;
     lyricTimeline = timeline;
-    webSocketHub.broadcast({ type: 'lyric-timeline', timeline });
+    deliveredTimeline = { ...timeline, timelineGeneration: lyricGeneration };
+    webSocketHub.broadcast({ type: 'lyric-timeline', timeline: deliveredTimeline });
     return true;
   }
 
@@ -104,17 +113,18 @@ function buildMusicRuntime({ dataDir, runtimeOptions = {}, settingsStore, webSoc
     updateSource(source);
   }
 
+  const { weSingCachePath, weSingLyricOffsetMs } = settingsStore.getSettings(['weSingCachePath', 'weSingLyricOffsetMs']);
   const weSingCapture = createWeSingCapture({
     logDir: dataDir.logDir,
-    cachePath: settingsStore.getSettings().weSingCachePath,
-    lyricOffsetMs: settingsStore.getSettings().weSingLyricOffsetMs,
+    cachePath: weSingCachePath,
+    lyricOffsetMs: weSingLyricOffsetMs,
     platform: runtimeOptions.weSingPlatform || process.platform,
     monitorFactory: runtimeOptions.weSingMonitorFactory,
     discoverCachePath: runtimeOptions.weSingCacheDiscovery || discoverWeSingCachePath,
     resolveFallbackLyrics: runtimeOptions.weSingLyricResolver || createWeSingOnlineLyricResolver({
       getRegistry: () => musicRegistry, catalogService, lyricsService,
       getPreferences() {
-        const settings = settingsStore.getSettings();
+        const settings = settingsStore.getSettings(['weSingLyricSource', 'weSingSmartLyricMatch']);
         return { preferredPlatform: settings.weSingLyricSource, smartMatch: settings.weSingSmartLyricMatch };
       },
     }),
@@ -145,12 +155,24 @@ function buildMusicRuntime({ dataDir, runtimeOptions = {}, settingsStore, webSoc
     onState: (status, state) => acceptExternalState('netease-client', status, state),
     onTimeline: (timeline) => acceptExternalTimeline('netease-client', timeline),
   });
-  const captures = { 'qq-client': qqClientCapture, 'netease-client': neteaseClientCapture, wesing: weSingCapture };
+  const resolveKugouLyrics = runtimeOptions.kugouClientLyricResolver ||
+    ((track, signal) => musicRegistry.get('kugou').resolveExternalLyrics(track, signal));
+  const kugouClientCapture = createTimedClientCapture({
+    name: '酷狗',
+    platform: runtimeOptions.kugouClientPlatform || process.platform,
+    monitorFactory: runtimeOptions.kugouClientMonitorFactory || createKugouClientMonitor,
+    resolveLyrics: (track, signal) => isAuthorized() ? resolveKugouLyrics(track, signal) : null,
+    onState: (status, state) => acceptExternalState('kugou-client', status, state),
+    onTimeline: (timeline) => acceptExternalTimeline('kugou-client', timeline),
+  });
+  const captures = { 'qq-client': qqClientCapture, 'netease-client': neteaseClientCapture,
+    wesing: weSingCapture, 'kugou-client': kugouClientCapture };
 
   function getLyricSource() {
     return { source: lyricSource, selection,
       playingSources: LYRIC_SOURCES.filter((source) => candidates[source].playing),
-      qqClient: qqClientCapture.getStatus(), neteaseClient: neteaseClientCapture.getStatus(), weSing: weSingCapture.getStatus() };
+      qqClient: qqClientCapture.getStatus(), neteaseClient: neteaseClientCapture.getStatus(),
+      weSing: weSingCapture.getStatus(), kugouClient: kugouClientCapture.getStatus() };
   }
 
   function broadcastLyricSource(sourceStatusChanged) {
@@ -164,7 +186,8 @@ function buildMusicRuntime({ dataDir, runtimeOptions = {}, settingsStore, webSoc
     if (started) return;
     started = true;
     stopped = false;
-    await Promise.all(Object.values(captures).filter((capture) => capture.getStatus().supported)
+    await Promise.all(Object.values(captures).filter((capture) => capture.getStatus().supported &&
+      (capture !== kugouClientCapture || isAuthorized()))
       .map((capture) => capture.setActive(true)));
   }
 
@@ -180,6 +203,11 @@ function buildMusicRuntime({ dataDir, runtimeOptions = {}, settingsStore, webSoc
     catalogService,
     lyricsService,
     start,
+    setKugouCaptureAuthorized(active) {
+      if (started && !stopped && kugouClientCapture.getStatus().supported) {
+        kugouClientCapture.setActive(active && isAuthorized());
+      }
+    },
     weSingCapture: {
       ...weSingCapture,
       async setActive(active) {
@@ -211,6 +239,7 @@ function buildMusicRuntime({ dataDir, runtimeOptions = {}, settingsStore, webSoc
     },
     getLyricState: () => lyricState,
     getLyricTimeline: () => lyricTimeline,
+    getLyricDelivery: () => ({ lyricState: deliveredState, lyricTimeline: deliveredTimeline }),
     getNowPlayingState: () => nowPlaying,
     publishLyricState(input) {
       const state = normalizeLyricState(input);
@@ -235,6 +264,7 @@ function buildMusicRuntime({ dataDir, runtimeOptions = {}, settingsStore, webSoc
       const timeline = normalizeLyricTimeline(input);
       const changed = JSON.stringify(timeline) !== JSON.stringify(candidates.internal.timeline);
       if (changed) {
+        candidates.internal.timeline = timeline;
         internalGeneration = Math.max(internalGeneration, lyricGeneration) + 1;
         internalSequence = 0;
         // Keep the last measured playback intent, but never pair new lyrics with
@@ -245,9 +275,8 @@ function buildMusicRuntime({ dataDir, runtimeOptions = {}, settingsStore, webSoc
         if (!timeline.trackTitle) candidates.internal.playing = false;
       }
       candidates.internal.coverUrl = normalizeCoverUrl(input?.coverUrl);
-      candidates.internal.timeline = timeline;
       updateSource('internal', changed);
-      return timeline;
+      return candidates.internal.timeline;
     },
   };
 }

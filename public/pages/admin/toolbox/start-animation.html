@@ -12,6 +12,7 @@
         <div id="openingStyleOptions" class="opening-style-options">
           <button type="button" data-opening-style="classic" aria-pressed="true" disabled>经典舞台</button>
           <button type="button" data-opening-style="pixel-cassette" aria-pressed="false" disabled>像素卡带</button>
+          <button type="button" data-opening-style="bunny-loading" aria-pressed="false" disabled>兔耳开播</button>
         </div>
       </section>
       <div id="openingSaveFeedback" class="opening-section-heading" hidden>
@@ -45,7 +46,9 @@
         <div hidden><select id="openingStyle" name="style" aria-label="动画样式" hidden>
           <option value="classic" selected>经典舞台</option>
           <option value="pixel-cassette">像素卡带</option>
+          <option value="bunny-loading">兔耳开播</option>
         </select></div>
+        <div id="openingBunnySettings" hidden></div>
         <section id="openingCopyFields" class="opening-copy-section" aria-labelledby="openingCopyHeading">
           <h3 id="openingCopyHeading">开场文案</h3>
           <div class="opening-copy-fields">
@@ -64,7 +67,7 @@
           </div>
         </section>
 
-        <section class="opening-editor-section" aria-labelledby="openingEffectsHeading">
+        <section id="openingEffectsSection" class="opening-editor-section" aria-labelledby="openingEffectsHeading">
           <div class="opening-section-heading">
             <strong id="openingEffectsHeading">画面效果</strong>
           </div>
@@ -112,7 +115,7 @@
           </p>
         </section>
 
-        <section class="opening-music-card" aria-labelledby="openingMusicHeading">
+        <section id="openingMusicSection" class="opening-music-card" aria-labelledby="openingMusicHeading">
           <div class="opening-music-heading">
             <div>
               <strong id="openingMusicHeading">开场音乐</strong>

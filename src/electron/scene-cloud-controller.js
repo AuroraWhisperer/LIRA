@@ -2,26 +2,32 @@
 
 const { randomUUID } = require('node:crypto');
 const { readBoundedSse, parseEventBlock } = require('../shared/bounded-sse-reader');
+const { createCancellableDelay } = require('../shared/cancellable-delay');
+const { readRetryAfter } = require('../shared/http-retry-after');
 const { isDnsHostname, normalizeRemoteOverlayUrl } = require('../shared/remote-url-policy');
 const { readAuthorizedIdentity } = require('./authorized-identity');
+const { accountScope } = require('../shared/account-scope');
+
+const MAX_RETRY_MS = 30_000;
 
 function getSceneOwner(licenseManager) {
   const identity = readAuthorizedIdentity(licenseManager);
-  return identity ? { scope: JSON.stringify([identity.origin, String(identity.streamerId)]), epoch: identity.generation } : null;
+  return identity ? { scope: accountScope(identity.origin, identity.streamerId), epoch: identity.generation } : null;
 }
 
 function getComponentPreviewOwner(licenseManager) {
   return getSceneOwner(licenseManager);
 }
 
-function createSceneCloudController({ licenseManager, publish, publishSettings, subscribeDemand, writeLog = () => {}, fetchImpl = fetch, timers = globalThis }) {
+function createSceneCloudController({ licenseManager, publish, publishSettings, subscribeDemand, writeLog = () => {}, fetchImpl = fetch, timers = globalThis, now = Date.now }) {
   let started = false;
   let disposed = false;
   let unsubscribe = null;
   let unsubscribeDemand = null;
   let demanded = false;
   let current = null;
-  let retryTimer = null;
+  const retry = createCancellableDelay(timers);
+  let retryFloor = null;
   let retryDelay = 1000;
   const operations = new Set();
 
@@ -59,8 +65,7 @@ function createSceneCloudController({ licenseManager, publish, publishSettings, 
   }
 
   function cancel() {
-    timers.clearTimeout(retryTimer);
-    retryTimer = null;
+    retry.cancel();
     const previous = current;
     current = null;
     if (previous) {
@@ -83,8 +88,16 @@ function createSceneCloudController({ licenseManager, publish, publishSettings, 
   }
 
   function connect(owner) {
-    const captured = { ...owner, connectionEpoch: randomUUID(), controller: new AbortController(), timeout: null };
+    const captured = { ...owner, connectionEpoch: randomUUID(), controller: new AbortController(), timeout: null, connectedAt: null };
     current = captured;
+    if (matches(retryFloor, owner)) {
+      const remaining = retryFloor.until - now();
+      if (remaining > 0) {
+        scheduleConnect(captured, remaining);
+        return;
+      }
+    }
+    retryFloor = null;
     writeLog('scene-cloud', { event: 'connecting' });
     update(captured, 'connecting');
     if (active(captured)) {
@@ -100,23 +113,30 @@ function createSceneCloudController({ licenseManager, publish, publishSettings, 
     captured.timeout?.unref?.();
   }
 
-  function disconnect(captured, reason, status) {
+  function disconnect(captured, reason, status, retryAfterMs) {
     if (!active(captured)) return;
-    writeLog('scene-cloud-error', { reason, retryDelayMs: retryDelay,
+    if (captured.connectedAt !== null && now() - captured.connectedAt >= MAX_RETRY_MS) retryDelay = 1000;
+    const delay = Math.max(retryDelay, retryAfterMs || 0);
+    if (retryAfterMs > 0) {
+      retryFloor = { ownerScope: captured.ownerScope, authorizationEpoch: captured.authorizationEpoch, until: now() + retryAfterMs };
+    }
+    writeLog('scene-cloud-error', { reason, retryDelayMs: delay,
       ...(Number.isInteger(status) ? { status } : {}) });
     update(captured, 'offline');
     timers.clearTimeout(captured.timeout);
     captured.controller.abort();
     if (!started || current !== captured) return;
-    retryTimer = timers.setTimeout(() => {
-      retryTimer = null;
+    scheduleConnect(captured, delay);
+    retryDelay = Math.min(retryDelay * 2, MAX_RETRY_MS);
+  }
+
+  function scheduleConnect(captured, delay) {
+    retry.schedule(() => {
       if (!started || current !== captured) return;
       const next = context();
       if (!matches(captured, next)) refresh();
       else connect(next);
-    }, retryDelay);
-    retryTimer?.unref?.();
-    retryDelay = Math.min(retryDelay * 2, 30000);
+    }, delay);
   }
 
   async function consume(captured) {
@@ -124,6 +144,7 @@ function createSceneCloudController({ licenseManager, publish, publishSettings, 
     let liveSessionId = null;
     let failure = 'SETTINGS_UNAVAILABLE';
     let status;
+    let retryAfterMs;
     deadline(captured, 15000, 'INITIAL_STATE_TIMEOUT');
     try {
       const settings = await licenseManager.getOverlaySettings({ signal: captured.controller.signal });
@@ -142,19 +163,21 @@ function createSceneCloudController({ licenseManager, publish, publishSettings, 
         signal: captured.controller.signal,
       });
       status = response.status;
+      if (status === 429 || status === 503) retryAfterMs = readRetryAfter(response, now());
       failure = response.ok ? 'INVALID_STREAM_RESPONSE' : 'HTTP_ERROR';
-      if (!active(captured) || !response.ok || response.redirected ||
+      if (!active(captured) || !response.ok || status === 206 || response.redirected ||
           (response.url && response.url !== url) ||
           !/^text\/event-stream(?:\s*;|$)/iu.test(response.headers?.get('content-type') || '') ||
           !response.body?.getReader) {
-        await response.body?.cancel?.();
-        throw new Error('INVALID_STREAM');
+        disconnect(captured, failure, status, retryAfterMs);
+        void response.body?.cancel?.().catch(() => {});
+        return;
       }
       failure = 'STREAM_READ_FAILED';
       await readBoundedSse(response, {
         signal: captured.controller.signal,
         createLimitError: () => new Error('EVENT_TOO_LARGE'),
-        onOpen: () => update(captured, 'connecting'),
+        onOpen: () => active(captured), // connect() already published this connection epoch.
         onBlock: (block) => {
           if (!active(captured)) return;
           const { eventName, data } = parseEventBlock(block);
@@ -168,7 +191,7 @@ function createSceneCloudController({ licenseManager, publish, publishSettings, 
             requireValid(event.type === 'overlay-state');
             initialized = true;
             liveSessionId = event.liveSessionId;
-            retryDelay = 1000;
+            captured.connectedAt = now();
             writeLog('scene-cloud', { event: 'connected' });
           } else {
             requireValid(event.type !== 'overlay-state');
@@ -190,7 +213,11 @@ function createSceneCloudController({ licenseManager, publish, publishSettings, 
         if (error?.message === 'INVALID_OVERLAY_EVENT' || error?.message === 'EVENT_TOO_LARGE') failure = error.message;
         else if (error instanceof SyntaxError) failure = 'INVALID_EVENT_JSON';
       }
-      disconnect(captured, failure, status);
+      if (failure === 'SETTINGS_UNAVAILABLE' && (error?.status === 429 || error?.status === 503)) {
+        status = error.status;
+        retryAfterMs = error.retryAfterMs;
+      }
+      disconnect(captured, failure, status, retryAfterMs);
       return;
     }
     disconnect(captured, 'STREAM_ENDED', status);

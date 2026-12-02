@@ -106,6 +106,25 @@ async function flushMicrotasks(rounds = 20) {
 
 const retryableTimeout = () => new RemoteLicenseError('REQUEST_TIMEOUT', 'timeout', { retryable: true });
 
+test('a challenge repeatedly expiring during renewal preserves the current session until a bounded retry', async t => {
+  const { manager, remote, calls, timers } = createRetryHarness(t);
+  await manager.bootstrap();
+  const verify = remote.verify;
+  remote.verify = async () => { throw new RemoteLicenseError('CHALLENGE_EXPIRED', 'expired', { status: 409 }); };
+  timers.runPendingWithDelay(MAINTENANCE_DELAY, { advanceClock: true });
+  await flushMicrotasks();
+  assert.equal(manager.isAuthorized(), true);
+  assert.equal(await manager.ensureAuthorized(), 'token');
+  assert.equal(calls.challenges, 3, 'bootstrap and two attempts for this renewal');
+  remote.verify = async request => {
+    assert.equal(request.renewalSessionId, 'session-1');
+    return verify(request);
+  };
+  timers.runPendingWithDelay(5000, { advanceClock: true });
+  await flushMicrotasks();
+  assert.equal(manager.getAccessToken(), 'token-2');
+});
+
 test('renewal failure schedules bounded exponential retries and exhausts into needs_connection', async (t) => {
   const { manager, calls, control, timers } = createRetryHarness(t);
   await manager.bootstrap();

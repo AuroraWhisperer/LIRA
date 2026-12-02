@@ -74,8 +74,13 @@ function createCloudSyncRuntime({
     return changed;
   }
 
-  function applyCloudSettingsSnapshot(input, accountKey, blindBoxMapping) {
+  function applyCloudSettingsSnapshot(input, accountKey, blindBoxMapping, { pendingMutationId } = {}) {
     const settingsStore = getSettingsStore();
+    if (pendingMutationId !== undefined) {
+      const changed = settingsStore.mergePendingCloudDraftIds(accountKey, pendingMutationId, input.giftBlindBoxCustomConfigV2);
+      if (changed) broadcastSnapshot('cloud:settings');
+      return changed;
+    }
     const bilibiliRuntime = getBilibiliRuntime();
     if (!settingsStore || !bilibiliRuntime) {
       throw new Error('Application runtime not ready.');

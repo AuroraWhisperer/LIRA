@@ -15,6 +15,7 @@ export function createRadioMode(deps) {
     playbackRadioRefillBatchSize,
     savePlaybackState,
     renderPlayback,
+    getResolvingRadioTrack,
     toast = () => {},
   } = deps;
 
@@ -35,7 +36,7 @@ export function createRadioMode(deps) {
       ];
       refillSession = {
         queue: playbackState.radioQueue,
-        platform: sources.find((source) => source === 'qq' || source === 'netease'),
+        platform: sources.find(PlaybackUtils.isAccountMusicSource),
         pending: null,
         failedRefills: 0,
         failureNotified: false,
@@ -71,7 +72,7 @@ export function createRadioMode(deps) {
         ? payload.data.tracks.map(PlaybackUtils.normalizeOnlineTrack)
         : [];
       const skip = session.platform === 'netease' ? offset % playbackRadioRefillBatchSize : 0;
-      const added = queueManager.refillRadioQueue(tracks.slice(skip));
+      const added = queueManager.refillRadioQueue(tracks.slice(skip), getResolvingRadioTrack?.());
       if (tracks.length) {
         playbackState.radioOffset = (Math.floor(offset / playbackRadioRefillBatchSize) + 1) * playbackRadioRefillBatchSize;
       }

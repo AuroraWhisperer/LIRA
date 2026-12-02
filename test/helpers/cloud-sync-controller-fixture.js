@@ -126,7 +126,7 @@ function createFixture(overrides = {}) {
   };
   const bilibiliAuth = {
     getAuthState: async () => ({ loggedIn: false, uid: 0 }),
-    getCookieHeader: async () => '',
+    getUploadCookie: async () => null,
     replaceCookieHeader: async (cookie) => calls.push(['apply-bilibili', cookie]),
     logout: async () => calls.push(['apply-bilibili-logout']),
     ...overrides.bilibiliAuth,

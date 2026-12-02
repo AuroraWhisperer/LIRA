@@ -87,6 +87,7 @@ test('a source switch publishes even when both sources have equal timelines', as
   const { runtime, messages, selectExternal } = await fixture(t);
   await selectExternal();
   const external = structuredClone(runtime.getLyricTimeline());
+  const previousGeneration = messages.findLast(message => message.type === 'lyric-timeline').timeline.timelineGeneration;
   runtime.publishLyricTimeline(external);
   runtime.publishLyricState({ trackTitle: external.trackTitle, status: 'ready', playing: true });
   const generation = runtime.getLyricState().generation;
@@ -94,7 +95,11 @@ test('a source switch publishes even when both sources have equal timelines', as
   await runtime.selectLyricSource('internal');
   assert.equal(runtime.getLyricSource().source, 'internal');
   assert.deepEqual(runtime.getLyricTimeline(), external);
-  assert.equal(messages.slice(offset).filter(message => message.type === 'lyric-timeline').length, 1);
+  const output = messages.slice(offset).filter(message => ['lyric-timeline', 'lyric-state'].includes(message.type));
+  assert.deepEqual(output.map(message => message.type), ['lyric-timeline', 'lyric-state']);
+  const { timelineGeneration } = output[0].timeline;
+  assert.ok(timelineGeneration > previousGeneration);
+  assert.equal(output[1].state.timelineGeneration, timelineGeneration);
   assert.ok(runtime.getLyricState().generation > generation);
 });
 

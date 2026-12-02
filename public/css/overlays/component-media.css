@@ -27,6 +27,46 @@
   font-family: 'Microsoft YaHei', sans-serif;
   text-shadow: 0 1px 4px #0009;
 }
+.gift-medallion { position: absolute; inset: 0; pointer-events: none; }
+.gift-medallion[hidden] { display: none; }
+.gift-medallion-frame { z-index: 1; }
+.gift-medallion-portrait, .gift-medallion-label {
+  position: absolute;
+  animation: gift-medallion-reveal var(--caption-duration) ease-in-out both;
+}
+.gift-medallion-portrait {
+  left: 18.4722%; top: 85.8025%; width: 8.92%; height: 15.86%;
+  transform: translate(-50%, -50%) rotate(-30deg);
+  border-radius: 5%; object-fit: cover;
+}
+.gift-medallion-label {
+  z-index: 2; line-height: 1.18; font-family: Georgia, 'Noto Serif CJK SC', SimSun, serif;
+  font-weight: 700; letter-spacing: .065em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  text-shadow: 0 .025em .06em #fff8;
+}
+.gift-medallion-sender { top: 7.78%; left: 50%; max-width: 30%; transform: translate(-50%, -50%); }
+.gift-medallion-gift {
+  left: 29.7%; top: 87.75%; max-width: 34%; transform: translateY(-50%);
+  display: flex; align-items: baseline; gap: .18em;
+}
+.gift-medallion-gift > span { overflow: hidden; text-overflow: ellipsis; }
+.gift-medallion-amount { right: 22.7%; top: 88.15%; max-width: 20%; transform: translateY(-50%); font-size: 1.06em; color: var(--gift-amount-color, inherit); }
+.gift-medallion-inscription {
+  position: absolute; z-index: 2; left: 53.3333%; top: 94.7%;
+  width: 65%; transform: translate(-50%, -50%); text-align: center;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  font: 400 1.5972vw/1.2 KaiTi, '楷体', 'Noto Serif CJK SC', SimSun, serif;
+  letter-spacing: .139em; animation: gift-medallion-verse ease-in-out both;
+}
+@keyframes gift-medallion-verse {
+  0%, 7.4%, 94%, 100% { opacity: 0; }
+  17.6%, 83.4% { opacity: 1; }
+}
+.gift-medallion-inscription.is-long { white-space: normal; overflow-wrap: anywhere; font-size: 1.26vw; }
+@keyframes gift-medallion-reveal {
+  0%, 5%, 96%, 100% { opacity: 0; }
+  17%, 83% { opacity: 1; }
+}
 html[data-media-style='background'] #backgroundImage,
 html[data-media-style='background'] #backgroundAnimation { visibility: hidden; }
 html[data-media-style='clock'] .clock-card {

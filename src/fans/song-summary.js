@@ -12,6 +12,14 @@ function songIdentity(data) {
   return JSON.stringify([data.songName, data.artist || ''].map((value) => value.trim().toLowerCase()));
 }
 
+function songSummaryProof(record) {
+  const { songName, artist, count, recentDates, note, contributionVersion, dailyCounts, mergedRecordIds = [] } = record.data;
+  // A version survives expiry of daily buckets. Older files can match an exact saved aggregate.
+  const evidence = [record.id, songName, artist || '', record.occurredAt, count, recentDates, note, [...mergedRecordIds].sort(),
+    contributionVersion || dailyCounts.map(({ date, category, count }) => [date, category, count])];
+  return 'v2-summary:' + createHash('sha256').update(JSON.stringify(evidence)).digest('hex');
+}
+
 function recentSongCounts(counts, at, includeFuture = false) {
   const today = dayOf(at);
   const start = addDays(today, 1 - SONG_STATS_DAYS);
@@ -88,6 +96,10 @@ function summarizeSongs(records, at, legacyOrigin) {
 
 function validateSongSummary(data) {
   const fail = () => { throw createPublicError('备份中的点歌汇总无效。'); };
+  if ((data.artist != null && typeof data.artist !== 'string') || typeof data.note !== 'string') fail();
+  if (data.contributionVersion !== undefined &&
+      (typeof data.contributionVersion !== 'string' ||
+       !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(data.contributionVersion))) fail();
   if (data.mergedRecordIds !== undefined && (!Array.isArray(data.mergedRecordIds) ||
       data.mergedRecordIds.some(id => typeof id !== 'string' || !id) ||
       new Set(data.mergedRecordIds).size !== data.mergedRecordIds.length)) fail();
@@ -115,4 +127,4 @@ function validateSongSummary(data) {
   if (!Number.isSafeInteger(counted) || counted > data.count) fail();
 }
 
-module.exports = { SONG_STATS_DAYS, LEGACY_SONG_GROUP_PREFIX, songIdentity, recentSongCounts, summarizeSongs, validateSongSummary };
+module.exports = { SONG_STATS_DAYS, LEGACY_SONG_GROUP_PREFIX, songIdentity, songSummaryProof, recentSongCounts, summarizeSongs, validateSongSummary };

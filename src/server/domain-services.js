@@ -89,8 +89,9 @@ function createDomainServices(options) {
     count: () => songService.countSongs(songStore),
     delete: (id) => songService.deleteSong(songStore, id),
     toggle: (id) => songService.toggleSong(songStore, id),
-    pickRandom: (scopeText, fanScope) => songService.pickRandomSong(songStore, scopeText,
-      (candidates) => queueService.filterSongsByCooldown(queueContext, candidates, fanScope)),
+    pickRandom: (scopeText, fanScope) => songService.pickRandomSong(songStore, scopeText, {
+      getCandidateFilter: () => queueService.getSongCooldownFilter(queueContext, fanScope),
+    }),
   };
 
   const queueContext = {
@@ -138,7 +139,7 @@ function createDomainServices(options) {
         ? createHybridGiftSaleCatalogService({
             local: localOvertimeGiftCatalog,
             visitAssetReferences: options.visitAssetReferences,
-            dataDir: options.dataDir,
+            dataDir: options.publicResourceDataDir || options.dataDir,
             fetchRemote: options.remoteGiftCatalog.fetch,
             onUpdated: options.remoteGiftCatalog.onUpdated,
             now: options.remoteGiftCatalog.now,
@@ -221,6 +222,7 @@ function createDomainServices(options) {
       addQueueItem: (input, resolvedSong) => queueService.addQueueItem(queueContext, input, resolvedSong),
       cancelQueueItem: input => queue.cancel(input),
       resolveSongRequest: name => songs.findUniqueNameMatch(name),
+      lookupSongNumber: number => songService.lookupSongNumber(songStore, number),
       pickRandomSong: songs.pickRandom,
       recordRequestResult: input => queue.recordRequestResult(input),
       customReplies,

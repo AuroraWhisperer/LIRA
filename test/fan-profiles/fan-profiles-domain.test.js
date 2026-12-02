@@ -297,6 +297,22 @@ test('a later zero baseline preserves past membership only while the positive ba
   assert.equal(past().length, 0);
 });
 
+test('moving an adopted baseline to an occupied date supersedes that date even for zero days', t => {
+  const f = fanFixture(t);
+  f.setNow('2026-11-30T04:00:00Z');
+  const p = f.create();
+  const original = f.record(p.id, 'membership', { type: 'baseline', asOf: '2026-11-30', totalDays: 10 });
+  f.setNow('2026-12-01T04:00:00Z');
+  const other = f.record(p.id, 'membership', { type: 'baseline', asOf: '2026-12-01', totalDays: 12 });
+  f.record(p.id, 'membership', { ...original.data, asOf: '2026-12-01', totalDays: 0 },
+    { id: original.id, revision: original.revision });
+  const updated = f.detail(p.id);
+  assert.equal(updated.records.find(record => record.id === other.id).data.decision, 'superseded');
+  assert.equal(updated.records.find(record => record.id === original.id).data.decision, 'adopted');
+  assert.equal(updated.membership.totalDays, 0);
+  assert.equal(updated.membership.hasHistory, false);
+});
+
 test('editing the reason for a superseded total cannot put the fan back in the past-members list', t => {
   const f = fanFixture(t);
   const p = f.create();

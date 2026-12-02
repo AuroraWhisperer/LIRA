@@ -44,6 +44,21 @@ test('QWeather distinguishes current air observations from unsupported air forec
   assert.deepEqual(paths, [], 'unsupported dates use no upstream requests');
 });
 
+test('QWeather routes current weather wording to observations and future dates to the forecast', async () => {
+  const tool = createQWeatherTool({ fetchImpl: async url => {
+    const path = new URL(url).pathname;
+    if (path === '/geo/v2/city/lookup') return Response.json({ code: '200', location: [{ id: '101', name: '北京' }] });
+    if (path === '/v7/weather/now') return Response.json({ code: '200', now: { temp: '18' } });
+    assert.equal(path, '/v7/weather/3d');
+    return Response.json({ code: '200', daily: [{ tempMax: '25' }] });
+  } });
+  const config = { qweatherApiHost: 'https://weather.test', qweatherApiKey: 'test' };
+  for (const date of ['此刻', '当前']) {
+    assert.equal((await tool.getWeather(config, { location: '北京', date })).now?.temp, '18');
+  }
+  assert.equal((await tool.getWeather(config, { location: '北京', date: '明天' })).forecast[0].tempMax, '25');
+});
+
 test('QWeather does not send a request after its monthly quota is exhausted', async () => {
   let fetchCalls = 0;
   const tool = createQWeatherTool({

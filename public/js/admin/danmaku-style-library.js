@@ -155,7 +155,7 @@ export function bindDanmakuStyleLibrary({ buttons, controller, getAccount }) {
   });
   document.getElementById('danmakuCloseStyleLibraryBtn').addEventListener('click', () => dialog.close());
   document.getElementById('danmakuImportedStyles').addEventListener('click', event => {
-    if (event.target.closest('.component-style-select')) dialog.close();
+    if (event.target.closest('.danmaku-style-option')) dialog.close();
   });
   dialog.addEventListener('close', () => openButton.focus());
   controller.subscribe(state => {

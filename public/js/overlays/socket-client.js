@@ -5,6 +5,8 @@ import { applyRoomGuardState } from '../shared/bilibili-guard-icons.js';
 const DEFAULT_RECONNECT_BASE_DELAY_MS = 800;
 const DEFAULT_RECONNECT_MAX_DELAY_MS = 30000;
 const DEFAULT_RECONNECT_EXPONENT_MAX = 6;
+const STABLE_CONNECTION_MS = 30000;
+const STALE_OUTPUT_TIMEOUT = 30000;
 
 export function snapshotReasons(payload) {
   return Array.isArray(payload.reasons) ? [...new Set([...payload.reasons, payload.reason])] : [payload.reason];
@@ -39,7 +41,7 @@ export function buildOverlaySocketUrl({
  * @param {Function} [options.onOpen]
  * @param {Function} [options.onReconnect]
  * @param {Function} [options.onMessage]
- * @param {Function} [options.onClose]
+ * @param {Function} [options.onClose] Receives the close event and whether this socket reached open.
  * @param {Function} [options.onError]
  * @param {Function} [options.onParseError]
  * @param {number} [options.reconnectBaseDelayMs]
@@ -59,6 +61,7 @@ export function createOverlaySocket(options = {}) {
     onReconnect,
     onMessage,
     onClose,
+    onWorkspaceEnd,
     onError,
     onParseError,
     reconnectBaseDelayMs = DEFAULT_RECONNECT_BASE_DELAY_MS,
@@ -78,6 +81,10 @@ export function createOverlaySocket(options = {}) {
   let reconnectTimer = null;
   let reconnectAttempts = 0;
   let connectionGeneration = 0;
+  let openedGeneration = 0;
+  let openedAt = 0;
+  let workspaceEnded = false;
+  let visibilityTimer = null;
   let started = false;
   let disposed = false;
 
@@ -104,11 +111,25 @@ export function createOverlaySocket(options = {}) {
 
   function handleOpen(candidate, generation, event) {
     if (!isCurrentConnection(candidate, generation)) return;
+    if (visibilityTimer !== null) clearTimeoutFn(visibilityTimer);
+    visibilityTimer = null;
+    if (workspaceEnded) {
+      (locationRef || globalThis.location)?.reload?.();
+      return;
+    }
+    openedGeneration = generation;
+    openedAt = event.timeStamp;
     const wasReconnecting = reconnectAttempts > 0;
     clearReconnectTimer();
-    reconnectAttempts = 0;
     onOpen?.(event);
     if (wasReconnecting) onReconnect?.(event);
+  }
+
+  function clearWorkspaceOutput() {
+    if (workspaceEnded) return;
+    workspaceEnded = true;
+    globalThis.document?.documentElement?.style.setProperty('display', 'none', 'important');
+    onWorkspaceEnd?.();
   }
 
   function handleMessage(candidate, generation, event) {
@@ -121,6 +142,11 @@ export function createOverlaySocket(options = {}) {
       return;
     }
     if (!isCurrentConnection(candidate, generation)) return;
+    if (payload.type === 'shutdown' && payload.reason === 'account_changed') {
+      clearWorkspaceOutput();
+      return;
+    }
+    if (workspaceEnded) return;
     if (payload.type === 'snapshot' && payload.state) applyRoomGuardState(payload.state.roomGuard);
     onMessage?.(payload, event);
   }
@@ -128,7 +154,12 @@ export function createOverlaySocket(options = {}) {
   function handleClose(candidate, generation, event) {
     if (!isCurrentConnection(candidate, generation)) return;
     socket = null;
-    onClose?.(event);
+    const wasOpen = openedGeneration === generation;
+    if (wasOpen && event.timeStamp - openedAt >= STABLE_CONNECTION_MS) reconnectAttempts = 0;
+    if (globalThis.document && visibilityTimer === null && !workspaceEnded) {
+      visibilityTimer = setTimeoutFn(clearWorkspaceOutput, STALE_OUTPUT_TIMEOUT);
+    }
+    onClose?.(event, wasOpen);
     scheduleReconnect();
   }
 
@@ -173,6 +204,8 @@ export function createOverlaySocket(options = {}) {
   }
 
   function dispose() {
+    if (visibilityTimer !== null) clearTimeoutFn(visibilityTimer);
+    visibilityTimer = null;
     if (disposed) return;
     disposed = true;
     started = false;

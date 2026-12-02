@@ -9,6 +9,8 @@ const { randomUUID } = require('node:crypto');
 const { createScratchDirectory } = require('../helpers/scratch-directory');
 const { startCanvasOutputFixture } = require('../helpers/canvas-output-fixture');
 const { createComponentLibraryTransfer } = require('../../src/server/component-library-transfer');
+const { MAX_SCENE_BYTES } = require('../../src/scenes/scene-contract');
+const { getClockConfig } = require('../../src/server/clock-contract');
 const { createComponentStyleStore } = require('../../src/storage/component-style-store');
 const { createComponentStyleLibrary } = require('../../src/server/component-style-library');
 const { createComponentWebLibrary } = require('../../src/server/component-web-library');
@@ -16,6 +18,7 @@ const { pruneUploadedMedia } = require('../../src/server/uploaded-media-retentio
 const { storeTextImage } = require('../../src/server/scene-text-images');
 const { createStoredStyleZip } = require('../../scripts/component-style-zip');
 const { createTextBoxDefaults } = require('../../public/js/shared/text-box-config.js');
+const { createSceneItemController } = require('../../public/js/admin/scene-item-controller.js');
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==', 'base64');
 const webp = fs.readFileSync(path.resolve(__dirname, '../../public/img/component-previews/clock-moonlit-fan.webp'));
@@ -151,16 +154,45 @@ test('a single-category suite and a near-limit document retain their identity an
     await source.library.install(inspected.id, allow, 'suite');
   }
   const { document, revision } = source.server.service.create({ title: 'A', canvas: { width: 800, height: 600 } });
-  document.items.push(item('text-box', { ...createTextBoxDefaults(), nodes: [{ type: 'text', text: '' }] }));
+  const clock = { ...item('clock', {}), x: 61, y: 37, appearance: { mode: 'shared' } };
+  source.server.runtime.settings.clockLabel = '来源时钟';
+  target.server.runtime.settings.clockLabel = '接收时钟';
+  const image = storeTextImage(source.dataDir, png, 'image/png');
+  document.items.push(item('text-box', { ...createTextBoxDefaults(), nodes: [{ type: 'text', text: '' },
+    { type: 'image', name: '插图', src: image.imagePath }] }), clock, { ...item('overtime', {}), appearance: { mode: 'shared' } });
   const node = document.items[0].appearance.config.nodes[0];
-  node.text = 'x'.repeat(256 * 1024 - Buffer.byteLength(JSON.stringify(document)) - 1);
-  source.server.service.save({ id: document.id, document, expectedRevision: revision });
+  node.text = 'x'.repeat(MAX_SCENE_BYTES - Buffer.byteLength(JSON.stringify(document)) - 1);
+  const saved = source.server.service.save({ id: document.id, document, expectedRevision: revision });
+  assert.equal(Buffer.byteLength(JSON.stringify(saved.document)), MAX_SCENE_BYTES - 1);
   const backup = await bytes(source.transfer.backup(allow));
   const preview = await target.transfer.inspect(Readable.from([backup]), allow);
   assert.equal(preview.packages, 1);
-  await target.transfer.restore(preview.id, allow);
+  assert.equal(preview.scenes, 1);
+  assert.equal((await target.transfer.restore(preview.id, allow)).created, 1);
   assert.equal(target.store.list()[0].importTarget, 'suite');
-  assert.equal(target.server.service.list()[0].document.items[0].appearance.config.nodes[0].text.length, node.text.length);
+  const [{ document: layout }] = target.server.service.list();
+  assert.deepEqual(layout.items.map(item => item.type), ['text-box', 'clock', 'overtime']);
+  const [text, restoredClock] = layout.items;
+  assert.equal(text.appearance.config.nodes[0].text, node.text);
+  const { src } = text.appearance.config.nodes[1];
+  assert.notEqual(src, image.imagePath);
+  assert.deepEqual(Buffer.from(await (await fetch(`${target.server.origin}${src}`)).arrayBuffer()), png);
+  assert.deepEqual([restoredClock.x, restoredClock.y, restoredClock.appearance.mode], [clock.x, clock.y, 'shared']);
+  const response = await fetch(`${target.server.origin}/api/clock/config`, { headers: { Authorization: `Bearer ${target.server.token}` } });
+  assert.equal(response.status, 200);
+  const { data } = await response.json();
+  const controller = createSceneItemController({ getSnapshot: () => layout }, restoredClock.id, { getState: () => ({ draft: data }) });
+  assert.equal(controller.getState().draft.label, '接收时钟');
+  const again = await target.transfer.inspect(Readable.from([backup]), allow);
+  assert.equal((await target.transfer.restore(again.id, allow)).existing, 1);
+
+  const oversized = { ...document, items: [document.items[0], { ...clock, appearance: { mode: 'independent',
+    config: getClockConfig(source.server.runtime.settings) } }] };
+  const invalid = createStoredStyleZip(new Map([['lira-library-backup.json', Buffer.from(JSON.stringify({
+    format: 'lira-component-library-backup', version: 1, packages: [], files: [], warnings: [],
+    documents: [{ kind: 'saved', document: oversized }],
+  }))]]));
+  await assert.rejects(target.transfer.inspect(Readable.from([invalid]), allow), { code: 'SCENE_INVALID_DOCUMENT' });
 });
 
 test('saved and published gift motion layers remain portable alongside an incoming backup', async t => {

@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
 const test = require('node:test');
 const { createLicenseResumeHandler } = require('../../src/electron/license/license-resume');
 
@@ -21,11 +22,17 @@ function createFakePowerMonitor() {
   };
 }
 
-function createHarness({ resumeError = null } = {}) {
+function createHarness({ resumeError = null, afterResume = () => {} } = {}) {
   const powerMonitor = createFakePowerMonitor();
+  const states = new EventEmitter();
   const logs = [];
   let afterResumeCalls = 0;
   const manager = {
+    isAuthorized: () => true,
+    onStateChanged(listener) {
+      states.on('change', listener);
+      return () => states.off('change', listener);
+    },
     resumeCalls: 0,
     resume: async () => {
       manager.resumeCalls += 1;
@@ -36,13 +43,15 @@ function createHarness({ resumeError = null } = {}) {
   const controller = createLicenseResumeHandler({
     powerMonitor,
     getLicenseManager: () => manager,
-    afterResume: async () => {
+    afterResume: async (isCurrent) => {
       afterResumeCalls += 1;
+      await afterResume(isCurrent);
     },
     writeLog: (event, payload) => logs.push({ event, payload }),
   });
   return {
     powerMonitor,
+    states,
     logs,
     manager,
     controller,
@@ -86,6 +95,39 @@ test('resume rejection is logged instead of crashing', async () => {
   assert.equal(logs[0].event, 'license-resume-check');
   assert.equal(getAfterResumeCalls(), 0);
   controller.unregister();
+});
+
+test('restoring authorization during resume leaves recovery to the authorization listeners', async () => {
+  const f = createHarness();
+  let recoveries = 0;
+  f.states.on('change', () => { recoveries++; });
+  f.manager.resume = async () => f.states.emit('change', { state: 'authorized' });
+  f.controller.register();
+  f.powerMonitor.emit('resume');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(recoveries, 1);
+  assert.equal(f.getAfterResumeCalls(), 0);
+  assert.equal(f.states.listenerCount('change'), 1);
+  f.controller.unregister();
+});
+
+test('wake follow-up cannot continue for a replacement account after waiting for cloud sync', async () => {
+  const started = Promise.withResolvers();
+  const cloud = Promise.withResolvers();
+  const finished = Promise.withResolvers();
+  const f = createHarness({ async afterResume(isCurrent) {
+    started.resolve();
+    await cloud.promise;
+    finished.resolve(isCurrent());
+  } });
+  f.controller.register();
+  f.powerMonitor.emit('resume');
+  await started.promise;
+  f.states.emit('change', { state: 'needs_activation' });
+  f.states.emit('change', { state: 'authorized' });
+  cloud.resolve();
+  assert.equal(await finished.promise, false);
+  f.controller.unregister();
 });
 
 test('unregister removes the listener and further resumes are ignored', async () => {

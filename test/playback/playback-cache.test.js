@@ -199,6 +199,43 @@ test('overwriting a playlist skips reading its old body and persists the replace
   assert.deepEqual(Array.from(new CacheManager().get(key).items), ['b']);
 });
 
+test('trimming revalidates changed storage without decoding unchanged playlists', async () => {
+  const { localStorage, values } = storageFixture();
+  const parsed = [];
+  const { CacheManager } = await loadCacheManager({ localStorage, JSON: {
+    stringify: JSON.stringify,
+    parse(raw) { parsed.push(raw); return JSON.parse(raw); },
+  } });
+  const cache = new CacheManager();
+  cache.set('qq:liked', ['one']);
+  cache.set('netease:liked', ['two']);
+  assert.deepEqual(parsed, []);
+
+  const key = 'playbackCache:v2:qq:liked:201';
+  const corrupt = values.get(key).slice(0, -1) + ']';
+  localStorage.setItem(key, corrupt);
+  cache.set('qq:created-playlists', []);
+  assert.deepEqual(parsed, [corrupt]);
+  assert.equal(values.has(key), false);
+  assert.deepEqual(Array.from(new CacheManager().get('netease:liked')), ['two']);
+});
+
+test('an oversized write expires old storage and preserves another manager’s fresh playlist', async () => {
+  const { values, localStorage } = storageFixture();
+  let now = 1_800_000_000_000;
+  const { CacheManager } = await loadCacheManager({ localStorage,
+    Date: class extends Date { static now() { return now; } } });
+  const first = new CacheManager();
+  first.set('qq:liked', ['old']);
+  first.set('qq:created-playlists', ['stale']);
+  now += 23 * 3600000;
+  new CacheManager().set('qq:liked', ['new']);
+  now += 2 * 3600000;
+  first.set('qq:playlist-tracks:large', '歌'.repeat(1024 * 1024));
+  assert.equal(values.has('playbackCache:v2:qq:created-playlists'), false);
+  assert.deepEqual(Array.from(first.get('qq:liked')), ['new']);
+});
+
 test('persistent playlist caches stay bounded and expire across restart without revisiting old keys', async () => {
   const { values, localStorage } = storageFixture();
   let now = 1000;

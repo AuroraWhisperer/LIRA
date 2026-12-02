@@ -110,7 +110,7 @@ function createFanProfileService({ store, now = () => new Date().toISOString() }
 
   function saveRecord(scope, input) {
     let profile = requireProfile(scope, input.profileId);
-    const records = store.records.list(scope, profile.id);
+    const records = input.id || input.kind === 'membership' ? store.records.list(scope, profile.id) : [];
     const previous = input.id ? records.find((r) => r.id === input.id) : null;
     if (input.id && !previous) throw createPublicError('记录不存在。');
     if (previous && previous.revision !== input.revision) throw createPublicError('记录已更新，请重新打开后核对。');
@@ -140,26 +140,27 @@ function createFanProfileService({ store, now = () => new Date().toISOString() }
       data.conflicts = previous?.data.conflicts || [];
       if (previous?.data.resolvedAt) data.resolvedAt = previous.data.resolvedAt;
     } else if (kind === 'membership') {
+      let sameDayBaselines = [];
       if (data.type === 'baseline') {
-        const sameDate = records.filter(
+        sameDayBaselines = records.filter(
           (r) =>
             r.id !== previous?.id &&
             r.kind === 'membership' &&
             r.data.type === 'baseline' &&
             r.data.decision === 'adopted' &&
+            !r.data.excluded &&
             r.data.asOf === data.asOf,
         );
-        const confirmedTotal = data.totalDays ?? sameDate.find((r) => r.data.totalDays !== null)?.data.totalDays;
-        const confirmedContinuous =
-          data.continuousDays ?? sameDate.find((r) => r.data.continuousDays !== null)?.data.continuousDays;
+        const confirmedTotal = data.totalDays ?? sameDayBaselines.find((r) => r.data.totalDays !== null)?.data.totalDays;
+        const continuousBaseline = sameDayBaselines.find((r) => r.data.continuousDays != null);
+        const confirmedContinuous = data.continuousDays ?? continuousBaseline?.data.continuousDays;
         if (confirmedTotal != null && confirmedContinuous != null && confirmedTotal < confirmedContinuous) {
           throw createPublicError('同一截至日期的累计天数不能少于连续天数。');
         }
-        if (!previous) {
-          data.totalDays = confirmedTotal ?? null;
-          data.continuousDays = confirmedContinuous ?? null;
-        }
         data.cycleId = intervalCycleOnDate(records, data.asOf);
+        if (data.continuousDays == null) data.cycleId ||= continuousBaseline?.data.cycleId;
+        data.totalDays = confirmedTotal ?? null;
+        data.continuousDays = confirmedContinuous ?? null;
       }
       data.cycleId ||= previous?.data.cycleId || cycleForNewRecord(profile, records, data) || randomUUID();
       data.conflicts = membershipConflicts(record, records, previous?.id);
@@ -180,15 +181,8 @@ function createFanProfileService({ store, now = () => new Date().toISOString() }
           };
         }
       }
-      // A new baseline supersedes only the same human baseline after explicit adoption.
-      if (!previous && data.type === 'baseline' && data.decision === 'adopted') {
-        for (const old of records.filter(
-          (r) =>
-            r.kind === 'membership' &&
-            r.data.type === 'baseline' &&
-            r.data.asOf === data.asOf &&
-            r.data.decision === 'adopted',
-        )) {
+      if (data.decision === 'adopted') {
+        for (const old of sameDayBaselines) {
           store.records.update(scope, profile.id, { ...old, data: { ...old.data, decision: 'superseded' } }, now());
         }
       }

@@ -13,11 +13,15 @@ export const LYRIC_DISPLAY_FIELDS = Object.freeze({
 
 export const ADVANCED_LYRIC_FIELDS = Object.freeze({
   advancedLyricLayout: select('编排与构图', 'phrase-flow', 'layouts', 'layout'),
-  // Retained for saved settings/presets; advanced output only renders the current line.
+  advancedLyricDialRadius: { ...number('表盘半径（%）', 42, 28, 50), description: '以构图区的短边为基准。' },
+  advancedLyricDialAdvance: { label: '时计换位', type: 'select', default: 'phrase', group: 'layout', options: { phrase: '按词组', line: '按整句' } },
+  // Legacy key; only the dial’s own advance mode can opt into surrounding lines.
   advancedLyricShowNextLine: { ...check('显示下一句', false, 'display'), hidden: true },
   advancedLyricHideUnsung: check('隐藏未唱到的字', true, 'display'),
   advancedLyricWordProgress: { ...check('字内进度', false, 'display'), description: '关闭时唱到即整字填色；开启后按演唱进度在字内连续填色。' },
   advancedLyricShowTranslation: check('显示翻译', false, 'display'),
+  advancedLyricTranslationScale: { ...number('译文字号倍率', 1, 0.6, 1.6, 0.05, 'display'), description: '1 倍保留当前编排原有的译文字号。' },
+  advancedLyricSubtitleGap: { ...number('原译间距（倍）', 1, 0, 3, 0.1, 'display'), description: '调整原文和译文两块文字之间的距离，1 倍保留双语字幕原有的间距。' },
   advancedLyricHideOnPause: check('暂停时隐藏', false, 'display'),
   advancedLyricFontFamily: { label: '字体', type: 'text', default: 'Lira Maiyuan', maxLength: 256, group: 'font', description: '可选择软件字体库或本机字体。' },
   advancedLyricFontWeight: { label: '字重', type: 'select', default: '800', group: 'font',

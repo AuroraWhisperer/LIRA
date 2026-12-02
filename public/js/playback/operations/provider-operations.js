@@ -22,6 +22,7 @@ export function createProviderOperations(deps) {
     getPlaybackAudio,
     invalidatePlaybackRequests,
     invalidateProviderContent,
+    invalidateProviderSearch,
     toast,
     showError,
     U: utils,
@@ -37,6 +38,18 @@ export function createProviderOperations(deps) {
   let playbackProviderHealth = null;
   let playbackProviderRefreshId = 0;
   let pendingAuthRefresh = null;
+  const pendingAccountChanges = new Map();
+
+  function trackAccountChange(platform, request) {
+    const previous = pendingAccountChanges.get(platform);
+    const settled = Promise.allSettled(previous ? [previous, request] : [request]);
+    pendingAccountChanges.set(platform, settled);
+    invalidateProviderSearch?.(platform);
+    void settled.then(() => {
+      if (pendingAccountChanges.get(platform) === settled) pendingAccountChanges.delete(platform);
+    });
+    return request;
+  }
 
   /**
    * 刷新选中音乐源的状态（认证 + 健康检查）
@@ -44,10 +57,10 @@ export function createProviderOperations(deps) {
   async function refreshSelectedMusicProviderState() {
     const platform = playbackState.selectedSource;
     const refreshId = ++playbackProviderRefreshId;
-    if (platform === 'wesing') {
+    if (!PlaybackUtils.isAccountMusicSource(platform)) {
       pendingAuthRefresh = null;
-      playbackAuthState = weSingService.getAuthState();
-      playbackProviderHealth = weSingService.getProviderHealth();
+      playbackAuthState = platform === 'wesing' ? weSingService.getAuthState() : null;
+      playbackProviderHealth = platform === 'wesing' ? weSingService.getProviderHealth() : null;
       renderPlayback();
       return;
     }
@@ -150,12 +163,16 @@ export function createProviderOperations(deps) {
     const button = document.getElementById('playbackLoginBtn');
     if (button) button.disabled = true;
     try {
-      await window.musicAPI.login(platform);
-      // A login may replace account rights even when the current audio keeps playing.
-      invalidatePlaybackRequests(platform);
-      stateActions.forgetProviderStreams(platform);
-      invalidateProviderContent?.(platform);
-      cacheManager?.clearByPrefix(`${platform}:`);
+      const wasKugouGuest = platform === 'kugou' && providerManager.getAuthState(platform)?.loggedIn === false;
+      const result = await trackAccountChange(platform, window.musicAPI.login(platform));
+      const stayedGuest = wasKugouGuest && result?.state?.platform === platform && result.state.loggedIn === false;
+      if (!stayedGuest) {
+        // Changed or uncertain rights require fresh streams even if the current audio keeps playing.
+        invalidatePlaybackRequests(platform);
+        stateActions.forgetProviderStreams(platform);
+        invalidateProviderContent?.(platform);
+        cacheManager?.clearByPrefix(`${platform}:`);
+      }
       let authState = null;
       try {
         authState =
@@ -223,11 +240,12 @@ export function createProviderOperations(deps) {
    * 退出登录选中的音乐源
    */
   async function logoutSelectedMusicProvider() {
+    const platform = playbackState.selectedSource;
     if (!window.musicAPI || typeof window.musicAPI.logout !== 'function') {
       toast('退出音乐账号需要在桌面版里使用');
       return;
     }
-    const sourceName = PlaybackUtils.getSourceName(playbackState.selectedSource);
+    const sourceName = PlaybackUtils.getSourceName(platform);
 
     const confirmed = await utils.logoutConfirm({
       title: '退出登录',
@@ -239,8 +257,7 @@ export function createProviderOperations(deps) {
     if (!confirmed) return;
 
     try {
-      const platform = playbackState.selectedSource;
-      await window.musicAPI.logout(playbackState.selectedSource);
+      await trackAccountChange(platform, window.musicAPI.logout(platform));
       playbackAuthState = null;
       clearPlaybackPlatformAfterLogout(platform);
       await refreshSelectedMusicProviderState();
@@ -254,8 +271,7 @@ export function createProviderOperations(deps) {
   /**
    * 退出登录后清理指定平台的数据
    */
-  function clearPlaybackPlatformAfterLogout(platform) {
-    const source = platform === 'netease' ? 'netease' : 'qq';
+  function clearPlaybackPlatformAfterLogout(source) {
     invalidatePlaybackRequests(source);
     invalidateProviderContent?.(source);
     cacheManager?.clearByPrefix(`${source}:`);
@@ -295,6 +311,7 @@ export function createProviderOperations(deps) {
     showPlaybackLoginPrompt,
     logoutSelectedMusicProvider,
     getAuthState,
+    getPendingAccountChange: () => pendingAccountChanges.get(playbackState.selectedSource),
     waitForAuthState: () => pendingAuthRefresh?.platform === playbackState.selectedSource
       ? pendingAuthRefresh.promise : getAuthState(),
     getProviderHealth,

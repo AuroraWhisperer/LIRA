@@ -1,5 +1,6 @@
 'use strict';
 
+const { MAX_LIBRARY_SONGS } = require('../../public/js/shared/song-library-limits.js');
 // Device song fields are measured in UTF-16 code units after trimming.
 const SONG_TEXT_LIMITS = [
   ['title', 200, 'SONG_TITLE_TOO_LONG'],
@@ -60,4 +61,4 @@ function matchesLegacyTruncatedUpload(localSongs, cloudSongs) {
   return truncated && sameCloudSongs(oldUpload, cloudSongs);
 }
 
-module.exports = { SONG_TEXT_LIMITS, mapSongForSync, sameCloudSongs, matchesLegacyTruncatedUpload };
+module.exports = { MAX_LIBRARY_SONGS, SONG_TEXT_LIMITS, mapSongForSync, sameCloudSongs, matchesLegacyTruncatedUpload };

@@ -2,16 +2,19 @@ import { openingAppearanceFields } from '../shared/opening-appearance.js';
 import { previewElement } from './component-preview-elements.js';
 import { syncComponentFieldValue } from './component-preview-panel.js';
 import { appendSceneParameterControl, groupSceneExtraParameters } from './scene-extra-parameter-layout.js';
+import { mountBunnyOpeningSettings } from './bunny-opening-settings.js';
 
-export function mountOpeningCanvasSettings(host, { target, request, startPreviewData }) {
+export function mountOpeningCanvasSettings(host, { target, request, startPreviewData, onBunnyPreview }) {
   const root = previewElement('section', 'opening-canvas-settings');
   const heading = previewElement('h4');
   const hint = previewElement('p', 'hint', '修改后自动保存，与客户端及所有同样式组件同步。');
   const controls = previewElement('fieldset');
   const grid = previewElement('div', 'scene-extra-parameters');
+  const bunnyHost = previewElement('div');
+  let bunnyEditor;
   const status = previewElement('p', 'hint'); status.setAttribute('role', 'status');
   const retry = previewElement('button', 'secondary', '重新读取'); retry.type = 'button';
-  controls.append(grid); root.append(heading, hint, controls, status, retry); host.append(root);
+  controls.append(grid); root.append(heading, hint, controls, bunnyHost, status, retry); host.append(root);
   const requests = new AbortController();
   const fields = new Map();
   const media = [];
@@ -84,13 +87,22 @@ export function mountOpeningCanvasSettings(host, { target, request, startPreview
     style = appearance.style === 'original' || !appearance.style ? config?.style : appearance.style;
     const current = config?.styles?.[style];
     const pixel = style === 'pixel-cassette';
-    heading.textContent = `${pixel ? '像素卡带' : '经典舞台'}设置`;
+    const bunny = style === 'bunny-loading';
+    controls.hidden = bunny;
+    bunnyHost.hidden = !bunny;
+    if (bunny && current && request) {
+      if (!bunnyEditor) bunnyEditor = mountBunnyOpeningSettings(bunnyHost, { initial: current, request, onPreview: onBunnyPreview });
+      else bunnyEditor.receive(current);
+    } else if (!bunny && bunnyEditor) {
+      bunnyEditor.dispose(); bunnyEditor = null; onBunnyPreview?.(null);
+    }
+    heading.textContent = `${bunny ? '兔耳开播' : pixel ? '像素卡带' : '经典舞台'}设置`;
     controls.disabled = busy || !current || !request;
     retry.hidden = !failed || busy;
     const available = openingAppearanceFields(style);
     for (const [key, { input, label, output }] of fields) {
       label.hidden = key !== 'volume' && !Object.hasOwn(available, key);
-      if (!current) continue;
+      if (!current || bunny) continue;
       if (input.type === 'checkbox') input.checked = current[key];
       else syncComponentFieldValue(input, key === 'volume' ? Math.round(current.volume * 100) : current[key]);
       if (output) output.textContent = `${input.value}%`;
@@ -130,5 +142,5 @@ export function mountOpeningCanvasSettings(host, { target, request, startPreview
     lastSnapshot = JSON.stringify(next); config = next; render();
   });
   void perform('config');
-  return { dispose() { requests.abort(); stopTarget(); stopData?.(); root.remove(); } };
+  return { dispose() { requests.abort(); stopTarget(); stopData?.(); bunnyEditor?.dispose(); onBunnyPreview?.(null); root.remove(); } };
 }

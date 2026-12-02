@@ -72,8 +72,14 @@ test('ranking output adapts nearby rows to frame height and keeps the current ro
 test('ranking previews and published sources manually scroll live rows and preserve their reading position', { timeout: 20000 }, async t => {
   const now = Date.now();
   const rows = Array.from({ length: 50 }, (_, index) => ({ rank: index + 1, roomId: String(index + 1), name: `主播 ${index + 1}`, score: 10000 - index }));
-  const snapshot = { version: 'one', status: 'ready', room: { roomId: '25' }, boards: [{ id: 'hot', title: '热门全站', unit: '热度值', limit: 50,
+  let snapshot = { version: 'one', status: 'ready', room: { roomId: '25' }, boards: [{ id: 'hot', title: '热门全站', unit: '热度值', limit: 50,
     status: 'ready', rows, current: { ...rows[24], distance: 1 }, endsAt: now + 600000, updatedAt: now }] };
+  // The rank service publishes a new board object for each completed refresh.
+  function refreshHot(version, updatedAt, lastScore) {
+    const hot = snapshot.boards[0];
+    const nextRows = lastScore === undefined ? hot.rows : hot.rows.with(-1, { ...hot.rows.at(-1), score: lastScore });
+    snapshot = { ...snapshot, version, boards: [{ ...hot, rows: nextRows, updatedAt }] };
+  }
   const fixture = await startCanvasOutputFixture({ extraContext: { liveRankings: { getSnapshot: () => snapshot } } });
   t.mock.method(fixture.liveRankings, 'getSnapshot', () => snapshot);
   const browser = openBrowserSession();
@@ -109,22 +115,18 @@ test('ranking previews and published sources manually scroll live rows and prese
     return body.scrollTop > 0 && last.getBoundingClientRect().bottom <= body.getBoundingClientRect().bottom;
   });
   assert.deepEqual(await geometry(), position, 'reading ranks does not move the canvas layer');
-  rows[49].score = 3210;
-  snapshot.boards[0].updatedAt = now - 5000;
-  snapshot.version = 'two';
+  refreshHot('two', now - 5000, 3210);
   await frame.locator('.ranking-list .ranking-row').last().locator('.ranking-score').filter({ hasText: '3,210' }).waitFor();
   await freshness.waitFor();
   assert.equal(await previewBody.evaluate(lastRankFits), true, 'a delayed snapshot keeps the bottom rank readable');
-  snapshot.boards[0].updatedAt = now;
-  snapshot.version = 'fresh';
+  refreshHot('fresh', now);
   await freshness.waitFor({ state: 'hidden' });
   assert.equal(await previewBody.evaluate(lastRankFits), true, 'clearing the delay notice preserves the bottom position');
   await page.clock.setFixedTime(now + 5000);
   await freshness.waitFor();
   assert.equal(await previewBody.evaluate(lastRankFits), true, 'the freshness timer also preserves the bottom position');
   const middle = await previewBody.evaluate(body => { body.scrollTop /= 2; return body.scrollTop; });
-  snapshot.boards[0].updatedAt = now + 5000;
-  snapshot.version = 'middle';
+  refreshHot('middle', now + 5000);
   await freshness.waitFor({ state: 'hidden' });
   assert.equal(await previewBody.evaluate(body => body.scrollTop), middle, 'live refreshes do not pull a middle reader to the bottom');
   await page.clock.setFixedTime(now + 10000);
@@ -154,9 +156,7 @@ test('ranking previews and published sources manually scroll live rows and prese
   await body.hover();
   await output.mouse.wheel(0, 5000);
   await outputFrame.waitForFunction(() => document.querySelector('.ranking-body').scrollTop > 0);
-  rows[49].score = 7890;
-  snapshot.boards[0].updatedAt -= 5000;
-  snapshot.version = 'three';
+  refreshHot('three', snapshot.boards[0].updatedAt - 5000, 7890);
   fixture.notify({ types: ['live-rankings'] });
   const lastOutputRow = outputFrame.locator('.ranking-list .ranking-row').last();
   await lastOutputRow.locator('.ranking-score').filter({ hasText: '7,890' }).waitFor();

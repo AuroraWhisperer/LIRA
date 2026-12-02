@@ -1,6 +1,6 @@
 'use strict';
 
-const { ADMIN_PAGE_PATHS } = require('../shared/admin-page-paths');
+const { ADMIN_PAGE_PATHS, ACCOUNT_SWITCH_PAGE } = require('../shared/admin-page-paths');
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -64,8 +64,11 @@ function createClientAppearance({ dataDir, fileSystem = fs, writeLog = () => {} 
 }
 
 function getClientWindowBackground(url, baseUrl, themeId) {
-  if (hasExactOrigin(url, baseUrl) && ADMIN_PAGE_PATHS.includes(new URL(url).pathname)) {
-    return CLIENT_THEME_BACKGROUNDS[normalizeClientThemeId(themeId)];
+  if (hasExactOrigin(url, baseUrl)) {
+    const { pathname, search } = new URL(url);
+    if (ADMIN_PAGE_PATHS.includes(pathname) || pathname + search === ACCOUNT_SWITCH_PAGE) {
+      return CLIENT_THEME_BACKGROUNDS[normalizeClientThemeId(themeId)];
+    }
   }
   return '#f7f3ef';
 }

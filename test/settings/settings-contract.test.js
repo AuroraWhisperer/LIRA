@@ -11,11 +11,11 @@ const { routes } = require('../../src/server/routes/settings-routes');
 const { createWeSingCapture } = require('../../src/music/wesing-capture');
 const { createFixture: createWeSingCacheFixture } = require('../helpers/wesing-capture-fixture');
 
-function fixture(t) {
+function fixture(t, options) {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   db.exec('CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)');
-  const store = createSettingsStore(db);
+  const store = createSettingsStore(db, options);
   const dirtyScopes = [];
   const context = {
     settings: {
@@ -44,6 +44,62 @@ function fixture(t) {
   return { db, store, context, dirtyScopes, post };
 }
 
+test('the saved avatar belongs to one local settings store and stays out of cloud and overlay projections', async t => {
+  const { serializeCloudSettings } = require('../../src/server/settings-contract');
+  const { projectOverlayState } = require('../../src/server/overlay-projection');
+  const first = fixture(t);
+  const second = fixture(t);
+  const configure = t.mock.method(first.context.bilibili, 'configure');
+  const broadcast = t.mock.method(first.context, 'broadcastSnapshot');
+  const compact = new URLSearchParams('return=minimal');
+  assert.deepEqual((await first.post({ accountAvatar: 'otter' }, compact)).payload, { ok: true });
+  await first.post({ accountAvatar: 'otter' }, compact);
+  assert.equal(configure.mock.callCount(), 0);
+  assert.deepEqual(broadcast.mock.calls.map(call => call.arguments[0]), ['settings:account-avatar']);
+  for (const invalid of ['https://example.test/face.jpg', 'data:image/webp;base64,YQ==', 'a'.repeat(32769)]) {
+    assert.equal((await first.post({ accountAvatar: invalid })).status, 400);
+  }
+  const reopened = createSettingsStore(first.db).getSettings();
+  assert.equal(reopened.accountAvatar, 'otter');
+  assert.equal(second.store.getSettings().accountAvatar, 'fox');
+  assert.deepEqual(first.dirtyScopes, []);
+  assert.equal(Object.hasOwn(serializeCloudSettings(reopened), 'accountAvatar'), false);
+  assert.equal(Object.hasOwn(projectOverlayState('queue', { settings: reopened }).settings, 'accountAvatar'), false);
+});
+
+test('a mixed avatar patch keeps normal settings publication even if only the avatar differs', async t => {
+  const { post, context, dirtyScopes } = fixture(t);
+  const configure = t.mock.method(context.bilibili, 'configure');
+  const broadcast = t.mock.method(context, 'broadcastSnapshot');
+  await post({ accountAvatar: 'cat', paused: false });
+  assert.deepEqual(dirtyScopes, []);
+  await post({ accountAvatar: 'panda', paused: true });
+  assert.deepEqual(dirtyScopes, ['settings']);
+  assert.deepEqual(configure.mock.calls.map(call => call.arguments[1].onlyIfNeeded), [false, false]);
+  assert.deepEqual(broadcast.mock.calls.map(call => call.arguments[0]), ['settings', 'settings']);
+});
+
+test('only committed changes of the avatar key request a display read, including mixed and direct store writes', async t => {
+  const projected = [];
+  const { db, post, store } = fixture(t, { onAccountAvatarCommitted(read) {
+    assert.equal(db.isTransaction, false);
+    projected.push(read());
+  } });
+  await post({ openingEnabled: true });
+  await post({ accountAvatar: 'invalid' });
+  assert.deepEqual(projected, []);
+  await post({ openingEnabled: false, accountAvatar: 'panda' });
+  await post({ accountAvatar: 'panda' });
+  await post({ openingEnabled: true, accountAvatar: 'panda' });
+  assert.deepEqual(projected, ['panda']);
+  store.setSetting('accountAvatar', 'otter');
+  store.setSetting('accountAvatar', 'otter');
+  db.exec(`CREATE TRIGGER reject_avatar BEFORE UPDATE ON settings WHEN NEW.key = 'accountAvatar'
+    BEGIN SELECT RAISE(ABORT, 'synthetic rollback'); END`);
+  assert.throws(() => store.setSettings({ accountAvatar: 'fox' }), /synthetic rollback/);
+  assert.deepEqual(projected, ['panda', 'otter']);
+});
+
 test('saving the desktop update toggle can acknowledge the write without reading other state', async t => {
   const { post, store, context } = fixture(t);
   const state = t.mock.method(context.system, 'getState');
@@ -64,10 +120,56 @@ test('an older update toggle reaching the store last cannot undo the newer durab
     'x-lira-update-edit': `${writer}/${n}`,
   });
   const broadcast = t.mock.method(context, 'broadcastSnapshot');
-  await write(2, 'false');
   await write(1, 'true');
-  assert.equal(store.getSettings().enableAutoUpdate, 'false');
+  await write(3, 'true');
+  await write(2, 'false');
+  assert.equal(store.getSettings().enableAutoUpdate, 'true');
   assert.equal(broadcast.mock.callCount(), 1);
+
+  const configure = t.mock.method(context.bilibili, 'configure');
+  configure.mock.mockImplementationOnce(() => { throw new Error('monitoring read failed'); });
+  await assert.rejects(write(5, 'false'), /monitoring read failed/);
+  await write(4, 'true');
+  assert.equal(store.getSettings().enableAutoUpdate, 'false');
+  assert.equal(broadcast.mock.callCount(), 2);
+});
+
+test('saving an unchanged setting can recover a missing listener after its last automatic retry', async t => {
+  const { createBilibiliRuntime } = require('../../src/server/bilibili-runtime');
+  const { store, context, post } = fixture(t);
+  store.setSettings({ roomId: '42', danmakuMonitoringEnabled: 'true' });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(console, 'warn', () => {});
+  const start = t.mock.fn();
+  const realtime = t.mock.fn();
+  const runtime = createBilibiliRuntime({
+    settingsStore: store, domainServices: {}, broadcastSnapshot() {},
+    onRealtimeStatus: realtime, readRoomGuardCount: async () => null,
+    buildClient: roomId => ({ roomId, start, stop() {} }),
+  });
+  t.after(() => runtime.stop());
+  context.bilibili = runtime;
+  let available = false;
+  runtime.setAuthProvider({
+    async getCookieHeader() {
+      if (!available) throw new Error('temporary credential read fault');
+      return '';
+    },
+    async getUid() { return 0; },
+  });
+  await assert.rejects(runtime.reconnect(), { code: 'BILIBILI_AUTH_UNAVAILABLE' });
+  for (const delay of [1000, 2000, 4000]) {
+    t.mock.timers.tick(delay);
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  available = true;
+  await post({ paused: false });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(start.mock.callCount(), 1);
+
+  realtime.mock.resetCalls();
+  await post({ paused: false });
+  assert.equal(realtime.mock.callCount(), 0);
 });
 
 test('queue notice colors persist locally and invalid colors reject the whole update', async t => {
@@ -104,6 +206,8 @@ test('basic and advanced lyrics save independently, restore presets and reject i
   assert.equal(f.store.getSettings().desktopLyricShowRoma, 'true', 'Existing settings keep romanization visible.');
   assert.equal(f.store.getSettings().advancedLyricEnabled, 'false');
   assert.equal(f.store.getSettings().advancedLyricWordProgress, 'false');
+  assert.equal(f.store.getSettings().advancedLyricDialAdvance, 'phrase');
+  assert.equal(f.store.getSettings().advancedLyricSubtitleGap, '1');
   const presets = [{ id: 'my-corners', name: '四角手记', settings: {
     advancedLyricLayout: 'corners', advancedLyricMaterial: 'marker', advancedLyricGlowEnabled: 'true',
     advancedLyricShowNextLine: 'true',
@@ -111,6 +215,8 @@ test('basic and advanced lyrics save independently, restore presets and reject i
   assert.equal((await f.post({ desktopLyricEnabled: true, advancedLyricEnabled: true,
     desktopLyricFontSize: '64', advancedLyricLayout: 'corners', advancedLyricGlowEnabled: true, advancedLyricHideUnsung: false,
     advancedLyricFontStyle: 'italic', advancedLyricLineHeight: 1.6, advancedLyricLetterSpacing: 0.6,
+    advancedLyricDialRadius: 50, advancedLyricDialAdvance: 'line', advancedLyricTranslationScale: 1.35,
+    advancedLyricSubtitleGap: 0,
     advancedLyricShadowAngle: -45, advancedLyricWordProgress: true,
     advancedLyricLayoutSequence: 'corners,arc,corners', advancedLyricSavedPresets: presets })).status, 200);
   assert.equal((await f.post({ desktopLyricEnabled: false, desktopLyricShowRoma: false })).status, 200);
@@ -126,6 +232,10 @@ test('basic and advanced lyrics save independently, restore presets and reject i
   assert.equal(saved.advancedLyricFontStyle, 'italic');
   assert.equal(saved.advancedLyricLineHeight, '1.6');
   assert.equal(saved.advancedLyricLetterSpacing, '0.6');
+  assert.equal(saved.advancedLyricDialRadius, '50');
+  assert.equal(saved.advancedLyricDialAdvance, 'line');
+  assert.equal(saved.advancedLyricTranslationScale, '1.35');
+  assert.equal(saved.advancedLyricSubtitleGap, '0');
   assert.equal(saved.advancedLyricShadowAngle, '-45');
   const restored = JSON.parse(saved.advancedLyricSavedPresets)[0];
   assert.equal(restored.name, '四角手记');
@@ -135,14 +245,24 @@ test('basic and advanced lyrics save independently, restore presets and reject i
   assert.equal(restored.settings.advancedLyricWordProgress, 'false', 'old presets use whole-glyph fill unless progress is enabled');
   assert.equal(restored.settings.advancedLyricFontStyle, 'normal', 'old presets keep their original upright text');
   assert.equal(restored.settings.advancedLyricLineHeight, '1.2', 'old presets retain the previous line spacing');
+  assert.equal(restored.settings.advancedLyricDialRadius, '42');
+  assert.equal(restored.settings.advancedLyricDialAdvance, 'phrase');
+  assert.equal(restored.settings.advancedLyricTranslationScale, '1', 'old presets keep the layout’s original translation size');
+  assert.equal(restored.settings.advancedLyricSubtitleGap, '1');
   assert.equal((await f.post({ advancedLyricSavedPresets: [{ ...presets[0], settings: {
     advancedLyricHideUnsung: false, advancedLyricFontStyle: 'italic', advancedLyricHighlightOpacity: 0.35, advancedLyricWordProgress: true,
+    advancedLyricDialRadius: 28, advancedLyricDialAdvance: 'line', advancedLyricTranslationScale: 0.65,
+    advancedLyricSubtitleGap: 2.3,
   } }] })).status, 200);
   const updatedPreset = JSON.parse(f.store.getSettings().advancedLyricSavedPresets)[0];
   assert.equal(updatedPreset.settings.advancedLyricHideUnsung, 'false');
   assert.equal(updatedPreset.settings.advancedLyricWordProgress, 'true');
   assert.equal(updatedPreset.settings.advancedLyricFontStyle, 'italic');
   assert.equal(updatedPreset.settings.advancedLyricHighlightOpacity, '0.35');
+  assert.equal(updatedPreset.settings.advancedLyricDialRadius, '28');
+  assert.equal(updatedPreset.settings.advancedLyricDialAdvance, 'line');
+  assert.equal(updatedPreset.settings.advancedLyricTranslationScale, '0.65');
+  assert.equal(updatedPreset.settings.advancedLyricSubtitleGap, '2.3');
   assert.equal(Object.hasOwn(restored.settings, 'desktopLyricEnabled'), false);
   assert.deepEqual(f.dirtyScopes, [], 'visual changes stay local and do not start a cloud settings sync');
   assert.equal((await f.post({ advancedLyricLayout: 'type-impact', advancedLyricLayoutSequence: 'phrase-flow,corner-relay,type-impact' })).status, 200);
@@ -153,6 +273,10 @@ test('basic and advanced lyrics save independently, restore presets and reject i
     { advancedLyricFontSize: Infinity },
     { advancedLyricFontStyle: 'oblique' },
     { advancedLyricHighlightOpacity: 1.1 },
+    { advancedLyricDialRadius: 51 },
+    { advancedLyricDialAdvance: 'beat' },
+    { advancedLyricTranslationScale: 1.23 },
+    { advancedLyricSubtitleGap: 0.15 },
     { advancedLyricEnabled: 'yes' },
     { advancedLyricSavedPresets: [{ ...presets[0], settings: { desktopLyricEnabled: false } }] },
   ]) {
@@ -192,6 +316,7 @@ test('new request controls default to no additional restrictions and synchronize
   const patch = {
     scSongRequestEnabled: false,
     songRequestCancelEnabled: false,
+    songRequestNumberEnabled: true,
     songRequestRequireSpace: true,
     songRequestMatchMode: 'prefix',
     userQueueLimit: ' 02 ', userCooldownCaptainSeconds: '', userCooldownAdmiralSeconds: 0,
@@ -212,6 +337,7 @@ test('new request controls default to no additional restrictions and synchronize
   assert.equal(normalizeCloudSettingsSnapshot(cloud).userCooldownAdmiralSeconds, '0');
   assert.equal(saved.scSongRequestEnabled, 'false');
   assert.equal(saved.songRequestCancelEnabled, 'false');
+  assert.equal(normalizeCloudSettingsSnapshot(cloud).songRequestNumberEnabled, 'true');
   assert.equal(saved.songRequestRequireSpace, 'true');
   assert.equal(saved.songRequestMatchMode, 'prefix');
   assert.equal(normalizeCloudSettingsSnapshot(cloud).songRequestMatchMode, 'prefix');

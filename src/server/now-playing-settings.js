@@ -35,7 +35,7 @@ function patchNowPlayingConfig(context, patch) {
     || !Object.keys(patch).length || Object.hasOwn(patch, 'nowPlayingPart')) {
     throw Object.assign(new Error('歌曲信息外观补丁无效。'), { statusCode: 400 });
   }
-  const current = readNowPlayingConfig(context.settings.get());
+  const current = readNowPlayingConfig(context.settings.get([NOW_PLAYING_SETTING]));
   return saveNowPlayingConfig(context, { ...current, ...patch });
 }
 

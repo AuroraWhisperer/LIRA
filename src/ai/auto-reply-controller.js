@@ -34,11 +34,12 @@ function createAutoReplyController({ now = Date.now, setTimer = setTimeout, clea
     timer?.unref?.();
   }
 
-  function prune() {
-    const cutoff = now() - WINDOW_MS;
+  function prune(at = now()) {
+    const cutoff = at - WINDOW_MS;
     messages = messages.filter(message => message.receivedAt > cutoff).slice(-40);
     botReplies = botReplies.filter(reply => reply.sentAt > cutoff).slice(-8);
     for (const [key, entry] of seen) if (entry.receivedAt <= cutoff) seen.delete(key);
+    return at;
   }
 
   function observe(event = {}) {
@@ -56,7 +57,7 @@ function createAutoReplyController({ now = Date.now, setTimer = setTimeout, clea
     sessionKey = event.sessionKey;
     hasSession = true;
     try { assertSession(event); } catch { reset(); return { accepted: false, reason: 'session_changed' }; }
-    prune();
+    const prunedAt = prune();
     const key = JSON.stringify([uid, text, timestamp]);
     const previous = seen.get(key);
     if (previous && (timestamp !== null || now() - previous.receivedAt < 2000)) {
@@ -74,14 +75,15 @@ function createAutoReplyController({ now = Date.now, setTimer = setTimeout, clea
     messages.push(message);
     if (messages.length > 40) messages.shift();
     if (pending?.participants.has(uid)) pending.latestByUid.set(uid, Number(message.id));
-    if (!pending) startNext();
+    if (!pending) startNext(prunedAt);
     else if (pending.waitUid === uid) schedule(now());
     return { accepted: eligible, reason: eligible ? 'auto_buffered' : 'auto_probability_skipped' };
   }
 
-  function startNext() {
+  function startNext(prunedAt) {
     if (disposed || pending) return;
-    prune();
+    const at = now();
+    if (at !== prunedAt) prune(at);
     let available = messages.filter(message => message.eligible && Number(message.id) > consumedThrough);
     if (!available.length) return;
     const readyAt = Math.max(lastEvaluationAt + EVALUATION_INTERVAL_MS, lastSubmittedAt + REPLY_INTERVAL_MS);

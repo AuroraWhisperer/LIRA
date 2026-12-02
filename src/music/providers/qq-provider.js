@@ -79,6 +79,9 @@ class QQMusicProvider extends QQMusicStreamProvider {
     const page = clampInteger(options.page, 1, 50, 1);
     const vUniq = Array.isArray(options.vUniq) ? options.vUniq.slice(0, 200) : [];
     const cookieHeader = await this.getSafeCookieHeader();
+    if (options.expectedCookie !== undefined && cookieHeader !== options.expectedCookie) {
+      throw createPublicError('QQ 音乐的账号已变化，请重新加载。', 501);
+    }
     const uin = extractUin(cookieHeader) || '0';
     const guid = buildGuid();
 

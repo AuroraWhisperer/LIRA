@@ -4,6 +4,7 @@ const http = require('node:http');
 const { URL } = require('node:url');
 const httpUtils = require('./http-utils');
 const { serveOpeningMedia, serveOpeningCharacter } = require('./opening-media-http');
+const { normalizeStoredCharacterFileName } = require('./opening-media-store');
 const { serveOvertimeGiftImage } = require('./gift-image-http');
 const { SERVICE_ID } = require('./lifecycle');
 const apiRoutes = require('./api-routes');
@@ -89,7 +90,11 @@ function createHttpServer(options = {}) {
           res.end();
           return;
         }
-        if (requestUrl.pathname.startsWith('/api/') && requestUrl.pathname !== '/api/health') {
+        const privateMedia = requestUrl.pathname === WOODLAND_GIFT_VIDEO ||
+          [TEXT_IMAGE_PREFIX, '/component-media/', '/component-web/', '/opening-media/', '/opening-character/']
+            .some(prefix => requestUrl.pathname.startsWith(prefix));
+        if (privateMedia || (requestUrl.pathname.startsWith('/api/') && requestUrl.pathname !== '/api/health')) {
+          if (apiRoutes.prepareLockedOpeningResponse(options.getSessionToken, req, res, requestUrl)) return;
           httpUtils.sendJson(res, 423, {
             ok: false,
             error: 'LICENSE_REQUIRED',
@@ -170,13 +175,14 @@ function createHttpServer(options = {}) {
       if (requestUrl.pathname.startsWith('/opening-character/')) {
         serveOpeningCharacter(dataDir, req, res, requestUrl, () => {
           const settings = getSettings();
-          return [settings?.openingCharacterFile, settings?.openingPixelCharacterFile];
+          return [normalizeStoredCharacterFileName(settings?.openingCharacterFile), normalizeStoredCharacterFileName(settings?.openingPixelCharacterFile),
+            normalizeStoredCharacterFileName(settings?.openingBunnyLogoFile, 'bunny'), normalizeStoredCharacterFileName(settings?.openingBunnyPetFile, 'bunny')];
         });
         return;
       }
 
       if (requestUrl.pathname.startsWith('/overtime-gift-images/')) {
-        await serveOvertimeGiftImage(dataDir, req, res, requestUrl, options.ensureGiftImage);
+        await serveOvertimeGiftImage(options.publicResourceDataDir || dataDir, req, res, requestUrl, options.ensureGiftImage);
         return;
       }
 

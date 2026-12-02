@@ -30,6 +30,7 @@ const {
 const NETEASE_BASE_URL = 'https://music.163.com';
 const REQUEST_TIMEOUT_MS = 10000;
 const PLAYLIST_DETAIL_BATCH_SIZE = 100;
+const MAX_PLAYLIST_OFFSET = 200000;
 const MAX_PLAYLIST_READS = 6; // Match the catalog's existing membership fan-out.
 const STREAM_TTL_MS = 5 * 60 * 1000;
 const LIKED_PLAYLIST_WINDOW = 50;
@@ -167,7 +168,7 @@ class NeteaseMusicProvider {
     const page = clampInteger(options.page, 1, 50, 1);
     const data = await this.requestJson('/api/personalized/playlist', {
       limit: '30',
-    });
+    }, options.expectedCookie);
     const playlists = Array.isArray(data?.result) ? data.result.map(mapNeteasePlaylist).filter(Boolean) : [];
     if (!playlists.length) return [];
     const start = ((page - 1) % Math.ceil(playlists.length / limit)) * limit;
@@ -197,6 +198,10 @@ class NeteaseMusicProvider {
   }
 
   async getLikedTracks(options = {}) {
+    return (await this.getLikedTrackPage(options)).tracks;
+  }
+
+  async getLikedTrackPage(options = {}) {
     const scope = { cookie: undefined };
     this.#activeLikedReads.add(scope);
     try {
@@ -212,8 +217,8 @@ class NeteaseMusicProvider {
       const requestCookie = await this.getLoginCookieHeader('我喜欢需要先登录网易云音乐。', scope);
       const playlistId = session ? await (session.playlist ||= this.getLikedPlaylistId(scope, requestCookie)) : await this.getLikedPlaylistId(scope, requestCookie);
       const limit = clampInteger(options.limit, 1, 5000, 200);
-      const offset = clampInteger(options.offset, 0, 200000, 0);
-      return await this.getPlaylistTracks(playlistId, { limit, offset, session, serialDetails: true }, scope);
+      return await this.#withPlaylistAccount(cookie =>
+        this.#readPlaylistTrackPage(playlistId, { limit, offset: options.offset, session, serialDetails: true }, cookie), scope);
     } finally {
       this.#activeLikedReads.delete(scope);
     }
@@ -288,23 +293,27 @@ class NeteaseMusicProvider {
   async getPlaylistTracks(playlistId, options = {}, expectedCookie) {
     const id = String(playlistId || '').trim();
     if (!id) throw createPublicError('缺少网易云歌单 ID。', 501);
-    return this.#withPlaylistAccount(cookie => this.#readPlaylistTracks(id, options, cookie), expectedCookie);
+    const page = await this.#withPlaylistAccount(cookie => this.#readPlaylistTrackPage(id, options, cookie), expectedCookie);
+    return page.tracks;
   }
 
-  async #readPlaylistTracks(id, options, cookie) {
+  async #readPlaylistTrackPage(id, options, cookie) {
     const limit = clampInteger(options.limit, 1, 5000, 1000);
-    const offset = clampInteger(options.offset, 0, 200000, 0);
+    const offset = clampInteger(options.offset, 0, MAX_PLAYLIST_OFFSET, 0);
     const data = options.session
       ? await (options.session.playlistDetails ||= this.#readPlaylistIndex(id, cookie))
       : await this.#readPlaylistIndex(id, cookie);
     const playlist = data?.playlist || {};
-    if (!Array.isArray(playlist.trackIds)) {
-      const tracks = Array.isArray(playlist.tracks) ? playlist.tracks : [];
-      if (Number(playlist.trackCount) > tracks.length) throw createPublicError('网易云歌单未返回完整曲目索引，请重试。', 501);
-      return this.mapTracksWithArtwork(tracks.slice(offset, offset + limit), cookie);
+    const hasIndex = Array.isArray(playlist.trackIds);
+    const rows = hasIndex ? playlist.trackIds : Array.isArray(playlist.tracks) ? playlist.tracks : [];
+    if (Number(playlist.trackCount) > rows.length) throw createPublicError('网易云歌单未返回完整曲目索引，请重试。', 501);
+    const end = offset + limit;
+    const nextOffset = end < rows.length && end <= MAX_PLAYLIST_OFFSET ? end : null;
+    const page = rows.slice(offset, end);
+    if (!hasIndex) {
+      return { tracks: await this.mapTracksWithArtwork(page, cookie), nextOffset };
     }
-    if (Number(playlist.trackCount) > playlist.trackIds.length) throw createPublicError('网易云歌单未返回完整曲目索引，请重试。', 501);
-    const ids = playlist.trackIds.slice(offset, offset + limit).map((item) => String(item?.id ?? item));
+    const ids = page.map((item) => String(item?.id ?? item));
     if (ids.some((trackId) => !/^\d+$/.test(trackId))) throw createPublicError('网易云歌单曲目 ID 无效。', 501);
     const uniqueIds = [...new Set(ids)];
     const songs = new Map();
@@ -331,7 +340,7 @@ class NeteaseMusicProvider {
       if (failed) throw failed.reason;
     }
     // These songs already came from /api/song/detail, including its best available artwork.
-    return ids.map((trackId) => mapNeteaseSong(songs.get(trackId))).filter(Boolean);
+    return { tracks: ids.map((trackId) => mapNeteaseSong(songs.get(trackId))).filter(Boolean), nextOffset };
   }
 
   async playlistContainsTrack(playlistId, track) {
@@ -345,12 +354,17 @@ class NeteaseMusicProvider {
     const data = await this.#readPlaylistIndex(id, cookie);
     const { trackIds, tracks, trackCount } = data?.playlist || {};
     if (Array.isArray(trackIds)) {
-      return trackIds.some((item) => String(item && (item.id || item)) === trackId);
+      if (trackIds.some((item) => String(item?.id ?? item) === trackId)) return true;
+      const count = typeof trackCount === 'string' && /^\d+$/.test(trackCount) ? Number(trackCount) : trackCount;
+      if (Number.isSafeInteger(count) && count >= 0 && count !== trackIds.length) {
+        throw createPublicError('网易云歌单曲目索引数量不符，请重试。', 501);
+      }
+      return false;
     }
     if (Array.isArray(tracks) && Number.isSafeInteger(trackCount) && trackCount >= 0 && tracks.length >= trackCount) {
       return tracks.slice(0, 5000).some((song) => song?.name && String(song.id || '').trim() === trackId);
     }
-    const recoveredTracks = await this.#readPlaylistTracks(id, { limit: 5000, serialDetails: true }, cookie);
+    const { tracks: recoveredTracks } = await this.#readPlaylistTrackPage(id, { limit: 5000, serialDetails: true }, cookie);
     return recoveredTracks.some((item) => extractSourceTrackId(item) === trackId);
   }
 

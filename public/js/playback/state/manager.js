@@ -2,6 +2,8 @@
 // 播放状态管理器
 'use strict';
 
+const PLAYBACK_SOURCES = ['qq', 'netease', 'wesing', 'kugou'];
+
 /**
  * 创建初始播放状态
  * @returns {Object} 初始状态对象
@@ -26,7 +28,7 @@ export function createInitialState() {
     mode: 'sequence',
     volume: 0.3,
     selectedSource: 'qq',
-    qualityPreferences: { qq: 'standard', netease: 'standard' },
+    qualityPreferences: { qq: 'standard', netease: 'standard', kugou: 'standard' },
     shuffleOrder: [],
     shuffleCursor: 0,
     restoredTime: 0,
@@ -70,8 +72,7 @@ export function validateState(state) {
   if (typeof state.volume !== 'number' || state.volume < 0 || state.volume > 1) return false;
 
   // 验证音乐源
-  const validSources = ['qq', 'netease', 'wesing'];
-  if (!validSources.includes(state.selectedSource)) return false;
+  if (!PLAYBACK_SOURCES.includes(state.selectedSource)) return false;
 
   return true;
 }
@@ -128,8 +129,7 @@ export function normalizeState(state) {
   }
 
   // 确保音乐源合法
-  const validSources = ['qq', 'netease', 'wesing'];
-  if (!validSources.includes(normalized.selectedSource)) {
+  if (!PLAYBACK_SOURCES.includes(normalized.selectedSource)) {
     normalized.selectedSource = 'qq';
   }
 
@@ -144,6 +144,7 @@ export function normalizeState(state) {
     netease: ['standard', 'higher', 'exhigh', 'lossless', 'hires'].includes(qualityPreferences.netease)
       ? qualityPreferences.netease
       : 'standard',
+    kugou: 'standard',
   };
 
   // 确保 queueType 合法

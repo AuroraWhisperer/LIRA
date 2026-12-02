@@ -28,7 +28,13 @@ export function createInteractionClient({ onState, fetchState, countdown }) {
     const generation = epoch;
     const ticket = ++request;
     const requested = readClock();
-    const next = await fetchState(host);
+    let next;
+    try {
+      next = await fetchState(host);
+    } catch (error) {
+      if (generation !== epoch || ticket !== request) return false;
+      throw error;
+    }
     if (generation !== epoch || ticket !== request) return false;
     if (!runtimeId) {
       runtimeId = next.runtimeId;

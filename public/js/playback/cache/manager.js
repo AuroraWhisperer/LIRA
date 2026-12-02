@@ -27,6 +27,8 @@ export class CacheManager {
   constructor() {
     /** @type {Map<string, {data: any, timestamp: number}>} */
     this._mem = new Map();
+    // Only reuse a timestamp while localStorage still contains the exact validated string.
+    this._persistentEntries = new Map();
     try {
       this._trimPersistent();
     } catch (error) {
@@ -67,7 +69,7 @@ export class CacheManager {
         return entry.data;
       }
       // 过期则清理
-      localStorage.removeItem(storageKey);
+      this._removePersistent(storageKey);
     } catch (_) {
       return null;
     }
@@ -87,14 +89,12 @@ export class CacheManager {
 
     try {
       const raw = JSON.stringify({ data, timestamp });
-      if (!this._remember(key, data, timestamp, raw.length * 2)) {
-        this.remove(key);
-        return;
-      }
+      const inMemory = this._remember(key, data, timestamp, raw.length * 2);
       const storageKey = persistentKey(key);
       const bytes = (storageKey.length + raw.length) * 2;
-      if (bytes > MAX_PERSISTENT_BYTES) {
-        localStorage.removeItem(storageKey);
+      if (!inMemory || bytes > MAX_PERSISTENT_BYTES) {
+        this._removePersistent(storageKey);
+        this._trimPersistent();
         return;
       }
       this._trimPersistent(storageKey, bytes);
@@ -104,6 +104,7 @@ export class CacheManager {
         this._trimPersistent(storageKey, bytes, true);
         localStorage.setItem(storageKey, raw);
       }
+      this._persistentEntries.set(storageKey, { raw, timestamp });
     } catch (error) {
       // 回收自己的缓存后仍写入失败时，保留内存缓存。
       console.warn('[CacheManager] localStorage write failed:', error.message);
@@ -119,21 +120,25 @@ export class CacheManager {
     const entries = [];
     let bytes = reservedBytes;
     for (const key of keys) {
-      if (key === reservedKey) {
+      // Earlier versions persisted KuGou account lists under platform-only keys.
+      if (key === reservedKey || key.startsWith(CACHE_PREFIX + 'kugou:')) {
         localStorage.removeItem(key);
         continue;
       }
       const raw = localStorage.getItem(key);
-      let timestamp;
-      try { timestamp = JSON.parse(raw)?.timestamp; } catch (_) {
-        localStorage.removeItem(key);
-        continue;
+      const known = this._persistentEntries.get(key);
+      let timestamp = known?.timestamp;
+      if (!known || known.raw !== raw) {
+        try { timestamp = JSON.parse(raw)?.timestamp; } catch (_) {
+          localStorage.removeItem(key);
+          continue;
+        }
       }
       if (!Number.isFinite(timestamp) || Date.now() - timestamp >= DEFAULT_TTL_MS) {
         localStorage.removeItem(key);
       } else {
         const size = (key.length + raw.length) * 2;
-        entries.push({ key, timestamp, bytes: size });
+        entries.push({ key, raw, timestamp, bytes: size });
         bytes += size;
       }
     }
@@ -146,6 +151,12 @@ export class CacheManager {
       localStorage.removeItem(oldest.key);
       bytes -= oldest.bytes;
     }
+    this._persistentEntries = new Map(entries.map(entry => [entry.key, entry]));
+  }
+
+  _removePersistent(storageKey) {
+    this._persistentEntries.delete(storageKey);
+    localStorage.removeItem(storageKey);
   }
 
   _remember(key, data, timestamp, bytes) {
@@ -153,7 +164,7 @@ export class CacheManager {
     const cutoff = Date.now() - DEFAULT_TTL_MS;
     let retainedBytes = 0;
     for (const [existingKey, entry] of this._mem) {
-      if (entry.timestamp <= cutoff) this.remove(existingKey);
+      if (entry.timestamp <= cutoff) this._mem.delete(existingKey);
       else retainedBytes += entry.bytes;
     }
     if (bytes > MAX_MEMORY_BYTES) return false;
@@ -173,7 +184,7 @@ export class CacheManager {
   remove(key) {
     this._mem.delete(key);
     try {
-      localStorage.removeItem(persistentKey(key));
+      this._removePersistent(persistentKey(key));
     } catch (_) {
       /* ignore */
     }
@@ -190,8 +201,11 @@ export class CacheManager {
     }
 
     // localStorage
+    const fullPrefix = CACHE_PREFIX + prefix;
+    for (const key of this._persistentEntries.keys()) {
+      if (key.startsWith(fullPrefix)) this._persistentEntries.delete(key);
+    }
     try {
-      const fullPrefix = CACHE_PREFIX + prefix;
       const keysToRemove = [];
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);

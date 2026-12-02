@@ -36,6 +36,7 @@ export function createGiftWishes() {
   let editing = null;
   let busy = false;
   let signature = '';
+  let draftSignature = '';
   let feedError = false;
   let savedForm = '';
   const fail = (error) => {
@@ -124,8 +125,14 @@ export function createGiftWishes() {
       textPendingColor: get('giftWishTextPendingColor').value,
       textReceivedColor: get('giftWishTextReceivedColor').value,
     };
-    if (importedStyle) stylePreview.update(importedStyle, wish);
-    else get('giftWishDraftPreview').replaceChildren(createGiftWishCard(wish));
+    if (importedStyle) {
+      stylePreview.update(importedStyle, wish);
+      return;
+    }
+    const nextSignature = JSON.stringify(wish);
+    if (nextSignature === draftSignature) return;
+    get('giftWishDraftPreview').replaceChildren(createGiftWishCard(wish));
+    draftSignature = nextSignature;
   }
 
   function resetTextColors() {
@@ -343,7 +350,10 @@ export function createGiftWishes() {
     for (const button of field.querySelectorAll('.component-style-select')) {
       button.setAttribute('aria-pressed', String(button.closest('[data-custom-style-id]').dataset.customStyleId === style?.id));
     }
-    if (!style) stylePreview.clear();
+    if (!style) {
+      stylePreview.clear();
+      draftSignature = '';
+    }
   }
   get('giftWishDisplayStyle').addEventListener('gift-wish:style', event => { selectImportedStyle(event.detail); updateDraftPreview(); });
   get('giftWishDisplayStyle').addEventListener('change', () => { selectImportedStyle(null); updateDraftPreview(); });

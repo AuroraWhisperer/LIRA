@@ -129,6 +129,14 @@ for (const scenario of [
   });
 }
 
+test('a room without any configured box on sale skips the output index', (t) => {
+  const config = parseGiftConfig({ data: { list: [{ id: 1, name: '普通礼物' }, { id: 2, name: '盲盒' }] } });
+  const scan = t.mock.method(config, 'values');
+  const expanded = expandBlindBoxSaleIds(new Set([1]), config, [{ name: '盲盒', outputs: ['奖品'] }]);
+  assert.deepEqual([...expanded], [1]);
+  assert.equal(scan.mock.callCount(), 0);
+});
+
 test('a priced blind-box output cannot admit a cheaper namesake ahead of official variant expansion', () => {
   const { mergeRoomCatalog } = require('../../src/bilibili/gift/hybrid-catalog');
   const { giftVariantId } = require('../../src/shared/gift-identity');

@@ -3,7 +3,7 @@
 const { createPublicError } = require('../shared/public-error');
 const { toSimplifiedChinese } = require('../shared/chinese-text');
 
-const { DEFAULT_WORDS, getWordCategorySummaries } = require('./draw-guess-words');
+const { DEFAULT_WORDS, WORD_CATEGORIES, getWordCategorySummaries } = require('./draw-guess-words');
 const { createCanvasState, cloneCanvasState, applyCanvasOperation } = require('./draw-guess-canvas');
 
 const DEFAULT_TOTAL_ROUNDS = 5;
@@ -14,13 +14,12 @@ const MIN_ROUND_DURATION_SECONDS = 15;
 const MAX_ROUND_DURATION_SECONDS = 300;
 const SCORE_BY_RANK = [10, 7, 5];
 const LATER_CORRECT_SCORE = 3;
+const emptyCorrect = Object.freeze([]);
+const correctUids = new WeakMap([[emptyCorrect, new Set()]]);
+const normalizedAliases = new WeakMap();
+
 function createDrawGuessState(options = {}) {
-  const normalizedWords = normalizeWords(options.words || DEFAULT_WORDS);
-  const requestedCategoryIds = normalizeCategoryIds(options.categoryIds, normalizedWords);
-  const words =
-    requestedCategoryIds === null
-      ? normalizedWords
-      : normalizedWords.filter((entry) => requestedCategoryIds.includes(entry.categoryId));
+  const { words, categoryIds } = selectWords(options.words || DEFAULT_WORDS, options.categoryIds);
   if (!words.length) throw createPublicError('你画我猜词库不能为空。');
   const totalRounds = normalizeTotalRounds(options.totalRounds);
   const roundDurationSeconds = normalizeRoundDurationSeconds(options.roundDurationSeconds);
@@ -31,7 +30,7 @@ function createDrawGuessState(options = {}) {
     totalRounds,
     roundDurationMs,
     words,
-    categoryIds: requestedCategoryIds || [...new Set(words.map((entry) => entry.categoryId).filter(Boolean))],
+    categoryIds,
     usedWords: [],
     answer: '',
     answerAliases: [],
@@ -41,7 +40,7 @@ function createDrawGuessState(options = {}) {
     answerRevealed: false,
     roundStartedAtMs: null,
     roundDeadlineMs: null,
-    correct: [],
+    correct: emptyCorrect,
     scores: [],
     canvas: createCanvasState(),
   };
@@ -51,9 +50,11 @@ function submitGuess(state, danmaku = {}, nowMs = 0) {
   if (!state || state.phase !== 'drawing') return reject('当前不在答题阶段。', state);
   const uid = String(danmaku.uid || '').trim();
   if (!uid) return reject('无法识别观众身份。', state);
-  if (state.correct.some((item) => item.uid === uid)) return reject('本局已经答对。', state);
+  const winners = correctUids.get(state.correct);
+  if (winners ? winners.has(uid) : state.correct.some((item) => item.uid === uid)) return reject('本局已经答对。', state);
   const guess = normalizeGuessText(danmaku.message);
-  if (!guess || !state.answerAliases.some((answer) => normalizeGuessText(answer) === guess)) {
+  const answers = normalizedAliases.get(state.answerAliases);
+  if (!guess || !(answers ? answers.has(guess) : state.answerAliases.some((answer) => normalizeGuessText(answer) === guess))) {
     return reject('答案不匹配。', state);
   }
 
@@ -66,12 +67,15 @@ function submitGuess(state, danmaku = {}, nowMs = 0) {
   const guessedAt = normalizeNow(nowMs);
   const award = { uid, name, rank, points, guessedAt };
   const scores = updateScores(state.scores, award);
+  const correct = [...state.correct, Object.freeze({ ...award })];
+  // Only index round snapshots we own. Supplied mutable arrays retain their live lookup behavior.
+  if (winners) correctUids.set(Object.freeze(correct), new Set(winners).add(uid));
   return {
     accepted: true,
     award,
     state: {
       ...state,
-      correct: [...state.correct, award],
+      correct,
       scores,
     },
   };
@@ -116,7 +120,7 @@ function startNextRound(state) {
     roundStartedAtMs: null,
     roundDeadlineMs: null,
     roundFinishedAtMs: null,
-    correct: [],
+    correct: emptyCorrect,
     canvas: createCanvasState(),
   };
 }
@@ -126,6 +130,8 @@ function chooseDrawGuessWord(state, word, nowMs = 0) {
   const selected = availableWords(state).find((entry) => entry.word === word);
   if (!selected) return reject('请选择本轮可用词库中的题词。', state);
   const now = normalizeNow(nowMs);
+  const aliases = Object.freeze([...selected.aliases]);
+  normalizedAliases.set(aliases, new Set(aliases.map(normalizeGuessText)));
   return {
     accepted: true,
     state: {
@@ -133,7 +139,7 @@ function chooseDrawGuessWord(state, word, nowMs = 0) {
       phase: 'drawing',
       usedWords: [...state.usedWords, selected.word],
       answer: selected.word,
-      answerAliases: selected.aliases,
+      answerAliases: aliases,
       category: selected.category,
       wordLength: Array.from(selected.word).length,
       roundStartedAtMs: now,
@@ -200,38 +206,41 @@ function getDrawGuessCategories() {
   return getWordCategorySummaries();
 }
 
-function normalizeWords(words) {
-  return words
-    .map((entry) => {
-      const word = String(entry?.word || '')
-        .trim()
-        .slice(0, 24);
-      const categoryId = String(entry?.categoryId || '')
-        .trim()
-        .toLowerCase()
-        .slice(0, 32);
-      const category =
-        String(entry?.category || '综合')
-          .trim()
-          .slice(0, 24) || '综合';
-      const aliases = [
-        ...new Set(
-          [word, ...(Array.isArray(entry?.aliases) ? entry.aliases : [])]
-            .map((value) =>
-              String(value || '')
-                .trim()
-                .slice(0, 24),
-            )
-            .filter(Boolean),
-        ),
-      ];
-      return { word, categoryId, category, aliases };
-    })
-    .filter((entry) => entry.word && entry.aliases.length);
+function selectWords(source, selection) {
+  if (source === DEFAULT_WORDS) {
+    const categoryIds = normalizeCategoryIds(selection, WORD_CATEGORIES.map(({ id }) => id));
+    const words = [];
+    for (const category of WORD_CATEGORIES) {
+      if (!categoryIds.includes(category.id)) continue;
+      for (const entry of category.words) {
+        // Built-in fields are canonical. The exported alias arrays are mutable between games.
+        words.push(entry.aliases ? normalizeWord(entry) : { ...entry, aliases: [entry.word] });
+      }
+    }
+    return { words, categoryIds };
+  }
+
+  const words = source.map(normalizeWord).filter((entry) => entry.word && entry.aliases.length);
+  const availableIds = [...new Set(words.map((entry) => entry.categoryId).filter(Boolean))];
+  const categoryIds = normalizeCategoryIds(selection, availableIds);
+  return {
+    words: selection === undefined ? words : words.filter((entry) => categoryIds.includes(entry.categoryId)),
+    categoryIds,
+  };
 }
 
-function normalizeCategoryIds(value, words) {
-  if (value === undefined) return null;
+function normalizeWord(entry) {
+  const word = String(entry?.word || '').trim().slice(0, 24);
+  const categoryId = String(entry?.categoryId || '').trim().toLowerCase().slice(0, 32);
+  const category = String(entry?.category || '综合').trim().slice(0, 24) || '综合';
+  const aliases = [word, ...(Array.isArray(entry?.aliases) ? entry.aliases : [])]
+    .map((value) => String(value || '').trim().slice(0, 24))
+    .filter(Boolean);
+  return { word, categoryId, category, aliases: [...new Set(aliases)] };
+}
+
+function normalizeCategoryIds(value, availableIds) {
+  if (value === undefined) return availableIds;
   if (!Array.isArray(value) || value.length < 1) throw createPublicError('请至少选择一个词库分类。');
   if (value.length > 16) throw createPublicError('词库分类数量过多。');
   const categoryIds = [
@@ -244,8 +253,7 @@ function normalizeCategoryIds(value, words) {
     ),
   ];
   if (categoryIds.some((id) => !/^[a-z0-9-]{1,32}$/.test(id))) throw createPublicError('词库分类无效。');
-  const available = new Set(words.map((entry) => entry.categoryId).filter(Boolean));
-  if (categoryIds.some((id) => !available.has(id))) throw createPublicError('词库分类无效。');
+  if (categoryIds.some((id) => !availableIds.includes(id))) throw createPublicError('词库分类无效。');
   return categoryIds;
 }
 

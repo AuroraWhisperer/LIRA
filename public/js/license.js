@@ -1,392 +1,494 @@
-'use strict';
+import { showConfirmationDialog } from './shared/confirmation-dialog.js';
+import { createLicenseAccountForm } from './license-account-form.js';
+import { isClientBuildError, licenseErrorMessage } from './license-errors.js';
+import { createLicensePreparation } from './license-preparation.js';
 
-(function initLicensePage() {
-  const api = window.liraLicense;
-  const canActivate = typeof api?.activate === 'function';
-  const loginCard = document.getElementById('licenseLoginCard');
-  const initializationCard = document.getElementById('giftCatalogInitializationCard');
-  const form = document.getElementById('licenseForm');
-  const accountInput = document.getElementById('licenseAccountName');
-  const passwordInput = document.getElementById('licensePassword');
-  const passwordToggle = document.getElementById('licensePasswordToggle');
-  const passwordIcon = document.getElementById('licensePasswordIcon');
-  const codeInput = document.getElementById('licenseActivationCode');
-  const submitButton = document.getElementById('licenseSubmitBtn');
-  const loginModeButton = document.getElementById('licenseLoginMode');
-  const registerModeButton = document.getElementById('licenseRegisterMode');
-  const retryButton = document.getElementById('licenseRetryBtn');
-  const updateLink = document.getElementById('licenseUpdateLink');
-  const maximizeButton = document.getElementById('licenseMaximizeBtn');
-  const status = document.getElementById('licenseStatus');
-  const initializationHeading = document.getElementById('giftCatalogInitializationHeading');
-  const initializationPercent = document.getElementById('giftCatalogInitializationPercent');
-  const initializationProgress = document.getElementById('giftCatalogInitializationProgress');
-  const initializationStatus = document.getElementById('giftCatalogInitializationStatus');
-  const initializationRetryButton = document.getElementById('giftCatalogInitializationRetryBtn');
-  const initializationBackButton = document.getElementById('giftCatalogInitializationBackBtn');
-  let busy = false;
-  let registration = true;
-  let licenseState = 'needs_activation';
-  let showSavedAuthorizationNotice = true;
-  let returnedToLogin = false;
-  let initializationBusy = false;
-  let unsubscribe = () => {};
-  let unsubscribeGiftCatalog = () => {};
-  let unsubscribeWindowMaximized = () => {};
+const api = window.liraLicense;
+const get = id => document.getElementById(id);
+const loginCard = get('licenseLoginCard');
+const submitButton = get('licenseSubmitBtn');
+const retryButton = get('licenseRetryBtn');
+const cancelButton = get('licenseCancelSwitch');
+const recoveryLogout = get('licenseRecoveryLogout');
+const updateLink = get('licenseUpdateLink');
+const status = get('licenseStatus');
+let snapshot = { state: 'needs_activation' };
+let accounts = { accounts: [], switching: false };
+let choosingFromRecovery = false;
+let returnedToLogin = false;
+let activity = '';
+let revision = 0;
+let stateRevision = 0;
+let admittedAccount = '';
+let buildBlockVisible = false;
+let stateDuringCancel = null;
+const renewalWait = { until: 0, timer: null };
+const loginWait = { until: 0, timer: null, message: '', code: '' };
+let pageFailure = '';
+let disposed = false;
 
-  const messages = {
-    ACTIVATION_CODE_INVALID: () => `${registration ? '注册激活码' : '短效登录码'}无效，请检查后重试。`,
-    ACTIVATION_CODE_NOT_USABLE: () => `此${registration ? '注册激活码' : '短效登录码'}已使用或已撤销。`,
-    ACTIVATION_CODE_EXPIRED: () => `此${registration ? '注册激活码' : '短效登录码'}已过期，请联系管理员重新生成。`,
-    ACCOUNT_NAME_LENGTH: '用户名长度应为 2–32 个字符。',
-    ACCOUNT_NAME_INVALID: '用户名只能用英文字母、数字和中划线（-）。开头和结尾请用字母或数字。',
-    ACCOUNT_NAME_RESERVED: '此用户名为系统保留名称，请更换。',
-    ACCOUNT_NAME_ALREADY_EXISTS: '此用户名已被使用；已有账号请选择“登录已有账号”。',
-    PASSWORD_TOO_SHORT: '密码至少 8 个字符。',
-    PASSWORD_TOO_LONG: '密码不能超过 64 个字符。',
-    PASSWORD_CONTROL_CHARACTERS: '密码不能包含换行、控制字符或不可见格式字符。',
-    PASSWORD_COMPLEXITY: '密码不符合要求，请查看密码旁的说明。',
-    PASSWORD_BCRYPT_TRUNCATED: '密码太长了，请缩短一点再试。',
-    PASSWORD_WEAK: '密码过于常见或接近用户名，请更换。',
-    ACCOUNT_NAME_MISMATCH: () => `此${registration ? '注册激活码' : '短效登录码'}不属于该 LIRA 账号。`,
-    ACCOUNT_NAME_MUST_MATCH_SUBDOMAIN: '用户名与已分配主播空间不一致。',
-    INVALID_CREDENTIALS: '用户名或密码错误。',
-    ACTIVATION_PROOF_INVALID: '未能验证这台电脑的激活信息，请重试。',
-    FINGERPRINT_UNAVAILABLE: '无法读取足够的设备标识，暂时无法完成绑定。',
-    DEVICE_KEY_UNAVAILABLE: '本机安全存储暂时不可用，请重启 LIRA 后重试。',
-    NETWORK_UNAVAILABLE: '无法连接授权服务器，请检查网络后重试。',
-    REQUEST_TIMEOUT: '连接授权服务器超时，请重试。',
-    BUILD_ID_REQUIRED: '无法识别这个版本的 LIRA。请向管理员获取最新安装包，安装后重试。',
-    BUILD_NOT_ALLOWED: '当前客户端版本不可使用，请更新 LIRA。',
-    INTEGRITY_NOT_VERIFIED: '当前客户端完整性检查未通过。',
-    DEVICE_REVOKED: '当前设备授权已被管理员撤销。',
-    LICENSE_REVOKED: '当前授权已被撤销。',
-    STREAMER_DISABLED: '当前主播账号已停用。',
-    DEVICE_FINGERPRINT_MISMATCH: '当前电脑与已绑定设备不一致，请联系管理员。',
-    SIGNATURE_INVALID: '未能验证这台电脑的授权。请重试，仍然失败时可向管理员领取短效登录码重新登录。',
-    DEVICE_NOT_FOUND: '找不到这台电脑的授权记录。请向管理员领取短效登录码，再选「登录已有账号」。',
-    DEVICE_IDENTITY_AMBIGUOUS: '检测到多条相同电脑的历史记录，请联系管理员核对后重试。',
-    PAIRING_CODE_ADMIN_ONLY: '请联系管理员下发新的短效登录码。',
-    DEVICE_TOKEN_INVALID: '当前授权会话无效，请重新验证。',
-    DEVICE_AUTH_EPOCH_CHANGED: '当前设备授权状态已变更，请重新验证。',
-    DEVICE_SESSION_NOT_FOUND: '当前设备会话已失效，请重新验证。',
-    DEVICE_SESSION_INVALID: '当前设备会话已被替换，请重新验证。',
-    SESSION_SUPERSEDED: '另一份正在运行的 LIRA 已在这台电脑上登录。要用当前这份，请先退出另一份，再点「重新验证」。',
-    SESSION_REVOKED: '当前设备会话已被管理员终止。',
-    LICENSE_TOKEN_MISMATCH: '当前授权与设备不匹配，请联系管理员。',
-    CHALLENGE_EXPIRED: '验证请求已过期，请重试。',
-    CHALLENGE_NOT_FOUND: '验证请求已失效，请重试连接。',
-    CHALLENGE_ALREADY_USED: '验证请求已被使用，请重试连接。',
-    CHALLENGE_MISMATCH: '验证请求不匹配，请重试连接。',
-    CHALLENGE_PROTOCOL_MISMATCH: '当前客户端授权协议与服务器不兼容，请更新 LIRA。',
-    TOO_MANY_PAIRING_CODE_REQUESTS: '短效登录码生成过于频繁，请稍后再试。',
-    TOO_MANY_ACTIVE_PAIRING_CODES: '当前已有多张仍有效的短效登录码，请先使用、撤销或等待过期。',
-    PAIRING_CODE_NOT_FOUND: '找不到这张短效登录码。',
-    PAIRING_CODE_ALREADY_CONSUMED: '这张短效登录码已使用或已撤销，不能再次操作。',
-    ACTIVATION_INPUT_INVALID: () => `请完整填写用户名、密码和${registration ? '注册激活码' : '短效登录码'}。`,
-  };
+const form = createLicenseAccountForm({
+  api,
+  onEdit() {
+    revision++;
+    activity = '';
+    showLoginPrompt();
+    syncControls();
+  },
+  onReturnCurrent: cancelSwitch,
+});
+const preparation = createLicensePreparation({ api, onBack: returnToLogin });
 
-  function setStatus(message, tone = '') {
-    status.textContent = message || '';
-    status.className = `license-status${tone ? ` ${tone}` : ''}`;
+function blockedByClientBuild() {
+  return !accounts.switching && !choosingFromRecovery && snapshot.state === 'blocked' && isClientBuildError(snapshot.error);
+}
+
+function setStatus(message, tone = '', code) {
+  status.textContent = message;
+  status.className = `license-status${tone ? ` ${tone}` : ''}`;
+  updateLink.hidden = !(isClientBuildError(code) || (blockedByClientBuild() && !pageFailure));
+}
+
+function showError(code, operation) {
+  setStatus(licenseErrorMessage(code, operation), 'error', code);
+}
+
+function responseError(result) {
+  return Object.assign(new Error(), { code: result?.error });
+}
+
+function showLoginPrompt(error) {
+  if (loginWait.until > Date.now()) setStatus(loginWait.message, 'error', loginWait.code);
+  else if (error) showError(error);
+  else setStatus(form.currentSelected ? '展开账号列表，选择其他账号。' : '');
+}
+
+function activeName() {
+  return snapshot.streamer?.accountName || admittedAccount || accounts.accounts.find(account => account.current)?.accountName || '';
+}
+
+function resetAccountForm() {
+  const ordinaryEntry = snapshot.state === 'needs_activation' && !snapshot.error;
+  form.setAccounts(accounts, ordinaryEntry ? '' : activeName());
+}
+
+function recoveryView() {
+  return !accounts.switching && !choosingFromRecovery && Boolean(activeName()) &&
+    ['needs_connection', 'checking'].includes(snapshot.state);
+}
+
+function canLeaveRecovery() {
+  return recoveryView() && snapshot.state === 'needs_connection' && typeof api?.logout === 'function' &&
+    accounts.accounts.some(account => account.current && account.accountName === activeName());
+}
+
+function syncControls() {
+  const recovering = recoveryView();
+  const updateRequired = blockedByClientBuild();
+  if (updateRequired && !buildBlockVisible) form.setMode(form.registration);
+  buildBlockVisible = updateRequired;
+  const returnFailed = pageFailure === 'return';
+  const waiting = activity === 'handoff' || activity === 'loading' || Boolean(pageFailure);
+  const locked = Boolean(activity);
+  const hideFields = recovering || updateRequired || waiting;
+  get('licenseContext').hidden = !returnFailed && (!(recovering || accounts.switching || updateRequired) || waiting);
+  get('licenseContextTitle').textContent = returnFailed ? '返回账号页面' : updateRequired ? '更新 LIRA 后继续'
+    : recovering ? `重新连接「${activeName()}」` : '切换 LIRA 账号';
+  get('licenseAccountModes').hidden = hideFields || accounts.switching;
+  get('licenseLoginMode').disabled = get('licenseRegisterMode').disabled = locked;
+  get('licenseFields').hidden = hideFields;
+  get('licenseFields').disabled = locked || updateRequired || returnFailed;
+  const canSubmit = form.registration ? api?.activate : api?.login || (!accounts.switching && api?.activate);
+  submitButton.hidden = hideFields || form.currentSelected;
+  submitButton.disabled = locked || loginWait.until > Date.now() || !canSubmit;
+  const canRetry = !accounts.switching && !choosingFromRecovery &&
+    (['needs_connection', 'blocked'].includes(snapshot.state) || recovering || returnedToLogin);
+  retryButton.hidden = !pageFailure && (waiting || !canRetry);
+  retryButton.disabled = locked || (!pageFailure && !returnedToLogin && renewalWait.until > Date.now());
+  retryButton.className = recovering || pageFailure ? 'license-submit' : 'license-retry';
+  retryButton.textContent = returnFailed ? '重新打开账号页' : pageFailure ? '重新读取账号' : returnedToLogin ? '继续准备'
+    : snapshot.state === 'blocked' ? '重新验证' : '重试连接';
+  get('licenseChooseAccount').hidden = !recovering || waiting || !api?.login;
+  get('licenseChooseAccount').disabled = locked;
+  recoveryLogout.hidden = waiting || !canLeaveRecovery();
+  recoveryLogout.disabled = locked;
+  cancelButton.hidden = !(accounts.switching || choosingFromRecovery) || waiting;
+  cancelButton.disabled = locked && !(activity === 'login' && accounts.switching);
+  cancelButton.textContent = choosingFromRecovery ? '返回原账号' : '取消切换';
+}
+
+function respectRetryAfter(wait, ms) {
+  if (!Number.isSafeInteger(ms) || ms <= 0) return;
+  wait.until = Math.max(wait.until, Date.now() + ms);
+  clearTimeout(wait.timer);
+  // Browsers accept at most a signed 32-bit delay for a single timer.
+  function waitUntilAllowed() {
+    const remaining = wait.until - Date.now();
+    wait.timer = remaining > 0 ? setTimeout(waitUntilAllowed, Math.min(remaining, 2_147_483_647)) : null;
+    syncControls();
   }
+  waitUntilAllowed();
+}
 
-  function errorMessage(code, operation = '') {
-    const value = String(code || '');
-    if (/^HTTP_(429|5\d\d)$/.test(value)) return '授权服务器暂时不可用，请稍后重试。';
-    if (typeof messages[value] === 'function') return messages[value]();
-    return messages[value] || (operation ? `${operation}失败，请检查信息后重试。`
-      : '本机授权校验未通过，请联系管理员核对账号和设备授权。');
+function presentState() {
+  syncControls();
+  const preparing = snapshot.state === 'authorized' && !accounts.switching && !choosingFromRecovery && !returnedToLogin;
+  loginCard.hidden = preparing;
+  if (preparing) {
+    form.clearSecrets();
+    preparation.show(activeName());
+    return;
   }
+  preparation.hide();
+  if (accounts.switching || choosingFromRecovery) return;
+  if (snapshot.state === 'blocked') showError(snapshot.error);
+  else if (!recoveryView() && loginWait.until > Date.now()) setStatus(loginWait.message, 'error', loginWait.code);
+  else if (returnedToLogin) setStatus('本机授权已通过，可继续准备。', 'good');
+  else if (snapshot.state === 'checking') setStatus('正在检查本机设备授权…', 'loading');
+  else if (snapshot.state === 'authorizing') setStatus('正在验证账号与本机授权…', 'loading');
+  else if (snapshot.error) showError(snapshot.error);
+  else if (snapshot.state === 'needs_connection') setStatus(renewalWait.until > Date.now()
+    ? '暂时无法重新连接，请稍后重试。' : '尚未连接授权服务器，请重试连接。', 'error');
+  else setStatus(api?.login || api?.activate ? '' : '登录功能未就绪，请重启 LIRA 后重试。');
+}
 
-  function connectionErrorMessage(code) {
-    const value = String(code || '');
-    if (messages[value] || /^HTTP_(429|5\d\d)$/.test(value)) return errorMessage(value);
-    return messages.NETWORK_UNAVAILABLE;
+function receiveState(next) {
+  if (disposed || activity === 'handoff') return;
+  if (admittedAccount && next.streamer?.accountName && next.streamer.accountName !== admittedAccount) return;
+  // A return navigation can settle after a renewal of the original account.
+  if (activity === 'cancel') {
+    stateDuringCancel = next;
+    return;
   }
-
-  function validate() {
-    const accountName = accountInput.value.trim().toLowerCase();
-    const password = passwordInput.value;
-    const activationCode = codeInput.value.trim();
-    accountInput.value = accountName;
-    if (!accountName) return '请输入用户名。';
-    if (accountName.length < 2 || accountName.length > 32) return messages.ACCOUNT_NAME_LENGTH;
-    if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(accountName)) return messages.ACCOUNT_NAME_INVALID;
-    if (!password) return '请输入密码。';
-    if (!activationCode) return registration ? '请输入注册激活码。' : '请输入短效登录码。';
-    return '';
+  stateRevision++;
+  if (activity === 'loading' || pageFailure) {
+    snapshot = next;
+    return;
   }
+  // Keep the original session for “返回原账号”, even while a candidate login is pending.
+  if (choosingFromRecovery) {
+    if (next.streamer?.accountName && next.streamer.accountName !== activeName()) return;
+    snapshot = next;
+    respectRetryAfter(renewalWait, next.retryAfterMs);
+    return;
+  }
+  // A renewal of the original session is not the result of a candidate login.
+  if ((accounts.switching || activity === 'login') && next.state === 'authorized') return;
+  const wasRecovering = recoveryView();
+  const originalLost = (accounts.switching || snapshot.state === 'authorized') && ['needs_connection', 'blocked'].includes(next.state) &&
+    (!next.streamer?.accountName || next.streamer.accountName === activeName());
+  if (originalLost) {
+    revision++;
+    activity = '';
+    accounts = { ...accounts, switching: false };
+    choosingFromRecovery = false;
+  } else if ((activity && activity !== 'retry') || accounts.switching) {
+    return;
+  }
+  if (next.state !== 'authorized') returnedToLogin = false;
+  snapshot = next;
+  if (originalLost || (wasRecovering && !recoveryView() && next.state !== 'authorized')) resetAccountForm();
+  respectRetryAfter(renewalWait, next.retryAfterMs);
+  presentState();
+}
 
-  function setAccountMode(isRegistration) {
-    if (busy) return;
-    registration = isRegistration;
-    loginModeButton?.setAttribute('aria-pressed', String(!registration));
-    registerModeButton?.setAttribute('aria-pressed', String(registration));
-    for (const [id, value] of [
-      ['licenseCodeLabel', registration ? '注册激活码' : '短效登录码'],
-      [
-        'licenseCodeHelp',
-        registration
-          ? '向管理员领取，每个码只能用一次。'
-          : '由管理员下发，仅限本账号使用一次；同机重装保留原授权记录',
-      ],
-      ['licenseSubmitLabel', registration ? '注册并进入' : '登录并进入'],
-    ]) {
-      const element = document.getElementById(id);
-      if (element) element.textContent = value;
+async function initialize() {
+  const request = ++revision;
+  const initialState = stateRevision;
+  activity = 'loading';
+  if (pageFailure) setStatus('正在重新读取本机账号…', 'loading');
+  pageFailure = '';
+  syncControls();
+  try {
+    const [list, state] = await Promise.all([api?.listAccounts?.(), api?.getState?.()]);
+    if (request !== revision) return;
+    if (api?.listAccounts && (!Array.isArray(list?.accounts) || typeof list.switching !== 'boolean'))
+      throw responseError(list);
+    if (api?.getState && initialState === stateRevision && (!state?.state || state.ok === false))
+      throw responseError(state);
+    accounts = list || { accounts: [], switching: false };
+    if (state && initialState === stateRevision) snapshot = state;
+    activity = '';
+    if (accounts.switching && ['needs_connection', 'blocked'].includes(snapshot.state)) receiveState(snapshot);
+    else {
+      resetAccountForm();
+      respectRetryAfter(renewalWait, snapshot.retryAfterMs);
+      if (accounts.switching || choosingFromRecovery) showLoginPrompt(accounts.switching && snapshot.error);
+      presentState();
     }
-    passwordInput.setAttribute('autocomplete', registration ? 'new-password' : 'current-password');
-    passwordInput.value = '';
-    codeInput.value = '';
-    setPasswordVisible(false);
-    setStatus('');
+    if (!loginCard.hidden && !get('licenseFields').hidden) form.focusEntry();
+  } catch (error) {
+    if (request !== revision) return;
+    activity = '';
+    pageFailure = 'load';
+    syncControls();
+    showError(error?.code, '读取本机账号');
+    retryButton.focus();
   }
+}
 
-  function setPasswordVisible(visible) {
-    const label = visible ? '隐藏密码' : '显示密码';
-    passwordInput.type = visible ? 'text' : 'password';
-    passwordToggle.setAttribute('aria-label', label);
-    passwordToggle.setAttribute('aria-pressed', String(visible));
-    passwordToggle.title = label;
-    passwordIcon.setAttribute('href', `/img/shared/password-visibility.svg#${visible ? 'eye-off' : 'eye'}`);
+function waitForNavigation(message) {
+  activity = 'handoff';
+  form.clearSecrets();
+  syncControls();
+  setStatus(message, 'loading');
+}
+
+async function submit(event) {
+  event.preventDefault();
+  if (activity || submitButton.hidden || submitButton.disabled) return;
+  const { input, quick, error, field } = form.submission();
+  if (error) {
+    setStatus(error, 'error');
+    field.focus();
+    return;
   }
-
-  function render(snapshot = {}, operation = '') {
-    const state = String(snapshot.state || 'needs_activation');
-    updateLink.hidden = snapshot.error !== 'BUILD_NOT_ALLOWED';
-    licenseState = state;
-    if (state === 'authorizing' || state === 'authorized') showSavedAuthorizationNotice = false;
-    if (state !== 'authorized') returnedToLogin = false;
-    if (state === 'authorized' && !returnedToLogin) {
-      showGiftCatalogInitialization();
-      loadGiftCatalogState();
-      return;
-    }
-    loginCard.hidden = false;
-    initializationCard.hidden = true;
-    const isAuthorizing = state === 'authorizing' || busy;
-    submitButton.disabled = isAuthorizing || !canActivate;
-    retryButton.hidden = !(state === 'needs_connection' || state === 'blocked' || state === 'authorized');
-    retryButton.textContent = state === 'authorized' ? '继续准备' : state === 'blocked' ? '重新验证' : '重试连接';
-    retryButton.disabled = isAuthorizing;
-    if (state === 'authorized') setStatus('本机授权已通过，可继续准备。', 'good');
-    else if (state === 'checking') setStatus('正在检查本机设备授权…', 'loading');
-    else if (state === 'authorizing') setStatus('正在验证账号与本机授权，请稍候…', 'loading');
-    else if (state === 'needs_connection') setStatus(connectionErrorMessage(snapshot.error), 'error');
-    else if (state === 'blocked' && snapshot.error === 'DEVICE_REVOKED' && showSavedAuthorizationNotice)
-      setStatus('本机保留的旧设备授权已撤销，请获取新的短效登录码后重新登录。');
-    else if (state === 'blocked') setStatus(errorMessage(snapshot.error, operation), 'error');
-    else if (snapshot.error) setStatus(errorMessage(snapshot.error, operation), 'error');
+  const request = ++revision;
+  const useLogin = !form.registration && typeof api.login === 'function';
+  activity = 'login';
+  syncControls();
+  setStatus('正在验证账号与本机授权…', 'loading');
+  let result;
+  try {
+    // Older preloads only expose activate. The legacy form requires an administrator code.
+    result = useLogin ? await api.login(input) : await api.activate(input);
+  } catch (error) {
+    result = { ok: false, error: error?.code };
   }
-
-  function showGiftCatalogInitialization() {
-    loginCard.hidden = true;
-    initializationCard.hidden = false;
+  if (request !== revision) return;
+  activity = '';
+  syncControls();
+  if (useLogin && result?.ok === true && result.step === 'code_required') {
+    setStatus(form.requireCode(result), result.codeError ? 'error' : '');
+    return;
   }
-
-  function renderGiftCatalogState(snapshot = {}) {
-    if (licenseState !== 'authorized' || returnedToLogin) return;
-    showGiftCatalogInitialization();
-    const catalogStatus =
-      snapshot?.ok === false && snapshot?.status !== 'ready' ? 'error' : String(snapshot.status || 'required');
-    const percent = Math.min(100, safeCount(snapshot.percent));
-    initializationProgress.value = percent;
-    initializationPercent.textContent = `${percent}%`;
-    initializationRetryButton.hidden = catalogStatus !== 'error';
-    initializationRetryButton.disabled = catalogStatus !== 'error';
-    initializationBackButton.hidden = catalogStatus !== 'error';
-    initializationCard.setAttribute(
-      'aria-busy',
-      catalogStatus === 'ready' || catalogStatus === 'error' ? 'false' : 'true',
-    );
-
-    if (catalogStatus === 'error') {
-      initializationHeading.textContent = '准备未完成';
-      setInitializationStatus(catalogErrorMessage(snapshot.error), 'error');
-      return;
-    }
-    if (catalogStatus === 'ready') {
-      initializationHeading.textContent = '准备完成，正在进入 LIRA';
-      setInitializationStatus('');
-      return;
-    }
-
-    initializationHeading.textContent = '正在为你准备直播工具';
-    setInitializationStatus('');
+  if (result?.ok === true && result.step === 'relaunch') {
+    waitForNavigation(`正在打开「${input.accountName}」的工作区…`);
+    return;
   }
-
-  function setInitializationStatus(message, tone) {
-    initializationStatus.textContent = message;
-    initializationStatus.hidden = !message;
-    initializationStatus.className = `license-status license-initialization-status${tone ? ` ${tone}` : ''}`;
+  if (result?.ok === true && (useLogin ? result.step === 'authorized' : result.state === 'authorized')) {
+    admittedAccount = input.accountName;
+    accounts = { ...accounts, switching: false };
+    form.setAccounts(accounts, input.accountName);
+    returnedToLogin = choosingFromRecovery = false;
+    clearTimeout(renewalWait.timer);
+    renewalWait.timer = null;
+    renewalWait.until = 0;
+    snapshot = { state: 'authorized', streamer: { accountName: input.accountName } };
+    presentState();
+    return;
   }
-
-  function catalogErrorMessage(code) {
-    const value = String(code || '');
-    if (value === 'CATALOG_INVALID' || value === 'REMOTE_CATALOG_SCHEMA_UNSUPPORTED')
-      return '当前版本的 LIRA 无法读取礼物目录，请联系管理员。';
-    if (
-      value === 'REMOTE_CATALOG_NOT_READY' ||
-      value === 'REMOTE_CATALOG_EMPTY' ||
-      value === 'NETWORK_UNAVAILABLE' ||
-      value === 'REQUEST_TIMEOUT' ||
-      /^HTTP_(429|5\d\d)$/.test(value)
-    )
-      return '暂时无法完成准备，请检查网络后重试。';
-    return '准备失败，请重试或返回登录。';
+  const reason = result?.error;
+  if (!choosingFromRecovery && !useLogin && result?.state === 'blocked') {
+    snapshot = result;
+    syncControls();
   }
-
-  function safeCount(value) {
-    const number = Number(value);
-    return Number.isSafeInteger(number) && number >= 0 ? number : 0;
+  let message = licenseErrorMessage(reason, form.registration ? '注册' : '登录', form.codeName());
+  if (reason === 'LOGIN_CONTEXT_CHANGED' || reason === 'DEVICE_KEY_ALREADY_REGISTERED') {
+    form.setMode(false, input.accountName);
+    form.focusEntry();
   }
+  const grantRejected = ['PASSWORD_REQUIRED', 'REMEMBERED_LOGIN_INVALID', 'INVALID_CREDENTIALS'].includes(reason);
+  if (quick && (grantRejected || ['DEVICE_KEY_MISSING', 'DEVICE_KEY_MISMATCH', 'DEVICE_HARDWARE_UNSUPPORTED'].includes(reason))) {
+    form.requirePassword();
+    if (grantRejected) message = '快捷登录已失效，请输入此账号的密码。';
+    get('licensePassword').focus();
+  } else if (reason === 'INVALID_CREDENTIALS') get('licensePassword').focus();
+  setStatus(message, 'error', reason);
+  loginWait.message = message;
+  loginWait.code = reason;
+  respectRetryAfter(loginWait, result?.retryAfterMs);
+}
 
-  function finishBusy() {
-    busy = false;
-    submitButton.disabled = !canActivate;
-    retryButton.disabled = false;
-  }
-
-  async function loadState() {
-    if (!api?.getState) return;
-    try {
-      render(await api.getState());
-    } catch (_) {
-      setStatus(errorMessage('NETWORK_UNAVAILABLE'), 'error');
-    }
-  }
-
-  async function loadGiftCatalogState() {
-    if (!api?.getGiftCatalogState) {
-      renderGiftCatalogState({
-        status: 'error',
-        phase: 'error',
-        error: 'CATALOG_INITIALIZATION_UNAVAILABLE',
-      });
-      return;
-    }
-    try {
-      renderGiftCatalogState(await api.getGiftCatalogState());
-    } catch (_) {
-      renderGiftCatalogState({
-        status: 'error',
-        phase: 'error',
-        error: 'NETWORK_UNAVAILABLE',
-      });
-    }
-  }
-
-  async function activate(event) {
-    event.preventDefault();
-    if (busy) return;
-    const validationError = validate();
-    if (validationError) {
-      setStatus(validationError, 'error');
-      return;
-    }
-    busy = true;
-    render({ state: 'authorizing' });
-    try {
-      const result = await api?.activate?.({
-        accountName: accountInput.value,
-        password: passwordInput.value,
-        activationCode: codeInput.value,
-      });
-      if (result?.ok) {
-        passwordInput.value = '';
-        codeInput.value = '';
-        setPasswordVisible(false);
-        render(result);
-      } else {
-        render(result || { state: 'needs_activation' }, registration ? '注册' : '登录');
-      }
-    } catch (_) {
-      setStatus(errorMessage('NETWORK_UNAVAILABLE'), 'error');
-    } finally {
-      finishBusy();
-    }
-  }
-
-  async function retry() {
-    if (busy) return;
-    if (licenseState === 'authorized') return retryGiftCatalog();
-    if (!api?.retry) return;
-    showSavedAuthorizationNotice = false;
-    busy = true;
-    render({ state: 'checking' });
-    try {
-      const result = await api.retry();
-      render(result);
-    } catch (_) {
-      setStatus(errorMessage('NETWORK_UNAVAILABLE'), 'error');
-    } finally {
-      finishBusy();
-    }
-  }
-
-  async function retryGiftCatalog() {
-    if (initializationBusy || licenseState !== 'authorized' || !api?.retryGiftCatalog) return;
-    initializationBusy = true;
+function retry() {
+  if (activity) return;
+  if (pageFailure === 'return') return cancelSwitch();
+  if (pageFailure === 'load') return initialize();
+  if (returnedToLogin && snapshot.state === 'authorized') {
     returnedToLogin = false;
-    initializationRetryButton.disabled = true;
-    renderGiftCatalogState({ status: 'running', phase: 'catalog' });
-    try {
-      renderGiftCatalogState(await api.retryGiftCatalog());
-    } catch (_) {
-      renderGiftCatalogState({
-        status: 'error',
-        phase: 'error',
-        error: 'NETWORK_UNAVAILABLE',
-      });
-    } finally {
-      initializationBusy = false;
+    loginCard.hidden = true;
+    return preparation.retry();
+  }
+  return reconnect(api?.retry);
+}
+
+async function reconnect(method) {
+  if (!method || activity || renewalWait.until > Date.now() || accounts.switching || choosingFromRecovery) return;
+  const request = ++revision;
+  const initialState = stateRevision;
+  activity = 'retry';
+  syncControls();
+  setStatus(activeName() ? `正在重新连接「${activeName()}」…` : '正在检查本机设备授权…', 'loading');
+  try {
+    const result = await method();
+    if (request !== revision) return;
+    activity = '';
+    if (initialState !== stateRevision) presentState();
+    else if (result?.state) receiveState(result);
+    else throw responseError(result);
+  } catch (error) {
+    if (request !== revision) return;
+    activity = '';
+    syncControls();
+    if (initialState === stateRevision) showError(error?.code, '重新验证账号');
+  }
+}
+
+function returnToLogin() {
+  returnedToLogin = true;
+  form.setMode(false, activeName() || undefined);
+  presentState();
+  retryButton.focus();
+}
+
+async function cancelSwitch() {
+  if (activity && activity !== 'login') return;
+  const request = ++revision;
+  form.setMode(false);
+  if (choosingFromRecovery && !accounts.switching && !activity) {
+    choosingFromRecovery = false;
+    presentState();
+    get('licenseChooseAccount').focus();
+    return;
+  }
+  activity = 'cancel';
+  syncControls();
+  try {
+    // Only the canceled switch returns to the account tab on this window's original origin.
+    window.sessionStorage?.setItem('lira.returnToAccountSettings', '1');
+    const result = await api.cancelAccountSwitch();
+    if (request !== revision) return;
+    if (result?.ok !== true) throw responseError(result);
+    stateDuringCancel = null;
+    pageFailure = '';
+    waitForNavigation('正在返回原账号…');
+  } catch (error) {
+    if (request !== revision) return;
+    window.sessionStorage?.removeItem('lira.returnToAccountSettings');
+    activity = '';
+    if (error?.code === 'ACCOUNT_RETURN_PAGE_UNAVAILABLE') pageFailure = 'return';
+    syncControls();
+    showError(error?.code, '返回原账号');
+    if (stateDuringCancel) {
+      const latest = stateDuringCancel;
+      stateDuringCancel = null;
+      receiveState(latest);
     }
+    if (pageFailure === 'return') retryButton.focus();
   }
+}
 
-  function returnToLogin() {
-    returnedToLogin = true;
-    passwordInput.value = '';
-    codeInput.value = '';
-    setPasswordVisible(false);
-    render({ state: licenseState });
+async function logoutFromRecovery() {
+  if (activity || !canLeaveRecovery()) return;
+  const request = ++revision;
+  activity = 'logout';
+  syncControls();
+  try {
+    const confirmed = await showConfirmationDialog({
+      title: `退出此电脑上的 LIRA 账号「${activeName()}」？`,
+      description: '退出后，本机会等待你重新输入密码，恢复联网时也会停在账号选择页。用户名、已保存的数据和设备授权会保留。',
+      confirmLabel: '退出登录',
+      cancelLabel: '取消',
+      variant: 'caution',
+    });
+    if (request !== revision) return;
+    if (confirmed) {
+      const result = await api.logout();
+      if (request !== revision) return;
+      if (result?.ok !== true) throw responseError(result);
+      admittedAccount = '';
+      form.clearSecrets();
+      await initialize();
+      return;
+    }
+  } catch (error) {
+    if (request !== revision) return;
+    showError(error?.code, '退出登录');
   }
+  activity = '';
+  syncControls();
+  recoveryLogout.focus();
+}
 
-  form?.addEventListener('submit', activate);
-  loginModeButton?.addEventListener('click', () => setAccountMode(false));
-  registerModeButton?.addEventListener('click', () => setAccountMode(true));
-  passwordToggle?.addEventListener('click', () => setPasswordVisible(passwordInput.type === 'password'));
-  retryButton?.addEventListener('click', retry);
-  initializationRetryButton?.addEventListener('click', retryGiftCatalog);
-  initializationBackButton?.addEventListener('click', returnToLogin);
-  document
-    .getElementById('licenseMinimizeBtn')
-    ?.addEventListener('click', () => window.songAssistantDesktop?.minimizeWindow?.());
-  maximizeButton?.addEventListener('click', () => window.songAssistantDesktop?.maximizeWindow?.());
-  document
-    .getElementById('licenseCloseBtn')
-    ?.addEventListener('click', () => window.songAssistantDesktop?.closeWindow?.());
-  if (maximizeButton && window.songAssistantDesktop?.onWindowMaximized) {
-    unsubscribeWindowMaximized = window.songAssistantDesktop.onWindowMaximized((isMaximized) => {
-      maximizeButton.dataset.maximized = String(isMaximized);
-      maximizeButton.title = isMaximized ? '还原' : '最大化';
-      maximizeButton.setAttribute('aria-label', maximizeButton.title);
-    });
-  }
-  if (api?.onStateChanged)
-    unsubscribe = api.onStateChanged((snapshot) => {
-      render(snapshot);
-    });
-  if (api?.onGiftCatalogStateChanged) unsubscribeGiftCatalog = api.onGiftCatalogStateChanged(renderGiftCatalogState);
-  window.addEventListener('pagehide', () => {
-    unsubscribeWindowMaximized();
-    unsubscribeGiftCatalog();
-    unsubscribe();
+async function forgetAccount() {
+  const account = form.selected();
+  if (activity || !account || !api?.forgetAccount) return;
+  const request = ++revision;
+  activity = 'forget';
+  syncControls();
+  const confirmed = await showConfirmationDialog({
+    title: `忘记此电脑上的「${account.accountName}」？`,
+    description: account.current
+      ? '这也会退出当前账号，停止其本机直播组件输出。已保存的数据和设备授权会保留。'
+      : '将移除此电脑上记住的用户名和快捷登录。重新输入账号和密码后，可打开已保存的数据。',
+    confirmLabel: account.current ? '退出并忘记' : '忘记此账号',
+    variant: 'caution',
   });
-  // The page CSP blocks native submission even if this script cannot initialize.
-  if (form && submitButton) {
-    submitButton.disabled = !canActivate;
-    setStatus(canActivate ? '' : '激活功能未就绪，请重启 LIRA 后重试。');
+  if (request !== revision) return;
+  activity = '';
+  if (!confirmed) {
+    syncControls();
+    get('licenseForgetAccount').focus();
+    return;
   }
-  loadState();
-})();
+  activity = 'forget';
+  form.clearSecrets();
+  try {
+    const result = await api.forgetAccount({ accountName: account.accountName });
+    if (request !== revision) return;
+    if (result?.ok !== true) throw responseError(result);
+    if (result?.step === 'relaunch') return waitForNavigation('正在打开账号选择页…');
+    if (account.current) {
+      admittedAccount = '';
+      choosingFromRecovery = returnedToLogin = false;
+    }
+    setStatus('');
+    await initialize();
+  } catch (error) {
+    if (request !== revision) return;
+    activity = '';
+    form.setMode(false);
+    syncControls();
+    showError(error?.code, '忘记此账号');
+  }
+}
+
+get('licenseForm').addEventListener('submit', submit);
+retryButton.addEventListener('click', retry);
+recoveryLogout.addEventListener('click', logoutFromRecovery);
+cancelButton.addEventListener('click', cancelSwitch);
+get('licenseForgetAccount').addEventListener('click', forgetAccount);
+get('licenseChooseAccount').addEventListener('click', () => {
+  choosingFromRecovery = true;
+  form.setMode(false, activeName());
+  showLoginPrompt();
+  presentState();
+  form.focusEntry();
+});
+window.addEventListener('online', () => {
+  if (recoveryView() && snapshot.state === 'needs_connection') void reconnect(api?.resumeConnection);
+});
+
+const desktop = window.songAssistantDesktop;
+const maximizeButton = get('licenseMaximizeBtn');
+get('licenseMinimizeBtn').addEventListener('click', () => desktop?.minimizeWindow?.());
+maximizeButton.addEventListener('click', () => desktop?.maximizeWindow?.());
+get('licenseCloseBtn').addEventListener('click', () => desktop?.closeWindow?.());
+const stopMaximized = desktop?.onWindowMaximized?.(maximized => {
+  maximizeButton.dataset.maximized = String(maximized);
+  maximizeButton.title = maximized ? '还原' : '最大化';
+  maximizeButton.setAttribute('aria-label', maximizeButton.title);
+});
+const stopState = api?.onStateChanged?.(receiveState);
+window.addEventListener('pagehide', () => {
+  disposed = true;
+  revision++;
+  clearTimeout(renewalWait.timer);
+  clearTimeout(loginWait.timer);
+  form.clearSecrets();
+  preparation.hide();
+  preparation.dispose?.();
+  stopState?.();
+  stopMaximized?.();
+});
+void initialize();

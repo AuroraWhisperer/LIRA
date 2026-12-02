@@ -2,6 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { ACCOUNT_SWITCH_PAGE } = require('../shared/admin-page-paths');
 const { getClientTheme: resolveClientTheme } = require('../shared/client-theme');
 const { DEFAULT_CLIENT_FONT_ID, isClientFontId } = require('../../public/js/shared/client-font-theme.js');
 const { composeAdminHtml, isAdminPageRoute } = require('./admin-page');
@@ -29,7 +30,8 @@ const STATIC_ROUTES = new Map([
   ...Object.entries(OVERLAY_PAGES).map(([scope, file]) => [`/${scope}`, `pages/overlays/${file}`]),
 ]);
 
-function servePageOrAsset(publicDir, req, res, requestUrl, sessionToken, beginPlaybackSnapshotSession, getClientTheme, fontLibraryEnabled = false, getClientFont) {
+function servePageOrAsset(publicDir, req, res, requestUrl, sessionToken, beginPlaybackSnapshotSession,
+  { getClientTheme, getClientFont, isLicenseAuthorized, fontLibraryEnabled } = {}) {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     sendJson(res, 405, {
       ok: false,
@@ -81,7 +83,8 @@ function servePageOrAsset(publicDir, req, res, requestUrl, sessionToken, beginPl
       body = Buffer.from(body.toString('utf8').replace('</head>',
         '<script type="module" src="/js/shared/font-library-loader.js"></script>\n</head>'));
     }
-    if (isAdminPage || relativePath === 'pages/component-preview.html' || relativePath === 'pages/gift-audit.html') {
+    const accountSwitch = requestUrl.pathname + requestUrl.search === ACCOUNT_SWITCH_PAGE && isLicenseAuthorized?.();
+    if (accountSwitch || isAdminPage || relativePath === 'pages/component-preview.html' || relativePath === 'pages/gift-audit.html') {
       const theme = resolveClientTheme(getClientTheme?.());
       const saved = getClientFont?.();
       const fontId = isClientFontId(saved) ? saved : DEFAULT_CLIENT_FONT_ID;
@@ -95,6 +98,7 @@ function servePageOrAsset(publicDir, req, res, requestUrl, sessionToken, beginPl
       body = Buffer.from(
         cleanedHtml.replace(
           '</head>',
+          (accountSwitch ? '<link rel="stylesheet" href="/css/license/client-appearance.css" />\n' : '') +
           '<script type="module" src="/js/shared/client-theme-runtime.js"></script>\n<script type="module" src="/js/shared/client-font-runtime.js"></script>\n</head>',
         ),
       );

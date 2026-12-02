@@ -90,6 +90,10 @@
   color: #ec4141;
 }
 
+.playback-page:has(#playbackSourceKugouTab.active) .playback-home-icon {
+  color: #147ad6;
+}
+
 .playback-home-icon svg {
   width: 32px;
   height: 32px;

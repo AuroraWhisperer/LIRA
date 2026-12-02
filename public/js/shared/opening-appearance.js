@@ -15,7 +15,26 @@ export const MOONLIT_OPENING_DEFAULTS = Object.freeze({
   quality: 'normal', showNotes: true, showEq: true,
 });
 
+export const BUNNY_OPENING_FIELDS = Object.freeze({
+  bunnyPet: { label: '进度宠物', type: 'select', default: 'rabbit',
+    options: { rabbit: '小兔', cat: '奶油猫', dog: '垂耳犬', custom: '自定义素材' } },
+  bunnyLogo: { label: '中间名牌', type: 'select', default: 'none',
+    options: { none: '留空', custom: '自定义素材' } },
+  bunnyPetGreen: { label: '进度宠物去绿幕', type: 'checkbox', default: false },
+  bunnyLogoGreen: { label: '名牌去绿幕', type: 'checkbox', default: false },
+  bunnyLogoX: { label: '水平位置（%）', type: 'number', default: 50, min: 0, max: 100, step: 0.01 },
+  bunnyLogoY: { label: '垂直位置（%）', type: 'number', default: 32.22, min: 0, max: 100, step: 0.01 },
+  bunnyLogoScale: { label: '名牌缩放（%）', type: 'number', default: 100, min: 10, max: 250, step: 1 },
+  bunnyLogoAngle: { label: '名牌旋转（°）', type: 'number', default: 0, min: -180, max: 180, step: 1 },
+});
+
+export const BUNNY_OPENING_DEFAULTS = Object.freeze({
+  ...Object.fromEntries(Object.entries(BUNNY_OPENING_FIELDS).map(([key, field]) => [key, field.default])),
+  bunnyPetUrl: '', bunnyLogoUrl: '',
+});
+
 export function openingAppearanceFields(style) {
+  if (style === 'bunny-loading') return BUNNY_OPENING_FIELDS;
   return Object.fromEntries(Object.entries(OPENING_APPEARANCE_FIELDS).filter(([key]) =>
     !(style !== 'moonlit-fan' && ['showNotes', 'showEq'].includes(key))
     && !(style === 'pixel-cassette' && ['title', 'subtitle', 'name', 'footer', 'trackMotion'].includes(key))
@@ -31,9 +50,14 @@ export function resolveOpeningAppearance(data, appearance = {}) {
   const style = appearance.resourceStyle?.preset === 'moonlit-opening' ? 'moonlit-fan'
     : appearance.style === 'original' || !appearance.style ? data?.style : appearance.style;
   const source = styles?.[style] || base;
+  if (style === 'bunny-loading') {
+    const own = Object.fromEntries(Object.keys(BUNNY_OPENING_FIELDS)
+      .filter(key => Object.hasOwn(appearance, key)).map(key => [key, appearance[key]]));
+    return { ...BUNNY_OPENING_DEFAULTS, ...source, ...own, style, enabled: data?.enabled, audio: 'none', audioUrl: '' };
+  }
   const own = Object.fromEntries(Object.keys(OPENING_APPEARANCE_FIELDS)
     .filter(key => Object.hasOwn(appearance, key)).map(key => [key, appearance[key]]));
   return { ...base, ...source, ...(appearance.resourceStyle ? { ...MOONLIT_OPENING_DEFAULTS,
     audio: 'none', audioUrl: '', characterUrl: '', pixelCharacterUrl: '' } : {}), ...own, style,
-    enabled: data?.enabled, ...(data?.audio === 'none' ? { audio: 'none' } : {}) };
+    enabled: data?.enabled, ...(data?.previewMuted ? { audio: 'none' } : {}) };
 }

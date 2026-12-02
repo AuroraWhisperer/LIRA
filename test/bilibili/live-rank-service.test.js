@@ -79,6 +79,9 @@ test('a versioned read receives the three completed boards while the area reques
   t.mock.timers.tick(59500); await settle();
   const partial = read(first.version);
   assert.deepEqual(partial.boards?.map(board => board.current.score), [2, 2, 2, 1]);
+  assert.ok(first.boards[3].version);
+  assert.equal(partial.boards[3].version, first.boards[3].version);
+  assert.notEqual(partial.boards[0].version, first.boards[0].version);
   assert.equal(read(partial.version).unchanged, true);
   score = 3;
   t.mock.timers.tick(500); await settle();
@@ -86,7 +89,9 @@ test('a versioned read receives the three completed boards while the area reques
   assert.deepEqual(next.boards?.map(board => board.current.score), [3, 3, 3, 1]);
   assert.equal(f.calls.filter(call => call.id === 'popular-area').length, 2);
   area.resolve(2); await settle();
-  assert.equal(read(next.version).boards[3].current.score, 2);
+  const completed = read(next.version);
+  assert.equal(completed.boards[3].current.score, 2);
+  assert.notEqual(completed.boards[3].version, next.boards[3].version);
 });
 
 test('many consumers share exactly two four-board fetches per second, then stop when idle', async t => {

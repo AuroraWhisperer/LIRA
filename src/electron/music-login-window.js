@@ -7,22 +7,53 @@ const {
   MUSIC_LOGIN_CONFIG,
   normalizeMusicPlatform,
   persistMusicCookieSnapshot,
+  prepareKugouLoginWindow,
   getMusicAuthState,
   getMusicSessionState,
 } = require('./music-auth-manager');
 const { openLoginWindow } = require('./login-window');
+const { restrictKugouLoginWindow } = require('./kugou-music-auth');
 
 async function loginMusicAccount(mainWindow, platform, dataDir, { signal, writeLog } = {}) {
   platform = normalizeMusicPlatform(platform);
   const config = MUSIC_LOGIN_CONFIG[platform];
-  const result = await openLoginWindow({
-    BrowserWindow, shell, config, mainWindow, title: `登录${config.name}`, signal, scope: 'music',
+  const reservation = platform === 'kugou' && !signal?.aborted ? await prepareKugouLoginWindow(dataDir, signal) : null;
+  let kugouWindow;
+  let normalClose = false;
+  let sessionCheck;
+  let closeSave;
+  const completion = openLoginWindow({
+    BrowserWindow, config, mainWindow, title: `登录${config.name}`, signal, scope: 'music',
+    // The QR window must not hand even a rejected login URL to the system browser.
+    shell: platform === 'kugou' ? { openExternal() {} } : shell,
+    onWindowReady: platform === 'kugou' ? win => {
+      kugouWindow = win;
+      win.on('close', () => { normalClose = true; });
+      restrictKugouLoginWindow(win, mainWindow, reservation?.dispose);
+    } : undefined,
+    onEvent: event => { if (event === 'load-failed') reservation?.dispose(); },
     writeLog: (scope, details) => writeLog?.(scope, scope === 'music-login-load-failure' ? { platform, ...details } : details),
-    persistCookies: () => persistMusicCookieSnapshot(platform, dataDir),
-    getSessionState: () => getMusicSessionState(platform),
+    // Commit once at close, after the official page can no longer change the signed-in account.
+    async persistCookies() {
+      if (!kugouWindow) return persistMusicCookieSnapshot(platform, dataDir);
+      if (!kugouWindow.isDestroyed() || signal?.aborted) return null;
+      if (normalClose && sessionCheck) await sessionCheck;
+      return closeSave ??= persistMusicCookieSnapshot(platform, dataDir, normalClose ? reservation?.cancelAnonymous : undefined);
+    },
+    getSessionState() {
+      const read = getMusicSessionState(platform);
+      if (reservation) sessionCheck = read.then(state => {
+        if (state.keyCookieNames.includes('KuGoo')) reservation.dispose();
+      }, reservation.dispose);
+      return read;
+    },
     getAuthState: () => getMusicAuthState(platform, dataDir),
   });
-  return { platform, ...result };
+  try {
+    return { platform, ...await completion };
+  } finally {
+    reservation?.dispose();
+  }
 }
 
 module.exports = { loginMusicAccount };

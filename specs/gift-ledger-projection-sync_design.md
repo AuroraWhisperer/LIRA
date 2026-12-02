@@ -257,8 +257,23 @@ complete or report complete statistics.
 Retryable HTTP/SSE failures preserve authorization and projection state. Valid
 `Retry-After` delta-seconds or HTTP-date values reach the recovery scheduler, which
 waits at least the greater of its bounded exponential delay and the server's
-requested delay. The local 60-second backoff cap does not shorten a server minimum;
-invalid headers use the ordinary bounded backoff.
+requested delay. The local 60-second backoff cap applies to the client delay only.
+All three HTTP-date forms use GMT. Invalid headers use the ordinary bounded backoff.
+
+When a cursor pull on a validated live stream times out or loses its connection,
+the first retry keeps that stream open and reads from the durable cursor after
+one second. The projection stays partial until HTTP catch-up succeeds. A second
+transport failure takes the full recovery path with increasing backoff. If the
+stream itself closes, its reconnect deadline governs the next catch-up. Concurrent
+HTTP and stream failures for the same source preserve the later retry deadline.
+The large-gift notification's baseline cursor observes and can extend that deadline.
+A validated page already in flight may commit during the wait. The next cursor
+request uses that committed cursor after the deadline. An expired cursor or an SSE
+handshake with a different epoch schedules one rebuild after the deadline, including
+the projection reset. A handshake that invalidates an in-flight page discards that
+page and triggers recovery even when no further stream event arrives.
+Repeated short-lived streams back off from one to sixty seconds across successful
+cursor reads. A stream that stays open for sixty seconds resets this stream backoff.
 
 ## Server-Linked Clear Contract
 

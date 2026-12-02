@@ -233,7 +233,12 @@
           <div class="client-settings-card client-account-card">
             <div class="client-account-identity">
               <div class="client-account-primary">
-                <span id="licenseAccountAvatar" class="client-account-avatar" aria-hidden="true">L</span>
+                <button id="licenseAccountAvatar" class="client-account-avatar" type="button" aria-label="更换账号头像" title="更换账号头像" aria-haspopup="dialog" aria-controls="accountAvatarDialog" disabled>
+                  <img id="licenseAccountAvatarImage" src="/img/account-avatars/fox.webp" width="46" height="46" loading="lazy" alt="">
+                  <svg class="client-account-avatar-edit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <use href="/img/admin/workbench-icons.svg#pencil"></use>
+                  </svg>
+                </button>
                 <div class="client-account-meta">
                   <div class="client-account-title-line">
                     <strong id="licenseAccountName" class="client-account-name">正在读取…</strong>
@@ -245,9 +250,14 @@
                   </div>
                 </div>
               </div>
-              <button id="licensePasswordHelpToggle" type="button" class="secondary client-settings-action client-settings-action--compact" aria-expanded="false" aria-controls="licensePasswordHelp">忘记密码？</button>
+              <div class="client-account-actions">
+                <button id="licenseOpenSwitcher" type="button" class="secondary client-settings-action client-settings-action--compact" hidden>切换账号</button>
+                <button id="licenseLogout" type="button" class="secondary client-settings-action client-settings-action--compact" hidden>退出登录</button>
+                <button id="licensePasswordHelpToggle" type="button" class="secondary client-settings-action client-settings-action--compact" aria-expanded="false" aria-controls="licensePasswordHelp">忘记密码？</button>
+              </div>
             </div>
-            <div id="licensePasswordHelp" class="client-settings-fold">
+            <p id="licenseAccountActionStatus" class="client-account-help-note" role="status" aria-live="polite" hidden></p>
+            <div id="licensePasswordHelp" class="client-settings-fold" inert>
               <div class="client-settings-fold-inner">
                 <p class="client-account-help-note">忘记 LIRA 密码请联系管理员重置；B 站账号密码请通过 B 站官方找回。</p>
               </div>
@@ -310,6 +320,29 @@
       <!-- admin-fragment: pages/admin/toolbox/desktop-update.html -->
     </div>
   </div>
+  <dialog id="accountAvatarDialog" class="account-avatar-dialog" aria-labelledby="accountAvatarTitle" aria-describedby="accountAvatarScope">
+    <header class="account-avatar-heading">
+      <img id="accountAvatarPreview" width="64" height="64" alt="所选头像预览">
+      <div>
+        <h2 id="accountAvatarTitle">更换账号头像</h2>
+        <p id="accountAvatarScope">显示在本机的账号选择页和设置页。</p>
+      </div>
+    </header>
+    <fieldset id="accountAvatarPresets">
+      <legend>预设头像</legend>
+      <div id="accountAvatarOptions" class="account-avatar-options"></div>
+    </fieldset>
+    <div class="account-avatar-upload">
+      <button id="accountAvatarUpload" type="button" class="secondary client-settings-action client-settings-action--compact" aria-describedby="accountAvatarFileHint">选择本机图片</button>
+      <input id="accountAvatarFile" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" hidden>
+      <p id="accountAvatarFileHint">PNG、JPEG 或 WebP，最大 8 MB。图片将居中裁为正方形。</p>
+    </div>
+    <p id="accountAvatarStatus" class="account-avatar-status" role="status"></p>
+    <footer class="account-avatar-actions">
+      <button id="accountAvatarCancel" type="button" class="secondary client-settings-action">取消</button>
+      <button id="accountAvatarSave" type="button" class="primary client-settings-action">保存头像</button>
+    </footer>
+  </dialog>
   <dialog id="licenseAgreementDialog" class="license-agreement-dialog" aria-labelledby="licenseAgreementDialogTitle">
     <div class="license-agreement-header">
       <h2 id="licenseAgreementDialogTitle">LIRA 用户协议</h2>

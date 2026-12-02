@@ -27,6 +27,21 @@ test('clock overlay script never writes markup through innerHTML', () => {
   assert.doesNotMatch(read('public', 'js', 'overlays', 'clock.js'), /innerHTML/);
 });
 
+test('clock reads fall back per stored JSON field and omit fields missing from older settings', () => {
+  const legacy = getClockConfig({});
+  assert.ok(!Object.hasOwn(legacy, 'styleOptions') && !Object.hasOwn(legacy, 'styleParameters'));
+
+  const badOptions = getClockConfig({ clockStyleOptions: '{"peach":{"unknown":true}}',
+    clockStyleParameters: '{"peach":{"shadow":{"x":-0,"opacity":25}}}' });
+  assert.deepEqual(badOptions.styleOptions, getClockConfig({ clockStyleOptions: '{}' }).styleOptions);
+  assert.equal(badOptions.styleParameters.peach.shadow.x, 0);
+  assert.equal(badOptions.styleParameters.peach.shadow.opacity, 25);
+
+  const badParameters = getClockConfig({ clockStyleOptions: '{"peach":{"showDate":false}}', clockStyleParameters: '{' });
+  assert.equal(badParameters.showDate, false);
+  assert.deepEqual(badParameters.styleParameters, {});
+});
+
 test('clock settings are persisted through validated keys and exposed by the clock page read-only capability', async () => {
   assert.equal(cleanClockLabel('\u0000  今晚   一起值班  '), '今晚 一起值班');
   assert.equal(cleanClockLabel('abcdefghijklmnopq'), 'abcdefghijklmnop');

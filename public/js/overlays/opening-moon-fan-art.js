@@ -9,6 +9,8 @@ const FAN_START = -2.79;
 const FAN_END = -0.35;
 const FAN_SLICES = 22;
 const INK = '#253553';
+const COPY_FONT_FAMILY = /^["']?(KaiTi|STKaiti|SimSun|Songti SC|serif)["']?$/i;
+const COPY_FACE_FIELDS = ['family', 'status', 'style', 'weight', 'stretch', 'unicodeRange', 'sizeAdjust', 'featureSettings', 'variationSettings'];
 
 function smooth(start, end, value) {
   const x = Math.max(0, Math.min(1, (value - start) / (end - start)));
@@ -81,7 +83,7 @@ function createMoonMaterials() {
     p.stroke();
     petals.push(petal);
   }
-  return { mist, petals, ribbon: surface(WIDTH / 2, HEIGHT / 2) };
+  return { mist, petals, ribbon: surface(WIDTH / 2, HEIGHT / 2), textLayouts: new Map(), copyFaces: [] };
 }
 
 function imageAt(ctx, image, x, y, width) {
@@ -342,11 +344,17 @@ function drawPetals(ctx, materials, frame, quality) {
   ctx.restore();
 }
 
-function trackedText(ctx, text, x, y, spacing, maxWidth = Infinity) {
-  const chars = Array.from(text);
-  const widths = chars.map(char => ctx.measureText(char).width);
-  const total = widths.reduce((sum, width) => sum + width, 0)
-    + Math.max(0, chars.length - 1) * spacing;
+function trackedText(ctx, layouts, field, text, x, y, spacing, maxWidth) {
+  if (!text) return;
+  let layout = layouts.get(field);
+  if (!layout || layout.text !== text || layout.font !== ctx.font) {
+    const chars = Array.from(text);
+    const widths = chars.map(char => ctx.measureText(char).width);
+    const total = widths.reduce((sum, width) => sum + width, 0) + Math.max(0, chars.length - 1) * spacing;
+    layout = { text, font: ctx.font, chars, widths, total };
+    layouts.set(field, layout);
+  }
+  const { chars, widths, total } = layout;
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(Math.min(1, maxWidth / Math.max(1, total)), 1);
@@ -358,24 +366,50 @@ function trackedText(ctx, text, x, y, spacing, maxWidth = Infinity) {
   ctx.restore();
 }
 
-function drawCopy(ctx, assets, frame, config) {
+function syncCopyFonts(materials) {
+  const { copyFaces, textLayouts } = materials;
+  const fonts = document.fonts;
+  if (!fonts?.size && !copyFaces.length) return;
+  // Preloaded replacements and edits to a face's descriptors need not emit a load event.
+  let index = 0;
+  for (const face of fonts) {
+    if (!COPY_FONT_FAMILY.test(face.family)) continue;
+    const saved = copyFaces[index];
+    if (saved?.face !== face || COPY_FACE_FIELDS.some(key => saved[key] !== face[key])) {
+      copyFaces[index] = { face };
+      for (const key of COPY_FACE_FIELDS) copyFaces[index][key] = face[key];
+      textLayouts.clear();
+    }
+    index++;
+  }
+  if (index !== copyFaces.length) {
+    copyFaces.length = index;
+    textLayouts.clear();
+  }
+}
+
+function drawCopy(ctx, assets, materials, frame, config) {
   if (frame.lettering === 0 && frame.detail === 0) return;
+  const title = config.title ?? '月渡花汀';
+  const subtitle = config.subtitle ?? '直播即将开始';
+  const footer = config.footer ?? '风起花汀，静候君来';
+  if ((title && title !== '月渡花汀') || subtitle || config.name || footer) syncCopyFonts(materials);
+  const layouts = materials.textLayouts;
   ctx.save();
   ctx.globalAlpha = frame.lettering;
-  const title = config.title ?? '月渡花汀';
   const offset = (1 - frame.lettering) * (frame.time < 9.5 ? 26 : -22);
   if (title === '月渡花汀') {
     imageAt(ctx, assets.title, 966, 422 + offset, 735);
-  } else {
+  } else if (title) {
     const size = Math.max(40, Math.min(143, 680 / Math.max(4, Array.from(title).length)));
     ctx.font = `${size}px KaiTi, STKaiti, serif`;
     ctx.fillStyle = INK;
-    trackedText(ctx, title, 1320, 563 + offset, 5, 710);
+    trackedText(ctx, layouts, 'title', title, 1320, 563 + offset, 5, 710);
   }
   ctx.globalAlpha = frame.detail;
   ctx.fillStyle = '#425779';
   ctx.font = '27px SimSun, "Songti SC", serif';
-  trackedText(ctx, config.subtitle ?? '直播即将开始', 1320, 702, 7, 680);
+  trackedText(ctx, layouts, 'subtitle', subtitle, 1320, 702, 7, 680);
   ctx.strokeStyle = 'rgba(107,130,169,.45)';
   ctx.lineWidth = 1;
   ctx.beginPath();
@@ -391,13 +425,13 @@ function drawCopy(ctx, assets, frame, config) {
   ctx.restore();
   if (config.name) {
     ctx.font = '20px SimSun, serif';
-    trackedText(ctx, config.name, 1320, 368, 4, 680);
+    trackedText(ctx, layouts, 'name', config.name, 1320, 368, 4, 680);
   }
   ctx.font = '19px SimSun, serif';
   ctx.fillStyle = '#4d6386';
   ctx.shadowColor = '#f6f8fe';
   ctx.shadowBlur = 5;
-  trackedText(ctx, config.footer ?? '风起花汀，静候君来', 960, 1030, 4, 1040);
+  trackedText(ctx, layouts, 'footer', footer, 960, 1030, 4, 1040);
   ctx.restore();
 }
 
@@ -441,7 +475,7 @@ function paintMoonFan(ctx, assets, materials, seconds, config = {}) {
     }
   }
   ctx.globalAlpha = 1;
-  drawCopy(ctx, assets, frame, config);
+  drawCopy(ctx, assets, materials, frame, config);
   ctx.restore();
 }
 

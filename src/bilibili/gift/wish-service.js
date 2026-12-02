@@ -183,7 +183,10 @@ function createGiftWishService({ store, gifts, catalog, getRoomId, now = Date.no
     }
     if (!PERIODS.has(input.period)) throw invalid('请选择有效的许愿周期。');
     if (store.list(source.sourceId).length >= 30) throw invalid('最多保留 30 条许愿，请先删除不需要的许愿。');
-    const gift = catalogItems().find((item) => (item.variantId || String(item.id)) === input.giftKey);
+    const matchesKey = (item) => (item.variantId || String(item.id)) === input.giftKey;
+    const gift = GUARD_WISH_GIFTS.find(matchesKey)
+      || catalog.getGlobalSnapshot?.()?.gifts?.find(matchesKey)
+      || catalog.getSnapshot()?.gifts?.find(matchesKey);
     if (!gift) throw invalid('礼物已不在目录中，请重新选择。');
     if (gift.giftCategory !== 'guard' && !gift.variantId) throw invalid('礼物资料尚未同步，请刷新礼物库后重新选择。');
     const wish = {

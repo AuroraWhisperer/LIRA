@@ -143,7 +143,7 @@ export class MatchService {
     const matched = await this.matchQueueItem({ songName, artist, durationMs }, platforms,
       (match, data, platform) => attempts.push({ match, data, platform }), options);
     const selected = matched && attempts.find((attempt) => attempt.match === matched);
-    const platformName = (platform) => platform === 'qq' ? 'QQ 音乐' : '网易云音乐';
+    const platformName = PlaybackUtils.getSourceName;
     const summary = `按点歌导入顺序查询：${attempts.map((attempt) => platformName(attempt.platform)).join(' → ')}。`
       + (selected ? `本次采用${platformName(selected.platform)}的匹配结果。` : '没有找到可用候选歌曲。');
     const failures = attempts.filter((attempt) => attempt.data.error)

@@ -22,7 +22,7 @@
 | requester-target-store.js                  | 随机点歌请求者定位(弹幕机器人用)                         | §12  |
 | lyric-state.js / lyric-timeline.js         | 歌词状态/时间轴归一化(WS 载荷生产者)                     | §13  |
 | lyric-source-selection.js                 | 按实际播放状态与手动偏好选择歌词输出                     | §13  |
-| qq-client-* / netease-client-*            | 外部 QQ / 网易云客户端的只读识别、时钟与歌词采集         | §13  |
+| qq-client-* / netease-client-* / kugou-client-* | 外部 QQ、网易云和酷狗客户端的只读识别、时钟与歌词采集 | §13 |
 | external-client-lyrics.js                 | 外部播放器固定本平台的歌词解析                          | §13  |
 | providers/ + lyric-parser.js + wesing-*          | 见各自文档                                               | —    |
 
@@ -47,8 +47,8 @@
 
 | 导出                                   | 签名                                    | 行为                                                                                                            | 出处                                                                               |
 | -------------------------------------- | --------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `SUPPORTED_MUSIC_PLATFORMS`            | `Set['qq','netease']`                   | 平台白名单                                                                                                      | [provider-registry.js:6](../../../../src/music/provider-registry.js#L6)            |
-| `normalizeMusicPlatform`               | `(value) => 'qq'\|'netease'`            | 小写 trim 后校验白名单,否则抛"音乐平台只能是 qq 或 netease。"                                                   | [provider-registry.js:13-19](../../../../src/music/provider-registry.js#L13-L19)   |
+| `SUPPORTED_MUSIC_PLATFORMS`            | `Set['qq','netease','kugou']` | 三个内置在线音源 | [provider-registry.js](../../../../src/music/provider-registry.js) |
+| `normalizeMusicPlatform`               | `(value) => 'qq'\|'netease'\|'kugou'` | 去除首尾空白并转小写，不支持的平台返回 400 | 同上 |
 | `createMusicProviderRegistry(options)` | 工厂                                    | 见下                                                                                                            | [provider-registry.js:21-57](../../../../src/music/provider-registry.js#L21-L57)   |
 
 `createMusicProviderRegistry({ getSessionState, getRequestSession, getAuthState, getCookieHeader })` 返回以下接口。前两个回调可选。
@@ -56,10 +56,10 @@
 | 方法                                    | 行为                                                                                   |
 | --------------------------------------- | -------------------------------------------------------------------------------------- |
 | `get(platform)`                         | 归一化后取实例(不存在的平台抛错)                                                       |
-| `list()`                                | 两个 Provider 实例数组                                                                 |
+| `list()`                                | 返回 QQ、网易云、酷狗的 Provider 实例 |
 | `getAuthorizationRevision(platform)`    | 后端内部异步修订号：从 `getCookieHeader` 读取当前 Cookie，在内存比较摘要，变化时递增；不调用 `getAuthState`、读取持久化授权文件或自行发起网络请求，不返回 Cookie 或摘要 |
 | `healthCheck(platform?)`                | 传平台只查单个；不传 `Promise.all` 并发查全部                                           |
-| `getHealthyFallback(preferredPlatform)` | 并发健康检查，返回**第一个 ok 且非首选平台**的 Provider（返回原始健康对象）；全挂返回 `null` |
+| `getHealthyFallback(preferredPlatform)` | QQ 与网易云之间可按健康检查结果回退。指定酷狗时返回 `null`，该来源的请求始终留在酷狗。 |
 
 桌面 IPC 与内置服务器的注册表使用同一组认证回调。仅判断登录时调用 `getSessionState(platform)`。需要同时验证登录并发送请求时，`getRequestSession(platform)` 用一次分区读取取得 `{ state, cookieHeader }`，仅交给当前 Provider 调用。健康检查传入第二个参数 `true`，在状态中附加备份元数据，同一次分区读取用于搜索请求。对外只返回经过筛选的状态，包括备份标志和保存时间。旧适配器继续分别读取状态和请求头，仅提供 `getAuthState` 时由它判断登录。参见[桌面登录与会话](../../desktop/auth.md)。
 
@@ -68,6 +68,16 @@
 ### 3.2 健康检查路由
 
 `/api/music/health` 直接调用 `registry.healthCheck(platform)`；平台归一化和单个/全部检查由注册表负责，无效平台仍返回 HTTP 400。HTTP 返回契约见 [api.md](../api.md) 的 music-routes 节。
+
+### 3.3 酷狗桌面音源
+
+播放页通过本机音乐模块向酷狗查询曲库、歌单和音源。搜索与外部客户端的歌词匹配共用录音映射，以标准音质文件哈希标识录音。推荐歌单、每日推荐、私人电台各自查询对应的酷狗接口。「我喜欢」定位当前账号的系统红心歌单，「我的歌单」和「收藏歌单」按目录类型区分。三类歌单均供读取与点播。最近播放读 LIRA 工作区的播放历史。[Provider](../../../../src/music/providers/kugou-provider.js) · [首页与电台](../../../../src/music/providers/kugou-home.js) · [个人歌单](../../../../src/music/providers/kugou-home-library.js)
+
+搜索会展开目录行内的 `Grp` 发行记录，按录音哈希去重。若首条标为不可播，另一条同哈希记录标为可播，且完整歌名、歌手和已知时长匹配（时差最多 2 秒），就采用可播发行的整条记录。取流沿用该发行的歌曲与专辑 ID，播放范围由当前会话的取流回包确定。[录音映射](../../../../src/music/providers/kugou-recording.js)
+
+游客和已登录账号的试听均要求上游给出安全整数毫秒区间 `0 ≤ start_ms < end_ms`。缺少或无效的区间返回 502，整曲无需区间。上游未授权播放或要求重新验证时，本次播放返回相应错误。[音源解析](../../../../src/music/providers/kugou-streams.js)
+
+酷狗播放页的「为你推荐」首屏与换批均按每页 12 张请求，首屏传 `refresh: true` 以读取当前账号的推荐。
 
 ## 4. 流解析编排(stream-resolver.js + track-contract.js)
 
@@ -149,7 +159,7 @@
 | `playlist-tracks`     | 歌单详情,`playlistId` 必填                                    | **不缓存**，直接读取 Provider；由播放器内容缓存及后台刷新负责                                                                       |
 | `daily`               | 每日推荐。QQ 的 `nextPage` 指示下一批起始页，见 [QQ 每日推荐](qq-provider.md#75-每日推荐qq-providerjs) | 不缓存 |
 | `radio`               | 电台                                                          | 不缓存                                                                                         |
-| `liked`               | 我喜欢。QQ 按原始页偏移读取，已覆盖声明曲数的不同收藏时 `nextOffset` 为 `null`，见 [QQ「我喜欢」](qq-provider.md#77-我喜欢qq-providerjs) | 不缓存                                                                                         |
+| `liked`               | 我喜欢。`nextOffset` 指向下一页的原始位置，末页为 `null`。分页规则见 [QQ「我喜欢」](qq-provider.md#77-我喜欢qq-providerjs) 和 [网易云「我喜欢」](netease-provider.md#77-我喜欢netease-providerjs) | 不缓存 |
 | `created-playlists`   | 我的歌单;`body.track` 存在时并发标注 `containsTrack`(见 §6.5) | 不缓存                                                                                         |
 | `collected-playlists` | 收藏歌单                                                      | 不缓存                                                                                         |
 | `recent`              | 最近播放                                                      | 不缓存                                                                                         |
@@ -157,16 +167,16 @@
 
 缓存规则:仅 `personalized` 可缓存;`refresh === true` 或 `page > 1` **绕过缓存**;命中时返回 `{...cached, cached: true}`。`limit` clamp 1-5000 默认 100,`offset` ≥ 0,`page` clamp 1-50。
 
-推荐缓存会将 Provider `getSafeCookieHeader()` 返回的当前凭据纳入 `musicCacheKey` 哈希，磁盘文件名与内容均不保存原始凭据。账号切换、退出登录或服务重建后自动隔离缓存，同一凭据下复用 5 分钟缓存。上游请求返回后会再次比对凭据，若期间已变更则跳过写入。
+推荐缓存会将 Provider `getSafeCookieHeader()` 返回的当前凭据纳入 `musicCacheKey` 哈希，磁盘文件名与内容均不保存原始凭据。账号切换、退出登录或服务重建后自动隔离缓存，同一凭据下复用 5 分钟缓存。同一服务、Provider 注册表和缓存键的并发首页读取使用发起时的凭据，共用一次上游请求。每个调用在返回前再次比对凭据，匹配时最多写入一次缓存。请求失败后可重试。
 
 `liked` 可携带一次加载专用的 `loadingSession`（最长 100 字符）。Provider 仅在同一会话中复用喜欢歌单定位。QQ 客户端接口返回完整歌单时复用该次结果分页，公开接口和网易云仍读取实际分页。加载会话用当前完整 Cookie 的 SHA-256 摘要识别账号或凭证变化。凭证改变或成功写歌单会清除会话。每个 Provider 在内存中最多保留 8 个会话、最长 5 分钟，每次刷新使用新的会话。
 
 ### 6.3 歌词(`getMusicTrackLyrics`,[lyrics-service.js](../../../../src/music/lyrics-service.js))
 
 - 入参先过 `normalizeMusicTrackForProvider`(强制完整契约)
-- 缓存键为 `musicCacheKey('lyrics-v7', { source, sourceTrackId })`。网易云缓存已解析的行，只有缺少结束时间且没有词时的 LRC 末句延后到每次返回时按调用方曲长估算。
+- QQ 与网易云使用 `musicCacheKey('lyrics-v8', { source, sourceTrackId })` 缓存已解析的行。网易云仅在返回无结束时间、无逐字信息的 LRC 末句时按调用方曲长估算。酷狗使用 v7，键中另含录音匹配信息。
 - 30 天内命中时异步读盘并返回 `cached: true`。未命中时，同一服务实例按 registry、授权修订和曲目合并在途请求。网易云调用 `provider.getLyrics(normalizedTrack, {deferFinalTiming: true})`，不同曲长可共享读取。QQ 调用 `provider.getLyrics(normalizedTrack)`，另按曲长和数值歌曲 ID 区分请求，缺少该 ID 时还区分歌名和首位歌手。
-- 升级后第一次在线取词遇到连接故障时，可以从有效的旧缓存恢复按行歌词。QQ 依次读取 v6、v5，网易云读取 v6。返回正文、行起点、译文和罗马音，网易云按本次请求的曲长设置末行终点。降级响应带有 `cached: true` 和 `retryable: true`，播放器先显示按行正文，下次播放同一曲目时重新取词以恢复逐字高亮。
+- 升级后按需重新取词。遇到连接故障时，QQ 与网易云优先使用有效的 v7 缓存，保留其中已有的逐字时间。v7 缺失时，QQ 依次尝试 v6、v5，网易云尝试 v6。这些更早的记录只恢复正文、行起点、译文和罗马音，网易云按本次请求的曲长设置末行终点。旧缓存响应带 `cached: true` 和 `retryable: true`，播放器下次加载时再取原始歌词，恢复独立计时空格和各声部的注音。
 - 有效歌词行非空且授权修订仍匹配时，异步暂存结果，随后原子替换缓存文件并更新 §5 的容量账本。空结果与失败均允许下次重试。
 
 ### 6.4 歌单写入([music-catalog-service.js](../../../../src/music/music-catalog-service.js))
@@ -177,11 +187,13 @@
 
 ### 6.5 成员标注([music-catalog-service.js](../../../../src/music/music-catalog-service.js))
 
-`annotatePlaylistMembership` 以最多 6 个并发调用 `provider.playlistContainsTrack`，读取失败标 `containsTrack: null`。网易云使用完整曲目 ID 索引。QQ 在详情的原始行中检查最多 5000 首，优先比较数值 `sourceSongId`，仅有 mid 时比较 mid。接口和回退见 [QQ 歌单详情](qq-provider.md#710-歌单详情qq-providerjs)。
+`annotatePlaylistMembership` 以最多 6 个并发调用 `provider.playlistContainsTrack`，读取失败标 `containsTrack: null`。网易云优先比对上游返回的曲目 ID 索引。QQ 在详情的原始行中检查最多 5000 首，优先比较数值 `sourceSongId`，仅有 mid 时比较 mid。[网易云歌单详情](netease-provider.md#79-歌单详情netease-providerjs) · [QQ 歌单详情](qq-provider.md#710-歌单详情qq-providerjs)
 
 ## 7. 曲库服务(song-service.js)
 
 手输搜索及歌名、歌手、语言、曲风、标签的文本匹配对双方采用简繁等价比较，结果继续返回歌库原文。完整歌名保留原文精确命中优先；没有原文精确值时，仅使用唯一的简繁等价候选。前缀与包含候选在相同比较规则下计数，多候选仍不自动任选。`song-store.js` 使用连接内的确定性 SQLite 函数 `lira_simplified_text` 做比较，保留原有搜索 LIKE 语义，不改写歌曲或新增持久索引/字段。
+
+列表查询将语言和歌手筛选值各转换一次。`listSongs` 把 `simplifiedLanguage` 和 `simplifiedArtist` 传给 `listRows` 构造 SQL 参数，再用这两个值匹配拆分后的语言和歌手。直接向 `listRows` 传入 `language` 或 `artist` 原文时，由存储层转换。
 
 ### 7.1 歌曲 CRUD
 
@@ -195,7 +207,7 @@
 
 ### 7.2 曲风与标签
 
-快照通过 `domainServices.songs.getMetadata()` 读取曲风、标签和歌曲总数。`song-metadata.js` 按 SongStore 的 `getChangeToken()` 缓存这些查询结果；连接级 TEMP 触发器只累计 `songs` / `song_categories` 写入，组合 `PRAGMA data_version` 识别其他连接提交。同连接 settings、queue 写入不使歌库缓存失效，直接 SQL、批量导入和清库仍可见；事务内读取不复用，避免回滚后版本复用造成旧快照。TEMP 状态随连接关闭销毁，不改变持久数据库格式。歌曲和标签排序复用相同 locale 的 `Intl.Collator`，排序规则不变。
+快照通过 `domainServices.songs.getMetadata()` 读取曲风、标签、歌曲总数和可点歌曲数。两项计数来自同一次聚合。`song-metadata.js` 按 SongStore 的 `getChangeToken()` 缓存这些查询结果；连接级 TEMP 触发器只累计 `songs` / `song_categories` 写入，组合 `PRAGMA data_version` 识别其他连接提交。同连接 settings、queue 写入不使歌库缓存失效，直接 SQL、批量导入和清库仍可见；事务内读取不复用，避免回滚后版本复用造成旧快照。TEMP 状态随连接关闭销毁，不改变持久数据库格式。歌曲和标签排序复用相同 locale 的 `Intl.Collator`，排序规则不变。
 
 - `listCategories`:`sort_order ASC, name` 排序,`is_enabled` 布尔化(store 查询)
 - `ensureCategory(name)`:`INSERT OR 返回` 语义,新建时 `sort_order=0, is_enabled=1`(store 原子写入)
@@ -279,7 +291,7 @@ waiting ──(消费方取首项播放,快照 current 恒为 null)
 | `next`          | 按下述统一顺序完成队首；无活跃项则空转 |
 | `clear`         | 全部活跃项 → `deleted`                                                                                     |
 | `pin` / `unpin` | 置位并更新 `pinned_at` / 清空；连续置顶时间至少递增 1ms，最近置顶最靠前                                                                      |
-| `live` / `unlive` | 仅允许当前队首切换 `is_live`；ID 非正整数或队首已变化时拒绝，HTTP 返回 409 `QUEUE_LIVE_NOT_FIRST` |
+| `live` / `unlive` | SQLite 在更新 `is_live` 的同一条语句中按 `next` 的排序核对队首 ID。成功后读取队列快照作为响应。ID 非正整数或与队首不符时返回 HTTP 409 `QUEUE_LIVE_NOT_FIRST` |
 | `delete`        | → `deleted`                                                                                                |
 | `done`          | → `done`                                                                                                   |
 | `skip`          | → `skipped`                                                                                                |
@@ -294,7 +306,7 @@ waiting ──(消费方取首项播放,快照 current 恒为 null)
 
 ### 8.5 cancelQueueItem(context, input)
 
-取消点歌时，歌名按简繁等价匹配，但归属仍严格核对请求人的稳定身份，不按昵称判定。
+存储层按点歌人的标识值和身份类型取回其活跃请求。队列服务在这些候选中按请求时间选择，指名撤歌按完整歌名简繁等价匹配。
 
 观众取消点歌复用 [song-request-policy.js](../../../../src/music/song-request-policy.js) 的稳定身份校验，同时匹配队列的 `requester_uid` 与 `requester_identity_type`；UID 与 `open_id` 分开，昵称不能证明归属，缺少可识别身份或未找到本人活跃项时返回 `null`。只处理 `current` / `waiting`，包含本人置顶和 LIVE 项。
 
@@ -343,9 +355,11 @@ waiting ──(消费方取首项播放,快照 current 恒为 null)
 
 筛选输入与歌库的歌手、语言、曲风和标签两侧都按简繁等价比较，例如 `國語＋周杰倫＋懷舊`；组合、别名方向和完整词匹配规则不变，来源标记及用户可见条件保留原文。
 
-每次筛选先编译完整条件和空格子条件，语言/曲风别名组只在模块初始化时归一化；标签查询词的归一化和单向别名查询也在条件编译时完成，由该次扫描复用。每首歌曲的歌手、语言、曲风字段只准备一次，再与所有条件比对；标签仍在前面维度未命中时按需比对。`describeRandomSongScope` 在同次扫描中累计各条件是否出现及是否由同一首歌满足全部条件，不再次筛选整份歌曲。匹配结果、顺序、曲风停用和标签单向别名语义不变；不跨请求保存歌曲缓存。
+每次筛选先编译完整条件和空格子条件，语言/曲风别名组只在模块初始化时归一化；标签查询词的归一化和单向别名查询也在条件编译时完成，由该次扫描复用。每首歌曲的歌手、语言、曲风字段只准备一次，再与所有条件比对；标签仍在前面维度未命中时按需比对。`describeRandomSongScope` 在同次扫描中累计各条件是否出现及是否由同一首歌满足全部条件，不再次筛选整份歌曲。
 
-随机抽取在已有条件匹配后通过 `queueService.filterSongsByCooldown` 排除冷却项，再应用既有最近随机歌曲避让。条件无匹配仍返回空；有匹配但全部冷却抛 `SONG_COOLDOWN`，点歌桥生成专门回复。最终入队仍校验冷却。
+`lookupSongNumber` 与随机点歌共用按 `getChangeToken()` 更新的可点歌曲数组。开启数字点歌时，网页按与本机相同的 SQLite `BINARY` 歌名、歌手顺序显示。按号命中直接取数组的第 `N-1` 项，原曲连同歌手进入普通点歌流程。资格、排队和歌曲冷却在选曲后检查。
+
+随机抽取按输入条件匹配歌库，启用冷却时通过 `queueService.getSongCooldownFilter` 排除冷却项，再避开最近点过的歌。关闭冷却时仅复制选中的一首，公开的候选列表和传给筛选回调的行仍可独立修改。条件无匹配返回空，有匹配但全部冷却抛 `SONG_COOLDOWN`，点歌桥生成专门回复。最终入队仍校验冷却。
 
 ### 10.1 词法
 
@@ -379,6 +393,8 @@ waiting ──(消费方取首项播放,快照 current 恒为 null)
 
 下载模板使用 `SONG_TEMPLATE_HEADERS`，只将标签列表头改为 `歌曲标签（如：怀旧、抒情、治愈）`；其余列名与顺序沿用导出表头。CSV/XLSX 模板仅含表头，不含示例歌曲。XLSX 标签列加宽以容纳提示。后端导入和前端 CSV/TSV/粘贴解析均接受该表头别名，普通歌库导出的表头不变。
 
+CSV、粘贴文本和 XLSX 的已知非价格列遇到相同表头时，保留该行唯一的非空值。价格列的每个原始值都参与冲突校验。
+
 [`SONG_IMPORT_ALIASES`](../../../../public/js/shared/song-import-headers.js) 为前后端导入维护每个字段的中英文别名;`requestPrice` 接受 `requestPrice / request_price / 点歌价格 / 点歌价 / 点歌门槛 / 点歌要求 / 点歌条件 / 点歌说明`;`songClip` 接受 `songClip / song_clip / 歌切 / 歌切链接 / 歌曲切片 / 切片链接`。价格所有非空别名经文本规范化后必须相同，否则该数据行失败；其他字段的 `firstValue` 仍按别名顺序取首个非空，布尔 `false` 和数值 `0` 不当作缺值。`parseEnabled` 识别 `是/可点/启用/true/yes/y/1` 与反向集，原生 `false/0` 与字符串 `false/0` 均表示停用，空值或未识别值回退默认值。`normalizeImportedSongRow` 产出清洗后的行,曲风缺省"默认"，点歌价格与歌切均缺省空字符串。
 
 按 [点歌资料规范](../../../../specs/song-request-metadata.md)，价格和歌切在导入、保存中使用 `cleanTextPreserveLines`，保留内部空格和换行，统一 CRLF、去除控制字符及首尾空白；价格数值 0 变为文本 `0`。显式升级原先的空白折叠和价格首别名规则，其余字段不变。普通保存省略价格/歌切保留旧值，显式空字符串清空。
@@ -408,14 +424,18 @@ CSV、TSV 和 XLSX 共用首行判定。十列外部表可以只提供一个可�
 
 ## 13. 歌词状态与时间轴(lyric-state.js / lyric-timeline.js)
 
-`music-runtime` 分别保存内置播放器、外部 QQ、外部网易云和全民 K 歌的候选状态与经归一化的时间轴。`selection` 是跟随偏好（`auto / internal / qq-client / netease-client / wesing`），`source` 是当前实际输出来源（不含 auto）。候选的 `playing` 取实际播放状态，不以歌词已加载为前提；未选中的播放器仍持续更新候选。只有实际输出来源向歌词窗口、预览与浏览器源广播，切换时立即发布该来源已缓存的时间轴和状态。
+`music-runtime` 分别保存内置播放器、外部 QQ、外部网易云、全民 K 歌和外部酷狗的候选状态与经归一化的时间轴。`selection` 是跟随偏好（`auto / internal / qq-client / netease-client / wesing / kugou-client`），`source` 是当前实际输出来源（不含 auto）。候选的 `playing` 取实际播放状态，不以歌词已加载为前提；未选中的播放器仍持续更新候选。只有实际输出来源向歌词窗口、预览与浏览器源广播，切换时立即发布该来源已缓存的时间轴和状态。
 
-时间轴入口归一化并整体替换候选对象；运行时记住最近已比较的引用，单纯时钟/播放状态更新不重复序列化整首歌词。同内容的新对象仍经内容比较并记入缓存，实际歌词变化正常发布；切换来源强制发布时间轴并推进广播代次，即使两端歌词内容相同也不省略。采集和状态广播频率保持原样。
+时间轴入口先归一化。内置播放器重复提交相同内容时复用已缓存的时间轴。运行时记住最近比较的引用，时钟更新可以跳过整首歌词的序列化。歌词内容变化或切换来源时发布时间轴并推进广播代次，包括两个来源歌词完全相同的切换。
+
+`getLyricTimeline()` 返回实际发布的归一化时间轴引用。场景 SSE 发出变更通知，随后场景读取展示数据。展示层按时间轴引用缓存投影，已取得该版本的场景在普通时钟更新时只收歌词状态。默认 `GET /api/state` 读取当前输出来源，两条歌词 POST 的回执对应内置播放器的提交。
+
+`music-runtime` 在交付 `lyric-timeline` 和 `lyric-state` 时分别记录各自的 `timelineGeneration`。管理页通过 `music-events-v1` 取得这两份已发布数据，覆盖 WS 首连、重连和 HTTP 刷新。新轴已到、状态仍在途时，快照中的两个代次可以不同。同一轴上的播放、暂停和跳转沿用该轴的代次。悬浮歌词只把代次匹配的逐字词和译文合入时间轴，因此同歌名、同歌手、同句的录音也能分别显示。见 [WS 交付约定](../ws.md#3-消息类型全集)。
 
 [lyric-source-selection.js](../../../../src/music/lyric-source-selection.js) 负责智能播放的选择规则：
 
 - 只有一个来源正在播放时，跟随该来源，包括用户此前选了其他来源的情况。
-- 多个来源同时播放时，优先使用正在播放的手动所选来源；否则保持仍在播放的当前来源；再按 `internal → qq-client → netease-client → wesing` 选择。
+- 多个来源同时播放时，优先使用正在播放的手动所选来源；否则保持仍在播放的当前来源；再按 `internal → qq-client → netease-client → wesing → kugou-client` 选择。
 - 没有来源播放时，保留手动所选来源的等待或暂停状态；智能播放优先保留有曲目的当前来源，再按上述顺序选有曲目的来源，全部不可用时回到 internal。
 
 偏好不持久化，服务重启默认 `selection: 'auto'`，初始 `source: 'internal'`。`selectLyricSource` 只修改偏好，不启停采集或控制音频。Electron 主进程显式传入 `nativeMusicCapture: true`，`server.js` 在音乐注册表就绪后调用 `musicRuntime.start()`，独立启动所有受支持的采集器；独立 server / 测试默认不启动原生采集，可显式启用。服务退出统一停止采集。旧 WeSing active 接口的 true 会确保 WeSing 已启用并设置 wesing 偏好；false 仅在当前偏好为 wesing 时恢复 auto，持续检测保留。
@@ -424,9 +444,9 @@ CSV、TSV 和 XLSX 共用首行判定。十列外部表可以只提供一个可�
 
 - 内置时间轴更新时会推进输入代次，并立即缓存新曲的加载态（清空进度与歌词，防止旧曲继续输出）；在新曲状态到达前暂留候选最后的实际播放标志，空曲目则明确清零。
 - 过时状态不会覆盖候选，接口返回最后一次接受的内置状态及 `nextGeneration = max(输入门槛, 广播代次) + 1` 供发送端对齐（`nextGeneration` 不进入快照或 WS 广播）。
-- 仅当当前输出来源的时间轴变化或切换来源时递增广播代次并归零 `sequence`；普通状态广播只递增 `sequence`。因此外部来源输出期间，内置播放器上报的新状态不会被误判为旧包。
+- 当前输出来源换轴或切源时推进广播代次并归零 `sequence`。内置播放器在跳转等操作后上报更高的输入代次，输出其状态时广播时钟随之对齐。同一时钟代次内只递增 `sequence`。
 
-管理状态 `lyricSource` 为 `{source, selection, playingSources, qqClient, neteaseClient, weSing}`；`playingSources` 使用上述来源顺序，仅列实际正在播放的来源。`qqClient` / `neteaseClient` 共有字段为 `active / supported / detected / status / message / trackTitle / artists / currentMs / durationMs / playing / lyricSource`；其中 `lyricSource` 表示实际歌词平台（qq、netease 或空），区别于顶层输出来源。WeSing 字段由 [wesing.md](wesing.md) 维护。完整采集诊断仅向 Admin 提供。
+管理状态 `lyricSource` 为 `{source, selection, playingSources, qqClient, neteaseClient, weSing, kugouClient}`。`playingSources` 使用上述来源顺序，仅列实际正在播放的来源。`qqClient`、`neteaseClient` 和 `kugouClient` 共有字段为 `active / supported / detected / status / message / trackTitle / artists / currentMs / durationMs / playing / lyricSource`。采集器的 `lyricSource` 表示实际歌词平台（qq、netease、kugou 或空）。WeSing 字段由 [wesing.md](wesing.md) 维护。完整采集诊断仅向 Admin 提供。
 
 来源、偏好、播放集合或采集元数据变化时，`lyric-source` 发布含当前时钟的完整快照。单纯的播放推进与拖动通过 `lyric-state` 更新，全民 K 歌也更新 `wesing-state`。主动读取来源快照可以取得各采集器的最新进度。
 
@@ -503,6 +523,18 @@ UIA 将整数秒读数视为一秒时间区间：连续播放、同一时钟且�
 
 外部 QQ 始终查询 QQ，外部网易云始终查询网易云，取得的是对应平台的在线歌词，不是直接复制客户端当前渲染的歌词缓存；翻译和版本匹配取决于该平台返回内容。网易云目录匹配成功后优先用客户端采样曲长取词。已有 YRC 时保留真实词时，只有 LRC 时按 [§14.7](#147-estimatewordtimingslines-durationms-deferfinaltimingfalse) 估算。QQ 保持平台逐字数据。`weSingLyricSource / weSingSmartLyricMatch` 仅属于 [WeSing 在线兜底](wesing.md#8-在线兜底wesing-online-lyricsjs)，不参与这里的选择。智能播放只决定跟随哪个播放器，智能匹配歌词只为全民 K 歌本地 QRC 不可用时选择在线歌词。
 
+### 13.7 外部酷狗音乐
+
+Windows 采集器识别酷狗官方客户端的媒体会话（SMTC），也能读取同一进程播放栏的 Windows 辅助功能控件（MSAA）。播放栏提供曲名、歌手、播放按钮动作和当前时间 / 总长，精度为整秒。网易云与酷狗共用时钟跟随、换曲和异步歌词作废逻辑。仅识别到曲名时可以显示曲目信息，取得有效的同曲时钟后才开始匹配歌词。[酷狗采集器](../../../../src/music/kugou-client-monitor.js) · [时钟采集与歌词状态](../../../../src/music/timed-client-capture.js)
+
+酷狗歌词模块匿名查询本平台曲库，按含版本标记的完整歌名、歌手和已知时长（容差 2 秒）确认唯一录音，再按文件哈希读取带行时间的 LRC。播放中途打开、暂停和拖动均由客户端位置驱动。录音有歧义或对应歌词为空时清除歌词。匹配成功后，同一录音的下一次取词可在 5 分钟内复用最近的结果。[录音匹配](../../../../src/music/providers/kugou-recording.js) · [歌词读取](../../../../src/music/providers/kugou-lyrics.js)
+
+内置播放器和外部酷狗跟词使用当前工作区同一个酷狗 Provider，能复用已完成的歌词查询。外部采集仍独立确认录音，并可单独取消自己发出的请求。
+
+媒体会话和播放栏提供的录音信息冲突时，采集器清空时钟并等待一致读数。同名曲目的采样时长变化会作废已显示和正在获取的歌词，按新的时长重新确认唯一录音。
+
+酷狗采集随已授权的桌面工作区启动和停止。存在稳定曲目和有效进度时，暂停中或后台的候选也会预取歌词，以便切换来源时及时显示。已有录音哈希时直接取词。缺哈希时只读目录第一页的 20 条原始行，展开页内分组并按哈希去重。仅当总数等于已读原始行数，或上游未给总数且返回不足一页时，才接受唯一匹配。目录可能还有后页时直接返回未命中。换曲、重检或结束采集会取消在途的目录与歌词请求。
+
 ## 14. 歌词解析器(src/music/lyric-parser.js)
 
 `lyric-parser.js` 是 QQ 音乐与网易云音乐**共用**的歌词行模型实现。导出 `parseLyricResult`、`parseLrc`、`parseWordLyric`、`findCurrentLyricLine` 及 `estimateWordTimings`([lyric-parser.js](../../../../src/music/lyric-parser.js))。
@@ -511,9 +543,9 @@ UIA 将整数秒读数视为一秒时间区间：连续播放、同一时钟且�
 
 ### 14.1 parseLyricResult(rawLyric, rawTranslation, rawWordLyric, rawRoma)
 
-组合四路原始文本，产出完整行数组。[实现](../../../../src/music/lyric-parser.js#L55-L96)
+组合四路原始文本，产出完整行数组。[实现](../../../../src/music/lyric-parser.js#L41)
 
-1. `parseWordLyric(rawWordLyric)` → 逐字行；`parseLrc(rawLyric)` → LRC 行
+1. 解析 LRC 正文和逐字行，仅在正文来源上依原文顺序读取假名注音。
 2. LRC 非空时取 LRC 作正文，只有逐字歌词时直接保留各行自带的 `words`。
 3. 翻译/罗马音各经 `parseTimedText`（先 LRC 后逐字）解析，并构造各自的 `createTimedLineResolver`
 4. 每行输出 `{ startMs, endMs, text, translation, roma, words[] }`：
@@ -541,7 +573,7 @@ UIA 将整数秒读数视为一秒时间区间：连续播放、同一时钟且�
 | 前缀词（优先）       | `/\((\d+),(\d+),\d*\)/g` | 从时间标记末尾读取到下一个标记或行尾，保留词中文字和括号 |
 | 后缀词（仅无前缀时） | `/\((\d+),(\d+)\)/g` | 截取相邻时间标记之间的正文，保留歌词括号。缺少或截断标记时只扫描一次 |
 
-每词输出 `{ startMs, endMs: startMs + max(0, durationMs), text }`，保留有效词文本中的空格，避免 YRC 英文词连写；无词的行整体丢弃；行 `text` = 所有词文本拼接后 `trim()`。
+每词输出 `{ startMs, endMs: startMs + max(0, durationMs), text }`。前缀和后缀格式均保留独立计时的空格及其起止时间。行正文取所有词文本拼接后的 `trim()` 结果，拼接后为空的行跳过。
 
 ### 14.4 createTimedLineResolver(lines, toleranceMs=100)
 
@@ -550,14 +582,9 @@ QQ 正文优先匹配起点相同的逐字行。起点不同时，正文须相�
 1. 过滤非有限 `startMs`，将其余行按起点升序排列，并建立 `startMs → 行` 索引。
 2. 起点精确命中时返回对应行。否则二分查找最近邻，偏差不超过容差（默认 100 ms，含边界）时返回该行，超出时返回 `undefined`。
 
-### 14.5 假名注音([lyric-parser.js:11-43](../../../../src/music/lyric-parser.js#L11-L43))
+### 14.5 假名注音
 
-QQ 音乐 LRC 主歌词里可能携带 `[kana:…]` 标签存日语假名读音：
-
-- `extractKanaReadings`：`/\[kana:([^\]]+)\]/` 匹配后，按数字分隔符切分为读音数组
-- `mapKanaToLines`：遍历歌词行，按 CJK 字符（U+4E00-9FFF / U+3400-4DBF / U+F900-FAFF）消费读音，每行读音空格连接存入 `Map(startMs → kanaText)`；读音不足时已有读音的字就不再消费后续
-
-CJK 判定三范围：`0x4E00-0x9FFF`（基本汉字）、`0x3400-0x4DBF`（扩展 A）、`0xF900-0xFAFF`（兼容汉字）([lyric-parser.js:4-8](../../../../src/music/lyric-parser.js#L4-L8))。
+QQ 主歌词的 `[kana:…]` 标签用数字分隔读音。`createKanaReader` 按原文行序为每个汉字取一个读音，将同一行的读音用空格连接。LRC 同行的多个时间戳共用这行读音，同时起唱的不同声部各自保留自己的读音。汉字范围包括基本汉字（U+4E00–9FFF）、扩展 A（U+3400–4DBF）和兼容汉字（U+F900–FAFF）。[假名解析](../../../../src/music/lyric-parser.js#L15)
 
 ### 14.6 findCurrentLyricLine(lines, currentMs)([lyric-parser.js:204-223](../../../../src/music/lyric-parser.js#L204-L223))
 
@@ -575,11 +602,11 @@ CJK 判定三范围：`0x4E00-0x9FFF`（基本汉字）、`0x3400-0x4DBF`（扩�
 
 | 字段                            | 说明                                                                                                                 |
 | ------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `id`                            | `qq:<mid>` 或 `netease:<数字id>`(前端展示与去重主键)                                                                 |
-| `source`                        | `'qq'` / `'netease'`                                                                                                 |
-| `sourceTrackId`                 | QQ 为 mid(写入/流解析用),网易云为数字 id                                                                             |
+| `id`                            | `qq:<mid>`、`netease:<数字id>` 或 `kugou:<文件哈希>`，用于前端展示与去重 |
+| `source`                        | `'qq'` / `'netease'` / `'kugou'` |
+| `sourceTrackId`                 | QQ 为 mid，网易云为数字 id，酷狗为 32 位大写十六进制录音哈希 |
 | `sourceMediaId`                 | QQ 音频文件 media mid,缺失回退 track mid;网易云缺省空串                                                              |
-| `sourceSongId`                  | **仅 QQ 有意义**:数值 songId(歌词新版接口与歌单写入必填);网易云恒缺省 0                                              |
+| `sourceSongId`                  | QQ 的数值 songId 用于歌词与歌单写入。酷狗有 `album_audio_id` 时将其用于音源请求。缺失时为 0。 |
 | `sourceSongType`                | **仅 QQ 有意义**:上游 song type,用于付费音质 vkey 请求;缺失或非法为 0                                                |
 | `sourceAlbumId`                 | 专辑 mid/id,缺失空串                                                                                                 |
 | `title` / `artists[]` / `album` | 清洗后的文本;artists 由 track-contract 限 8 个                                                                       |

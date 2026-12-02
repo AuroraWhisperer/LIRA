@@ -47,7 +47,6 @@
 | --- | --- |
 | [build.md](engineering/build.md) | npm 脚本、JS 与原生音频依赖、electron-builder 配置、NSIS 安装脚本、发布流水线与运行模式 |
 | [test.md](engineering/test.md) | `node:test` 测试体系、覆盖地图、分层验证、静态检查、诊断脚本与测试取舍约定 |
-| [code-signing.md](engineering/code-signing.md) | 已有签名/验签工具契约、当前接入状态与限制 |
 
 ## 其他参考
 
@@ -80,7 +79,7 @@
 | Bilibili 用户信息合并、字段投影与房间运行生命周期 | [backend/bilibili/danmaku.md](backend/bilibili/danmaku.md) §10 |
 | 礼物目录来源、精确 ID 图片缓存与 `theme-presets.json` 结构 | [backend/overtime.md](backend/overtime.md) §1.5 / [frontend/pages.md](frontend/pages.md) §6.1 |
 | 叠加层 CSS 变量（`--overlay-*`）完整注入表 | [frontend/overlays.md](frontend/overlays.md) §1.2 |
-| 外部 QQ / 网易云采集、固定平台歌词与智能播放仲裁 | [backend/music/services.md](backend/music/services.md) §13 |
+| 外部 QQ、网易云及酷狗采集、固定平台歌词与智能播放仲裁 | [backend/music/services.md](backend/music/services.md) §13 |
 | 歌词解析器（LRC/YRC/QRC 行模型、逐字词、时间容差） | [backend/music/services.md](backend/music/services.md) §14 |
 | 模块化、低耦合与组合根约束 | [modularity-standard.md](../architecture/engineering/modularity-standard.md) |
 | AI 变更的归属模块、契约、调用方与测试路由表 | [ai-workflow.md](../architecture/engineering/ai-workflow.md) |

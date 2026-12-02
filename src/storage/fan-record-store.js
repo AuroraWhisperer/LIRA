@@ -4,7 +4,7 @@ const { createPublicError } = require('../shared/public-error');
 
 const { randomUUID, createHash } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
-const { songIdentity, summarizeSongs, SONG_STATS_DAYS } = require('../fans/song-summary');
+const { songIdentity, songSummaryProof, summarizeSongs, SONG_STATS_DAYS } = require('../fans/song-summary');
 const { dayOf, addDays } = require('../fans/dates');
 const { compactRosterObservation, pruneRosterTemplates, rosterTransaction } = require('./fan-roster-observation-storage');
 
@@ -147,20 +147,26 @@ function createFanRecordStore(db) {
     return hasRosterTemplates ? rosterTransaction(db, write) : write();
   }
 
-  function addSong(scope, profileId, record, at) {
+  function addSong(scope, profileId, record, at, moving = false) {
     const sourceKey = `song:${profileId}:${createHash('sha256').update(songIdentity(record.data)).digest('hex')}`;
     const previous = decodeRecord(db.prepare('SELECT * FROM fan_records WHERE scope = ? AND source_key = ?').get(scope, sourceKey));
     const mergedRecordIds = new Set(previous?.data.mergedRecordIds || []);
-    if (previous && Object.hasOwn(record.data, 'count')) {
+    const incomingSummary = Object.hasOwn(record.data, 'count');
+    if (previous && incomingSummary) {
       const owned = new Set([previous.id, ...mergedRecordIds]);
       const incoming = [record.id, ...(record.data.mergedRecordIds || [])];
       if (incoming.some(id => owned.has(id)))
         throw createPublicError('点歌汇总包含已合并记录，无法安全累加。请完整恢复合并前的备份或恢复点，再重新合并。');
     }
+    // The first update to a pre-versioned group retains its origin even if an old compactor discarded request IDs.
+    if (previous && (incomingSummary || !previous.data.contributionVersion)) mergedRecordIds.add(songSummaryProof(previous));
+    if (moving || (previous && incomingSummary)) mergedRecordIds.add(songSummaryProof(record));
     const summary = summarizeSongs(previous ? [previous, record] : [record], at)[0];
+    if (previous || !incomingSummary) summary.data.contributionVersion = randomUUID();
+    else if (record.data.contributionVersion) summary.data.contributionVersion = record.data.contributionVersion;
     const id = previous?.id || record.id || randomUUID();
     for (const mergedId of record.data.mergedRecordIds || []) mergedRecordIds.add(mergedId);
-    if (Object.hasOwn(record.data, 'count') && record.id && record.id !== id) mergedRecordIds.add(record.id);
+    if (incomingSummary && record.id && record.id !== id) mergedRecordIds.add(record.id);
     mergedRecordIds.delete(id);
     if (mergedRecordIds.size) summary.data.mergedRecordIds = [...mergedRecordIds].sort();
     else delete summary.data.mergedRecordIds;
@@ -234,6 +240,7 @@ function createFanRecordStore(db) {
     listProjectionInputs: (scope, ids, beforeByProfile) =>
       readForProfiles(scope, ids, selectProjectionInputs, decodeProjectionInput, beforeByProfile),
     insert,
+    moveSong: (scope, to, record, at) => addSong(scope, to, record, at, true),
     update,
     pruneSongCounts,
     pruneRosterTemplates: (scope) => { if (hasRosterTemplates) pruneRosterTemplates(db, scope); },

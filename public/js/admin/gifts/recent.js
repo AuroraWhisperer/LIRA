@@ -122,8 +122,8 @@ export const giftRecent = (() => {
   function renderGiftRecentList(items) {
     const list = document.getElementById('giftRecentList');
     if (!list) return;
-    latestRecentGiftItems = orderRecentComboItems(items);
     pending = !visible;
+    latestRecentGiftItems = pending ? items : orderRecentComboItems(items);
     if (pending) return;
     if (items.length > 0) void loadGiftArtworkCatalog();
     const isEmpty = items.length === 0;

@@ -359,11 +359,14 @@ test('Escape and dropping outside cancel without saving or accidentally selectin
 });
 
 test('switching context-menu targets and removing after reorder uses the city ID', async t => {
-  const page = await openClock(t, { ids: ['new-york', 'london', 'beijing', 'tokyo'], selectedId: 'beijing' });
+  const page = await openClock(t, { ids: ['new-york', 'london', 'beijing', 'tokyo'], selectedId: 'beijing' }, trackFormattedZones);
   await drag(page, 'london', 'new-york');
   await card(page, 'london').locator('button').click({ button: 'right' });
   await card(page, 'new-york').locator('button').click({ button: 'right' });
+  await page.clock.pauseAt(new Date('2026-10-23T12:05:00Z'));
+  await page.evaluate(() => { window.formattedZones = []; });
   await page.getByRole('menuitem', { name: '从列表移除纽约' }).click();
   assert.deepEqual(await order(page), ['london', 'beijing', 'tokyo']);
+  assert.equal(await page.evaluate(() => window.formattedZones.length), 4, 'one reference clock and three remaining rows');
   assert.equal((await savedOrder(page)).selectedId, 'beijing');
 });

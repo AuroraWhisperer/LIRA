@@ -17,6 +17,11 @@ test('embedded installer seeds only the installation-drive baseline and retires 
   skip: process.platform !== 'win32' || !compiler || !plugins,
 }, t => {
   const scratch = createScratchDirectory('installer-cache-', t);
+  const nativeTemp = path.join(scratch, 'native-temp');
+  fs.mkdirSync(nativeTemp);
+  const nativeOptions = {
+    windowsHide: true, timeout: 10000, env: { ...process.env, TEMP: nativeTemp, TMP: nativeTemp },
+  };
   const templates = path.dirname(require.resolve('app-builder-lib/templates/nsis/installer.nsi'));
   const read = name => fs.readFileSync(path.resolve(__dirname, '../..', name), 'utf8');
   const util = read('build/nsis/installUtil.nsh');
@@ -76,7 +81,7 @@ test('embedded installer seeds only the installation-drive baseline and retires 
     const candidate = path.join(pending, 'current.blockmap');
     if (pendingMap) fs.writeFileSync(candidate, pendingMap);
     else fs.rmSync(candidate, { force: true });
-    const run = spawnSync(flags.length ? downloaded : exe, ['/S', ...flags], { windowsHide: true, timeout: 10000 });
+    const run = spawnSync(flags.length ? downloaded : exe, ['/S', ...flags], nativeOptions);
     assert.equal(run.status, 0);
     assert.equal(fs.readFileSync(path.join(scratch, 'control/copied.txt'), 'utf8'), 'ordinary copy');
     assert.deepEqual(fs.readFileSync(baseline), installer);
@@ -85,12 +90,12 @@ test('embedded installer seeds only the installation-drive baseline and retires 
   }
   fs.writeFileSync(baseline, 'previous installer');
   fs.writeFileSync(blockmap, 'previous map');
-  const locked = spawnSync(exe, ['/S', '--lock-map'], { windowsHide: true, timeout: 10000 });
+  const locked = spawnSync(exe, ['/S', '--lock-map'], nativeOptions);
   assert.equal(locked.status, 0);
   assert.equal(fs.readFileSync(blockmap, 'utf8'), 'previous map');
   assert.ok(fs.readFileSync(baseline).equals(Buffer.from('previous installer')),
     'a map still in use must stay paired with its original installer');
-  const lockedUpdate = spawnSync(downloaded, ['/S', '--updated', '--lock-map'], { windowsHide: true, timeout: 10000 });
+  const lockedUpdate = spawnSync(downloaded, ['/S', '--updated', '--lock-map'], nativeOptions);
   assert.equal(lockedUpdate.status, 0);
   assert.equal(fs.existsSync(baseline), false, 'an unverified promoted map cannot identify a usable delta baseline');
 });

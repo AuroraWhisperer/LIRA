@@ -30,6 +30,7 @@ const QUALITY_OPTIONS = {
     { id: 'lossless', label: '无损', detail: '无损 FLAC' },
     { id: 'hires', label: 'Hi-Res', detail: '高解析度无损' },
   ],
+  kugou: [{ id: 'standard', label: '标准', detail: '按酷狗账号播放权益提供' }],
 };
 
 export function getQualityOptions(source) {
@@ -50,14 +51,28 @@ function normalizeSourceSongType(value) {
   return Number.isSafeInteger(songType) && songType >= 0 ? songType : 0;
 }
 
+function onlineTrackSource(track) {
+  return isAccountMusicSource(track.source) ? track.source : 'qq';
+}
+
+function onlineSourceTrackId(track, source) {
+  return String(track.sourceTrackId || track.id || '').replace(`${source}:`, '');
+}
+
+export function getHomeTrackId(track) {
+  if (track.id || track.source === 'local') return track.id;
+  const source = onlineTrackSource(track);
+  return `${source}:${onlineSourceTrackId(track, source)}`;
+}
+
 /**
  * 标准化在线音乐轨道数据
  * @param {Object} track - 原始轨道数据
  * @returns {Object} 标准化后的轨道对象
  */
 export function normalizeOnlineTrack(track) {
-  const source = track.source === 'netease' ? 'netease' : 'qq';
-  const sourceTrackId = String(track.sourceTrackId || track.id || '').replace(`${source}:`, '');
+  const source = onlineTrackSource(track);
+  const sourceTrackId = onlineSourceTrackId(track, source);
   return {
     id: track.id || `${source}:${sourceTrackId}`,
     source,
@@ -90,7 +105,7 @@ export function serializeTrackForProvider(track) {
     album: track.album || '',
     durationMs: track.durationMs || 0,
     coverUrl: track.coverUrl || '',
-    sourceTrackId: track.sourceTrackId || track.id,
+    sourceTrackId: track.source === 'kugou' ? onlineSourceTrackId(track, 'kugou') : track.sourceTrackId || track.id,
     sourceMediaId: track.sourceMediaId || '',
     sourceSongId: Math.max(0, Number(track.sourceSongId || track.songId) || 0),
     sourceSongType: normalizeSourceSongType(track.sourceSongType ?? track.songType),
@@ -148,6 +163,14 @@ export function getPlaybackLyricOffsetMs(track) {
   return track?.playbackTrial === true && Number.isFinite(startMs) ? Math.max(0, startMs) : 0;
 }
 
+// Some KuGou clips keep the full song's MP3 duration even though only the excerpt is delivered.
+export function getPlaybackMediaLimit(track) {
+  if (track?.source !== 'kugou' || track.playbackTrial !== true) return Infinity;
+  const end = Number(track.playbackTrialEndMs);
+  const start = getPlaybackLyricOffsetMs(track);
+  return Number.isFinite(end) && end > start ? (end - start) / 1000 : Infinity;
+}
+
 /**
  * 获取优先搜索的音乐平台列表
  * @param {string} currentSource - 当前播放歌曲的音乐源
@@ -155,6 +178,7 @@ export function getPlaybackLyricOffsetMs(track) {
  * @returns {Array<string>} 平台列表，优先级从高到低
  */
 export function preferredPlatforms(currentSource, selectedSource) {
+  if (selectedSource === 'kugou' || currentSource === 'kugou') return ['kugou'];
   const preferred = currentSource === 'qq' || currentSource === 'netease' ? currentSource : selectedSource;
   return preferred === 'qq' ? ['qq', 'netease'] : ['netease', 'qq'];
 }
@@ -307,5 +331,10 @@ export function getNextMode(currentMode) {
 export function getSourceName(source) {
   if (source === 'netease') return '网易云音乐';
   if (source === 'wesing') return '全民 K 歌';
+  if (source === 'kugou') return '酷狗音乐';
   return 'QQ 音乐';
+}
+
+export function isAccountMusicSource(source) {
+  return source === 'qq' || source === 'netease' || source === 'kugou';
 }

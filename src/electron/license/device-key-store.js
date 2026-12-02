@@ -13,7 +13,8 @@ function createDeviceKeyStore(options = {}) {
   const storage = options.safeStorage || null;
 
   function canEncrypt() {
-    return Boolean(storage && typeof storage.isEncryptionAvailable === 'function' && storage.isEncryptionAvailable());
+    return Boolean(storage?.isEncryptionAvailable?.() &&
+      (process.platform !== 'linux' || storage.getSelectedStorageBackend?.() !== 'basic_text'));
   }
 
   function readStoredKey(filePath) {

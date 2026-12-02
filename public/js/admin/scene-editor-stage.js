@@ -20,7 +20,7 @@ export function mountSceneEditorStage(host, { model, components, getSelection, s
   const contentSizes = new Map();
   let resizeFrame = 0;
   let scale = 1;
-  let fittedCanvas = '';
+  let fittedCanvas;
   let gesture = null;
   let moveFrame = 0;
   let pendingMove = null;
@@ -49,20 +49,23 @@ export function mountSceneEditorStage(host, { model, components, getSelection, s
       } catch (error) { report(error.message); }
     });
   }
+  function canvasSizeChanged(size) {
+    return size.width !== fittedCanvas?.width || size.height !== fittedCanvas?.height;
+  }
   function fit(repositionLabels = true) {
-    const document = model.getSnapshot();
-    scale = Math.max(0.03, Math.min(
-      (viewport.clientWidth - 24) / document.canvas.width,
-      (viewport.clientHeight - 24) / document.canvas.height, 1));
-    const fitKey = `${document.canvas.width}:${document.canvas.height}:${scale}`;
-    if (fitKey !== fittedCanvas) {
-      extent.style.width = `${document.canvas.width * scale}px`;
-      extent.style.height = `${document.canvas.height * scale}px`;
-      canvas.style.width = `${document.canvas.width}px`;
-      canvas.style.height = `${document.canvas.height}px`;
+    const size = model.getSnapshot().canvas;
+    const nextScale = Math.max(0.03, Math.min(
+      (viewport.clientWidth - 24) / size.width,
+      (viewport.clientHeight - 24) / size.height, 1));
+    if (nextScale !== scale || canvasSizeChanged(size)) {
+      fittedCanvas = size;
+      scale = nextScale;
+      extent.style.width = `${size.width * scale}px`;
+      extent.style.height = `${size.height * scale}px`;
+      canvas.style.width = `${size.width}px`;
+      canvas.style.height = `${size.height}px`;
       canvas.style.transform = `scale(${scale})`;
       canvas.style.setProperty('--scene-inverse-scale', String(1 / scale));
-      fittedCanvas = fitKey;
     }
     if (repositionLabels) for (const entry of entries.values()) positionContentLabel(entry);
   }
@@ -221,7 +224,7 @@ export function mountSceneEditorStage(host, { model, components, getSelection, s
       if (entry.label.textContent !== label) entry.label.textContent = label;
     }
     empty.hidden = document.items.some((item) => item.visible);
-    fit(false);
+    if (canvasSizeChanged(document.canvas)) fit(false);
     syncSelection();
     scheduleContentResize();
   }

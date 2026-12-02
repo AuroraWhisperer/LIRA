@@ -1,5 +1,18 @@
 'use strict';
 
+const REQUEST_BUDGET_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS lottery_request_budget (
+    scope_key TEXT PRIMARY KEY,
+    request_times_json TEXT NOT NULL DEFAULT '[]',
+    consecutive_count INTEGER NOT NULL DEFAULT 0 CHECK (consecutive_count >= 0),
+    last_finished_at_ms INTEGER NOT NULL DEFAULT 0 CHECK (last_finished_at_ms >= 0),
+    earliest_resume_at_ms INTEGER NOT NULL DEFAULT 0 CHECK (earliest_resume_at_ms >= 0),
+    hold_reason TEXT NOT NULL DEFAULT '',
+    rate_limit_strikes INTEGER NOT NULL DEFAULT 0 CHECK (rate_limit_strikes >= 0),
+    updated_at_ms INTEGER NOT NULL DEFAULT 0 CHECK (updated_at_ms >= 0)
+  );
+`;
+
 const DYNAMIC_LOTTERY_SCHEMA = `
   CREATE TABLE IF NOT EXISTS lottery_tasks (
     id TEXT PRIMARY KEY,
@@ -142,16 +155,7 @@ const DYNAMIC_LOTTERY_SCHEMA = `
     ON lottery_events(streamer_id, request_id)
     WHERE request_id != '';
 
-  CREATE TABLE IF NOT EXISTS lottery_request_budget (
-    scope_key TEXT PRIMARY KEY,
-    request_times_json TEXT NOT NULL DEFAULT '[]',
-    consecutive_count INTEGER NOT NULL DEFAULT 0 CHECK (consecutive_count >= 0),
-    last_finished_at_ms INTEGER NOT NULL DEFAULT 0 CHECK (last_finished_at_ms >= 0),
-    earliest_resume_at_ms INTEGER NOT NULL DEFAULT 0 CHECK (earliest_resume_at_ms >= 0),
-    hold_reason TEXT NOT NULL DEFAULT '',
-    rate_limit_strikes INTEGER NOT NULL DEFAULT 0 CHECK (rate_limit_strikes >= 0),
-    updated_at_ms INTEGER NOT NULL DEFAULT 0 CHECK (updated_at_ms >= 0)
-  );
+  ${REQUEST_BUDGET_SCHEMA}
 `;
 
-module.exports = { DYNAMIC_LOTTERY_SCHEMA };
+module.exports = { DYNAMIC_LOTTERY_SCHEMA, REQUEST_BUDGET_SCHEMA };

@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { createDeviceKeyStore } = require('../../src/electron/license/device-key-store');
+const { createDesktopAccountRegistry } = require('../../src/electron/license/desktop-accounts');
 const { createLicenseStateStore } = require('../../src/electron/license/license-state-store');
 const { createLicenseManager, LicenseState } = require('../../src/electron/license/license-manager');
 const { RemoteLicenseError } = require('../../src/electron/license/remote-license-client');
@@ -92,6 +93,7 @@ function fixture(t, { existingIdentity = true } = {}) {
     return manager;
   }
   return {
+    dataDir,
     createManager,
     createStore,
     keyStore,
@@ -132,6 +134,34 @@ test('lost reinstall responses retain the encrypted candidate and recover after 
   const restarted = f.createManager();
   await restarted.bootstrap();
   assert.equal(restarted.getState(), LicenseState.AUTHORIZED);
+});
+
+test('an upgraded registry verifies the 6.4.3 device-root pending key after a lost rebind response', async t => {
+  const f = fixture(t);
+  const old = f.createManager();
+  assert.equal((await old.activate(input)).error, 'NETWORK_UNAVAILABLE');
+  old.dispose();
+  const pending = fs.readFileSync(f.pendingKeyPath);
+  const verify = f.remote.verify;
+  f.remote.verify = async body => ({ ...await verify(body), protocolVersion: 2, streamerId: 1 });
+  f.remote.profile = async token => {
+    assert.equal(token, 'fixture-token');
+    return { streamer: { id: 1, accountName: 'fixture' } };
+  };
+  const registry = createDesktopAccountRegistry({ deviceDataDir: f.dataDir, safeStorage: f.safeStorage, baseUrl: f.remote.baseUrl });
+  const options = { accountRegistry: registry, onWorkspaceSelected: () => false };
+  const upgraded = f.createManager(options);
+  await upgraded.bootstrap();
+  assert.equal(upgraded.getAccessToken(), '');
+  assert.equal(registry.readVerifiedLegacyIdentity().deviceId, 'fixture-device');
+  assert.equal(registry.activeEntry().identity.publicKeyPem, f.calls.activate[0]);
+  assert.deepEqual(fs.readFileSync(f.pendingKeyPath), pending);
+  assert.deepEqual(fs.readFileSync(f.keyStore.keyPath), f.original);
+  const restarted = f.createManager({ ...options, workspaceOwner: registry.readStartup().active });
+  await restarted.bootstrap();
+  assert.equal(restarted.isAuthorized(), true);
+  assert.equal(f.calls.activate.length, 1); // Only the original 6.4.3 call.
+  assert.equal(f.calls.verify, 2);
 });
 
 test('first activation without a returned device identity preserves and reuses its pending candidate', async (t) => {

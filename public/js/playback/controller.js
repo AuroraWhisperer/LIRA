@@ -212,6 +212,7 @@ export function createPlaybackController(initialOptions = {}) {
 
   const searchHandler = createSearchHandler({
     searchService,
+    getPendingAccountChange: () => providerOperations.getPendingAccountChange(),
     value,
     toast,
     renderPlaybackSearchResults: () => renderPlaybackSearchResults(),
@@ -256,6 +257,9 @@ export function createPlaybackController(initialOptions = {}) {
     renderPlayback: () => renderPlayback(),
     getPlaybackAudio,
     invalidatePlaybackRequests: (source) => playbackControls.invalidatePlaybackRequests(source),
+    invalidateProviderSearch: (source) => {
+      if (playbackState.selectedSource === source) searchHandler.resetPlaybackSearchResults();
+    },
     invalidateProviderContent: (source) => {
       contentLoader.invalidatePlatform(source);
       if (playbackState.selectedSource === source) {
@@ -286,10 +290,10 @@ export function createPlaybackController(initialOptions = {}) {
     rendererModule.renderPlayback(providerOperations.getAuthState(), providerOperations.getProviderHealth());
   }
 
-  async function syncPlaybackLyricWindow(force = false) {
+  async function syncPlaybackLyricWindow(reason) {
     const audio = getPlaybackAudio();
     const track = playbackState.current || null;
-    await lyricService.syncWindow(track, audio, force);
+    await lyricService.syncWindow(track, audio, reason);
   }
 
   function playPlaybackTrack(...args) {
@@ -399,6 +403,7 @@ export function createPlaybackController(initialOptions = {}) {
     playbackState,
     toast: (...args) => toast(...args),
     queueManager,
+    getResolvingRadioTrack: playbackControls.getResolvingRadioTrack,
     readJsonResponse,
     playbackRadioRefillThreshold,
     playbackRadioRefillBatchSize,
@@ -425,10 +430,9 @@ export function createPlaybackController(initialOptions = {}) {
     playbackState,
     stateActions,
     getPlaybackAudio,
-    searchService,
     savePlaybackState,
     renderPlayback,
-    renderPlaybackSearchResults,
+    resetPlaybackSearchResults: searchHandler.resetPlaybackSearchResults,
     handlePlaybackPendingAction,
     renderFullscreenPlayer,
     syncPlaybackLyricWindow,

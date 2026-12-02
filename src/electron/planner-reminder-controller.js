@@ -98,11 +98,9 @@ function createPlannerReminderController({
     timer = null;
   }
 
-  function schedule() {
+  function schedule(next) {
     cancelTimer();
     if (disposed || !enabled || !pending.size) return;
-    let next = Infinity;
-    for (const reminder of pending.values()) next = Math.min(next, deadline(reminder));
     // Recheck the clock at least once a minute without overflowing long timeouts.
     timer = setTimer(checkDue, Math.min(60000, Math.max(0, next - now())));
     timer?.unref?.();
@@ -117,19 +115,23 @@ function createPlannerReminderController({
 
   function settleDue(deliver) {
     const time = now();
+    let next = Infinity;
     for (const [id, reminder] of pending) {
       const at = deadline(reminder);
-      if (at > time) continue;
+      if (at > time) {
+        next = Math.min(next, at);
+        continue;
+      }
       pending.delete(id);
       settled.set(id, reminder.localAt ?? reminder.remindAt);
       if (deliver && Notification.isSupported()) showReminder(reminder, at);
     }
+    return next;
   }
 
   function checkDue() {
     if (disposed || !enabled) return;
-    settleDue(true);
-    schedule();
+    schedule(settleDue(true));
   }
 
   function sync(input) {
@@ -142,6 +144,7 @@ function createPlannerReminderController({
     const nextSettled = new Map();
     let futureAtCapture = 0;
     let futureAtReceipt = 0;
+    let nextDeadline = Infinity;
     for (const value of snapshot.entries) {
       if (!validReminder(value, snapshot) || next.has(value.id) || nextSettled.has(value.id)) {
         return { ok: false, error: 'PLANNER_REMINDERS_INVALID' };
@@ -151,7 +154,8 @@ function createPlannerReminderController({
       const previous = pending.get(id);
       const wasPending = previous && sameAppointment(previous.localAt ?? previous.remindAt, value);
       const wasFuture = remindAt > snapshot.capturedAt;
-      const isFuture = deadline(value) > time;
+      const at = deadline(value);
+      const isFuture = at > time;
       const newlyPending = value.title !== undefined && (wasFuture || isFuture);
       if (!state.supported || sameAppointment(settled.get(id), value) || (!wasPending && !newlyPending)) {
         nextSettled.set(id, key);
@@ -161,12 +165,13 @@ function createPlannerReminderController({
       if (wasFuture) futureAtCapture++;
       if (isFuture) futureAtReceipt++;
       if (futureAtCapture > MAX_FUTURE || futureAtReceipt > MAX_FUTURE) return { ok: false, error: 'PLANNER_REMINDERS_LIMIT' };
+      nextDeadline = Math.min(nextDeadline, at);
       next.set(id, { title: value.title ?? previous.title, detail: value.detail ?? previous.detail, localAt, remindAt });
     }
     pending = next;
     settled = state.supported ? nextSettled : new Map();
     // Leave notification delivery to the timer/resume, after queued edits can replace this snapshot.
-    schedule();
+    schedule(nextDeadline);
     return state;
   }
 
@@ -176,8 +181,7 @@ function createPlannerReminderController({
     cancelTimer();
     if (enabled) {
       // Reminders that expired while disabled must not be replayed on enable.
-      settleDue(false);
-      schedule();
+      schedule(settleDue(false));
     } else {
       notifications.clear();
     }

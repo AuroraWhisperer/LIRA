@@ -39,21 +39,28 @@ let updateState = {
 };
 
 let lastProgressTime = 0;
-let lastTransferred = 0;
 let _onStateChange = null;
 let _writeLog = () => {};
 let lastUpdateError = null;
+let pendingDownload = null;
 let pendingInstall = null;
+let workspaceRelaunch = false;
+let configuredUpdater;
+
+function suppressInstallForWorkspaceRelaunch() {
+  workspaceRelaunch = true;
+  if (configuredUpdater) configuredUpdater.autoInstallOnAppQuit = false;
+}
 
 function configureAutoUpdater({ onStateChange, writeLog, updater }) {
   _onStateChange = onStateChange || null;
   const log = typeof writeLog === 'function' ? writeLog : () => {};
   _writeLog = log;
-  const configuredUpdater = updater || getAutoUpdater();
+  configuredUpdater = updater || getAutoUpdater();
 
   // electron-builder writes the packaged feed to resources/app-update.yml.
   configuredUpdater.autoDownload = true;
-  configuredUpdater.autoInstallOnAppQuit = true;
+  configuredUpdater.autoInstallOnAppQuit = !workspaceRelaunch;
   configuredUpdater.allowPrerelease = false;
   configuredUpdater.disableDifferentialDownload = false;
 
@@ -108,13 +115,12 @@ function configureAutoUpdater({ onStateChange, writeLog, updater }) {
 
     const now = Date.now();
     let speed = 0;
-    if (lastProgressTime > 0 && now > lastProgressTime) {
+    if (updateState.status === 'downloading' && updateState.progress && now > lastProgressTime) {
       const elapsedSeconds = (now - lastProgressTime) / 1000;
-      const downloadedBytes = transferred - lastTransferred;
+      const downloadedBytes = transferred - updateState.progress.transferred;
       speed = downloadedBytes / elapsedSeconds;
     }
     lastProgressTime = now;
-    lastTransferred = transferred;
 
     setUpdateState(
       {
@@ -129,7 +135,7 @@ function configureAutoUpdater({ onStateChange, writeLog, updater }) {
   });
 
   configuredUpdater.on('update-downloaded', (info) => {
-    configuredUpdater.autoInstallOnAppQuit = true;
+    configuredUpdater.autoInstallOnAppQuit = !workspaceRelaunch;
     log('update', {
       event: 'downloaded',
       version: info.version || updateState.updateVersion || '',
@@ -172,6 +178,7 @@ function setUpdateState(nextState, onStateChange) {
 }
 
 async function checkForUpdates() {
+  if (pendingDownload) return updateState;
   if (!app.isPackaged) {
     setUpdateState({
       status: 'dev-disabled',
@@ -185,19 +192,25 @@ async function checkForUpdates() {
   try {
     const result = await getAutoUpdater().checkForUpdates();
     // Automatic downloads outlive the metadata check and reject independently.
-    void result?.downloadPromise?.catch(handleUpdateError);
+    if (result?.downloadPromise) trackDownload(result.downloadPromise);
   } catch (error) {
     handleUpdateError(error);
   }
   return updateState;
 }
 
+function trackDownload(promise) {
+  pendingDownload ??= Promise.resolve(promise).catch(handleUpdateError).finally(() => { pendingDownload = null; });
+  return pendingDownload;
+}
+
 async function downloadUpdate() {
   if (!app.isPackaged) return checkForUpdates();
+  if (pendingDownload) {
+    await pendingDownload;
+    return updateState;
+  }
   lastUpdateError = null;
-  // 重置下载速度计算
-  lastProgressTime = 0;
-  lastTransferred = 0;
   setUpdateState({
     status: 'downloading',
     message: '正在准备下载最新安装包...',
@@ -206,7 +219,7 @@ async function downloadUpdate() {
     progress: null,
   });
   try {
-    await getAutoUpdater().downloadUpdate();
+    await trackDownload(getAutoUpdater().downloadUpdate());
   } catch (error) {
     handleUpdateError(error);
   }
@@ -232,7 +245,7 @@ async function launchDownloadedNsis(updater) {
 
 async function installUpdate() {
   if (pendingInstall) return pendingInstall;
-  if (!updateState.canInstall) return updateState;
+  if (workspaceRelaunch || !updateState.canInstall) return updateState;
   setUpdateState({
     status: 'installing',
     message: '正在重启并安装更新…',
@@ -296,6 +309,7 @@ function friendlyUpdateError(error) {
 }
 
 module.exports = {
+  suppressInstallForWorkspaceRelaunch,
   configureAutoUpdater,
   checkForUpdates,
   downloadUpdate,

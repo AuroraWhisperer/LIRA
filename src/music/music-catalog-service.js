@@ -3,6 +3,7 @@
 'use strict';
 
 const { createPublicError } = require('../shared/public-error');
+const { MAX_MUSIC_HOME_PAGE } = require('../../public/js/shared/music-feed-page.js');
 
 const { cleanText } = require('../shared/utils');
 const {
@@ -14,13 +15,15 @@ const {
 } = require('./music-cache');
 const { normalizeMusicPlatform } = require('./provider-registry');
 const { clearLikedTracksSessions } = require('./providers/liked-tracks-session');
+const { recordingHash } = require('./providers/kugou-recording');
 
 function createMusicCatalogService(options = {}) {
   const apiCacheDir = String(options.apiCacheDir || '');
+  const pendingHomeReads = new WeakMap();
   return {
     searchMusicTracks,
     getMusicHomeContent(registry, body) {
-      return getMusicHomeContent(registry, body, apiCacheDir);
+      return getMusicHomeContent(registry, body, apiCacheDir, pendingHomeReads);
     },
     writeMusicPlaylistTracks,
   };
@@ -41,7 +44,7 @@ async function searchMusicTracks(registry, body, { includeCovers = true } = {}) 
   };
 }
 
-async function getMusicHomeContent(registry, body, apiCacheDir = '') {
+async function getMusicHomeContent(registry, body, apiCacheDir = '', pendingHomeReads) {
   const input = body && typeof body === 'object' ? body : {};
   const platform = normalizeMusicPlatform(input.platform || input.source || 'netease');
   const action = cleanText(input.action || 'personalized');
@@ -50,7 +53,7 @@ async function getMusicHomeContent(registry, body, apiCacheDir = '') {
   const provider = registry.get(platform);
   // 歌单详情由播放器缓存并后台刷新，服务端不再缓存，避免写入后的刷新读到旧内容。
   const cacheable = action === 'personalized';
-  const page = Math.max(1, Math.min(50, Number(input.page) || 1));
+  const page = Math.max(1, Math.min(MAX_MUSIC_HOME_PAGE, Number(input.page) || 1));
   const bypassCache = input.refresh === true || page > 1;
   const authorization = cacheable && !bypassCache ? await provider.getSafeCookieHeader() : '';
   const cacheKey =
@@ -69,19 +72,30 @@ async function getMusicHomeContent(registry, body, apiCacheDir = '') {
   }
 
   if (action === 'personalized') {
-    const result = {
-      source: platform,
-      action,
-      playlists: await provider.getPersonalizedPlaylists({
-        limit: Math.min(limit, 30),
-        page,
-      }),
-    };
-    // Credentials only enter the hashed key. Do not cache a result across an account change.
-    if (cacheKey && authorization === await provider.getSafeCookieHeader()) {
-      writeMusicJsonCache(apiCacheDir, cacheKey, result, MUSIC_API_CACHE_MAX_BYTES);
+    const options = { limit: Math.min(limit, 30), page };
+    if (!cacheKey) return { source: platform, action, playlists: await provider.getPersonalizedPlaylists(options) };
+    let reads = pendingHomeReads?.get(registry);
+    if (pendingHomeReads && !reads) {
+      reads = new Map();
+      pendingHomeReads.set(registry, reads);
     }
-    return result;
+    const existing = reads?.get(cacheKey);
+    const request = existing || {
+      playlists: provider.getPersonalizedPlaylists({ ...options, expectedCookie: authorization }),
+      published: false,
+    };
+    if (!existing) reads?.set(cacheKey, request);
+    try {
+      const playlists = await request.playlists;
+      const result = { source: platform, action, playlists: existing ? structuredClone(playlists) : playlists };
+      if (authorization === await provider.getSafeCookieHeader() && !request.published) {
+        writeMusicJsonCache(apiCacheDir, cacheKey, result, MUSIC_API_CACHE_MAX_BYTES);
+        request.published = true;
+      }
+      return result;
+    } finally {
+      if (!existing) reads?.delete(cacheKey);
+    }
   }
   if (action === 'playlist-tracks') {
     const playlistId = cleanText(input.playlistId);
@@ -126,12 +140,14 @@ async function getMusicHomeContent(registry, body, apiCacheDir = '') {
       action,
       playlists: await provider.getCollectedPlaylists({ limit }),
     };
-  if (action === 'recent')
+  if (action === 'recent') {
+    if (!provider.getRecentTracks) throw createPublicError('请在播放页查看本工作区的最近播放。', 501);
     return {
       source: platform,
       action,
       tracks: await provider.getRecentTracks({ limit }),
     };
+  }
 
   throw createPublicError('未知音乐首页动作。', 501);
 }
@@ -179,6 +195,9 @@ async function annotatePlaylistMembership(provider, platform, playlists, track) 
 
 function getProviderTrackId(platform, track) {
   if (!track || typeof track !== 'object') return '';
+  if (platform === 'kugou') {
+    return track.source && track.source !== platform ? '' : recordingHash(track.sourceTrackId || track.id);
+  }
   if (platform === 'qq') {
     const sourceSongId = Number(track.sourceSongId);
     if (Number.isSafeInteger(sourceSongId) && sourceSongId > 0) return String(sourceSongId);

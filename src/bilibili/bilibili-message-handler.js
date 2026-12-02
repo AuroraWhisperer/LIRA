@@ -8,44 +8,32 @@ const { toSimplifiedChinese } = require('../shared/chinese-text');
 const { parseRandomSongTerms } = require('../music/random-song-filter');
 const { normalizeRandomScopeText, randomSourceValue } = require('../music/song-field-utils');
 const { logSongRequest, songRequestReason } = require('./diagnostics');
-const { isSongCancelCommand } = require('./danmaku/command-text');
+const { isSongCancelCommand, isSongRequestCommand } = require('./danmaku/command-text');
+const { isMentionUid } = require('./danmaku/mention-policy');
+const { NUMBERED_SONG_PREFIX, parseSongNumber } = require('./numbered-song-request');
 const { isQueueRequestRejection } = require('../music/queue-service');
-const { requesterIdentity, userCooldownSeconds, requestRejection } = require('../music/song-request-policy');
+const { requesterIdentity, userCooldownSeconds, requestRejection, assertSongRequesterAllowed } = require('../music/song-request-policy');
 
 // ── 弹幕指令入口 ──
 
-function handleDanmakuMessage(
-  context,
-  {
-    message,
-    userName,
-    uid,
-    identityType,
-    fanScope,
-    source,
-    messageTimestamp,
-    historyCancellation,
-    requesterGuardLevel,
-    requesterMedalName,
-    requesterMedalLevel,
-    requesterGuardVerified,
-    requesterMedalVerified,
-    currentRoomVerified,
-    isPinned,
-  },
-  simplified,
-) {
+function handleDanmakuMessage(context, danmaku, simplified) {
+  const { message, userName, uid, identityType, fanScope, source, messageTimestamp, historyCancellation,
+    requesterGuardLevel, requesterMedalName, requesterMedalLevel, requesterGuardVerified,
+    requesterMedalVerified, currentRoomVerified, isPinned } = danmaku;
   const text = cleanText(message);
   const commandText = simplified === undefined ? toSimplifiedChinese(text) : cleanText(simplified);
   let settings = source === 'superchat' ? context.settings() : null;
   if (source === 'superchat' && settings.scSongRequestEnabled === 'false') {
-    return { accepted: false, reason: 'SC 点歌已关闭。' };
+    return { accepted: false, reason: 'SC 点歌已关闭。',
+      ...(commandText.startsWith(NUMBERED_SONG_PREFIX) && { command: { type: 'numbered' } }) };
   }
-  const command = parseCommandText(text, commandText);
+  let command = parseCommandText(text, commandText);
   if (!command) {
     return { accepted: false, reason: '不是点歌指令。' };
   }
+  if (command.type === 'numbered' && !command.number) return { accepted: false, command };
   settings ??= context.settings();
+  if (command.type === 'numbered' && settings.songRequestNumberEnabled !== 'true') return { accepted: false, command };
   if (!validRequestSpacing(command, commandText, settings)) {
     return { accepted: false, reason: '不是点歌指令。' };
   }
@@ -68,18 +56,6 @@ function handleDanmakuMessage(
       : { accepted: false, reason: '没有找到你点的待处理歌曲。', command };
   }
 
-  if (settings.paused === 'true') {
-    return { accepted: false, reason: '当前已暂停接收点歌。', command };
-  }
-
-  if (
-    command.type === 'request' &&
-    (settings.songRequestBlacklist || '').split('\n').some((word) =>
-      toSimplifiedChinese(cleanText(word)) === commandText.slice(2).trim())
-  ) {
-    return { accepted: false, reason: '点歌内容命中黑名单。', command };
-  }
-
   const requester = {
     requesterUid: uid,
     requesterIdentityType,
@@ -91,9 +67,29 @@ function handleDanmakuMessage(
     currentRoomVerified,
     viewerRequest: true,
   };
-  const identity = requesterIdentity(requester);
+  let numberedSong;
+  if (command.type === 'numbered') {
+    const { song, count } = context.lookupSongNumber(command.number);
+    if (song) {
+      numberedSong = song;
+      command = { type: 'request', songName: song.name };
+    } else if (settings.paused !== 'true') {
+      const autoReply = numberRangeReply(context, settings, requester, danmaku, count);
+      return { accepted: false, command, autoReply };
+    }
+  }
+  if (settings.paused === 'true') {
+    return { accepted: false, reason: '当前已暂停接收点歌。', command };
+  }
+  if (command.type === 'request' && settings.songRequestBlacklist) {
+    const title = numberedSong ? toSimplifiedChinese(numberedSong.name) : commandText.slice(2).trim();
+    if (settings.songRequestBlacklist.split('\n').some(word => toSimplifiedChinese(cleanText(word)) === title)) {
+      return { accepted: false, reason: '点歌内容命中黑名单。', command };
+    }
+  }
   const defaults = context.settingsStore.getDefaultSettings();
   const cooldownSeconds = userCooldownSeconds({ ...defaults, ...settings }, requester);
+  const identity = requesterIdentity(requester);
   // Scope and identity type are part of the key; legacy unscoped rows are never read here.
   const cooldownKey = cooldownSeconds > 0 && identity
     ? `v2:${JSON.stringify([fanScope || null, identity.type, identity.uid])}`
@@ -138,7 +134,7 @@ function handleDanmakuMessage(
         isPinned,
       });
     } else {
-      const matchedSong = context.resolveSongRequest?.(command.songName);
+      const matchedSong = numberedSong ?? context.resolveSongRequest?.(command.songName);
       queueItem = context.addQueueItem({
         songName: matchedSong ? matchedSong.name : command.songName,
         artist: matchedSong?.artist,
@@ -169,6 +165,23 @@ function handleDanmakuMessage(
   return { accepted: true, command, queueItem };
 }
 
+function numberRangeReply(context, settings, requester, { fanScope, roomId, userName }, count) {
+  if (settings.enableRandomTagReply !== 'true') return null;
+  const identity = requesterIdentity(requester);
+  if (identity?.type !== 'uid' || !isMentionUid(identity.uid) || !cleanText(userName)) return null;
+  try {
+    assertSongRequesterAllowed(settings, requester);
+  } catch (error) {
+    if (!isQueueRequestRejection(error)) throw error;
+    return null;
+  }
+  if (!context.allowNumberRangeReply(fanScope, roomId, identity.uid)) return null;
+  return buildSongRequestAutoReply(
+    count ? `当前歌单是 1～${count} 号，换个编号试试～` : '歌单里暂时没有可点的歌～',
+    { uid: identity.uid, name: userName },
+  );
+}
+
 // ── 指令解析 ──
 
 function validRequestSpacing(command, text, settings) {
@@ -182,6 +195,11 @@ function hasAmbiguousHistoryTarget(context, settings, songName, messages = []) {
     const simplified = toSimplifiedChinese(text);
     const request = parseCommandText(text, simplified);
     if (request?.type === 'random') return true;
+    if (request?.type === 'numbered') {
+      if (!request.number || settings.songRequestNumberEnabled !== 'true') return false;
+      const { song } = context.lookupSongNumber(request.number);
+      return Boolean(song && (!title || toSimplifiedChinese(song.name) === title));
+    }
     if (request?.type !== 'request' || !validRequestSpacing(request, simplified, settings)) return false;
     if (!title) return true;
     const song = context.resolveSongRequest?.(request.songName);
@@ -195,6 +213,9 @@ function parseDanmakuCommand(message) {
 }
 
 function parseCommandText(text, commandText) {
+  if (commandText.startsWith(NUMBERED_SONG_PREFIX)) {
+    return { type: 'numbered', number: parseSongNumber(commandText) };
+  }
   if (isSongCancelCommand(commandText)) {
     return { type: 'cancel', songName: cleanText(text.slice('取消点歌'.length)) };
   }
@@ -218,7 +239,7 @@ function parseCommandText(text, commandText) {
 // ── 日志 ──
 
 function logDanmakuCommand(danmaku, result, message = toSimplifiedChinese(cleanText(danmaku.message))) {
-  if (!message.startsWith('点歌') && !message.startsWith('随机点歌') && !message.startsWith('取消点歌')) return;
+  if ((!isSongRequestCommand(message) && !isSongCancelCommand(message)) || (!result?.accepted && !result?.reason)) return;
   logSongRequest('command-result', danmaku, {
     status: result?.accepted ? 'accepted' : 'ignored',
     ...(result?.accepted

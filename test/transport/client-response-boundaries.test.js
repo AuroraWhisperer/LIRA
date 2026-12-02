@@ -41,6 +41,12 @@ test('REST and SSE errors retain Retry-After even for malformed proxy bodies', a
 test('Retry-After accepts dates and zero, rejecting malformed or unsafe delay values', async () => {
   for (const [header, expected] of [
     ['Wed, 16 Sep 2026 00:02:00 GMT', 120_000],
+    ['Wednesday, 16-Sep-26 00:02:00 GMT', 120_000],
+    ['Wed Sep 16 00:02:00 2026', 120_000],
+    ['Sun Oct  4 00:00:00 2026', 18 * 86_400_000],
+    ['Wednesday, 16-Sep-76 00:00:00 GMT', Date.UTC(2076, 8, 16) - Date.UTC(2026, 8, 16)],
+    ['Thursday, 16-Sep-76 00:00:01 GMT', 0],
+    ['Wed, 16 Sep 0099 00:00:00 GMT', 0],
     ['Wed, 16 Sep 2026 00:00:00 GMT', 0],
     ['Tue, 15 Sep 2026 23:59:00 GMT', 0],
     ['0', 0],
@@ -48,6 +54,8 @@ test('Retry-After accepts dates and zero, rejecting malformed or unsafe delay va
     ['1.5', undefined],
     ['', undefined],
     ['tomorrow', undefined],
+    ['Wed, 49', undefined],
+    ['Sun, 31 Feb 2026 00:00:00 GMT', undefined],
     ['9999999999999999999999', undefined],
   ]) {
     await assert.rejects(rejectingClient('{}', 429, header).getGiftEvents(null, 1, 'token'), (error) => {

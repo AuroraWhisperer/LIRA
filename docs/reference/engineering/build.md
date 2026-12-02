@@ -23,6 +23,7 @@
 | `diagnose:wesing` | `node scripts/inspect-wesing-playback.js` | 全民 K 歌播放状态交互诊断（见 [test.md](test.md) §4 与 [backend/music/wesing.md](../backend/music/wesing.md)） |
 | `make:icon` | `node scripts/create-icon.js` | 生成 `public/img/shared/lira-app-icon.png` 和 `build/icon.ico`（见 §5） |
 | `dist:win` | `npm run make:icon && electron-builder --win nsis --x64 --publish never` | 正式打包：下载 Electron 二进制并构建 NSIS 安装包 |
+| `dist:win:tpm` | 使用 `scripts/windows-tpm-builder-config.js` 构建 Windows x64 安装包 | 单独构建供硬件登录验收的安装包。[硬件登录构建说明](../../../native/windows-tpm/README.md) |
 | `dist:win:local` | `npm run make:icon && set ELECTRON_SKIP_BINARY_DOWNLOAD=1 && electron-builder --win nsis --x64 --publish never --config.electronDist=node_modules/electron/dist` | 本地打包：跳过二进制下载，复用 `node_modules/electron/dist` |
 | `release:win` | `node scripts/publish-release.js` | 完整发布流水线（见 §7） |
 
@@ -48,7 +49,7 @@ Windows 发布验证要求使用 Node.js 24 LTS 最新补丁版（至少 `24.16.
 | --- | --- |
 | `verify:modularity` | 运行 `scripts/check-modularity.js` 的源码规模报告；只读，不修改源码 |
 | `test:offline` / `test:browser` / `test:desktop` / `test:installer` / `test:contracts` | 按运行依赖分组执行测试；分组与环境要求见 [test.md](test.md) §1 |
-| `refresh:gifts` | `scripts/refresh-bilibili-gift-sale.js` 读取指定 `dataDir` 的当前房间和盲盒配置，联网拉取 B 站在售礼物并写入本地缓存（支持 `--room-id` / `--data-dir`） |
+| `refresh:gifts` | `scripts/refresh-bilibili-gift-sale.js` 读取指定 `dataDir` 的当前房间和盲盒配置。多账号安装通过 `--data-dir` 指定账号工作区的 `data` 目录，联网拉取 B 站在售礼物并写入该账号的缓存，可用 `--room-id` 指定直播间 |
 | `sync:gifts` | `scripts/initialize-gift-catalog.js` 从 LIRA Server 下载公开礼物目录与图片并写入数据目录缓存（目录取首个位置参数、`LIRA_DATA_DIR` 或默认 `data`），不读写用户授权凭据 |
 
 ## 2. 依赖清单
@@ -80,9 +81,12 @@ Windows 发布验证要求使用 Node.js 24 LTS 最新补丁版（至少 `24.16.
 
 **engines：`node >=24`**（以 [package.json](../../../package.json) 为准）。`app-builder-lib/out/*` 属于 builder 内部路径，当前打包/安装器/字体测试有意直接依赖；升级 builder 时必须运行这些定向测试。
 
+桌面主进程和本机服务入口使用 CommonJS。`public/js/shared/` 的 `.js` 由[同目录的包声明](../../../public/js/shared/package.json)标记为 ES 模块，该文件随 `public/**/*` 进入 `app.asar`。Node 与 Electron 主进程可以同步 `require()` 其中没有顶层 `await` 的模块图。浏览器源按页面的 `<script type="module">` 加载，授权页的 `license-motion.js` 按经典 `<script>` 加载。
+
 **npm overrides**（[package.json](../../../package.json)）：
 - `js-yaml` 强制 `^4.3.2`（[package-lock.json](../../../package-lock.json) 解析为 `4.3.2`），约束 `electron-updater` 与 `electron-builder` 的传递依赖。
-- `minimatch@>=7 <11.0.1` 固定为 `11.0.1`，用于修复 [GHSA-g3hv-75wg-m249](https://github.com/isaacs/minimatch/security/advisories/GHSA-g3hv-75wg-m249)（限定区间以保留旧工具的 callable API；上游依赖纳入修复后再移除）。
+- `minimatch@>=7 <11.0.10` 使用 `11.0.10` 处理打包文件匹配，旧工具继续使用兼容的 callable API。
+- `app-builder-lib` 和 `node-gyp` 的 `tar@7` 请求使用 `8.0.5`，用于安全解包构建工具归档。
 
 ## 3. `electron-builder` 配置
 
@@ -194,9 +198,9 @@ Windows 发布验证要求使用 Node.js 24 LTS 最新补丁版（至少 `24.16.
 
 1. 拒绝存在未提交或未跟踪修改的工作区，解析 `GH_TOKEN` 或 `gh` CLI 登录态，只读核对本地标签及远端标签实际指向的提交与当前 `HEAD` 一致（保留代理探测与凭据脱敏）。
 2. 生成图标后再次核验工作区与 `HEAD`。
-3. 构建一次安装包：`electron-builder --win nsis --x64 --publish never --config scripts/release-builder-config.js --config.electronDist=node_modules/electron/dist`（专用配置继承 `package.json` 的 `build`，仅将 `artifactBuildCompleted` 置空，由发布入口接管最终资源验证）。
-4. 钩子执行：`afterPack` 移除 `default_app.asar`、校验生产依赖并生成资源完整性清单；若启用代码签名，`afterSign` 重算最终清单（无签名构建不依赖 `afterSign`）。
-5. 发布入口记录 `exe`、`exe.blockmap`、`latest.yml` 的 SHA-256，完整校验最终 NSIS EXE 一次，再复核全部文件摘要确保产物未被改动。
+3. 使用 `electron-builder --win nsis --x64 --publish never --config scripts/release-builder-config.js --config.electronDist=node_modules/electron/dist` 构建一次普通安装包。发布配置继承 `package.json` 的 `build`，将 `artifactBuildCompleted` 置空，由发布入口接管最终校验。
+4. `afterPack` 移除 `default_app.asar`、校验生产依赖并生成资源完整性清单。
+5. 发布入口记录 `exe`、`exe.blockmap`、`latest.yml` 的 SHA-256，从最终 NSIS EXE 核对应用资源、完整性清单和生产依赖，再复核三个发布文件的摘要。
 6. 再次核验工作区、`HEAD` 与标签，确认一致后创建并推送标签，进入最多三轮的 GitHub Release 创建/复用与上传恢复流程（正文截取自 `UPDATE.md` 对应版本小节）。
 7. 首次上传前及每轮上传后核对远端附件名称、字节数和 SHA-256（远端无摘要时下载到独立临时目录校验后清理），并复核本地文件未变更。
 8. `gh release upload --clobber` 仅补传缺失或未确认一致的附件（重试不重新构建）；等待期间每 15 秒输出耗时和待确认文件，完成或失败均清理定时器并保持输出脱敏。
@@ -251,7 +255,3 @@ flowchart LR
 ## 11. 自动更新对接
 
 运行时依赖 `electron-updater`（^6.8.4），通过 `package.json` 的首个 generic provider 生成 `resources/app-update.yml` 指向 CDN 更新源（`useMultipleRangeRequest: false`）。构建产物 `lira-setup-{version}.exe`、`.blockmap` 与 `latest.yml` 由 `release:win` 上传至 GitHub；CDN 同步顺序、旧块映射保留与官网入口跳转见 [CDN 分发指南](../../guides/cdn-resources.md#客户端安装包与自动更新)，增量下载回退策略、状态机与安装交接见 [desktop/update.md](../desktop/update.md)。
-
-## 12. Windows 代码签名
-
-签名与独立验证脚本已实现，但 `build.win` 与发布入口尚未接入正式签名流程。当前状态、输入参数与限制见 [code-signing.md](code-signing.md)。

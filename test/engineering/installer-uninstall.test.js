@@ -14,10 +14,12 @@ const { compiler, plugins } = resolveInstallerTools();
 const quote = (value) => value.replaceAll('$', () => '$$');
 const installerPath = path.join(__dirname, '../../build/installer.nsh');
 
-function runUninstaller(executable, installDir, updated, ready) {
+function runUninstaller(executable, installDir, updated, ready, tempDir) {
   return new Promise((resolve, reject) => {
     const child = spawn(executable, ['/S', ...(updated ? ['--updated'] : []), `_?=${installDir}`], {
       cwd: path.dirname(executable),
+      // Native NSIS plug-ins also extract to the process temp directory.
+      env: { ...process.env, TEMP: tempDir, TMP: tempDir },
       // NSIS requires the final _?= path unquoted, including embedded spaces.
       windowsVerbatimArguments: true,
       windowsHide: true,
@@ -251,7 +253,7 @@ test(
           });
           assert.equal(writeUninstaller.error, undefined);
           assert.equal(writeUninstaller.status, 0);
-          const status = await runUninstaller(uninstaller, installDir, updated, ready);
+          const status = await runUninstaller(uninstaller, installDir, updated, ready, tempDir);
           assert.ok(fs.existsSync(ready), 'the uninstaller must enter its isolated removal fixture');
           const failed = invalidRoot || name.startsWith('locked-');
           const failure = fs.existsSync(failureReport) ? fs.readFileSync(failureReport, 'utf16le') : '';

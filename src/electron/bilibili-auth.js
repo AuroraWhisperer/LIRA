@@ -4,6 +4,7 @@
 'use strict';
 
 const { BILIBILI_AUTH_COOKIES } = require('../shared/bilibili-auth-cookies');
+const { workspacePartition } = require('./account-workspace');
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -14,7 +15,7 @@ const { BilibiliApiClient } = require('../bilibili/danmaku/api-client');
 
 const BILIBILI_LOGIN_CONFIG = {
   name: 'Bilibili',
-  partition: 'persist:bilibili',
+  get partition() { return workspacePartition('bilibili'); },
   loginUrl: 'https://live.bilibili.com/',
   allowedHosts: [
     'bilibili.com',
@@ -97,6 +98,11 @@ async function getBilibiliAuthState(dataDir) {
 
 async function getBilibiliCookieHeader() {
   return cookieHeaderFromCookies(await getAllowedBilibiliCookies());
+}
+
+async function getBilibiliUploadCookie() {
+  const cookies = await getAllowedBilibiliCookies();
+  return sessionStateFromCookies(cookies).loggedIn ? cookieHeaderFromCookies(cookies) : null;
 }
 
 function cookieHeaderFromCookies(cookies) {
@@ -196,6 +202,7 @@ module.exports = {
   getBilibiliSessionState,
   getBilibiliAccountProfile,
   getBilibiliCookieHeader,
+  getBilibiliUploadCookie,
   getBilibiliUid,
   persistBilibiliCookieSnapshot,
   restoreBilibiliCookieSnapshot,

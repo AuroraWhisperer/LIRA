@@ -66,7 +66,11 @@ final    → service.finalizeGift(event)  // 收到服务器 final 后立即结�
 
 ### 1.5 服务器全局礼物目录联动
 
+礼物图片下载遇到 `206` 部分响应时保留最近可用的缓存图，后续成功取得完整图片再替换。
+
 规则图片解析使用目录门面的 `resolveGiftImagePath(giftId, imagePath, rule)` 点查询。远程缓存维护随完整目录替换的 ID 索引，`getGift(id, variantId)` 返回单条副本；仅有 ID 且存在多候选时返回 `null`。解析单条规则只检查该礼物的本地图片，不拉取全局或房间完整快照去逐项验图。目录更新会立即替换索引，图片缓存仍自行负责当前图片与最近成功图片的选择；快照查询不修改持久化规则或历史结算。
+
+本房面板中出现已配置的盲盒时，房间目录解析器才为 `giftConfig` 建立产物名称索引。产物配置了价格时，只在同名礼物中选取标价匹配的候选。
 
 房间与全局快照按本地/远程目录修订号（revision）、自定义盲盒配置和图片修订号缓存合并及素材校验结果，对外读取始终返回隔离副本。目录刷新、下载完成及最近可用图片变更会立即使缓存失效；外部文件被删除或损坏时至多 1 秒后重新校验，不依赖不可靠的文件监听。未提供修订号能力的注入式目录沿用实时读取。远程快照仅执行一次深拷贝，避免重复拷贝礼物数组与关系。
 
@@ -76,7 +80,7 @@ final    → service.finalizeGift(event)  // 收到服务器 final 后立即结�
 
 `remote-catalog-cache.js` 在本地 `data/cache/overtime-gift-catalog-v2.json` 保存 ETag、同步版本、更新时间、schema 3 原始身份包及兼容的规范化付费礼物数组。首次授权成功后，`gift-catalog-initializer.js` 保持登录页可见，扫描完整目录并从已校验的 Bilibili `sourceUrl` 下载图片；只有缺少可用源地址的条目才回退下载服务器 `/gift-media/images/<basename>`，B 站下载失败不会自动转为服务器批量下载。文件按完整礼物身份、源 URL 与已校验服务器图片 URL 的哈希分离，`data/cache/overtime-gift-images/index.json`（schemaVersion 2，`images` 为 `variantId` 到安全文件名的映射）原子保存最近成功图片，换图失败继续保留旧图。完成状态写入 `data/cache/overtime-gift-assets-state-v2.json`。目录不可用且无旧快照时提供重试；单图失败不永久阻塞。已有完成状态时，每次授权启动直接进入管理端，并以 `If-None-Match` 检查一次；持续运行期间每 12 小时再检查一次，关闭时清理定时器；收到 304 也会检查并补齐本地缺图。管理端仅接收本地 `/overtime-gift-images/<basename>`，支持离线复用。
 
-本机场景图片由 [gift-image-resources.js](../../../src/bilibili/gift/gift-image-resources.js) 统一接入同一个目录缓存实例。目录门面的 `imageResources.resolveSource(source)` 按精确 B 站 URL 查询目录索引并复用既有图片文件名；目录尚未包含的合法来源使用 `source-<sha256>.<扩展名>`，无需改动礼物身份或云端事件字段。来源索引仅随目录修订号重建；映射本身不触发下载，最多登记 512 个最近使用的资源。`ensureImage(localPath)` 只准备已登记资源，并与目录初始化共用 `remote-gift-image-cache.js` 的同文件请求合并、最多 4 路并发、15 秒超时、5 MiB 上限、来源与内容校验及禁止重定向规则。重复失败冷却 30 秒，后续实际使用时再重试，不做额外轮询。现有有效文件可跨场景及重启离线复用；URL 更新会分离为新文件，来源仅匹配单个 variant 时更新失败可回退该 variant 的最近成功图片；多个 variant 共用同一来源时仅复用精确来源文件，不猜测旧图归属。HTTP 接口不接受任意 URL 代取，详见 [共享礼物图片](api.md#共享礼物图片)。原目录初始化与定时更新策略保持不变，不为每条弹幕刷新目录。
+本机场景图片由 [gift-image-resources.js](../../../src/bilibili/gift/gift-image-resources.js) 统一接入同一个目录缓存实例。目录门面的 `imageResources.resolveSource(source)` 按精确 B 站 URL 查询目录索引并复用既有图片文件名；目录尚未包含的合法来源使用 `source-<sha256>.<扩展名>`，无需改动礼物身份或云端事件字段。来源索引仅随目录修订号重建。掉落与摇摇乐优先复用已匹配礼物的本地图片（含该 variant 最近成功的图片），缺图时通过 `resolveGift(gift)` 登记该条目的主图文件名。两种登记方式都在实际读取时准备图片，最多保留 512 个最近使用的资源。`ensureImage(localPath)` 只准备已登记资源，并与目录初始化共用 `remote-gift-image-cache.js` 的同文件请求合并、最多 4 路并发、15 秒超时、5 MiB 上限、来源与内容校验及禁止重定向规则。重复失败冷却 30 秒，后续实际使用时再重试，不做额外轮询。现有有效文件可跨场景及重启离线复用；URL 更新会分离为新文件，来源仅匹配单个 variant 时更新失败可回退该 variant 的最近成功图片；多个 variant 共用同一来源时仅复用精确来源文件，不猜测旧图归属。HTTP 接口不接受任意 URL 代取，详见 [共享礼物图片](api.md#共享礼物图片)。原目录初始化与定时更新策略保持不变，不为每条弹幕刷新目录。
 
 目录返回 304 时沿用内容修订号。同 ETag 的正常后续校验只原子替换 `overtime-gift-catalog-v2.json.check.json`，保存本次 `checkedAt` 和主文件的本地代次。重启时，只有代次相符且处于主文件检查时间与当前时间之间的记录才能延长节流。时间文件丢失、损坏或恢复了另一份目录时，以主文件为准。旧目录的首次校验、ETag 变化及校验时钟回退会原子提交完整目录和新代次。
 
@@ -135,7 +139,7 @@ schema 3 的 `metadata` 及其 `countMap` 条目允许服务器追加说明字�
 
 - 进入 `running` 或正向调整后安排**单个**归零定时器；剩余超过 24 小时时按 `MAX_TIMER_CHUNK_MS = 24h` 分段重排，不每秒写库（[overtime-service.js:15](../../../src/overtime/overtime-service.js#L15)、[355-378](../../../src/overtime/overtime-service.js#L355-L378)）；定时器调用 `unref()` 不阻止进程退出。
 - 触发时：折算归零 → 置 `finished` → `commit('finished')`（`revision+1` + 持久化 + 广播）。
-- `commit(reason)`（[304-313](../../../src/overtime/overtime-service.js#L304-L313)）统一收口：`revision+1` → `saveState`（或 `saveStateAndIgnorePending`）→ 重建归零定时器 → `onUpdate({reason, state: getSnapshot()})` → [server.js:148-153](../../../src/server.js#L148-L153) 广播 `overtime:update`（见 §6 与 [ws.md](ws.md) §3.2）。
+- [`commit(reason)`](../../../src/overtime/overtime-service.js) 递增 `revision` 并保存状态，重排归零定时器后经 `onUpdate` 广播 `overtime:update`。从启用切换为停用时，广播和响应分别采样时钟，各自持有可修改的快照。服务在读取结算概览前及广播后各查一次礼物库变更标记。计时器状态和标记一致时，响应复用两项计数和最近 20 条结算。同步监听器重载机器或清理礼物时，响应重新读取概览。见 §6 与 [ws.md](ws.md) §3.2。
 
 ## 3. 礼物结算管线（ADR-0003）
 

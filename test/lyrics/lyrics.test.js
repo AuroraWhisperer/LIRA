@@ -73,13 +73,13 @@ test('music cache keeps files within its byte limit and evicts the oldest files 
 });
 
 test('parseWordLyric supports QQ QRC suffix timing', () => {
-  const lines = parseWordLyric('[1000,1900]jia (1000,900)yi(1900,1000)\n[4000,1000]bing(4000,1000)');
+  const lines = parseWordLyric('[1000,1900]jia(1000,700) (1700,200)yi(1900,1000)\n[4000,1000]bing(4000,1000)\n[6000,500] (6000,500)');
 
   assert.equal(lines.length, 2);
   assert.equal(lines[0].text, 'jia yi');
   assert.deepEqual(
     lines[0].words.map((word) => word.text),
-    ['jia ', 'yi'],
+    ['jia', ' ', 'yi'],
   );
   assert.equal(lines[1].text, 'bing');
 });
@@ -304,7 +304,7 @@ test('both providers replace obsolete cached word timing once', async (t) => {
   const service = createLyricsService({ lyricCacheDir });
   for (const source of ['qq', 'netease']) {
     const track = { id: `${source}:123`, source, sourceTrackId: '123', title: 'Synthetic song' };
-    const oldVersions = source === 'netease' ? ['lyrics-v6'] : ['lyrics-v5', 'lyrics-v6'];
+    const oldVersions = source === 'netease' ? ['lyrics-v6', 'lyrics-v7'] : ['lyrics-v5', 'lyrics-v6', 'lyrics-v7'];
     for (const version of oldVersions) {
       writeMusicJsonCache(lyricCacheDir, musicCacheKey(version, { source, sourceTrackId: '123' }), {
         source, sourceTrackId: '123', lines: [{ startMs: 1000, text: '示例', words: [] }],
@@ -330,6 +330,35 @@ function seedLegacyLyrics(directory, version, { source, sourceTrackId }, lines) 
   writeMusicJsonCache(directory, key, { source, sourceTrackId, lines });
   return path.join(directory, `${key}.json`);
 }
+
+test('QQ refreshes cached duet kana from the source row order and keeps the old lyrics available offline', async (t) => {
+  const directory = createScratchDirectory('lyrics-qq-kana-', t);
+  const service = createLyricsService({ lyricCacheDir: directory });
+  const track = { source: 'qq', sourceTrackId: 'duet-mid', sourceSongId: 12, title: '合成对唱' };
+  seedLegacyLyrics(directory, 'lyrics-v7', track, [
+    { startMs: 1000, text: '川', roma: 'やま', words: [{ text: '川', startMs: 1000, endMs: 1200 }] },
+    { startMs: 1000, text: '山', roma: 'やま', words: [{ text: '山', startMs: 1100, endMs: 1250 }] },
+  ]);
+  const provider = new QQMusicProvider();
+  const registry = { get: () => provider };
+  const read = () => service.getMusicTrackLyrics(registry, { track });
+  const fail = async () => { throw Object.assign(new Error('offline'), { code: 'ENETUNREACH' }); };
+  provider.requestMusicu = provider.requestJson = fail;
+  const offline = await read();
+  assert.equal(offline.retryable, true);
+  assert.equal(offline.lines[1].words[0].startMs, 1100);
+
+  const lyric = Buffer.from('[kana:1かわ1やま]\n[00:01]川\n[00:01]山').toString('base64');
+  let reads = 0;
+  provider.requestMusicu = async () => {
+    reads++;
+    return { code: 0, req_0: { code: 0, data: { lyric } } };
+  };
+  const fresh = await read();
+  assert.deepEqual(Object.fromEntries(fresh.lines.map(line => [line.text, line.roma])), { 山: 'やま', 川: 'かわ' });
+  assert.equal((await read()).cached, true);
+  assert.equal(reads, 1);
+});
 
 test('QQ keeps offline v5 text until a fresh QRC can resolve simultaneous parts', async (t) => {
   const directory = createScratchDirectory('lyrics-qq-upgrade-', t);

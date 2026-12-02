@@ -11,6 +11,7 @@ function createSceneGiftEvents({ getOwner }) {
   let epoch;
   let sequence = 0;
   let events = [];
+  const windowChanges = new Map();
   function syncOwner() {
     const owner = getOwner();
     const key = JSON.stringify([owner?.scope, owner?.epoch]);
@@ -19,6 +20,7 @@ function createSceneGiftEvents({ getOwner }) {
       epoch = randomUUID();
       sequence = 0;
       events = [];
+      windowChanges.clear();
     }
     return Boolean(owner?.scope);
   }
@@ -28,13 +30,14 @@ function createSceneGiftEvents({ getOwner }) {
       if (events.some((event) => event.payload.eventId === payload.eventId)) return false;
       const projected = projectWebSocketPayload({ type: 'overlay', scope: 'gift-effects' }, payload);
       events.push({ sequence: ++sequence, payload: projected });
-      if (events.length > MAX_EVENTS) events.shift();
+      windowChanges.set(projected.type, sequence);
+      if (events.length > MAX_EVENTS) windowChanges.set(events.shift().payload.type, sequence);
       return true;
     },
     getSnapshot(type, request) {
       syncOwner();
       if (request?.incrementalParts === true && request.dataVersions) {
-        const version = `${epoch}_${sequence}`;
+        const version = `${epoch}_${windowChanges.get(EVENT_TYPES[type]) || 0}`;
         request.dataVersions.current[type] = version;
         if (request.dataVersions.known[type] === version) return undefined;
       }

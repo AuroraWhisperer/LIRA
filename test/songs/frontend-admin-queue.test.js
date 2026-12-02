@@ -6,6 +6,7 @@ const test = require('node:test');
 
 const { loadModuleExports } = require('../helpers/frontend-modules');
 const { createDom, createClock } = require('../helpers/toast-dom');
+const { allNodes, findByClass } = require('../helpers/fake-dom');
 
 const ROOT_DIR = path.join(__dirname, '../..');
 const MESSAGE = '测试 "SC" & <留言>\n继续加油 ⚡🥵';
@@ -17,63 +18,35 @@ async function createQueueRuntime({ clipboardMode = 'native', fallbackOk = true,
   const messages = [];
   const inputs = new Set();
   let selectedText = '';
-  const entities = {
-    amp: '&',
-    lt: '<',
-    gt: '>',
-    quot: '"',
-    '#39': "'",
-    '#96': '`',
-  };
-  const createList = () => ({
-    buttons: [],
-    actions: [],
-    renders: 0,
-    style: { setProperty() {} },
-    closest() { return this; },
-    listeners: new Map(),
-    addEventListener(type, listener) {
-      if (!this.listeners.has(type)) this.listeners.set(type, new Set());
-      this.listeners.get(type).add(listener);
-    },
-    removeEventListener(type, listener) { this.listeners.get(type)?.delete(listener); },
-    set innerHTML(html) {
-      this.renders++;
-      this.html = html;
-      this.queueActions = [...html.matchAll(/<button\b[^>]*data-action="([^"]*)"[^>]*data-id="([^"]*)"[^>]*>/g)]
-        .map(([, action, id]) => {
-          const button = dom.documentRef.createElement('button');
-          button.dataset = { action, id };
-          return button;
-        });
-      this.actions = [...html.matchAll(/<button\b[^>]*data-sc-action="([^"]*)"[^>]*data-id="([^"]*)"[^>]*>/g)]
-        .map(([, scAction, id]) => {
-          const button = dom.documentRef.createElement('button');
-          button.dataset = { scAction, id };
-          return button;
-        });
-      this.buttons = [...html.matchAll(/<button\b[^>]*data-copy="([^"]*)"[^>]*>/g)].map((match) => {
-        const listeners = [];
-        return {
-          dataset: {
-            copy: match[1].replace(/&(amp|lt|gt|quot|#39|#96);/g, (_, entity) => entities[entity]),
-          },
-          addEventListener(type, listener) {
-            if (type === 'click') listeners.push(listener);
-          },
-          async click() {
-            for (const listener of listeners) await listener();
-            messages.push(...dom.container.children.map((node) => node.children[0].textContent));
-            clock.tick(3000);
-          },
-        };
-      });
-    },
-    querySelectorAll(selector) {
-      return selector === '[data-copy]' ? this.buttons : selector === '[data-sc-action]' ? this.actions
-        : selector === '[data-action]' ? this.queueActions : [];
-    },
-  });
+  function createViewNode(tag) {
+    const node = dom.documentRef.createElement(tag);
+    node.dataset = {};
+    node.insertBefore = node.moveBefore = (child, before) => {
+      child.remove();
+      child.parentNode = node;
+      node.children.splice(before ? node.children.indexOf(before) : node.children.length, 0, child);
+    };
+    node.click = async () => {
+      await node.fire('click');
+      messages.push(...dom.container.children.map(toast => toast.children[0].textContent));
+      clock.tick(3000);
+    };
+    return node;
+  }
+  function createList() {
+    const list = createViewNode('div');
+    list.closest = () => list;
+    list.style.setProperty = () => {};
+    list.addEventListener = (type, fn) => {
+      if (!list.listeners.has(type)) list.listeners.set(type, new Set());
+      list.listeners.get(type).add(fn);
+    };
+    list.removeEventListener = (type, fn) => list.listeners.get(type)?.delete(fn);
+    for (const [key, attr] of [['buttons', 'copy'], ['actions', 'scAction'], ['queueActions', 'action']]) {
+      Object.defineProperty(list, key, { get: () => allNodes(list).filter(node => Object.hasOwn(node.dataset, attr)) });
+    }
+    return list;
+  }
   const elements = {
     superChatList: createList(),
     queueList: createList(),
@@ -108,10 +81,8 @@ async function createQueueRuntime({ clipboardMode = 'native', fallbackOk = true,
     document: {
       ...dom.documentRef,
       getElementById: (id) => elements[id] || null,
-      querySelectorAll: (selector) =>
-        [elements.superChatList, elements.queueList].flatMap((list) => list.querySelectorAll(selector)),
       createElement(tag) {
-        if (tag !== 'textarea') return dom.documentRef.createElement(tag);
+        if (tag !== 'textarea') return createViewNode(tag);
         return {
           style: {},
           classList: { add() {}, remove() {} },
@@ -135,10 +106,11 @@ async function createQueueRuntime({ clipboardMode = 'native', fallbackOk = true,
   const [renderer, queue, superChats] = await loadModuleExports([
     'state-renderer.js', 'queue.js', 'superchat.js',
   ].map(file => path.join(ROOT_DIR, 'public/js/admin', file)), globals);
+  const render = renderer.createAdminStateRenderer({ renderGifts() {} });
   return {
     queue,
     superChats,
-    renderPanels: renderer.renderQueuePanels,
+    renderPanels: state => render({ state }),
     elements,
     copied,
     messages,
@@ -220,9 +192,13 @@ test('only the queue head offers LIVE, its state toggles, and repeated clicks su
   assert.equal(actions[0], originalAction, 'request feedback preserves existing queue controls');
   assert.equal(actions.length, 1);
   assert.equal(actions[0].dataset.id, '1');
-  assert.match(elements.queueList.html, /&lt;歌曲&gt;/);
+  assert.match(findByClass(elements.queueList, 'song').innerHTML, /&lt;歌曲&gt;/);
   const click = actions[0].fire('click');
-  await actions[0].fire('click');
+  items.push({ id: 3, song_name: '新增' });
+  render();
+  const pendingLive = elements.queueList.queueActions.find(button => button.dataset.action === 'live');
+  assert.equal(pendingLive, originalAction, 'appending a song preserves the pending head button');
+  await pendingLive.fire('click');
   pending.resolve();
   await click;
   assert.deepEqual(requests, [{ action: 'live', id: '1' }]);
@@ -236,20 +212,36 @@ test('only the queue head offers LIVE, its state toggles, and repeated clicks su
   assert.deepEqual(requests[1], { action: 'unlive', id: '1' });
 });
 
+test('changing the queue head reorders retained rows and removes replaced songs', async () => {
+  const { queue, elements } = await createQueueRuntime();
+  const songs = [1, 2, 3, 4].map(id => ({ id, song_name: `Song ${id}` }));
+  queue.renderQueueState({ waiting: songs.slice(0, 3) });
+  const [removed, second, third] = elements.queueList.children;
+  queue.renderQueueState({ waiting: [songs[2], songs[3], songs[1]] });
+  assert.equal(elements.queueList.children.length, 3);
+  assert.equal(elements.queueList.children[0], third);
+  assert.equal(elements.queueList.children[2], second);
+  assert.equal(removed.parentNode, null);
+  assert.equal(elements.queueList.queueActions.find(button => button.dataset.action === 'live').dataset.id, '3');
+});
+
 test('request feedback preserves an empty queue while receiving settings still update its hint', async () => {
   const { queue, elements } = await createQueueRuntime();
   const settings = { paused: 'false', danmakuMonitoringEnabled: 'true' };
   queue.renderQueueState({ waiting: [] }, settings);
-  const receiving = elements.queueList.html;
+  const receiving = elements.queueList.innerHTML;
+  const empty = Object.getOwnPropertyDescriptor(elements.queueList, 'innerHTML');
+  let rewrites = 0;
+  Object.defineProperty(elements.queueList, 'innerHTML', { ...empty, set(value) { rewrites++; empty.set.call(this, value); } });
   queue.renderQueueState({ waiting: [], requestResult: { id: 'rejected', accepted: false } }, settings);
-  assert.equal(elements.queueList.renders, 1);
+  assert.equal(rewrites, 0);
   queue.renderQueueState({ waiting: [] }, { ...settings, paused: 'true' });
-  assert.notEqual(elements.queueList.html, receiving);
-  const paused = elements.queueList.html;
+  assert.notEqual(elements.queueList.innerHTML, receiving);
+  const paused = elements.queueList.innerHTML;
   queue.renderQueueState({ waiting: [] }, { ...settings, paused: 'true', danmakuMonitoringEnabled: 'false' });
-  assert.notEqual(elements.queueList.html, paused);
+  assert.notEqual(elements.queueList.innerHTML, paused);
   queue.renderQueueState({ waiting: [] }, settings);
-  assert.equal(elements.queueList.html, receiving);
+  assert.equal(elements.queueList.innerHTML, receiving);
 });
 
 test('SC and song copy buttons copy their own text once after state refresh', async () => {
@@ -270,6 +262,24 @@ test('SC copy remains bound after the SC queue renders independently', async () 
   await elements.superChatList.buttons[0].click();
 
   assert.deepEqual(copied, [MESSAGE]);
+});
+
+test('SC status and reorder retain the focused action and send the current operation for its record', async () => {
+  const requests = [];
+  const { superChats, elements } = await createQueueRuntime({ fetch: async (url, options) => {
+    if (url === '/api/state') return { json: async () => ({ ok: true, data: {} }) };
+    requests.push(JSON.parse(options.body));
+    return { ok: true, text: async () => JSON.stringify({ ok: true }) };
+  } });
+  const items = [{ id: 1, price: 30 }, { id: 2, price: 30 }];
+  superChats.renderSuperChatQueue(items);
+  const action = elements.superChatList.actions.find(button => button.dataset.id === '2' && button.dataset.scAction === 'assist');
+  action.focus();
+  superChats.renderSuperChatQueue([{ ...items[1], status: 'assisted' }, items[0]]);
+  assert.equal(elements.superChatList.actions[0], action);
+  assert.equal(action.ownerDocument.activeElement, action);
+  await action.fire('click');
+  assert.deepEqual(requests, [{ action: 'unassist', id: '2' }]);
 });
 
 test('SC copy falls back when the clipboard API is denied', async () => {

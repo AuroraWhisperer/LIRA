@@ -9,7 +9,7 @@ const { SONG_SCHEMA } = require('../../src/storage/schema');
 const { createSettingsStore } = require('../../src/storage/settings-store');
 const { DEFAULT_SETTINGS } = require('../../src/storage/settings-defaults');
 const { createCloudSyncRuntime } = require('../../src/server/cloud-sync-runtime');
-const { normalizeCloudSettingsSnapshot, serializeCloudSettings } = require('../../src/server/settings-contract');
+const { serializeCloudSettings } = require('../../src/server/settings-contract');
 const { createFixture } = require('../helpers/cloud-sync-controller-fixture');
 
 test('same revision restores the confirmed mapping after authorization resumes, respecting pending edits and account changes', async (t) => {
@@ -78,7 +78,7 @@ test('same revision restores the confirmed mapping after authorization resumes, 
   assert.equal(applied, 2);
 });
 
-function fixture(t) {
+function fixture(t, getGameSession) {
   const root = path.resolve(__dirname, '../../tmp');
   fs.mkdirSync(root, { recursive: true });
   const directory = fs.mkdtempSync(path.join(root, 'settings-recovery-'));
@@ -86,6 +86,7 @@ function fixture(t) {
   let db;
   let settings;
   let active;
+  let projection;
   let identity = { accountName: 'first', streamerId: 1 };
   let upload = async () => {};
   let read = async () => {};
@@ -105,10 +106,16 @@ function fixture(t) {
     db = openSqliteDatabase(file);
     db.exec(SONG_SCHEMA);
     settings = createSettingsStore(db);
+    const cloudRuntime = createCloudSyncRuntime({
+      getSettingsStore: () => settings, getBilibiliRuntime: () => ({ configure() {} }), getAiConfig: () => ({}),
+      getGameSession: getGameSession || (() => null), getInteractionSession: () => null,
+      isActive: () => true, broadcastSnapshot() {},
+    });
+    if (getGameSession) projection = cloudRuntime;
     active = createFixture({
       licenseManager: {
         getCloudSyncIdentity: () => identity,
-        watchCloudStateChangesInternal: undefined,
+        ...(projection ? {} : { watchCloudStateChangesInternal: undefined }),
         getCloudState: async () => { await read(); return ({
           settings: { initialized: true, ...cloudState() },
           songs: { initialized: true, revision: 1 },
@@ -118,9 +125,9 @@ function fixture(t) {
           const account = key();
           const snapshot = { revision: cloudState().revision + 1, values: { ...cloudState().values, ...values } };
           uploads.push({ account, values: structuredClone(values) });
-          await upload(values);
+          const acknowledgement = await upload(values, snapshot);
           cloud.set(account, snapshot);
-          return snapshot;
+          return acknowledgement ?? snapshot;
         },
       },
       runtime: {
@@ -130,12 +137,17 @@ function fixture(t) {
           return serializeCloudSettings(settings.getSettings());
         },
         acceptCloudSettingsAccount: (accountKey) => settings.acceptCloudSettingsAccount(accountKey),
-        applyCloudSettingsSnapshot: (values, accountKey) => settings.setSettings(normalizeCloudSettingsSnapshot(values), { syncPending: false, accountKey }),
+        applyCloudSettingsSnapshot: cloudRuntime.applyCloudSettingsSnapshot,
         getPendingCloudSettings: (account) => {
           const pending = settings.getPendingCloudSettings?.(account);
           return pending ? { ...pending, values: serializeCloudSettings(pending.values) } : null;
         },
         acknowledgePendingCloudSettings: (account, mutationId) => settings.acknowledgePendingCloudSettings(account, mutationId),
+        ...(projection && {
+          getCloudSettingsSnapshot: projection.getCloudSettingsSnapshot,
+          getPendingCloudSettings: projection.getPendingCloudSettings,
+          onCloudSyncRequested: projection.onCloudSyncRequested,
+        }),
       },
     });
   }
@@ -150,6 +162,8 @@ function fixture(t) {
     get db() { return db; },
     get settings() { return settings; },
     get controller() { return active.controller; },
+    get projection() { return projection; },
+    echoSettings(revision) { active.emitCloud({ scopes: { settings: revision } }); },
     key, cloud, uploads,
     setUpload(fn) { upload = fn; },
     setRead(fn) { read = fn; },
@@ -195,6 +209,77 @@ test('a committed setting is recovered even when the process stops before the di
   await f.restart();
   assert.equal(f.settings.getSettings().queueLimit, '78');
   assert.equal(f.cloud.get(f.key()).values.queueLimit, 78);
+});
+
+for (const damage of ['missing', 'changed']) {
+  test(`a ${damage} submitted field in a settings acknowledgement preserves the edit until readback`, async (t) => {
+    const f = fixture(t);
+    await f.controller.start();
+    const owner = f.key();
+    f.setUpload((_submitted, snapshot) => {
+      const values = { ...snapshot.values, giftEffectDanmakuEnabled: false };
+      if (damage === 'missing') delete values.giftEffectDanmakuEnabled;
+      return { revision: snapshot.revision, values };
+    });
+    f.edit({ giftEffectDanmakuEnabled: 'true' }, false);
+    const mutationId = f.settings.getPendingCloudSettings(owner).mutationId;
+    const atReadback = [];
+    f.setRead(() => atReadback.push({
+      enabled: f.settings.getSettings().giftEffectDanmakuEnabled,
+      mutationId: f.settings.getPendingCloudSettings(owner)?.mutationId,
+    }));
+
+    await f.controller.syncNow();
+    assert.deepEqual(atReadback, [{ enabled: 'true', mutationId }]);
+    assert.equal(f.settings.getSettings().giftEffectDanmakuEnabled, 'true');
+    assert.equal(f.settings.getPendingCloudSettings(owner), null);
+    assert.equal(f.uploads.length, 1);
+  });
+}
+
+test('a canonical blind-box name in a complete settings receipt is applied immediately', async (t) => {
+  const f = fixture(t);
+  await f.controller.start();
+  const draft = { name: 'Cafe\u0301', price: 2, outputs: ['礼物'] };
+  f.edit({ giftBlindBoxConfig: JSON.stringify([draft]) }, false);
+  f.setUpload((_submitted, snapshot) => {
+    snapshot.values.giftBlindBoxConfig = [{ ...draft, name: 'Café' }];
+  });
+  f.setRead(() => {
+    assert.equal(f.settings.getPendingCloudSettings(f.key()), null);
+    assert.equal(JSON.parse(f.settings.getSettings().giftBlindBoxConfig)[0].name, 'Café');
+  });
+  await f.controller.syncNow();
+  assert.equal(f.uploads.length, 1);
+});
+
+test('a partial settings receipt cannot acknowledge an edit after switching accounts during readback', async (t) => {
+  const f = fixture(t);
+  await f.controller.start();
+  const owner = f.key();
+  f.setUpload((_submitted, snapshot) => {
+    const values = { ...snapshot.values };
+    delete values.giftEffectDanmakuEnabled;
+    return { revision: snapshot.revision, values };
+  });
+  f.edit({ giftEffectDanmakuEnabled: 'true' }, false);
+  const mutationId = f.settings.getPendingCloudSettings(owner).mutationId;
+  const reading = Promise.withResolvers(), release = Promise.withResolvers();
+  f.setRead(() => { reading.resolve(); return release.promise; });
+  const syncing = f.controller.syncNow();
+  await reading.promise;
+  f.setAccount('second', 2);
+  f.setRead(() => {});
+  release.resolve();
+  await syncing;
+  await f.controller.whenIdle();
+  assert.equal(f.settings.getSettings().giftEffectDanmakuEnabled, 'false');
+  assert.equal(f.settings.getPendingCloudSettings(owner)?.mutationId, mutationId);
+  f.setAccount('first', 1);
+  await f.controller.whenIdle();
+  assert.equal(f.settings.getSettings().giftEffectDanmakuEnabled, 'true');
+  assert.equal(f.settings.getPendingCloudSettings(owner), null);
+  assert.deepEqual(f.uploads.map(entry => entry.account), [owner]);
 });
 
 test('a late settings acknowledgement cannot overwrite or clear a newer committed edit', async (t) => {
@@ -425,16 +510,18 @@ const REMOVED_ID = '11111111-1111-4111-8111-111111111111';
 const KEPT_ID = '22222222-2222-4222-8222-222222222222';
 const invalidBoxes = () => Object.assign(new Error('INVALID_GIFT_BLIND_BOX_CONFIG'), { code: 'INVALID_GIFT_BLIND_BOX_CONFIG' });
 
-async function staleBoxFixture(t) {
-  const f = fixture(t);
+async function staleBoxFixture(t, getGameSession) {
+  const f = fixture(t, getGameSession);
   await f.controller.start();
   const kept = customBox(KEPT_ID, '仍有效');
   f.cloud.get(f.key()).values.giftBlindBoxCustomConfigV2 = [kept];
   f.edit({ queueLimit: '37', giftBlindBoxCustomConfigV2: JSON.stringify([
     customBox(REMOVED_ID, '已被接管或删除'), { ...kept, price: 4 }, customBox(undefined, '新草稿'),
   ]) }, false);
-  f.setUpload(async values => {
+  f.setUpload(async (values, snapshot) => {
     if (values.giftBlindBoxCustomConfigV2.some(box => box.customId === REMOVED_ID)) throw invalidBoxes();
+    snapshot.values.giftBlindBoxCustomConfigV2 = values.giftBlindBoxCustomConfigV2.map(box =>
+      box.customId ? box : { ...box, customId: firstDraftId });
   });
   return f;
 }
@@ -448,6 +535,360 @@ test('stale custom identities stop blocking unrelated settings after database re
   assert.equal(remote.giftBlindBoxCustomConfigV2[0].price, 4);
   assert.equal(f.settings.getPendingCloudSettings(f.key()), null);
   assert.deepEqual(JSON.parse(f.settings.getSettings().giftBlindBoxCustomConfigV2), remote.giftBlindBoxCustomConfigV2);
+});
+
+const firstDraftId = 'eeeeeeee-eeee-4eee-8eee-000000000001';
+
+function stageFirstDraft(f, boxes = [customBox(undefined, '新草稿')]) {
+  const owner = f.key();
+  f.settings.prepareCloudRoomAccount(owner);
+  f.settings.acceptCloudSettingsAccount(owner);
+  f.settings.setSettings({ giftBlindBoxCustomConfigV2: JSON.stringify(boxes) },
+    { syncPending: false, accountKey: owner });
+  f.cloud.set(owner, { initialized: false, revision: 0, values: {} });
+  return owner;
+}
+
+test('an echoed draft remains pending until readback supplies its assigned ID', async t => {
+  const f = fixture(t);
+  await f.controller.start();
+  const owner = f.key();
+  f.edit({ giftBlindBoxCustomConfigV2: JSON.stringify([customBox(undefined, '新草稿')]) }, false);
+  const mutation = f.settings.getPendingCloudSettings(owner).mutationId;
+  f.setUpload((values, snapshot) => {
+    snapshot.values.giftBlindBoxCustomConfigV2 = [{ ...values.giftBlindBoxCustomConfigV2[0], customId: firstDraftId }];
+    return { revision: snapshot.revision, values };
+  });
+  f.setRead(() => assert.equal(f.settings.getPendingCloudSettings(owner)?.mutationId, mutation));
+  await f.controller.syncNow();
+  assert.equal(f.settings.getPendingCloudSettings(owner), null);
+  assert.equal(JSON.parse(f.settings.getSettings().giftBlindBoxCustomConfigV2)[0].customId, firstDraftId);
+  assert.equal(f.uploads.length, 1);
+});
+
+for (const receipt of [200, 504]) {
+  test(`a first settings seed (${receipt}) keeps its assigned draft ID when the menu changes in flight`, async t => {
+    let game = null;
+    const f = fixture(t, () => game);
+    const owner = stageFirstDraft(f);
+    f.projection.initializeMenuSync();
+    const assigned = [];
+    f.setUpload(async (values, snapshot) => {
+      const box = values.giftBlindBoxCustomConfigV2[0];
+      if (!box.customId) {
+        assigned.push(box.name);
+        snapshot.values.giftBlindBoxCustomConfigV2 = [{ ...box, customId: firstDraftId }];
+      }
+      if (f.uploads.length !== 1) return;
+      f.cloud.set(owner, snapshot);
+      game = { game: 'draw-guess', state: { phase: 'drawing' } };
+      f.projection.scheduleMenuSync();
+      await Promise.resolve();
+      if (receipt === 504) throw Object.assign(new Error('lost acknowledgement'), { status: 504 });
+    });
+    await f.controller.start();
+    await new Promise(setImmediate);
+    await f.controller.whenIdle();
+    assert.deepEqual(assigned, ['新草稿']);
+    assert.deepEqual(f.uploads.map(({ values }) => values.giftBlindBoxCustomConfigV2[0].customId), [undefined, firstDraftId]);
+    assert.deepEqual(f.cloud.get(owner).values.menuCommands, f.projection.getCloudSettingsSnapshot(owner).menuCommands);
+    assert.equal(JSON.parse(f.settings.getSettings().giftBlindBoxCustomConfigV2)[0].customId, firstDraftId);
+    assert.equal(f.settings.getPendingCloudSettings(owner), null);
+  });
+}
+
+test('an explicit gift change after a lost first seed uses the assigned ID from readback', async t => {
+  const f = fixture(t);
+  const owner = stageFirstDraft(f);
+  f.setUpload((values, snapshot) => {
+    const [box] = values.giftBlindBoxCustomConfigV2;
+    if (!box.customId) {
+      const customId = f.uploads.length === 1 ? firstDraftId : 'eeeeeeee-eeee-4eee-8eee-000000000002';
+      snapshot.values.giftBlindBoxCustomConfigV2 = [{ ...box, customId }];
+    }
+    if (f.uploads.length !== 1) return;
+    Object.assign(snapshot.values, { giftAutoThanksEnabled: false, giftStatsQueryEnabled: false });
+    f.cloud.set(owner, snapshot);
+    throw Object.assign(new Error('lost seed acknowledgement'), { status: 504 });
+  });
+  await f.controller.start();
+  const result = await f.controller.setGiftInteraction({ key: 'giftAutoThanksEnabled', enabled: true });
+  assert.deepEqual(f.uploads.map(({ values }) => values.giftBlindBoxCustomConfigV2[0].customId), [undefined, firstDraftId]);
+  assert.equal(result.ok, true);
+  assert.equal(f.cloud.get(owner).values.giftAutoThanksEnabled, true);
+});
+
+for (const receipt of [200, 504]) {
+  test(`a first seed (${receipt}) shares its assigned ID with an in-flight queueLimit edit`, async t => {
+    const f = fixture(t);
+    const owner = stageFirstDraft(f);
+    const allocated = [];
+    const followup = [];
+    let newMutation, oldLimit, readOldCommit = false, confirmedBeforeFollowup = false;
+    f.setRead(() => { if (f.uploads.length === 1 && f.cloud.get(owner).revision === 1) readOldCommit = true; });
+    f.setUpload((values, snapshot) => {
+      const [box] = values.giftBlindBoxCustomConfigV2;
+      if (!box.customId) {
+        const customId = `eeeeeeee-eeee-4eee-8eee-${String(allocated.length + 1).padStart(12, '0')}`;
+        allocated.push(customId);
+        snapshot.values.giftBlindBoxCustomConfigV2 = [{ ...box, customId }];
+      }
+      if (f.uploads.length === 1) {
+        oldLimit = values.queueLimit;
+        f.cloud.set(owner, snapshot);
+        f.edit({ queueLimit: '77' });
+        newMutation = f.settings.getPendingCloudSettings(owner).mutationId;
+        if (receipt === 504) throw Object.assign(new Error('lost seed acknowledgement'), { status: 504 });
+      } else {
+        const pending = f.settings.getPendingCloudSettings(owner);
+        followup.push([pending?.mutationId, pending?.values.queueLimit,
+          JSON.parse(pending.values.giftBlindBoxCustomConfigV2)[0].customId,
+          JSON.parse(f.settings.getSettings().giftBlindBoxCustomConfigV2)[0].customId]);
+        confirmedBeforeFollowup = readOldCommit;
+      }
+    });
+    await f.controller.start();
+    await f.controller.whenIdle();
+    assert.deepEqual(allocated, [firstDraftId]);
+    assert.notEqual(oldLimit, 77);
+    assert.deepEqual(f.uploads.map(({ values }) => [values.queueLimit, values.giftBlindBoxCustomConfigV2[0].customId]),
+      [[oldLimit, undefined], [77, firstDraftId]]);
+    assert.deepEqual(followup, [[newMutation, '77', firstDraftId, firstDraftId]]);
+    assert.equal(f.settings.getSettings().queueLimit, '77');
+    assert.equal(f.cloud.get(owner).values.queueLimit, 77);
+    assert.equal(f.settings.getPendingCloudSettings(owner), null);
+    if (receipt === 504) assert.ok(confirmedBeforeFollowup, 'read the committed seed before sending the edited settings');
+    t.diagnostic(`seed ${receipt}: ${f.uploads.length} PUTs, ${allocated.length} allocation, queueLimit ${oldLimit} -> ${f.cloud.get(owner).values.queueLimit}`);
+  });
+}
+
+test('seed readback gives the same reordered draft its ID and preserves changed, added and removed rows', async t => {
+  const f = fixture(t);
+  const boxes = ['保留', '改价', '删除'].map(name => customBox(undefined, name));
+  const owner = stageFirstDraft(f, boxes);
+  const allocated = [];
+  let editedDuringRead = false;
+  f.setRead(() => {
+    if (f.uploads.length !== 1 || editedDuringRead) return;
+    editedDuringRead = true;
+    const edited = [{ ...boxes[1], price: 9 }, customBox(undefined, '新增'), boxes[0]];
+    f.edit({ giftBlindBoxCustomConfigV2: JSON.stringify(edited), queueLimit: '89' }, false);
+  });
+  f.setUpload((values, snapshot) => {
+    snapshot.values.giftBlindBoxCustomConfigV2 = values.giftBlindBoxCustomConfigV2.map(box => {
+      if (box.customId) return box;
+      const customId = `eeeeeeee-eeee-4eee-8eee-${String(allocated.length + 1).padStart(12, '0')}`;
+      allocated.push(box.name);
+      return { ...box, customId };
+    });
+    if (f.uploads.length !== 1) return;
+    f.cloud.set(owner, snapshot);
+    f.edit({ queueLimit: '77' });
+    throw Object.assign(new Error('lost seed acknowledgement'), { status: 504 });
+  });
+  await f.controller.start();
+  await f.controller.whenIdle();
+  assert.deepEqual(allocated, ['保留', '改价', '删除', '改价', '新增']);
+  assert.deepEqual(f.uploads[1].values.giftBlindBoxCustomConfigV2.map(box => [box.name, box.customId, box.price]),
+    [['改价', undefined, 9], ['新增', undefined, 2], ['保留', firstDraftId, 2]]);
+  assert.equal(f.cloud.get(owner).values.queueLimit, 89);
+  assert.deepEqual(JSON.parse(f.settings.getSettings().giftBlindBoxCustomConfigV2), f.cloud.get(owner).values.giftBlindBoxCustomConfigV2);
+});
+
+test('a superseding edit waits for seed readback and rejects an ID from a different cloud snapshot', async t => {
+  const f = fixture(t);
+  const owner = stageFirstDraft(f);
+  let canRead = false;
+  f.setRead(() => {
+    if (f.uploads.length && !canRead) throw new Error('summary unavailable');
+  });
+  f.setUpload((values, snapshot) => {
+    const [box] = values.giftBlindBoxCustomConfigV2;
+    if (f.uploads.length === 1) {
+      f.edit({ queueLimit: '77' });
+      f.cloud.set(owner, { revision: 1, values: { ...snapshot.values, queueLimit: 33,
+        giftBlindBoxCustomConfigV2: [{ ...box, customId: KEPT_ID }] } });
+      throw Object.assign(new Error('unknown seed outcome'), { status: 504 });
+    }
+    snapshot.values.giftBlindBoxCustomConfigV2 = [{ ...box, customId: firstDraftId }];
+  });
+  await f.controller.start();
+  await f.controller.whenIdle();
+  assert.equal(f.uploads.length, 1);
+  assert.equal(f.settings.getPendingCloudSettings(owner).values.queueLimit, '77');
+  canRead = true;
+  await f.controller.syncNow();
+  assert.deepEqual(f.uploads.map(({ values }) => values.giftBlindBoxCustomConfigV2[0].customId), [undefined, undefined]);
+  assert.equal(f.cloud.get(owner).values.queueLimit, 77);
+  assert.equal(JSON.parse(f.settings.getSettings().giftBlindBoxCustomConfigV2)[0].customId, firstDraftId);
+});
+
+test('a failed local ID merge rolls back both copies and retries the acknowledged seed before the next PUT', async t => {
+  const f = fixture(t);
+  const owner = stageFirstDraft(f);
+  f.setUpload((values, snapshot) => {
+    if (f.uploads.length !== 1) return;
+    snapshot.values.giftBlindBoxCustomConfigV2 = [{ ...values.giftBlindBoxCustomConfigV2[0], customId: firstDraftId }];
+    f.edit({ queueLimit: '77' });
+    f.db.exec(`CREATE TEMP TRIGGER fail_id_merge BEFORE UPDATE ON settings
+      WHEN NEW.key = 'giftBlindBoxCustomConfigV2' BEGIN SELECT RAISE(ABORT, 'fixture write failed'); END`);
+  });
+  await f.controller.start();
+  await f.controller.whenIdle();
+  const pending = f.settings.getPendingCloudSettings(owner);
+  assert.equal(pending.values.queueLimit, '77');
+  assert.equal(JSON.parse(pending.values.giftBlindBoxCustomConfigV2)[0].customId, undefined);
+  assert.equal(f.settings.getSettings().giftBlindBoxCustomConfigV2, pending.values.giftBlindBoxCustomConfigV2);
+  assert.equal(f.uploads.length, 1);
+  f.db.exec('DROP TRIGGER fail_id_merge');
+  await f.controller.syncNow();
+  assert.deepEqual(f.uploads.map(({ values }) => values.giftBlindBoxCustomConfigV2[0].customId), [undefined, firstDraftId]);
+  assert.equal(f.cloud.get(owner).values.queueLimit, 77);
+});
+
+function trackBoxCommits(f, firstReceipt, afterFirstCommit) {
+  const statuses = [];
+  const assigned = [];
+  f.setUpload(async (values, snapshot) => {
+    const boxes = values.giftBlindBoxCustomConfigV2;
+    if (boxes.some(box => box.customId === REMOVED_ID)) {
+      statuses.push(400);
+      throw Object.assign(invalidBoxes(), { status: 400 });
+    }
+    snapshot.values.giftBlindBoxCustomConfigV2 = boxes.map(box => {
+      if (box.customId) return box;
+      const customId = `eeeeeeee-eeee-4eee-8eee-${String(assigned.length + 1).padStart(12, '0')}`;
+      assigned.push(customId);
+      return { ...box, customId };
+    });
+    f.cloud.set(f.key(), snapshot);
+    f.echoSettings(snapshot.revision);
+    const first = statuses.length === 1;
+    statuses.push(first ? firstReceipt : 200);
+    if (first) await afterFirstCommit?.();
+    if (first && firstReceipt === 504) {
+      throw Object.assign(new Error(), { status: 504 });
+    }
+  });
+  return { statuses, assigned };
+}
+
+for (const [firstReceipt, startGame] of [[504, false], [504, true], [200, true]]) {
+  test(`a committed blind-box repair (${firstReceipt}, game ${startGame}) keeps its assigned id across menu updates`, async (t) => {
+    let game = null;
+    const f = await staleBoxFixture(t, () => game);
+    const owner = f.key();
+    const original = f.settings.getPendingCloudSettings(owner).mutationId;
+    const oldMenu = ['点歌 歌名', '随机点歌 [条件]'];
+    const newMenu = [...oldMenu, '你画我猜（进行中）：发送答案'];
+    f.projection.initializeMenuSync();
+    const startupUploads = f.uploads.length;
+    let reads = 0, mutationDuringGame;
+    f.setRead(() => { reads++; });
+    const { statuses, assigned } = trackBoxCommits(f, firstReceipt, async () => {
+      if (!startGame) return;
+      game = { game: 'draw-guess', state: { phase: 'drawing' } };
+      f.projection.scheduleMenuSync();
+      await Promise.resolve();
+      mutationDuringGame = f.settings.getPendingCloudSettings(owner).mutationId;
+    });
+    f.projection.requestCloudSync('settings');
+    await new Promise(setImmediate);
+    await f.controller.whenIdle();
+    assert.deepEqual(statuses, startGame ? [400, firstReceipt, 200] : [400, firstReceipt]);
+    assert.deepEqual(assigned, [firstDraftId]);
+    const sent = f.uploads.slice(startupUploads).map(({ values }) => [
+      values.menuCommands, values.giftBlindBoxCustomConfigV2.map(box => box.customId ?? 'draft'),
+    ]);
+    const expected = [[oldMenu, [REMOVED_ID, KEPT_ID, 'draft']], [oldMenu, [KEPT_ID, 'draft']]];
+    if (startGame) {
+      assert.equal(mutationDuringGame, original);
+      expected.push([newMenu, [KEPT_ID, firstDraftId]]);
+    }
+    assert.deepEqual(sent, expected);
+    assert.deepEqual(f.cloud.get(owner).values.menuCommands, startGame ? newMenu : oldMenu);
+    assert.deepEqual(JSON.parse(f.settings.getSettings().giftBlindBoxCustomConfigV2).map(box => box.customId), [KEPT_ID, firstDraftId]);
+    assert.equal(f.settings.getPendingCloudSettings(owner), null);
+    const revision = f.cloud.get(owner).revision, readsBeforeExplicit = reads;
+    assert.equal(readsBeforeExplicit, startGame ? 3 : 2);
+    await f.controller.syncNow();
+    assert.equal(reads, readsBeforeExplicit + 1);
+    assert.equal(f.uploads.length - startupUploads, expected.length);
+    assert.equal(f.cloud.get(owner).revision, revision);
+  });
+}
+
+test('an explicit gift change sharing an uncertain settings mutation uses the confirmed draft id', async (t) => {
+  const f = await staleBoxFixture(t);
+  const { statuses, assigned } = trackBoxCommits(f, 504);
+  f.setRead(() => { if (statuses.includes(504)) throw new Error('read unavailable'); });
+  await assert.rejects(f.controller.syncNow(), /read unavailable/);
+  f.setRead(() => {});
+  const result = await f.controller.setGiftInteraction({ key: 'giftAutoThanksEnabled', enabled: true });
+  assert.equal(result.ok, true);
+  assert.deepEqual(statuses, [400, 504, 200]);
+  assert.deepEqual(assigned, [firstDraftId]);
+  assert.equal(f.uploads.at(-1).values.giftBlindBoxCustomConfigV2[1].customId, firstDraftId);
+  assert.equal(f.cloud.get(f.key()).values.giftAutoThanksEnabled, true);
+  assert.equal(f.settings.getPendingCloudSettings(f.key()), null);
+});
+
+test('a new blind-box edit during readback keeps its pending mutation and never inherits the old draft id', async (t) => {
+  const f = await staleBoxFixture(t);
+  const owner = f.key();
+  const { statuses, assigned } = trackBoxCommits(f, 504);
+  const oldMutation = f.settings.getPendingCloudSettings(owner).mutationId;
+  const replacement = [{ ...customBox(KEPT_ID, '仍有效'), price: 9 }, customBox(undefined, '另一草稿')];
+  let reads = 0, newMutation;
+  f.setRead(() => {
+    if (++reads !== 2) return;
+    f.edit({ giftBlindBoxCustomConfigV2: JSON.stringify(replacement), queueLimit: '89' }, false);
+    newMutation = f.settings.getPendingCloudSettings(owner).mutationId;
+  });
+  await f.controller.syncNow();
+  assert.notEqual(newMutation, oldMutation);
+  const pending = f.settings.getPendingCloudSettings(owner);
+  assert.equal(pending.mutationId, newMutation);
+  assert.equal(pending.values.giftBlindBoxCustomConfigV2, JSON.stringify(replacement));
+  assert.equal(f.settings.getSettings().giftBlindBoxCustomConfigV2, pending.values.giftBlindBoxCustomConfigV2);
+  assert.deepEqual(statuses, [400, 504]);
+  await f.controller.syncNow();
+  assert.deepEqual(statuses, [400, 504, 200]);
+  assert.deepEqual(assigned, [firstDraftId, 'eeeeeeee-eeee-4eee-8eee-000000000002']);
+  const remote = f.cloud.get(owner).values;
+  assert.deepEqual(remote.giftBlindBoxCustomConfigV2.map(box => [box.name, box.customId, box.price]),
+    [['仍有效', KEPT_ID, 9], ['另一草稿', assigned[1], 2]]);
+  assert.equal(remote.queueLimit, 89);
+  assert.equal(f.settings.getPendingCloudSettings(owner), null);
+});
+
+test('an edit to the newly assigned box survives the old mutation acknowledgement', async (t) => {
+  const f = await staleBoxFixture(t);
+  const owner = f.key();
+  const oldMutation = f.settings.getPendingCloudSettings(owner).mutationId;
+  const { statuses, assigned } = trackBoxCommits(f, 504);
+  const acknowledge = f.settings.acknowledgePendingCloudSettings;
+  let newMutation, deletedOld;
+  f.settings.acknowledgePendingCloudSettings = (account, id) => {
+    if (id !== oldMutation) return acknowledge(account, id);
+    const boxes = JSON.parse(f.settings.getSettings().giftBlindBoxCustomConfigV2);
+    boxes[1].price = 9;
+    f.edit({ giftBlindBoxCustomConfigV2: JSON.stringify(boxes) }, false);
+    newMutation = f.settings.getPendingCloudSettings(owner).mutationId;
+    deletedOld = acknowledge(account, id);
+    return deletedOld;
+  };
+  await f.controller.syncNow();
+  assert.equal(deletedOld, false);
+  const pending = f.settings.getPendingCloudSettings(owner);
+  assert.equal(pending.mutationId, newMutation);
+  assert.deepEqual(JSON.parse(pending.values.giftBlindBoxCustomConfigV2).map(box => [box.customId, box.price]),
+    [[KEPT_ID, 4], [firstDraftId, 9]]);
+  await f.controller.syncNow();
+  assert.deepEqual(statuses, [400, 504, 200]);
+  assert.deepEqual(assigned, [firstDraftId]);
+  assert.equal(f.cloud.get(owner).values.giftBlindBoxCustomConfigV2[1].price, 9);
+  assert.equal(f.settings.getPendingCloudSettings(owner), null);
 });
 
 test('conflict recovery cannot acknowledge edits made while reading the effective custom identities', async (t) => {

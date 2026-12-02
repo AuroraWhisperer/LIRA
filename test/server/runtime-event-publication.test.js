@@ -223,8 +223,9 @@ test('lyrics notify scenes after accepted states and changed timelines without c
   assert.equal(reads[0].timeline, timeline);
   assert.equal(reads[0].state.trackTitle, '测试歌曲');
   assert.equal(reads[0].state.status, 'loading');
-  runtime.publishLyricTimeline(timeline);
+  const duplicate = runtime.publishLyricTimeline(timeline);
   assert.equal(reads.length, 1, 'Identical timelines need no new scene read.');
+  assert.equal(duplicate, timeline);
   const state = runtime.publishLyricState({ trackTitle: '测试歌曲', lineText: '第一句', currentMs: 600, generation: 2, sequence: 1 });
   const publishedState = runtime.getLyricState();
   assert.deepEqual(publishedState, state);
@@ -238,4 +239,13 @@ test('lyrics notify scenes after accepted states and changed timelines without c
   }
   assert.equal(Object.hasOwn(state, 'nextGeneration'), false);
   assert.equal(Object.hasOwn(state, 'lyricState'), false);
+
+  const previousStamp = runtime.getLyricDelivery().lyricState.timelineGeneration;
+  let betweenEvents;
+  t.mock.method(hub, 'broadcast', ({ type }) => {
+    if (type === 'lyric-timeline') betweenEvents = runtime.getLyricDelivery();
+  });
+  runtime.publishLyricTimeline({ ...timeline, lines: [...timeline.lines, { startMs: 1000, text: '第二句' }] });
+  assert.ok(betweenEvents.lyricTimeline.timelineGeneration > previousStamp);
+  assert.equal(betweenEvents.lyricState.timelineGeneration, previousStamp);
 });

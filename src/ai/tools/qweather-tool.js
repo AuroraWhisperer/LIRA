@@ -173,7 +173,7 @@ function isAmbiguousLocation(query, candidates) {
 }
 
 function shouldUseForecast(date) {
-  return !['', 'today', '今天', 'now', '现在'].includes(
+  return !['', 'today', '今天', 'now', '现在', '此刻', '当前'].includes(
     String(date || '')
       .trim()
       .toLowerCase(),
@@ -182,7 +182,7 @@ function shouldUseForecast(date) {
 
 function isCurrentAirDate(date) {
   const text = String(date ?? '').trim();
-  if (!shouldUseForecast(text) || ['今日', '当前', '目前', '此刻', '此时', '实时', '当日', '当天'].includes(text)) return true;
+  if (!shouldUseForecast(text) || ['今日', '目前', '此时', '实时', '当日', '当天'].includes(text)) return true;
   const today = BEIJING_DATE_FORMAT.format(Date.now());
   const chineseDate = /^(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日$/.exec(text);
   if (!chineseDate) return text === today;

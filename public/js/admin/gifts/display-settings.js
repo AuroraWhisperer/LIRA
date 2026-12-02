@@ -182,7 +182,7 @@ export function createGiftDisplaySettings() {
       try {
         const saved = await controller.save();
         const state = controller.getState();
-        fill(state.draft);
+        if (state.dirty) fill(state.draft);
         if (!saved) throw new Error(state.error);
         get('giftDisplayError').textContent = '';
         toast('滚动礼物与词条样式已保存');

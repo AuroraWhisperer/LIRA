@@ -1,4 +1,4 @@
-import { ASSET_KEYS, MAX_TEMPLATE_ASSET_BYTES, createWeeklyScheduleTemplate, getWeeklyScheduleAssetBytes, isWeeklyScheduleAsset, normalizeWeeklyScheduleTemplate } from './model.js';
+import { MAX_TEMPLATE_ASSET_BYTES, createWeeklyScheduleTemplate, getWeeklyScheduleAssetBytes, normalizeWeeklyScheduleTemplate } from './model.js';
 
 const DATABASE_NAME = 'lira.weeklySchedule';
 const STORE_NAME = 'state';
@@ -9,20 +9,28 @@ function normalizeState(input, checkSize = false) {
     throw new Error('周表保存记录无法读取，请先保留本机数据后重试。');
   }
   const ids = new Set();
+  const bytesByAsset = new Map();
   const templates = input.templates.map(template => {
     if (!template || typeof template.id !== 'string' || !template.id || template.id.trim() !== template.id
       || template.id.length > 100 || ids.has(template.id)) {
       throw new Error('周表模板记录不完整，请先保留本机数据后重试。');
     }
     ids.add(template.id);
-    for (const key of ASSET_KEYS) {
-      const value = template.assets?.[key];
-      if (value && !isWeeklyScheduleAsset(value)) throw new Error('周表素材记录无法读取，请先保留本机数据后重试。');
-    }
-    if (checkSize && ASSET_KEYS.reduce((total, key) => total + getWeeklyScheduleAssetBytes(template.assets?.[key]), 0) > MAX_TEMPLATE_ASSET_BYTES) {
+    let totalBytes = 0;
+    const normalized = normalizeWeeklyScheduleTemplate(template, asset => {
+      let bytes = bytesByAsset.get(asset);
+      if (bytes === undefined) {
+        bytes = getWeeklyScheduleAssetBytes(asset);
+        if (!bytes) throw new Error('周表素材记录无法读取，请先保留本机数据后重试。');
+        bytesByAsset.set(asset, bytes);
+      }
+      totalBytes += bytes;
+      return bytes;
+    });
+    if (checkSize && totalBytes > MAX_TEMPLATE_ASSET_BYTES) {
       throw new Error('每份周表的素材总量不能超过 48 MB（50,331,648 字节），请移除或缩小部分图片。');
     }
-    return normalizeWeeklyScheduleTemplate(template);
+    return normalized;
   });
   return { version: 1, activeId: ids.has(input.activeId) ? input.activeId : templates[0].id, templates };
 }

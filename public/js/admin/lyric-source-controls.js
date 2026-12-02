@@ -23,6 +23,8 @@ export function createLyricSourceControls({ api, state }) {
         status: document.getElementById('desktopLyricQQStatus'), retry: document.getElementById('desktopLyricSourceRetry') },
       { source: 'netease-client', key: 'neteaseClient', label: '网易云音乐',
         status: document.getElementById('desktopLyricNetEaseStatus'), retry: document.getElementById('desktopLyricNetEaseRetry') },
+      { source: 'kugou-client', key: 'kugouClient', label: '酷狗音乐',
+        status: document.getElementById('desktopLyricKugouStatus'), retry: document.getElementById('desktopLyricKugouRetry') },
     ];
 
     function render() {

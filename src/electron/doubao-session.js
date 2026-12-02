@@ -1,4 +1,5 @@
 'use strict';
+const { workspacePartition } = require('./account-workspace');
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -17,7 +18,7 @@ function isDoubaoCookie(cookie) {
 }
 
 function createDoubaoSession({ BrowserWindow, session, safeStorage, dataDir, getParent = () => null, now = Date.now }) {
-  const accountSession = session.fromPartition(safeStorage.isEncryptionAvailable() ? 'persist:lira-doubao' : 'lira-doubao');
+  const accountSession = session.fromPartition(safeStorage.isEncryptionAvailable() ? workspacePartition('lira-doubao') : 'lira-doubao');
   const snapshotPath = path.join(dataDir, 'doubao-auth', 'cookies.enc');
   const instanceId = crypto.randomUUID();
   const controllers = new Set();

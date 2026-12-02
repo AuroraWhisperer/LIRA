@@ -21,18 +21,22 @@ export function renderSubscriptionStatus(status = lastStatus) {
         : status.ready ? '正在使用 ChatGPT 订阅。' : status.loggedIn ? '已登录，尚未授权使用订阅。' : '尚未连接 ChatGPT 订阅。');
   document.getElementById('xiaomiAiChatGptState').textContent = text;
   const profiles = document.getElementById('xiaomiAiChatGptProfiles');
-  const options = (status?.profiles || []).map(profile => {
-    const option = document.createElement('option');
-    option.value = profile.id;
-    option.textContent = `${profile.label}${profile.loggedIn ? '' : '（需登录）'}`;
-    return option;
-  });
-  profiles.replaceChildren(...options);
+  const accounts = status?.profiles || [];
+  const optionText = profile => `${profile.label}${profile.loggedIn ? '' : '（需登录）'}`;
+  if (accounts.length !== profiles.children.length || accounts.some((profile, i) =>
+    profile.id !== profiles.children[i].value || optionText(profile) !== profiles.children[i].textContent)) {
+    profiles.replaceChildren(...accounts.map(profile => {
+      const option = document.createElement('option');
+      option.value = profile.id;
+      option.textContent = optionText(profile);
+      return option;
+    }));
+  }
   profiles.value = status?.activeId || '';
-  document.getElementById('xiaomiAiChatGptProfileControl').hidden = !options.length;
-  profiles.disabled = Boolean(status?.pending);
+  document.getElementById('xiaomiAiChatGptProfileControl').hidden = !accounts.length;
+  if (profiles.disabled !== Boolean(status?.pending)) profiles.disabled = Boolean(status?.pending);
   document.getElementById('xiaomiAiChatGptLogin').disabled = !status?.available || Boolean(status?.pending);
-  document.getElementById('xiaomiAiChatGptAdd').hidden = !options.length;
+  document.getElementById('xiaomiAiChatGptAdd').hidden = !accounts.length;
   document.getElementById('xiaomiAiChatGptAdd').disabled = !status?.available || Boolean(status?.pending);
   document.getElementById('xiaomiAiChatGptCancel').hidden = !status?.pending;
   document.getElementById('xiaomiAiChatGptLogout').hidden = !status?.loggedIn;

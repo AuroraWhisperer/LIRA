@@ -34,10 +34,11 @@ test('the CPU sample window follows elapsed time across a wall clock rollback', 
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: start });
   let elapsed = 0;
   t.mock.method(process.hrtime, 'bigint', () => BigInt(elapsed) * 1000000n);
-  t.mock.method(os, 'cpus', () => [{ times: { user: elapsed * 0.6, idle: elapsed * 0.4 } }]);
+  const cpuReads = t.mock.method(os, 'cpus', () => Array.from({ length: elapsed ? 2 : 1 },
+    () => ({ times: { user: elapsed * 0.6, idle: elapsed * 0.4 } })));
   t.mock.method(os, 'totalmem', () => 1024);
   t.mock.method(os, 'freemem', () => 512);
-  t.mock.method(process, 'cpuUsage', () => ({ user: 0, system: 0 }));
+  t.mock.method(process, 'cpuUsage', () => ({ user: elapsed * 1000, system: 0 }));
   t.mock.method(process, 'memoryUsage', () => ({ rss: 32, heapUsed: 16 }));
   mockWindowsCommand(t, (_file, _args, _options, done) => done(new Error('no GPU counter')));
   const pending = getSystemMetrics(5000);
@@ -48,6 +49,8 @@ test('the CPU sample window follows elapsed time across a wall clock rollback', 
   assert.equal(sample.windowMs, 5000);
   assert.equal(Date.parse(sample.sampledAt), start - 55000);
   assert.equal(sample.system.cpuPercent, 60);
+  assert.equal(sample.process.cpuPercent, 50);
+  assert.equal(cpuReads.mock.callCount(), 2);
 });
 
 test('logical CPU count covers all sockets and falls back to the OS total for incomplete inventory', () => {

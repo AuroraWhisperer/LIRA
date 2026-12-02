@@ -152,7 +152,7 @@ export const TOUR_CONFIG_STEPS = [
     title: '选择平时听歌的平台',
     kicker: '第 8 步 · 选择音乐',
     content:
-      '现在已打开<strong class="lira-tour-keyword">「播放」</strong>页。先在左上方选择你平时使用的平台：QQ 音乐、网易云音乐或全民 K 歌。使用 QQ 音乐或网易云音乐时，点击右上方的<strong class="lira-tour-keyword">「登录」</strong>；使用全民 K 歌时，请先在全民 K 歌客户端登录。',
+      '在<strong class="lira-tour-keyword">「播放」</strong>页左上方选择平时使用的平台。QQ 音乐、网易云音乐和酷狗音乐从右上方的<strong class="lira-tour-keyword">「登录」</strong>进入，全民 K 歌在自己的客户端登录。',
     note: '这一步只告诉你登录入口，不要求现在登录；选好后可以继续。',
     targetPage: 'playbackAssistantPage',
     targetTab: '[data-tab="playbackMusicWorkspace"]',

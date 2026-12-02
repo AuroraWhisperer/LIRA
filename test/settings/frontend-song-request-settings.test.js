@@ -13,6 +13,7 @@ test('song request edits autosave independently, serialize newer drafts and reta
     paused: 'true',
     scSongRequestEnabled: 'false',
     songRequestCancelEnabled: 'false',
+    songRequestNumberEnabled: 'true',
     songRequestRequireSpace: 'true',
     songRequestMatchMode: 'prefix',
     queueRequestRequesterColor: '#2468ac',
@@ -120,6 +121,7 @@ test('song request edits autosave independently, serialize newer drafts and reta
   assert.equal(requests[1].payload.userDailyCaptainLimit, '3');
   assert.equal(requests[1].payload.userDailyLimit, '');
   assert.equal(requests[1].payload.songRequestCancelEnabled, 'false');
+  assert.equal(requests[1].payload.songRequestNumberEnabled, 'true');
   assert.equal(requests[1].payload.songRequestRequireSpace, 'true');
   assert.equal(requests[1].payload.songRequestMatchMode, 'prefix');
   assert.equal(requests[1].payload.queueRequestRequesterColor, '#2468ac');

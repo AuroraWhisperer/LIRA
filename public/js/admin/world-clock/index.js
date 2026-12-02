@@ -188,7 +188,6 @@ export function initWorldClock() {
     renderCards();
     const nextRow = rows[Math.min(index, rows.length - 1)];
     (nextRow?.button || get('add')).focus();
-    tick();
   }
 
   function renderCards() {

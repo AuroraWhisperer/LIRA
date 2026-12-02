@@ -3,6 +3,8 @@
 const { createHmac, randomBytes } = require('node:crypto');
 const { redactCredentials } = require('../shared/log-redaction');
 const { toSimplifiedChinese } = require('../shared/chinese-text');
+const { isSongRequestCommand, isSongCancelCommand } = require('./danmaku/command-text');
+const { NUMBERED_SONG_PREFIX } = require('./numbered-song-request');
 
 // References only correlate commands within this process; never persist the key.
 const commandReferenceKey = randomBytes(32);
@@ -34,13 +36,14 @@ function summarizeConnectionAuth(auth = {}) {
 function songRequestSummary(danmaku = {}, simplified) {
   const message = String(danmaku.message || '').trim();
   const commandText = simplified ?? toSimplifiedChinese(message);
-  if (!commandText.startsWith('点歌') && !commandText.startsWith('随机点歌') && !commandText.startsWith('取消点歌')) return null;
+  if (!isSongRequestCommand(commandText) && !isSongCancelCommand(commandText)) return null;
   return {
     commandRef: createHmac('sha256', commandReferenceKey)
       .update(JSON.stringify([String(danmaku.uid || ''), message, danmaku.messageTimestamp || 0]))
       .digest('hex')
       .slice(0, 16),
-    commandType: commandText.startsWith('取消点歌') ? 'cancel' : commandText.startsWith('点歌') ? 'request' : 'random',
+    commandType: isSongCancelCommand(commandText) ? 'cancel' : commandText.startsWith(NUMBERED_SONG_PREFIX) ? 'numbered'
+      : commandText.startsWith('点歌') ? 'request' : 'random',
     source: ['danmaku', 'history', 'superchat', 'client'].includes(danmaku.source) ? danmaku.source : 'danmaku',
     messageTimestamp: Number(danmaku.messageTimestamp) || 0,
     messageLength: message.length,

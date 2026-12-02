@@ -1,10 +1,13 @@
-<section id="desktopLyricLivePreview" class="desktop-lyric-preview-card" aria-label="直播歌词预览">
+<section id="desktopLyricLivePreview" class="desktop-lyric-preview-card" aria-label="歌词组件预览">
   <header class="desktop-lyric-preview-header">
     <strong class="ui-section-title">歌词预览</strong>
     <span id="desktopLyricPreviewStatus" class="pill good" hidden></span>
     <div class="desktop-lyric-preview-source">
-      <button id="desktopLyricCopyUrlBtn" type="button">复制基础歌词地址</button>
-      <lira-help label="歌词预览说明">复制地址并添加到 OBS 或直播姬的「浏览器源」。预览底色仅方便核对样式，实际推流背景是透明的。高级样式可直接在取景框内拖动位置（也可以去「编排」里微调）。</lira-help>
+      <button id="desktopLyricCopyUrlBtn" type="button" aria-label="复制基础样式的浏览器源地址">
+        <svg aria-hidden="true" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75"><use href="/img/admin/workbench-icons.svg#copy"></use></svg>
+        浏览器源
+      </button>
+      <lira-help label="歌词预览说明">点击「浏览器源」复制当前样式的地址，粘贴到 OBS 或直播姬的浏览器源中。预览底色仅方便核对样式，实际推流背景是透明的。高级样式可直接在取景框内拖动位置（也可以去「编排」里微调）。</lira-help>
     </div>
   </header>
   <div id="desktopLyricPreviewStage" class="desktop-lyric-preview-stage" data-preview-bg="dark" data-preview-layer="basic">

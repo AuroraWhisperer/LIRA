@@ -53,6 +53,8 @@ Windows 端复用 `electron-updater.autoUpdater` 及 Electron HTTP 下载器，�
 
 先安装状态通知与日志回调，再惰性初始化 updater 并绑定事件。生产启动在安排检查和创建正常管理页面前完成此配置；`reportUpdateError` 委托同一状态 owner，不在桌面控制器另建状态副本。
 
+自动或手动下载进行中，再次检查直接返回当前进度。再次下载等待同一项传输完成，并保留已接收字节数。
+
 | 配置 | 值 | 说明 |
 | --- | --- | --- |
 | `autoDownload` | `true` | 检查到新版本后自动开始下载 |
@@ -90,7 +92,9 @@ generic provider 配置 `useMultipleRangeRequest: false`，逐段请求变化的
 
 数据结构出处：[update-manager.js](../../../src/electron/update-manager.js)；前端渲染由 [desktop.js](../../../public/js/desktop.js) 的更新状态订阅负责。
 
-更新状态只通过 `desktop:update-state` 推送，不再要求用户切换页面；发现新版本与下载完成仍显示可点击前往更新页的通知。界面「启动时自动检查更新」对应设置 `enableAutoUpdate`，只控制启动检查；手动「检查并下载更新」同样沿用自动下载。`available` 阶段直接显示准备下载，避免让用户误以为需要手动点击才开始下载；下载完成后提示退出安装，授权页遇到 `BUILD_NOT_ALLOWED` 时显示固定的官网安装包链接，由系统浏览器打开。应用内使用指南也提供 `https://lirahub.cn/download/client` 官方下载入口（由服务器按同一清单跳转），资源检查保留官方项目页面入口。
+更新状态通过 `desktop:update-state` 推送。发现新版本与下载完成时，用户可以点击通知前往更新页。「启动时自动检查更新」对应设置 `enableAutoUpdate`，只控制启动检查。手动「检查并下载更新」也会自动下载。`available` 阶段显示准备下载，完成后提示退出安装。
+
+授权页遇到 `BUILD_NOT_ALLOWED` 或 `BUILD_ID_REQUIRED` 时提供「去官网下载新版」，由系统浏览器打开。在普通启动中，若这两类错误已阻断当前授权状态，页面显示升级说明与「重新验证」。进入升级页时保留用户名，清空已填的密码和码，并恢复密码遮挡。候选账号登录时收到版本错误，仍可取消切换。应用内使用指南也提供 `https://lirahub.cn/download/client` 官方下载入口，由服务器按同一清单跳转。资源检查页提供官方项目页面入口。[登录页控制器](../../../public/js/license.js)
 
 每次切换「启动时自动检查更新」都会立即发出带 `keepalive` 的本机保存请求，离开或关闭页面后仍可完成。同页连续切换时，全部请求结束后，勾选状态和文字采用成功写入中编辑序号最大的值。若本轮保存全部失败，则恢复到本轮首次点击前的值。写序头 `X-Lira-Update-Edit` 的格式见[设置域](../backend/api.md#2-设置域settings)。
 
@@ -99,6 +103,8 @@ Windows 上，`installUpdate()` 使用 `electron-updater` 下载并校验通过�
 安装启动命令沿用 `--updated /S --force-run`。更新管理器会等待系统确认已创建安装进程，遇到 `EACCES` / `UNKNOWN` 时走随包的提权助手；并发安装请求共用一次启动。启动成功后才释放单实例锁，发出 `before-quit-for-update` 并调用 `app.quit()` 进入受控关闭，退出时只启动一次安装程序；下一次下载完成后重新启用普通退出自动安装。普通退出自动安装会显示进度，完成后保持应用关闭（安装向导行为见 [构建参考](../engineering/build.md#6-nsis-安装脚本buildinstallernsh)）。
 
 普通重启在排空结束后检查待安装更新：若更新安装启动成功则交由安装器重启；若安装包已消失或启动失败，则通过 `app.relaunch()` 重新打开当前版本。关闭排空与播放状态冲刷顺序见 [主进程关闭序列](main.md#7-关闭序列与播放状态冲刷)。
+
+切换或退出账号触发工作区重启时，更新管理器从开始排空起抑制本次退出自动安装，也会忽略迟到的安装请求。已下载或排空期间完成的包继续保留，下个进程可按普通更新流程安装。如果显式安装已经开始，则等待同一次安装交接，由安装器重新打开应用。[更新管理器](../../../src/electron/update-manager.js)
 
 ## 5. `friendlyUpdateError` 映射
 
@@ -116,7 +122,7 @@ Windows 上，`installUpdate()` 使用 `electron-updater` 下载并校验通过�
 
 更新器的 `error` 事件与操作 Promise 拒绝统一记录错误并推送状态；同一次操作中同一错误对象只记录一次、推送一次错误状态，重新检查或下载时重新计数。`checkForUpdates()` 在检查完更新清单后立即返回，不会阻塞等待下载完成；后台自动下载的 `downloadPromise` 会立刻绑定同一套错误处理逻辑，防止出现未捕获的 Promise 异常。即使仅 Promise 失败而未触发 `error` 事件，同样会记录错误日志。错误详情经桌面日志模块写入 `logs/errors/desktop.log`，保留原始错误与堆栈；页面提示该相对位置，「日志目录」按钮打开 `logs/`。失败和安装状态会清空旧下载进度。定向测试见 [update-manager.test.js](../../../test/desktop/update-manager.test.js) 与 [desktop-update-controller.test.js](../../../test/desktop/desktop-update-controller.test.js)。
 
-## 6. 完整性验证与代码签名
+## 6. 更新包校验
 
 - **SHA-512 哈希验证**（已实现）：`electron-updater` 在下载完成后，根据 `latest.yml` 中记录的 `sha512` 字段验证安装包完整性。校验失败映射到 `checksum mismatch` 错误（见 §5），阻止损坏或被篡改的更新包安装。
-- **Windows 代码签名**：签名与独立验证脚本已实现，构建/发布接入和真实证书验收尚待完成。脚本契约、当前限制与待办入口见 [代码签名参考](../engineering/code-signing.md)。安装包摘要验证不能替代发布者身份证明。
+- 已安装包的 `resources/app-update.yml` 若指定 `publisherName`，更新器还会核对下载的安装器是否来自该发布者。

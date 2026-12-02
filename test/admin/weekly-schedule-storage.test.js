@@ -136,6 +136,18 @@ test('a failed write retains the previous record and draft, and a retry can comm
   storage.close();
 });
 
+test('a repeated image counts toward the template limit in every occupied slot', async () => {
+  const database = memoryIndexedDB();
+  const storage = createStorage({ indexedDB: database.indexedDB });
+  const state = await storage.load();
+  const assets = state.templates[0].assets;
+  const sixMiB = 'data:image/jpeg;base64,/9j/' + 'A'.repeat(8 * 1024 * 1024 - 4);
+  for (const key of Object.keys(assets)) assets[key] = sixMiB;
+  await assert.rejects(storage.save(state), /48 MB/);
+  assert.equal(database.writes.length, 0);
+  storage.close();
+});
+
 test('closing the store finishes accepted writes and rejects new work', async () => {
   const database = memoryIndexedDB();
   const storage = createStorage({ indexedDB: database.indexedDB });

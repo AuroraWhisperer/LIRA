@@ -61,6 +61,7 @@ function createShutdownHarness(options = {}) {
   let closePromise = null;
   let publishUpdate;
   let updateState = {};
+  let licenseOptions;
   let logFile;
   const clock = createClock();
   const ready = Promise.withResolvers();
@@ -202,6 +203,7 @@ function createShutdownHarness(options = {}) {
         || (options.existingData && value === app.getPath())),
     },
     'node:path': path,
+    '../shared/admin-page-paths': require('../../src/shared/admin-page-paths'),
     'node:crypto': { randomUUID: () => 'shutdown-test' },
     electron: {
       app,
@@ -229,7 +231,7 @@ function createShutdownHarness(options = {}) {
       net: { fetch: options.netFetch },
       protocol: { registerSchemesAsPrivileged() {} },
       safeStorage,
-      session: { defaultSession: {} },
+      session: { fromPartition: () => ({ protocol: {} }) },
       shell: {},
       powerMonitor,
     },
@@ -337,9 +339,6 @@ function createShutdownHarness(options = {}) {
       },
     },
     './desktop-user-data': {
-      migrateLegacyPartitions() {
-        if (options.partitionMigrationError) throw options.partitionMigrationError;
-      },
       resolveDesktopUserDataPaths: () => ({
         ...require('../../src/shared/data-paths').resolveDataPaths(app.getPath()),
         recoveryDataDir: options.recoveryDataDir,
@@ -351,14 +350,33 @@ function createShutdownHarness(options = {}) {
       },
     },
     '../storage/data-directory-migration': {
+      assertRuntimeStopped() {},
       migrateBrowserData() {
         storageCalls.push({ type: 'browser-migration' });
         if (options.migrationError) throw options.migrationError;
       },
-      migrateCacheData() {
+    },
+    '../storage/account-workspace-migration-device': {
+      prepareAccountWorkspaceDevice() {
         storageCalls.push({ type: 'cache-migration' });
       },
     },
+    '../storage/account-workspace-migration': {
+      isAccountWorkspaceReady: (deviceDataDir, dataDir, owner) => options.workspaceReady(deviceDataDir, dataDir, owner),
+    },
+    './account-workspace': {
+      ...require('../../src/electron/account-workspace'),
+      configureWorkspacePaths(app, devicePaths, workspace) {
+        if (options.workspacePartitionError) throw options.workspacePartitionError;
+        app.setPath('userData', devicePaths.browserDir);
+        app.setPath('sessionData', devicePaths.browserDir);
+        app.setPath('logs', workspace.logDir);
+      },
+    },
+    './license/desktop-accounts': {
+      createDesktopAccountRegistry: () => ({ readStartup: () => ({ active: options.workspaceOwner || null }), readVerifiedLegacyIdentity: () => null }),
+    },
+    './account-workspace-ports': { workspacePort: () => 0 },
     './cloud-sync-controller': {
       createCloudSyncController() {
         calls.push('cloud:create');
@@ -443,6 +461,7 @@ function createShutdownHarness(options = {}) {
     },
     './update-manager': {
       configureAutoUpdater({ onStateChange }) { publishUpdate = onStateChange; },
+      suppressInstallForWorkspaceRelaunch() { calls.push('update:workspace-relaunch'); },
       getUpdateState: () => updateState,
       async checkForUpdates() {
         const state = { status: 'dev-disabled', canDownload: false, canInstall: false };
@@ -479,7 +498,8 @@ function createShutdownHarness(options = {}) {
     './component-web-picker': { createComponentWebPicker: () => async () => null },
     './license/license-manager': {
       LicenseState: { AUTHORIZED: 'AUTHORIZED' },
-      createLicenseManager() {
+      createLicenseManager(options) {
+        licenseOptions = options;
         calls.push('license:create');
         return licenseManager;
       },
@@ -531,6 +551,7 @@ function createShutdownHarness(options = {}) {
     calls,
     logs,
     get window() { return windowOwner?.getWindow() ?? null; },
+    get licenseOptions() { return licenseOptions; },
     get shutdownPromise() { return lifecycle.isShuttingDown() ? lifecycle.requestShutdown() : null; },
     get closePromise() { return closePromise; },
     get logDirectory() { return path.dirname(logFile()); },

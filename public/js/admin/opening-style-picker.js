@@ -1,6 +1,6 @@
-import { mountComponentStyleLibrary } from './component-style-library.js';
+import { mountComponentStyleLibrary, observeComponentStyleChanges, styleFitsCategory } from './component-style-library.js';
 import { createResourceStyleSettings } from './resource-style-settings.js';
-import { addStyleToCanvas } from './component-style-client.js';
+import { openImportedStyle } from './component-style-client.js';
 import { previewElement } from './component-preview-elements.js';
 import { isPanelVisible } from './panel-visibility.js';
 
@@ -28,7 +28,6 @@ export function mountOpeningStylePicker({ onBuiltin, beforeSelect }) {
     document.getElementById('openingAnimationForm').hidden = Boolean(selected);
     settings.hidden = !selected;
     document.getElementById('openingSourceAddress').hidden = Boolean(selected);
-    document.getElementById('openingPreviewBtn').textContent = selected ? '在画布中使用' : '打开画布';
   }
   function select(style) {
     if (!ready || selected?.id === style?.id) return;
@@ -49,12 +48,13 @@ export function mountOpeningStylePicker({ onBuiltin, beforeSelect }) {
     onBuiltin(button.dataset.openingStyle);
     render();
   });
-  const library = mountComponentStyleLibrary(host, { type: 'opening', inline: true,
-    actionLabel: '选择样式', onUse: select,
+  const library = mountComponentStyleLibrary(host, { type: 'opening', inline: true, refreshAfterRemoval: false,
+    actionLabel: '选择样式', onImported: openImportedStyle,
+    onUse: style => style.id && styleFitsCategory(style, 'opening') ? select(style) : openImportedStyle(style),
     renderList(value) {
       cards = value.cards;
       for (const { card, style } of cards) {
-        card.querySelector('.component-style-select').firstElementChild.remove();
+        card.querySelector('.component-style-select').textContent = style.name;
         sessions.get(style.id)?.controller.receive(style.config);
         if (selected?.id === style.id) selected = style;
       }
@@ -63,10 +63,9 @@ export function mountOpeningStylePicker({ onBuiltin, beforeSelect }) {
       render();
     },
   });
-  const refresh = () => { if (isPanelVisible(host)) void library.refresh(); };
-  window.addEventListener('component-styles:changed', refresh);
+  const stopChanges = observeComponentStyleChanges([{ library, visible: () => isPanelVisible(host) }]);
   window.addEventListener('pagehide', () => {
-    window.removeEventListener('component-styles:changed', refresh);
+    stopChanges();
     panel?.dispose(); library.dispose();
   }, { once: true });
   return {
@@ -75,7 +74,7 @@ export function mountOpeningStylePicker({ onBuiltin, beforeSelect }) {
     isImported: () => Boolean(selected),
     async useImported() {
       const style = selected;
-      if (style) await addStyleToCanvas(sessions.has(style.id) ? await sessions.get(style.id).savedStyle() : style);
+      if (style) await openImportedStyle(sessions.has(style.id) ? await sessions.get(style.id).savedStyle() : style);
     },
   };
 }

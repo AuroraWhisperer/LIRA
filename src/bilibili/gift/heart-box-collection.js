@@ -20,29 +20,34 @@ function createHeartBoxCollectionService({ store, adjustments, gifts, catalog, n
     const timestamp = now();
     const local = new Date(timestamp + SHANGHAI_OFFSET_MS);
     const dayStart = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate()) - SHANGHAI_OFFSET_MS;
-    const startsAt = dayStart - ((local.getUTCDay() + 1) % 7) * DAY_MS;
-    const endsAt = startsAt + 6 * DAY_MS;
+    const weekStart = dayStart - ((local.getUTCDay() + 1) % 7) * DAY_MS;
+    const startsAt = new Date(weekStart).toISOString();
+    const endsAt = weekStart + 6 * DAY_MS;
     const [recordedCount] = store.countMany(source.sourceId, [{
       wish: { gift_id: '32251', gift_category: 'blindBox', legacy_box_name: '心动盲盒' },
-      start: new Date(startsAt).toISOString(),
+      start: startsAt,
       // The store's upper bound is inclusive; Friday belongs to no collection window.
       end: new Date(Math.min(timestamp, endsAt - 1)).toISOString(),
     }]);
-    const adjustment = adjustments.getAdjustment(source.sourceId, new Date(startsAt).toISOString());
-    return { source, timestamp, startsAt, endsAt, recordedCount, count: Math.max(0, recordedCount + adjustment) };
+    const adjustment = adjustments.getAdjustment(source.sourceId, startsAt);
+    return {
+      source, timestamp, startsAt, endsAt, recordedCount,
+      count: Math.max(0, recordedCount + adjustment),
+      viewRevision: gifts.getViewRevision(),
+    };
   }
 
-  function snapshot({ source, timestamp, startsAt, endsAt, count }) {
+  function snapshot({ source, viewRevision, timestamp, startsAt, endsAt, count }) {
     const stages = STAGES.map((stage) => ({ ...stage, unlocked: count >= stage.target }));
     const next = stages.find((stage) => !stage.unlocked);
     const target = next?.target || 120;
     const artwork = catalog.getArtworkResolver();
     return {
-      viewRevision: gifts.getViewRevision(),
+      viewRevision,
       asOf: new Date(timestamp).toISOString(),
-      startsAt: new Date(startsAt).toISOString(),
+      startsAt,
       endsAt: new Date(endsAt).toISOString(),
-      nextStartsAt: new Date(startsAt + 7 * DAY_MS).toISOString(),
+      nextStartsAt: new Date(endsAt + DAY_MS).toISOString(),
       status: timestamp < endsAt ? 'collecting' : 'ended',
       partial: source.partial !== false,
       count,
@@ -60,13 +65,14 @@ function createHeartBoxCollectionService({ store, adjustments, gifts, catalog, n
       throw queryError('INVALID_HEART_BOX_PROGRESS', '请输入 0–999999999 之间的整数。');
     }
     const progress = readProgress();
-    const current = snapshot(progress);
-    if (input.viewRevision !== current.viewRevision || input.startsAt !== current.startsAt
-      || input.expectedCount !== current.count) {
+    if (input.viewRevision !== progress.viewRevision || input.startsAt !== progress.startsAt
+      || input.expectedCount !== progress.count) {
       throw queryError('GIFT_VIEW_STALE', '来源、本期或进度已变化，请刷新后核对数量再保存。');
     }
-    adjustments.saveAdjustment(progress.source.sourceId, current.startsAt, input.count - progress.recordedCount);
-    return snapshot({ ...progress, count: input.count });
+    // Resolve the response before committing so an artwork error leaves the adjustment retryable.
+    const result = snapshot({ ...progress, count: input.count });
+    adjustments.saveAdjustment(progress.source.sourceId, progress.startsAt, input.count - progress.recordedCount);
+    return result;
   }
 
   return { getSnapshot: () => snapshot(readProgress()), adjust };

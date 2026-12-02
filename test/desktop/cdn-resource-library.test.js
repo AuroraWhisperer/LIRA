@@ -130,6 +130,53 @@ test('first run downloads two files concurrently; a warm run checks once and dow
   assert.equal(f.requests.every(request => request.options.redirect === 'error'), true);
 });
 
+test('a slow CDN font with forward progress finishes in one download and remains available offline', async t => {
+  const bytes = Buffer.from('complete font');
+  const f = await fixture(t, { 'fonts/one.woff2': bytes });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(AbortSignal, 'timeout', ms => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), ms);
+    return controller.signal;
+  });
+  let downloads = 0;
+  const library = f.create({ fetch: async (url, options) => {
+    if (url.endsWith('/manifest.json')) return f.fetch(url, options);
+    downloads++;
+    return { ok: true, headers: new Headers(), body: (async function* () {
+      t.mock.timers.tick(200_000); yield bytes.subarray(0, 4);
+      t.mock.timers.tick(200_000); yield bytes.subarray(4);
+    })() };
+  } });
+  assert.equal((await library.initialize()).status, 'ready');
+  assert.equal(downloads, 1);
+  f.offline();
+  const reopened = f.create();
+  await reopened.initialize();
+  assert.deepEqual(await fs.readFile(reopened.resolveAsset('fonts/one.woff2')), bytes);
+});
+
+test('an empty CDN chunk cannot postpone a stalled font download or trigger an automatic retry', async t => {
+  const bytes = Buffer.from('complete font');
+  const f = await fixture(t, { 'fonts/one.woff2': bytes });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let downloads = 0;
+  const library = f.create({ fetch: async (url, options) => {
+    if (url.endsWith('/manifest.json') || ++downloads > 1) return f.fetch(url, options);
+    return { ok: true, headers: new Headers(), body: (async function* () {
+      yield bytes.subarray(0, 4);
+      t.mock.timers.tick(200_000); yield Buffer.alloc(0);
+      t.mock.timers.tick(100_000); yield bytes.subarray(4);
+    })() };
+  } });
+  assert.equal((await library.initialize()).status, 'error');
+  assert.equal(f.diagnostics.at(-1).code, 'RESOURCE_TIMEOUT');
+  await library.initialize();
+  assert.equal(downloads, 1);
+  assert.equal((await library.initialize({ force: true })).status, 'ready');
+  assert.equal(downloads, 2);
+});
+
 test('named font packages merge downloads, stay quiet unchanged, and update only the affected package', async t => {
   const contents = { 'fonts/one.woff2': Buffer.from('font one'), 'fonts/two.woff2': Buffer.from('font two'),
     'img/map.png': Buffer.from('map image') };
@@ -265,8 +312,15 @@ test('changed files replace atomically; failed hash checks keep the previous ver
   assert.equal(f.diagnostics[0].resourceId, name);
   assert.equal(f.diagnostics[0].phase, 'download');
   assert.equal(f.diagnostics[0].code, 'RESOURCE_HASH_INVALID');
+  f.offline();
+  const requestsBeforeRetry = f.requests.length;
+  const offlineRetry = await library.initialize({ force: true });
+  assert.equal(offlineRetry.status, 'error');
+  assert.equal(offlineRetry.failed, 1);
+  assert.equal(f.requests.length - requestsBeforeRetry, 1, 'offline retry only asks for the manifest');
   assert.deepEqual(await fs.readFile(library.resolveAsset(name)), old);
   assert.equal((await fs.readdir(path.join(f.dataDir, 'cache/resources'))).some(name => name.endsWith('.tmp')), false);
+  f.offline(false);
   f.corrupt(false);
   assert.equal((await library.initialize({ force: true })).status, 'ready');
   assert.deepEqual(await fs.readFile(library.resolveAsset(name)), next);
@@ -427,7 +481,7 @@ test('one busy pending image leaves its font package downloadable and retries lo
     manifest.resolve();
     locked = await preparing;
   }
-  assert.deepEqual([f.requests.length, locked.status, locked.failed], [2, 'error', 1]);
+  assert.deepEqual([f.requests.length, locked.status, locked.failed], [2, 'error', 1], JSON.stringify(f.diagnostics));
   assert.deepEqual(await fs.readFile(lib.resolveAsset(font)), fontBytes);
   assert.equal(lib.resolveAsset(image), null);
   lock.mock.restore();
@@ -435,6 +489,34 @@ test('one busy pending image leaves its font package downloadable and retries lo
   assert.equal((await lib.initialize({ force: true })).status, 'ready');
   assert.deepEqual(await fs.readFile(lib.resolveAsset(image)), imageBytes);
 });
+
+for (const corrupt of [false, true]) {
+  test(`a locked temporary ZIP preserves ${corrupt ? 'the font verification error' : 'the published font and its progress'}`, async t => {
+    const font = 'fonts/example.woff2';
+    const bytes = Buffer.from('font bytes');
+    const f = await fixture(t, { [font]: bytes });
+    f.publishPackages(corrupt ? { corruptMember: font } : {});
+    const cache = path.join(f.dataDir, 'cache/resources');
+    const rm = fs.rm;
+    t.mock.method(fs, 'rm', async (target, options) => {
+      if (path.dirname(target) === cache && path.basename(target).includes('.zip.'))
+        throw Object.assign(new Error('busy temporary archive'), { code: 'EBUSY' });
+      return rm(target, options);
+    });
+    const library = f.create();
+    const state = await library.initialize();
+    if (corrupt) {
+      assert.equal(state.failed, 1);
+      assert.equal(library.resolveAsset(font), null);
+      assert.ok(f.diagnostics.some(d => d.phase === 'extract' && d.code === 'RESOURCE_HASH_INVALID'), JSON.stringify(f.diagnostics));
+    } else {
+      assert.equal(state.status, 'ready', JSON.stringify(f.diagnostics));
+      assert.equal(state.downloadedBytes, state.totalBytes);
+      assert.deepEqual(await fs.readFile(library.resolveAsset(font)), bytes);
+    }
+    assert.ok(f.diagnostics.some(d => d.phase === 'cleanup' && d.code === 'EBUSY'));
+  });
+}
 
 test('matching cached bytes repair a corrupt index before an offline catalog change', async t => {
   const name = 'fonts/example.woff2';

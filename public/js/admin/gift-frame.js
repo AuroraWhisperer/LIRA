@@ -2,7 +2,7 @@
 'use strict';
 
 import { api, toast } from '../shared/utils.js';
-import { openComponentPreview } from './component-preview-dialog.js';
+import { openCanvasStyle } from './canvas-item-entry.js';
 import { sceneExtraPreviewData } from './scene-extra-preview-data.js';
 import { requestComponentStyles } from './component-style-api.js';
 import { createAutosave } from './settings-autosave.js';
@@ -11,6 +11,7 @@ import { renderSaveStatus } from '../shared/save-status.js';
 const MISSING_STYLE_MESSAGE = '请先在本页最下方「＋ 添加样式」导入林间花信样式包。';
 const WOODLAND_PACKAGE = 'lira.woodland-gift-frame';
 const isWoodlandStyle = style => style.config.resourceStyle?.preset === 'woodland-gift-frame';
+const woodlandPack = packs => packs?.find(item => item.packageId === WOODLAND_PACKAGE && item.styles.some(isWoodlandStyle));
 
 // 每个特效自成一组：设置键、控件 id 和预览输入都只属于自己。
 const EFFECTS = [
@@ -80,13 +81,16 @@ export function initGiftFrame() {
 }
 
 export function renderGiftFrameStyleState(packs) {
-  const pack = packs?.find(item => item.packageId === WOODLAND_PACKAGE && item.styles.some(isWoodlandStyle));
+  const pack = woodlandPack(packs);
+  const style = pack?.styles.find(isWoodlandStyle);
+  const actions = document.getElementById('giftFrameStyleActions');
+  if (actions) actions.dataset.styleId = style?.id || '';
   woodland = { checked: Boolean(packs), installed: Boolean(pack), failed: !packs };
   const thumb = document.getElementById('giftFrameThumb');
   const icon = document.getElementById('giftFrameIcon');
   const tag = document.getElementById('giftFrameTag');
   if (thumb && icon && tag) {
-    const preview = pack?.styles.find(isWoodlandStyle).config.resourceStyle.preview;
+    const preview = style?.config.resourceStyle.preview;
     if (preview) thumb.src = preview; else thumb.removeAttribute('src');
     thumb.hidden = !preview; icon.hidden = Boolean(preview);
     tag.textContent = pack?.version ? `样式包 ${pack.version}` : '样式包';
@@ -184,23 +188,21 @@ async function playPreview(effect) {
   }
   try {
     const packs = await requestComponentStyles('list');
-    if (!packs.some(pack => pack.packageId === 'lira.woodland-gift-frame'
-      && pack.styles.some(style => style.config.resourceStyle?.preset === 'woodland-gift-frame'))) {
+    const style = woodlandPack(packs)?.styles.find(isWoodlandStyle);
+    if (!style) {
       setStatus(status, MISSING_STYLE_MESSAGE, 'error');
       return;
     }
+    const base = sceneExtraPreviewData('gift-frame');
+    const event = { ...base.events[0], themeId: effect.themeId };
+    event.userName = document.getElementById(previewUser).value.trim() || event.userName;
+    event.giftName = document.getElementById(previewGift).value.trim() || event.giftName;
+    event.num = num;
+    setStatus(status, '', '');
+    await openCanvasStyle(style, { previewData: { ...base, events: [event] } });
   } catch (error) {
-    setStatus(status, error.message || '样式库读取失败，请重试。', 'error');
-    return;
+    setStatus(status, error.message || '无法打开画布预览，请重试。', 'error');
   }
-  const base = sceneExtraPreviewData('gift-frame');
-  const event = { ...base.events[0], themeId: effect.themeId };
-  event.userName = document.getElementById(previewUser).value.trim() || event.userName;
-  event.giftName = document.getElementById(previewGift).value.trim() || event.giftName;
-  event.num = num;
-  const previewData = { ...base, events: [event] };
-  setStatus(status, '', '');
-  openComponentPreview({ id: 'gift-frame', previewData });
 }
 
 function setStatus(id, message, state, retrySave = false) {

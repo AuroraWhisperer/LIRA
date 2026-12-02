@@ -29,6 +29,7 @@ function createResourceLibrary({ dataDir, publicDir, files = catalog.files, fetc
   const listeners = new Set();
   const controller = new AbortController();
   let installed = readIndex();
+  let lastManifestDownloads = [];
   let scanId = 0;
   let lastCompletedScan = 0;
   let pending = null;
@@ -47,7 +48,8 @@ function createResourceLibrary({ dataDir, publicDir, files = catalog.files, fetc
         : error?.name === 'TimeoutError' ? 'RESOURCE_TIMEOUT'
           : phase === 'manifest' && error instanceof SyntaxError ? 'RESOURCE_MANIFEST_INVALID'
             : 'RESOURCE_OPERATION_FAILED';
-    logger.warn('[Resources] preparation failed', { phase, code,
+    const message = phase === 'cleanup' ? '[Resources] temporary file cleanup failed' : '[Resources] preparation failed';
+    logger.warn(message, { phase, code,
       ...(resourceId ? { resourceId: resourceId.slice(0, 200) } : {}) });
   }
 
@@ -207,11 +209,8 @@ function createResourceLibrary({ dataDir, publicDir, files = catalog.files, fetc
       phase = 'manifest';
       const manifest = await readManifest({ origin, fetch: fetchWithRateLimit, signal, timeoutMs: manifestTimeoutMs });
       const { files: published, downloads } = validateManifest(manifest, sharedFiles);
+      lastManifestDownloads = downloads;
       phase = 'publish';
-      const needsFile = file => {
-        const ready = available.get(file.path)?.file;
-        return !ready || ready.sha256 !== file.sha256 || ready.size !== file.size;
-      };
       // A verified public cache object can outlive its index. Bundled fallback paths cannot.
       const unindexed = published.filter(file => !needsFile(file) && !installed[file.path]
         && available.get(file.path).filename === path.join(directory, objectName(file)));
@@ -295,8 +294,11 @@ function createResourceLibrary({ dataDir, publicDir, files = catalog.files, fetc
               resourcePhase = 'publish';
               await commit(file.indexFiles, staged);
             } finally {
-              for (const temporary of new Set([downloaded, ...staged.values()]))
-                await fs.promises.rm(temporary, { force: true });
+              // Startup prunes stale temporary files. Keep the verification or publication result.
+              for (const temporary of new Set([downloaded, ...staged.values()])) {
+                try { await fs.promises.rm(temporary, { force: true }); }
+                catch (error) { if (!signal.aborted) reportFailure(error, 'cleanup', file.id); }
+              }
             }
             finishedBytes += file.size;
           } catch (error) {
@@ -317,7 +319,9 @@ function createResourceLibrary({ dataDir, publicDir, files = catalog.files, fetc
       signal.throwIfAborted();
       return publish({ status: state.failed ? 'error' : 'ready', currentFont: '', completedAt: new Date().toISOString() });
     })().catch(error => {
-      const missing = sharedFiles.filter(file => blocked.has(file.path) || !available.has(file.path)).length;
+      const missing = lastManifestDownloads.length
+        ? lastManifestDownloads.filter(resource => resource.files.some(file => blocked.has(file.path) || needsFile(file))).length
+        : sharedFiles.filter(file => blocked.has(file.path) || !available.has(file.path)).length;
       const failed = missing || Number(phase === 'publish' && !signal.aborted);
       if (!signal.aborted && (failed || state.total)) reportFailure(error, phase);
       return publish({ status: closed ? 'idle' : failed || state.total ? 'error' : 'ready', currentFont: '',
@@ -329,6 +333,11 @@ function createResourceLibrary({ dataDir, publicDir, files = catalog.files, fetc
       for (const name of assetWaiters.keys()) wakeAsset(name);
     });
     return pending;
+  }
+
+  function needsFile(file) {
+    const ready = available.get(file.path)?.file;
+    return !ready || ready.sha256 !== file.sha256 || ready.size !== file.size;
   }
 
   function resolveAsset(name, hash) {

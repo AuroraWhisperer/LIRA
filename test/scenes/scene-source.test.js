@@ -207,6 +207,16 @@ test('closed streams fall back independently and reconnect with bounded exponent
   assert.equal(f.state.revocations, 0);
 });
 
+test('a disconnected scene clears retained private layers if it missed the account handoff', async t => {
+  const f = await fixture(t);
+  f.reply(f.outputs[0]);
+  await flush();
+  await f.advance(20000);
+  assert.equal(f.state.revocations, 0);
+  await f.advance(10000);
+  assert.equal(f.state.revocations, 1);
+});
+
 test('stream connection and heartbeat deadlines cancel hung readers while polling continues', async (t) => {
   await t.test('headers never arrive', async (t) => {
     const f = await fixture(t, { autoOutput: true });

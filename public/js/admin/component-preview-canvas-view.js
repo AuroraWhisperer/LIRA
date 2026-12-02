@@ -14,6 +14,7 @@ import { mountPreviewLayers } from './component-preview-layers.js';
 import { mountPreviewPresets } from './component-preview-presets.js';
 import { createCanvasSharedAppearance } from './canvas-shared-appearance.js';
 import { SHARED_CONTROLLER_TYPES, hasInstalledAppearance } from '../shared/scene-shared-appearance.js';
+import { findComponentStyleItem } from '../shared/component-resource-style.js';
 import { toast } from '../shared/toast.js';
 import { componentFieldLabel } from './component-preview-panel.js';
 import { showConfirmationDialog } from '../shared/confirmation-dialog.js';
@@ -212,7 +213,7 @@ export function mountComponentPreviewCanvas(host, { components, canvasController
   button(library, '添加组件', () => picker.open(), 'secondary component-preview-add');
   button(library, '素材管理', () => {
     libraryManager = openComponentLibraryManager({ request: canvasConnection?.requestComponentStyles,
-      onUpdate: picker.updatePackage });
+      onUpdate: (pack, file) => picker.openImportTarget(pack.importTarget, file, pack) });
   });
   function edit(mutator) {
     if (canvasController && (!canvasController.getState().loaded || canvasController.getState().presets?.length === 0)) return;
@@ -251,14 +252,17 @@ export function mountComponentPreviewCanvas(host, { components, canvasController
     }
   }
   document.addEventListener('keydown', keydown);
-  function add(component, config, { name, size } = {}) {
-    const id = crypto.randomUUID();
-    edit((document) => {
-      if (component.id !== 'text-box' && document.items.filter(item => item.type !== 'text-box').length >= MAX_NON_TEXT_BOX_SCENE_ITEMS) throw new Error(`一个场景最多添加 ${MAX_NON_TEXT_BOX_SCENE_ITEMS} 个非文本框组件。`);
-      const item = createInitialPreviewItem(component, document, { id, config, name, size, selectedSize });
-      document.items.push(item);
-    });
-    select(id);
+  function add(component, config, { name, size, reuseStyle } = {}) {
+    const existing = reuseStyle && findComponentStyleItem(model.getSnapshot().items, reuseStyle);
+    const id = existing?.id ?? crypto.randomUUID();
+    if (!existing) {
+      edit((document) => {
+        if (component.id !== 'text-box' && document.items.filter(item => item.type !== 'text-box').length >= MAX_NON_TEXT_BOX_SCENE_ITEMS) throw new Error(`一个场景最多添加 ${MAX_NON_TEXT_BOX_SCENE_ITEMS} 个非文本框组件。`);
+        const item = createInitialPreviewItem(component, document, { id, config, name, size, selectedSize });
+        document.items.push(item);
+      });
+    }
+    if (selected !== id) select(id);
     setInspectorOpen(true);
   }
   function select(id) {
@@ -273,7 +277,7 @@ export function mountComponentPreviewCanvas(host, { components, canvasController
       inspectorHost.append(parameters);
       inspector = mountSceneEditorInspector(parameters, { model, components,
         getSelection: () => new Set([selected]), report, requestStyles: canvasConnection?.requestComponentStyles, sharedAppearance,
-        rejectedTextEdits, onValidityChange: renderStatus });
+        onImportTarget: picker.openImportTarget, rejectedTextEdits, onValidityChange: renderStatus });
       const actions = previewElement('div', 'preview-canvas-item-actions');
       const center = button(actions, '居中', () => edit((document) => {
         const item = document.items.find((entry) => entry.id === selected);
@@ -349,16 +353,23 @@ export function mountComponentPreviewCanvas(host, { components, canvasController
     subscriptions.push(component.controller.subscribe(state => { controllerStates.set(component.controller, state); renderStatus(); }));
   }
   stage = mountSceneEditorStage(stageHost, { model, components, getSelection: () => new Set(selected ? [selected] : []), select, report, sharedAppearance });
+  let layoutCanvas;
+  function updateToastAnchor() {
+    toastContainer?.style.setProperty('--toast-anchor-bottom', `${Math.ceil(toolbar.getBoundingClientRect().bottom)}px`);
+  }
   function updateLayout() {
-    const { width, height } = model.getSnapshot().canvas;
+    layoutCanvas = model.getSnapshot().canvas;
+    const { width, height } = layoutCanvas;
+    dimensions.textContent = `${width} × ${height}`;
     // Reserve the height-fitted canvas and its 12px viewport padding on each side.
     const fitWidth = Math.min(width, Math.max(0, stageHost.clientHeight - 24) * width / height);
     body.style.setProperty('--preview-canvas-fit-width', `${Math.ceil(fitWidth)}px`);
-    toastContainer?.style.setProperty('--toast-anchor-bottom', `${Math.ceil(toolbar.getBoundingClientRect().bottom)}px`);
+    updateToastAnchor();
   }
   const layoutObserver = new ResizeObserver(updateLayout);
   layoutObserver.observe(stageHost);
   layoutObserver.observe(toolbar);
+  window.addEventListener('scroll', updateToastAnchor);
   background.addEventListener('change', () => { stageHost.dataset.background = background.value; });
   subscriptions.push(model.subscribeSnapshot(() => {
     message = '';
@@ -367,8 +378,7 @@ export function mountComponentPreviewCanvas(host, { components, canvasController
     for (const item of document.items) if (item.appearance.mode === 'shared'
       || SHARED_CONTROLLER_TYPES.includes(item.type) && !hasInstalledAppearance(item.appearance.config)) sharedTypes.add(item.type);
     if (selected && !document.items.some((item) => item.id === selected)) select(null);
-    dimensions.textContent = `${document.canvas.width} × ${document.canvas.height}`;
-    updateLayout();
+    if (document.canvas.width !== layoutCanvas?.width || document.canvas.height !== layoutCanvas?.height) updateLayout();
     if (canvasController && !receiving && !model.isGestureActive()
       && JSON.stringify(document) !== JSON.stringify(canvasController.getState().draft.document)) canvasController.edit({ document });
     layerView.render({ items: model.getSnapshot().items, selected });
@@ -413,6 +423,7 @@ export function mountComponentPreviewCanvas(host, { components, canvasController
     layerView.dispose();
     document.removeEventListener('keydown', keydown);
     layoutObserver.disconnect();
+    window.removeEventListener('scroll', updateToastAnchor);
     toastContainer?.style.removeProperty('--toast-anchor-bottom');
     for (const stop of subscriptions) stop();
     inspector?.dispose(); stage.dispose(); picker.dispose(); libraryManager?.dispose(); output?.dispose(); presets?.dispose();

@@ -2,6 +2,7 @@
 
 const path = require('node:path');
 const { migrateCacheData } = require('../src/storage/data-directory-migration');
+const { hasAccountWorkspaceLayout } = require('../src/storage/account-workspace-migration-device');
 const { createRemoteGiftCatalogCache } = require('../src/bilibili/gift/remote-catalog-cache');
 const { createRemoteGiftImageCache } = require('../src/bilibili/gift/remote-gift-image-cache');
 const { createGiftCatalogInitializer } = require('../src/bilibili/gift/gift-catalog-initializer');
@@ -11,7 +12,8 @@ async function run(options = {}) {
   const dataDir = path.resolve(
     options.dataDir || process.argv[2] || process.env.LIRA_DATA_DIR || path.join(__dirname, '..', 'data'),
   );
-  migrateCacheData({ dataDir });
+  const shared = hasAccountWorkspaceLayout(dataDir);
+  if (!shared) migrateCacheData({ dataDir });
   const remote = createRemoteLicenseClient({
     baseUrl: options.baseUrl,
     fetchImpl: options.fetchImpl,
@@ -27,6 +29,8 @@ async function run(options = {}) {
     imageBaseUrl: remote.baseUrl,
     fetch: options.fetchImpl,
     logger: options.logger,
+    // Standalone prewarming cannot know which public files private scenes still need.
+    visitAssetReferences: shared ? () => { throw Error('Workspace references require the desktop runtime'); } : undefined,
   });
   const initializer = createGiftCatalogInitializer({
     dataDir,

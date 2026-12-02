@@ -33,25 +33,40 @@ function createOptionGroup(nativeGroup, variant) {
   return group;
 }
 
+function isSelectUnavailable(select) {
+  return select.matches(':disabled') || Boolean(select.closest('[hidden]'));
+}
+
 function syncSelectedState(state) {
   const { select, trigger, valueNode, labelText } = state;
   const selectedIndex = select.selectedIndex;
   const selected = select.options[selectedIndex];
-  valueNode.textContent = selected?.textContent?.trim() || '请选择';
-  trigger.disabled = select.disabled;
-  trigger.title = select.title || '';
-  trigger.setAttribute('aria-disabled', String(select.disabled));
-  trigger.setAttribute('aria-label', select.getAttribute('aria-label') || labelText || '选择');
-  state.optionsRoot.setAttribute('aria-label', select.getAttribute('aria-label') || labelText || '选项');
-  if (select.disabled) closeMenu(state, { restoreFocus: false });
-
+  const text = (selected?.label ?? selected?.textContent)?.trim() || '请选择';
+  const title = select.title || '';
+  const label = select.getAttribute('aria-label') || labelText;
   const optionNode = state.optionNodes[selectedIndex];
   const selectedOption = optionNode?.dataset.value === select.value ? optionNode : null;
+  if (state.open && isSelectUnavailable(select)) closeMenu(state, { restoreFocus: false });
+  if (state.selectedOption === selectedOption && valueNode.textContent === text && trigger.disabled === select.disabled
+    && trigger.title === title && trigger.getAttribute('aria-label') === (label || '选择')
+    && state.optionsRoot.getAttribute('aria-label') === (label || '选项')) return;
+
+  valueNode.textContent = text;
+  trigger.disabled = select.disabled;
+  trigger.title = title;
+  trigger.setAttribute('aria-label', label || '选择');
+  state.optionsRoot.setAttribute('aria-label', label || '选项');
+
   if (state.selectedOption !== selectedOption) {
     state.selectedOption?.setAttribute('aria-selected', 'false');
     state.selectedOption?.classList.toggle('is-selected', false);
     selectedOption?.setAttribute('aria-selected', 'true');
     selectedOption?.classList.toggle('is-selected', true);
+    if (state.createOptionIcon) {
+      state.selectedIcon?.remove();
+      state.selectedIcon = selected && state.createOptionIcon(selected);
+      if (state.selectedIcon) trigger.prepend(state.selectedIcon);
+    }
     state.selectedOption = selectedOption;
   }
 }
@@ -73,7 +88,10 @@ function filterOptions(state) {
 
 function focusOption(state, index) {
   const options = getEnabledOptions(state.menu);
-  if (!options.length) return;
+  if (!options.length) {
+    state.menu.focus({ preventScroll: true });
+    return;
+  }
   const next = options[Math.max(0, Math.min(index, options.length - 1))];
   options.forEach((option) => option.classList.toggle('is-keyboard-focused', option === next));
   next.focus({ preventScroll: true });
@@ -86,6 +104,7 @@ function focusOption(state, index) {
 function closeMenu(state, { restoreFocus = true } = {}) {
   if (!state.open) return;
   state.open = false;
+  state.ancestorObserver.disconnect();
   state.wrapper.classList.remove('is-open', 'is-above');
   state.trigger.setAttribute('aria-expanded', 'false');
   if (state.menu.matches(':popover-open')) state.menu.hidePopover();
@@ -98,7 +117,7 @@ function closeMenu(state, { restoreFocus = true } = {}) {
 }
 
 function openMenu(state, initialOffset = 0) {
-  if (state.select.disabled || state.open) return;
+  if (state.open || isSelectUnavailable(state.select)) return;
   closeOpenMenus(state);
   state.open = true;
   state.wrapper.classList.add('is-open');
@@ -109,17 +128,21 @@ function openMenu(state, initialOffset = 0) {
     filterOptions(state);
   }
 
+  // A top-layer popover can outlive a hidden form panel. Observe only the open control's ancestors.
+  state.ancestorObserver ??= new MutationObserver(() => {
+    if (state.open && isSelectUnavailable(state.select)) closeMenu(state, { restoreFocus: false });
+  });
+  for (let node = state.wrapper; node; node = node.parentElement) {
+    state.ancestorObserver.observe(node, { attributeFilter: node.tagName === 'FIELDSET' ? ['hidden', 'disabled'] : ['hidden'] });
+  }
   // Keep the DOM ancestry (labels, themes and dialogs), but escape clipping and stacking contexts.
   state.menu.showPopover({ source: state.trigger });
   positionSelectMenu(state);
 
   const options = getEnabledOptions(state.menu);
-  const selectedIndex = Math.max(
-    0,
-    options.findIndex((option) => option.getAttribute('aria-selected') === 'true'),
-  );
+  const selectedIndex = options.findIndex((option) => option.getAttribute('aria-selected') === 'true');
   if (state.search) state.search.focus({ preventScroll: true });
-  else focusOption(state, selectedIndex + initialOffset);
+  else focusOption(state, selectedIndex < 0 ? 0 : selectedIndex + initialOffset);
   state.select.dispatchEvent(new Event('lira-select-open', { bubbles: true }));
 }
 
@@ -130,14 +153,14 @@ function closeOpenMenus(except) {
   });
 }
 
-function selectOption(state, optionNode) {
-  if (state.select.disabled || optionNode?.getAttribute('role') !== 'option' || optionNode.hidden) return;
+function selectOption(state, optionNode, option) {
+  if (!state.open || isSelectUnavailable(state.select) || optionNode.hidden) return;
   const nextIndex = Number(optionNode.dataset.index);
-  const option = state.select.options[nextIndex];
-  if (!option || option.hidden || option.disabled || option.parentNode?.hidden || option.parentNode?.disabled) return;
+  if (state.select.options[nextIndex] !== option || state.optionNodes[nextIndex] !== optionNode
+    || option.hidden || option.disabled || option.parentNode?.hidden || option.parentNode?.disabled) return;
   const changed = state.select.selectedIndex !== nextIndex;
-  state.select.selectedIndex = nextIndex;
-  syncSelectedState(state);
+  if (changed) state.select.selectedIndex = nextIndex;
+  else syncSelectedState(state);
   closeMenu(state);
   if (changed) state.select.dispatchEvent(new Event('change', { bubbles: true }));
 }
@@ -145,7 +168,7 @@ function selectOption(state, optionNode) {
 function buildOptions(state) {
   state.optionsRoot.replaceChildren();
   state.optionNodes = [];
-  state.selectedOption = null;
+  state.selectedOption = undefined;
   const showGroups = !state.select.hasAttribute('data-select-ungrouped');
   const groups = new Map();
   for (const [index, option] of Array.from(state.select.options).entries()) {
@@ -164,7 +187,9 @@ function buildOptions(state) {
     optionNode.setAttribute('aria-selected', 'false');
     optionNode.dataset.value = option.value;
     optionNode.dataset.index = String(index);
-    optionNode.textContent = option.textContent.trim();
+    optionNode.textContent = (option.label ?? option.textContent).trim();
+    const icon = state.createOptionIcon?.(option);
+    if (icon) optionNode.prepend(icon);
     if (state.select.hasAttribute('data-select-font-preview')) {
       optionNode.style.fontFamily = option.dataset.fontFamily || (option.value.startsWith('"') ? option.value : '');
     }
@@ -173,7 +198,7 @@ function buildOptions(state) {
     optionNode.disabled = disabled;
     (groups.get(nativeGroup) || state.optionsRoot).append(optionNode);
     state.optionNodes[index] = optionNode;
-    optionNode.addEventListener('click', () => selectOption(state, optionNode));
+    optionNode.addEventListener('click', () => selectOption(state, optionNode, option));
   }
   if (!state.optionNodes.length && !state.search) {
     const empty = document.createElement('div');
@@ -225,6 +250,7 @@ function patchNativeValue(state) {
 function observeSelect(state) {
   state.observer.observe(state.select, {
     childList: true,
+    characterData: true,
     subtree: true,
     attributes: true,
     attributeFilter: ['disabled', 'hidden', 'label', 'selected', 'value', 'data-font-family', 'title'],
@@ -232,12 +258,13 @@ function observeSelect(state) {
   state.observing = true;
 }
 
-function enhanceSelect(select) {
+function enhanceSelect(select, createOptionIcon) {
   if (!(select instanceof HTMLSelectElement) || select.multiple) return null;
   const existing = enhancedSelects.get(select);
   if (existing) {
-    if (!existing.observing) {
-      observeSelect(existing);
+    if (!existing.observing || (createOptionIcon && existing.createOptionIcon !== createOptionIcon)) {
+      if (createOptionIcon) existing.createOptionIcon = createOptionIcon;
+      if (!existing.observing) observeSelect(existing);
       buildOptions(existing);
     }
     return existing;
@@ -260,10 +287,10 @@ function enhanceSelect(select) {
   trigger.setAttribute('aria-controls', menuId);
   trigger.setAttribute('aria-expanded', 'false');
   if (select.hasAttribute('aria-label')) trigger.setAttribute('aria-label', select.getAttribute('aria-label'));
-  if (select.hasAttribute('aria-describedby'))
-    trigger.setAttribute('aria-describedby', select.getAttribute('aria-describedby'));
   const valueNode = document.createElement('span');
   valueNode.className = 'lira-select-value';
+  valueNode.id = `${id}-value`;
+  trigger.setAttribute('aria-describedby', [valueNode.id, select.getAttribute('aria-describedby')].filter(Boolean).join(' '));
   const chevron = document.createElement('span');
   chevron.className = 'lira-select-chevron';
   chevron.setAttribute('aria-hidden', 'true');
@@ -294,8 +321,14 @@ function enhanceSelect(select) {
   }
   optionsRoot.id = menuId;
   optionsRoot.setAttribute('role', 'listbox');
+  const labelledBy = select.getAttribute('aria-labelledby');
+  if (labelledBy) {
+    trigger.setAttribute('aria-labelledby', labelledBy);
+    optionsRoot.setAttribute('aria-labelledby', labelledBy);
+  }
   const state = {
     select,
+    createOptionIcon,
     wrapper,
     trigger,
     valueNode,
@@ -310,6 +343,7 @@ function enhanceSelect(select) {
   };
   enhancedSelects.set(select, state);
 
+  select.addEventListener('focus', () => trigger.focus({ preventScroll: true }));
   select.classList.add('lira-select-native');
   select.setAttribute('tabindex', '-1');
   select.setAttribute('aria-hidden', 'true');
@@ -356,12 +390,14 @@ function enhanceSelect(select) {
       focusOption(state, event.key === 'Home' ? 0 : options.length - 1);
     } else if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      selectOption(state, document.activeElement);
+      if (current >= 0) options[current].click();
     } else if (event.key === 'Escape') {
       event.preventDefault();
+      event.stopPropagation();
       closeMenu(state);
     } else if (event.key === 'Tab') {
-      closeMenu(state, { restoreFocus: false });
+      // Native Tab/Shift+Tab should continue from the trigger's position in the form.
+      closeMenu(state);
     }
   });
   menu.addEventListener('focusout', () => {
@@ -428,11 +464,11 @@ function installSelectObserver() {
   observer.observe(document.body, { childList: true, subtree: true });
 }
 
-export function enhanceSelects(root = document) {
+export function enhanceSelects(root = document, { createOptionIcon } = {}) {
   installSelectObserver();
   const selects = [];
   if (root?.tagName === 'SELECT') selects.push(root);
   if (root?.querySelectorAll) selects.push(...root.querySelectorAll('select'));
-  selects.forEach(enhanceSelect);
+  selects.forEach(select => enhanceSelect(select, createOptionIcon));
   return selects.length;
 }

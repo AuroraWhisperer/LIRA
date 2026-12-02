@@ -2,8 +2,8 @@
 
 const fs = require('node:fs');
 
-// 仅供已通过 public 路径检查的 WebM 使用；Range 使 Chromium 能回到首帧重播。
-function serveStaticVideo(filePath, req, res) {
+// 调用方负责路径和访问权限，Range 使 Chromium 能回到首帧重播。
+function serveStaticVideo(filePath, req, res, mediaHeaders = { 'Content-Type': 'video/webm', 'Access-Control-Allow-Origin': '*' }) {
   fs.stat(filePath, (error, stats) => {
     if (res.destroyed) return;
     if (error || !stats.isFile()) {
@@ -12,10 +12,9 @@ function serveStaticVideo(filePath, req, res) {
       return;
     }
     const headers = {
-      'Content-Type': 'video/webm',
+      ...mediaHeaders,
       'Content-Length': stats.size,
       'Accept-Ranges': 'bytes',
-      'Access-Control-Allow-Origin': '*',
       'Cache-Control': 'no-store',
     };
     let start = 0;

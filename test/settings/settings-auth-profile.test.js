@@ -41,7 +41,6 @@ test('Bilibili account changes reconnect the existing listener once without reco
     './settings-guard-expiry.js': { initGuardExpirySettings: () => ({ refresh: noop }) },
     '../shared/event-bus.js': { eventBus: { on: noop }, Events: {} },
     './state.js': { stateService: {} },
-    './state-renderer.js': { renderQueuePanels: noop },
     './gifts/blindbox.js': { giftBlindbox: {} },
   };
   const entry = new vm.SourceTextModule(fs.readFileSync(path.join(ROOT, 'public/js/admin/settings.js'), 'utf8'), { context });

@@ -163,6 +163,20 @@ test('browser output checks authorization before decrypting and unchanged polls 
   assert.throws(() => service.getOutput({ ...source, version: 0 }), { code: 'SCENE_BROWSER_SOURCE_UNAVAILABLE' });
 });
 
+test('management reads validate the draft while authorized output validates the published browser binding', t => {
+  const { service, store, db, owner, document, created } = fixture(t);
+  const saved = service.save({ id: document.id, expectedRevision: created.revision, document });
+  service.publish({ id: document.id, expectedRevision: saved.revision });
+  const source = service.getSource(document.id);
+  const published = store.get(owner.scope, document.id).publishedDocument;
+  published.items[0].id = randomUUID();
+  db.prepare('UPDATE component_scenes SET published_json = ? WHERE id = ?').run(JSON.stringify(published), document.id);
+
+  assert.equal(service.get(document.id).document.items[0].appearance.config.url, sourceUrl);
+  assert.equal(service.list()[0].document.items[0].appearance.config.url, sourceUrl);
+  assert.throws(() => service.getOutput({ ...source, version: 0 }), { code: 'SCENE_BROWSER_SOURCE_UNAVAILABLE' });
+});
+
 test('encrypted browser URLs cannot be rebound to a different scene or item', t => {
   const { service, store, db, owner, document, created } = fixture(t);
   service.save({ id: document.id, expectedRevision: created.revision, document });

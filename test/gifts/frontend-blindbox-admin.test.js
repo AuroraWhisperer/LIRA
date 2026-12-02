@@ -87,6 +87,10 @@ async function createAnalysisHarness({ autoResolve = false, filters = {}, startA
   }
   const requests = [];
   const window = {};
+  const document = Object.assign(new EventTarget(), {
+    hidden: false, readyState: 'complete', activeElement: null, body: element(),
+    getElementById: (id) => element(id), querySelector: () => null, querySelectorAll: () => [],
+  });
   const [{ giftAnalysis }, { eventBus }, { stateService }] = await loadModuleExports([
     path.join(ROOT_DIR, 'public/js/admin/gifts/blindbox-analysis.js'),
     path.join(ROOT_DIR, 'public/js/shared/event-bus.js'),
@@ -99,11 +103,7 @@ async function createAnalysisHarness({ autoResolve = false, filters = {}, startA
     },
     AbortController,
     URLSearchParams,
-    document: {
-      readyState: 'complete', activeElement: null, body: element(),
-      addEventListener() {}, getElementById: (id) => element(id),
-      querySelector: () => null, querySelectorAll: () => [],
-    },
+    document,
     ...clock,
     Date: ClockDate,
     fetch: (url, { signal }) => {
@@ -126,6 +126,10 @@ async function createAnalysisHarness({ autoResolve = false, filters = {}, startA
     eventBus.emit('gift:received', { reason: 'connect' });
   };
   return { giftAnalysis, eventBus, clock, requests, element, optionCounts, clickSort, reconnect,
+    setHidden(hidden) {
+      document.hidden = hidden;
+      document.dispatchEvent(new Event('visibilitychange'));
+    },
     async finish(index, count = 1, selectedFilters, table) {
       requests[index].resolve(result(count, selectedFilters, table));
       await new Promise(setImmediate);
@@ -145,6 +149,40 @@ test('today analysis refreshes at each local midnight and closes its timer', asy
   giftAnalysis.close();
   clock.tick(24 * 60 * 60 * 1000);
   assert.equal(requests.length, 3);
+});
+
+test('hidden analysis resumes the requested order and rejects stale reads across midnight and source changes', async () => {
+  const { giftAnalysis, clock, requests, element, finish, clickSort, reconnect, setHidden } =
+    await createAnalysisHarness({ startAt: new Date(2026, 10, 26, 23, 59, 59) });
+  reconnect('a');
+  giftAnalysis.open({ viewer: 'uid:a' });
+  await finish(0, 2, { selectedViewer: 'uid:a' }, { sort: 'profit', direction: 'desc' });
+  clickSort('profit');
+  setHidden(true);
+  assert.equal(requests[1].signal.aborted, true);
+  await finish(1, 99);
+  assert.equal(element('blindBoxAnalysisCount').textContent, '2');
+  setHidden(false);
+  assert.match(requests[2].url, /sort=profit&direction=asc&viewer=uid%3Aa/);
+  await finish(2, 3, { selectedViewer: 'uid:a' }, { sort: 'profit', direction: 'asc' });
+  element('blindBoxAnalysisNext').emit('click');
+  setHidden(true);
+  clock.tick(2000);
+  assert.equal(requests.length, 4);
+  setHidden(false);
+  assert.match(requests[4].url, /page=1&.*direction=asc&viewer=uid%3Aa/);
+  await finish(4, 4, { selectedViewer: 'uid:a' }, { sort: 'profit', direction: 'asc' });
+  setHidden(true);
+  reconnect('b');
+  reconnect('b');
+  assert.equal(requests.length, 5);
+  setHidden(false);
+  assert.doesNotMatch(requests[5].url, /viewer=|sort=/);
+  assert.equal(element('blindBoxAnalysisCount').textContent, '0');
+  await finish(5, 5);
+  await finish(3, 99);
+  assert.equal(element('blindBoxAnalysisCount').textContent, '5');
+  giftAnalysis.close();
 });
 
 test('open blind box analysis refreshes throughout continuous gift traffic and stops after closing', async () => {

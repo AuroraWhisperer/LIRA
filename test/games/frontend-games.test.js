@@ -407,7 +407,7 @@ test('host words follow the current round and ignore late reads after a round ch
   assert.equal(node('drawHostWord').textContent, '已选题词', 'a late choice list cannot replace the selected word in the same round');
 });
 
-async function createGameCommandFixture({ loadCategories, loadViewers } = {}) {
+async function createGameCommandFixture({ loadCategories, loadViewers, loadSession, initialState } = {}) {
   const nodes = new Map();
   const listeners = new Map();
   function node(id) {
@@ -452,15 +452,17 @@ async function createGameCommandFixture({ loadCategories, loadViewers } = {}) {
     performance: { now: () => 0 },
     setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
     fetch: async (url, options) => {
-      if (url === '/api/games/session' && options?.method === 'POST') {
+      if (['/api/games/session', '/api/games/session/move'].includes(url) && options?.method === 'POST') {
         return new Promise(resolve => commands.push({
           input: JSON.parse(options.body), reply: data => resolve(response(data)),
         }));
       }
-      if (url === '/api/games/host-state') return new Promise(resolve => reads.push(data => resolve(response(data))));
+      if (url === '/api/games/host-state') return new Promise((resolve, reject) => reads.push(data =>
+        data instanceof Error ? reject(data) : resolve(response(data))));
       if (url === '/api/games/draw-guess/categories') return response(loadCategories
         ? await loadCategories() : [{ id: 'food', label: '食物', count: 1 }]);
       if (url === '/api/games/viewers' && loadViewers) return response(await loadViewers());
+      if (url === '/api/games/session' && loadSession) return response(await loadSession());
       return response(url === '/api/games/viewers' ? [{ uid: '1', name: 'Viewer' }]
         : url.startsWith('/api/interactions/') ? { runtimeId: 'one', revision: 1, session: null } : null);
     },
@@ -469,12 +471,14 @@ async function createGameCommandFixture({ loadCategories, loadViewers } = {}) {
   }]]) });
   const flush = () => new Promise(setImmediate);
   const broadcast = session => listeners.get('app:game-update')({ detail: session });
-  const hostState = session => ({ game: 'draw-guess', phase: session.state.phase, round: session.state.round,
+  const hostState = session => ({ game: 'draw-guess', sessionId: session.sessionId, phase: session.state.phase, round: session.state.round,
     categoryIds: ['food'], choices: [{ word: '苹果', category: '食物' }] });
-  games.initGames(); await flush();
+  games.initGames(initialState); await flush();
   return { node, start, commands, reads, messages, flush, broadcast, hostState,
+    patch: detail => listeners.get('app:game-patch')({ detail }),
     reconnect: () => eventBus.emit('ws:connected'),
-    room: roomId => eventBus.emit(Events.STATE_LOADED, { state: { liveStatus: { roomId, connected: true } } }) };
+    room: (roomId, changedKeys = ['liveStatus']) =>
+      eventBus.emit(Events.STATE_LOADED, { state: { liveStatus: { roomId, connected: true } }, changedKeys }) };
 }
 
 test('reconnect retries the missing word catalog once and enables draw start', async () => {
@@ -526,6 +530,18 @@ test('switching rooms immediately drops the opponent and ignores the outstanding
   f.start('gomoku').listeners.click();
   assert.equal(f.commands[0].input.targetUid, '283');
   assert.equal(f.commands[0].input.viewerRoomId, '202');
+});
+
+test('opening games in the current room keeps the chosen opponent through unrelated snapshots', async () => {
+  let reads = 0;
+  const f = await createGameCommandFixture({ initialState: { liveStatus: { connected: true, roomId: '101' } },
+    loadViewers() { reads++; return [{ uid: '197', name: 'Viewer' }]; } });
+  const picker = f.node('gomokuViewer');
+  picker.value = '197';
+  f.room('101', ['queue']);
+  await f.flush();
+  assert.equal(picker.value, '197');
+  assert.equal(reads, 1);
 });
 
 for (const game of ['number-bomb', 'draw-guess']) {
@@ -616,11 +632,10 @@ test('draw start accepts its own broadcast and drops a choose-word prompt after 
   start('draw-guess').listeners.click();
   broadcast(session);
   commands.shift().reply(session); await flush();
-  reads.pop()(hostState(session)); await flush();
+  assert.equal(reads.length, 1, 'the acknowledgement joins the matching broadcast read');
+  reads.shift()(hostState(session)); await flush();
   assert.equal(node('drawWordPicker').open, true, 'a matching start broadcast must not block the word picker');
   assert.equal(messages.length, 1);
-  reads.shift()(hostState(session)); await flush();
-
   node('gamesStopBtn').listeners.click();
   commands.shift().reply(null); await flush();
   start('draw-guess').listeners.click();
@@ -631,4 +646,221 @@ test('draw start accepts its own broadcast and drops a choose-word prompt after 
   reads.shift()(hostState(next)); await flush();
   assert.equal(node('drawWordPicker').open, false, 'stopping while the host read is pending keeps the picker closed');
   assert.equal(messages.length, 1, 'the completed old host read must not add a choose-word prompt');
+});
+
+test('matching draw start retries a failed broadcast read and an explicit picker refresh stays fresh', async () => {
+  const { node, start, commands, reads, messages, flush, broadcast, hostState } = await createGameCommandFixture();
+  const session = { sessionId: 'draw', eventRevision: 1, game: 'draw-guess',
+    state: { phase: 'choosing', round: 1, totalRounds: 3, roundDurationMs: 90000 } };
+  start('draw-guess').listeners.click();
+  broadcast(session);
+  commands.shift().reply(session); await flush();
+  reads.shift()(new Error('offline')); await flush();
+  assert.equal(reads.length, 1);
+  reads.shift()(hostState(session)); await flush();
+  assert.equal(node('drawWordPicker').open, true);
+  assert.equal(messages.length, 1);
+  node('drawWordPicker').close();
+  node('drawOpenWordPickerBtn').listeners.click();
+  assert.equal(reads.length, 1);
+  reads.shift()(hostState(session)); await flush();
+  assert.equal(node('drawWordPicker').open, true);
+});
+
+test('a manual picker never offers cached words when the host endpoint is already on another session', async () => {
+  const game = { game: 'draw-guess', sessionId: 'old', eventRevision: 1, state: { phase: 'choosing', round: 1, totalRounds: 2 } };
+  let current = game;
+  const { node, reads, flush, hostState } = await createGameCommandFixture({ loadSession: () => current });
+  reads.shift()(hostState(game)); await flush();
+  node('drawWordPicker').close();
+  current = { ...game, sessionId: 'new' };
+  const replacement = { ...hostState(current), choices: [{ word: '新场题词', category: '食物' }] };
+  node('drawOpenWordPickerBtn').listeners.click();
+  reads.shift()(replacement); await flush();
+  assert.equal(node('drawWordPicker').open, false);
+  reads.shift()(replacement); await flush();
+  assert.equal(node('drawWordPicker').open, true);
+  assert.equal(allNodes(node('drawWordChoices')).find(el => el.dataset.word)?.dataset.word, '新场题词');
+});
+
+test('a superseded manual host read leaves a dismissed replacement picker closed', async () => {
+  const old = { game: 'draw-guess', sessionId: 'old', eventRevision: 1, state: { phase: 'choosing', round: 1, totalRounds: 2 } };
+  let current = old, publicReads = 0;
+  const { node, reads, flush, broadcast, hostState } = await createGameCommandFixture({
+    loadSession: () => { publicReads++; return current; },
+  });
+  reads.shift()(hostState(old)); await flush();
+  node('drawWordPicker').close();
+  node('drawOpenWordPickerBtn').listeners.click();
+  const manual = reads.shift();
+  current = { ...old, sessionId: 'replacement' };
+  broadcast(current);
+  reads.shift()(hostState(current)); await flush();
+  node('drawWordPicker').close();
+  const before = publicReads;
+  manual(hostState(old)); await flush();
+  assert.equal(publicReads, before);
+  assert.equal(node('drawWordPicker').open, false);
+});
+
+test('only the current manual picker reports a failed public reconciliation', async () => {
+  const old = { game: 'draw-guess', sessionId: 'old', eventRevision: 1, state: { phase: 'choosing', round: 1, totalRounds: 2 } };
+  const current = { ...old, sessionId: 'current' };
+  let pending;
+  const { node, reads, messages, flush, broadcast, hostState } = await createGameCommandFixture({
+    loadSession: () => pending?.promise ?? old,
+  });
+  reads.shift()(hostState(old)); await flush();
+  node('drawWordPicker').close();
+  for (const superseded of [true, false]) {
+    pending = Promise.withResolvers();
+    node('drawOpenWordPickerBtn').listeners.click();
+    reads.shift()(null); await flush();
+    if (superseded) {
+      broadcast(current);
+      reads.shift()(hostState(current)); await flush();
+      node('drawWordPicker').close();
+    }
+    pending.reject(new Error('offline')); await flush();
+    assert.equal(messages.length, superseded ? 0 : 1);
+    assert.equal(node('drawWordPicker').open, false);
+  }
+});
+
+test('a superseded reconnect cannot replace the host read issued by the new session broadcast', async () => {
+  let pending;
+  const { reconnect, node, reads, flush, broadcast, hostState } = await createGameCommandFixture({
+    loadSession: () => pending?.promise ?? null,
+  });
+  pending = Promise.withResolvers();
+  reconnect();
+  const replacement = { game: 'draw-guess', sessionId: 'new', eventRevision: 1, state: { phase: 'choosing', round: 1, totalRounds: 2 } };
+  broadcast(replacement);
+  pending.reject(new Error('old connection')); await flush();
+  assert.equal(reads.length, 1);
+  reads.shift()(hostState(replacement)); await flush();
+  assert.equal(node('drawWordPicker').open, true);
+});
+
+test('a completed start host read satisfies the pending reconnect before the matching broadcast', async () => {
+  let pending;
+  const { reconnect, start, commands, node, reads, flush, broadcast, hostState } = await createGameCommandFixture({
+    loadSession: () => pending?.promise ?? null,
+  });
+  pending = Promise.withResolvers();
+  reconnect();
+  const session = { game: 'draw-guess', sessionId: 'new', eventRevision: 1, state: { phase: 'choosing', round: 1, totalRounds: 2 } };
+  start('draw-guess').listeners.click();
+  commands.shift().reply(session); await flush();
+  reads.shift()(hostState(session)); await flush();
+  broadcast(session);
+  pending.resolve(null); await flush();
+  assert.equal(node('drawWordPicker').open, true);
+  assert.equal(reads.length, 0);
+});
+
+test('the first score patch after reconnect recovers a missing host word even before the public response', async () => {
+  const game = { game: 'draw-guess', sessionId: 'draw', eventRevision: 1,
+    state: { phase: 'drawing', round: 1, totalRounds: 2, correct: [], scores: [], roundDurationMs: 90000 } };
+  let current = game, pending;
+  const { node, reads, flush, reconnect, patch, hostState } = await createGameCommandFixture({
+    loadSession: () => pending?.promise ?? current,
+  });
+  reads.shift()(new Error('offline')); await flush();
+  for (const round of [1, 2]) {
+    pending = Promise.withResolvers();
+    reconnect();
+    current = { ...current, eventRevision: current.eventRevision + 1, state: { ...current.state, round } };
+    patch(current);
+    pending.resolve(current); await flush();
+    assert.equal(reads.length, 1);
+    reads.shift()({ ...hostState(current), word: `题词${round}` }); await flush();
+    assert.equal(node('drawHostWord').textContent, `题词${round}`);
+  }
+});
+
+test('score patches coalesce a failed host word read in the same drawing phase', async () => {
+  const game = { game: 'draw-guess', sessionId: 'draw', eventRevision: 1,
+    state: { phase: 'drawing', round: 1, totalRounds: 2, correct: [], scores: [] } };
+  const { node, reads, flush, patch, hostState } = await createGameCommandFixture({ loadSession: () => game });
+  reads.shift()(new Error('offline')); await flush();
+  for (const eventRevision of [2, 3, 4]) patch({ ...game, eventRevision });
+  assert.equal(reads.length, 1);
+  reads.shift()({ ...hostState(game), word: '苹果' }); await flush();
+  patch({ ...game, eventRevision: 5 });
+  assert.equal(node('drawHostWord').textContent, '苹果');
+  assert.equal(reads.length, 0);
+});
+
+test('reconciling an unknown patch preserves an in-flight manual picker read for the current session', async () => {
+  const current = { game: 'draw-guess', sessionId: 'draw', eventRevision: 1, state: { phase: 'choosing', round: 1, totalRounds: 2 } };
+  let pending;
+  const { node, reads, flush, patch, hostState } = await createGameCommandFixture({
+    loadSession: () => pending?.promise ?? current,
+  });
+  reads.shift()(hostState(current)); await flush();
+  node('drawWordPicker').close();
+  pending = Promise.withResolvers();
+  patch({ sessionId: 'old', eventRevision: 9, state: {} });
+  node('drawOpenWordPickerBtn').listeners.click();
+  pending.resolve(current); await flush();
+  assert.equal(reads.length, 1);
+  reads.shift()(hostState(current)); await flush();
+  assert.equal(node('drawWordPicker').open, true);
+});
+
+test('the reveal receipt uses the host read triggered by the matching result patch', async () => {
+  const current = { game: 'draw-guess', sessionId: 'draw', eventRevision: 2, state: {
+    phase: 'round-result', round: 1, totalRounds: 2, answerRevealed: false, scores: [],
+  } };
+  const { commands, node, reads, flush, patch, hostState } = await createGameCommandFixture({ loadSession: () => current });
+  reads.shift()({ ...hostState(current), word: '苹果' }); await flush();
+  node('drawRevealAnswerBtn').listeners.click();
+  const revealed = { ...current, eventRevision: 3, state: { ...current.state, answerRevealed: true, revealedAnswer: '苹果' } };
+  patch(revealed);
+  commands.shift().reply(revealed); await flush();
+  assert.equal(reads.length, 1);
+  reads.shift()({ ...hostState(revealed), word: '苹果' }); await flush();
+  assert.equal(node('drawHostWord').textContent, '苹果');
+  assert.equal(node('drawNextRoundBtn').disabled, false);
+});
+
+test('a second manual read owns the picker while the previous public reconciliation is still in flight', async () => {
+  const current = { game: 'draw-guess', sessionId: 'draw', eventRevision: 1, state: { phase: 'choosing', round: 1, totalRounds: 2 } };
+  let pending;
+  const { node, reads, messages, flush, hostState } = await createGameCommandFixture({
+    loadSession: () => pending?.promise ?? current,
+  });
+  reads.shift()(hostState(current)); await flush();
+  for (const fail of [true, false]) {
+    node('drawWordPicker').close();
+    pending = Promise.withResolvers();
+    node('drawOpenWordPickerBtn').listeners.click();
+    reads.shift()(null); await flush();
+    node('drawOpenWordPickerBtn').listeners.click();
+    if (fail) pending.reject(new Error('superseded'));
+    else pending.resolve(null);
+    await flush();
+    assert.equal(messages.length, 0);
+    assert.equal(reads.length, 1);
+    reads.shift()(hostState(current)); await flush();
+    assert.equal(node('drawWordPicker').open, true);
+  }
+});
+
+test('two failed host reads keep a recoverable warning even when a public session refresh succeeds', async () => {
+  const session = { game: 'draw-guess', sessionId: 'draw', eventRevision: 1, state: { phase: 'choosing', round: 1, totalRounds: 2 } };
+  let current = null;
+  const { start, node, commands, reads, flush, broadcast, reconnect, hostState } = await createGameCommandFixture({ loadSession: () => current });
+  start('draw-guess').listeners.click();
+  current = session;
+  commands.shift().reply(session); await flush();
+  broadcast(session);
+  reads.shift()(new Error('offline')); await flush();
+  reads.shift()(new Error('offline')); await flush();
+  reconnect(); await flush();
+  assert.match(node('gamesSessionStatus').textContent, /数据可能已过期/);
+  reads.shift()(hostState(session)); await flush();
+  assert.doesNotMatch(node('gamesSessionStatus').textContent, /数据可能已过期/);
+  assert.equal(node('drawWordPicker').open, true);
 });

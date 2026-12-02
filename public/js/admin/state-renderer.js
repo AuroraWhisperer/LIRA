@@ -1,6 +1,7 @@
 'use strict';
 
 import { refreshParameterRanges } from '../shared/parameter-range.js';
+import { MAX_LIBRARY_SONGS } from '../shared/song-library-limits.js';
 import { isComponentFieldEditing } from './component-preview-panel.js';
 import { receiveComponentSettings, projectComponentDrafts } from './component-settings-sync.js';
 import { songs } from './songs.js';
@@ -45,6 +46,12 @@ export function createAdminStateRenderer({
     if (changed.has('liveStatus')) renderLive(state.liveStatus || {});
     if (changed.has('categories')) renderCategories(state.categories || []);
     if (changed.has('songCount')) renderSongCount(state.songCount);
+    if (changed.has('enabledSongCount') || changed.has('settings') && state.enabledSongCount !== undefined) {
+      const range = document.getElementById('songRequestNumberRange');
+      range.hidden = state.settings?.songRequestNumberEnabled !== 'true';
+      const lastNumber = Math.min(state.enabledSongCount, MAX_LIBRARY_SONGS);
+      range.textContent = lastNumber ? `当前可选 1～${lastNumber} 号` : '暂无可点歌曲';
+    }
     if (
       ['gifts', 'giftSprint', 'liveStatus', 'bilibiliDiagnostics', 'settings', 'blindBoxMapping'].some((key) =>
         changed.has(key),
@@ -84,11 +91,4 @@ export function fillSettings(settings, projected = settings) {
     autoUpdateToggle.checked = settings.enableAutoUpdate === 'true';
     if (autoUpdateLabel) autoUpdateLabel.textContent = autoUpdateToggle.checked ? '已开启' : '已关闭';
   }
-}
-
-export function renderQueuePanels(appState) {
-  if (!appState) return;
-  renderQueueState(appState.queue, appState.settings);
-  renderSuperChatQueue(appState.superChats || []);
-  applyAdminQueueFontPreview(appState.settings || {});
 }

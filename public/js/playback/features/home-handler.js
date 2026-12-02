@@ -6,11 +6,21 @@ import { createPlaybackStateActions } from '../state/actions.js';
 import { findSourcePlaylistIndex, matchesLegacyDailyTracks, samePlaylistEntry, sourcePlaylistTracks } from '../queue/playlist-entries.js';
 
 import * as PlaybackUtils from '../utils.js';
-import { HomeService } from '../services/home-service.js';
+import { HomeService, isKugouAccessDenied } from '../services/home-service.js';
 import { renderHomeTrackRow } from '../ui/components.js';
 
 function normalizeHomeTrack(track) {
   return track.source === 'local' ? { ...track } : PlaybackUtils.normalizeOnlineTrack(track);
+}
+
+function sourcePlaylistTrackAt(items, index) {
+  const selected = normalizeHomeTrack(items[index]);
+  let occurrence = 0;
+  for (let i = 0; i < index; i++) {
+    if (PlaybackUtils.getHomeTrackId(items[i]) === selected.id) occurrence++;
+  }
+  selected.playlistOccurrence = occurrence;
+  return selected;
 }
 
 /**
@@ -55,9 +65,13 @@ export function createHomeHandler(deps) {
   }
 
   function playbackDrawerGoBack() {
-    homeContentRequest++;
+    const request = ++homeContentRequest;
     closeTrackMenu();
     const previous = homeService.goBack();
+    if (previous?.reload) {
+      openLoadingHomeDrawer(previous.action);
+      return readHomeAction(previous.action, request, previous.page);
+    }
     if (previous) {
       renderPlaybackHomeResults(previous.action, previous.title);
     } else {
@@ -107,7 +121,7 @@ export function createHomeHandler(deps) {
     });
 
     const result = homeService.loadLocalRecentHistory();
-    openPlaybackDrawer('播放历史', `${result.items.length} 首`, false);
+    openPlaybackDrawer('LIRA 本机最近播放', `${result.items.length} 首`, false);
 
     const body = document.getElementById('playbackDrawerBody');
     if (!body) return;
@@ -125,6 +139,20 @@ export function createHomeHandler(deps) {
   }
 
   // === 首页内容加载 ===
+  function openLoadingHomeDrawer(action) {
+    openPlaybackDrawer(HomeService.getActionName(action), '正在加载...', true, '首次加载会稍慢');
+  }
+
+  function showHomeReadError(error, action, refreshing = false) {
+    if (isKugouAccessDenied(playbackState.selectedSource, error)) {
+      openPlaybackDrawer(HomeService.getActionName(action), '', false);
+    } else if (refreshing) {
+      renderPlaybackHomeResults(homeService.getHomeState().action);
+    }
+    setPlaybackDrawerError(error.message || String(error));
+    showError(error);
+  }
+
   /**
    * @param {string} action - 加载的动作类型
    * @param {Function} getAuthState - 获取认证状态的函数
@@ -137,32 +165,34 @@ export function createHomeHandler(deps) {
     }
 
     const source = playbackState.selectedSource;
+    if (source === 'kugou') openLoadingHomeDrawer(action);
     const authState = await getAuthState();
     if (source !== playbackState.selectedSource || request !== homeContentRequest) return;
-    if (!authState || !authState.loggedIn) {
+    if (!authState?.loggedIn) {
+      if (source === 'kugou') closePlaybackDrawer();
       toast('请先登录播放器');
       return;
     }
+    if (source !== 'kugou') openLoadingHomeDrawer(action);
+    return readHomeAction(action, request);
+  }
 
-    const actionName = HomeService.getActionName(action);
-    openPlaybackDrawer(actionName, '正在加载...', true, '首次加载会稍慢');
-
+  async function readHomeAction(action, request, page) {
     document.querySelectorAll('[data-playback-home-action]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.playbackHomeAction === action);
     });
 
     try {
-      const result = await homeService.loadContent(action);
-      if (result?.stale) return;
+      const result = await homeService.loadContent(action, page);
+      if (result?.stale || request !== homeContentRequest) return;
       renderPlaybackHomeResults(result.action);
     } catch (error) {
-      setPlaybackDrawerError(error.message || String(error));
-      showError(error);
+      if (request === homeContentRequest) showHomeReadError(error, action);
     }
   }
 
   async function loadPlaybackPlaylistTracks(index) {
-    homeContentRequest++;
+    const request = ++homeContentRequest;
     const homeState = homeService.getHomeState();
     const playlist = homeState.items[index];
     if (!playlist) return;
@@ -171,26 +201,24 @@ export function createHomeHandler(deps) {
 
     try {
       const result = await homeService.loadPlaylistTracks(index);
-      if (result?.stale) return;
+      if (result?.stale || request !== homeContentRequest) return;
       renderPlaybackHomeResults(result.action, result.title);
     } catch (error) {
-      setPlaybackDrawerError(error.message || String(error));
-      showError(error);
+      if (request === homeContentRequest) showHomeReadError(error, 'playlist-tracks');
     }
   }
 
   async function refreshPlaybackHomeContent() {
+    const request = ++homeContentRequest;
+    const action = homeService.getHomeState().action;
     setPlaybackDrawerLoading('正在刷新...');
 
     try {
       const result = await homeService.refreshContent();
-      if (result?.stale) return;
+      if (result?.stale || request !== homeContentRequest) return;
       renderPlaybackHomeResults(result.action);
     } catch (error) {
-      const homeState = homeService.getHomeState();
-      renderPlaybackHomeResults(homeState.action);
-      setPlaybackDrawerError(error.message || String(error));
-      showError(error);
+      if (request === homeContentRequest) showHomeReadError(error, action, true);
     }
   }
 
@@ -324,28 +352,25 @@ export function createHomeHandler(deps) {
         return;
       }
       const queueType = homeState.action === 'radio' ? 'radio' : 'playlist';
+      const collection = getHomeCollectionContext(homeState);
+      if (queueType === 'playlist' && playbackState.queueType === 'playlist') {
+        const previousKey = playbackState.queueSourceKey;
+        const legacyRecent = homeState.action === 'recent' && ['qq:recent', 'netease:recent'].includes(previousKey);
+        const legacyDaily = homeState.action === 'daily' && previousKey === `${playbackState.selectedSource}:daily` &&
+          matchesLegacyDailyTracks(playbackState.normalQueueTracks, homeState.items);
+        if (previousKey === collection.sourceKey || legacyRecent || legacyDaily) {
+          const activeIndex = findSourcePlaylistIndex(playbackState.normalQueueTracks, sourcePlaylistTrackAt(homeState.items, index),
+            homeState.action === 'recent' ? track : null, playbackState.playlistIndex);
+          if (activeIndex >= 0) {
+            callbacks.jumpToPlaylistTrack(activeIndex, homeState.action === 'daily' ? collection.sourceKey : undefined);
+            return;
+          }
+        }
+      }
       const items = homeState.items.map(normalizeHomeTrack);
       const tracks = queueType === 'playlist' ? sourcePlaylistTracks(items) : items;
-      const collection = getHomeCollectionContext(homeState);
-      const selectedTrack = tracks[index];
-      const previousKey = playbackState.queueSourceKey;
-      const legacyRecent = homeState.action === 'recent' && ['qq:recent', 'netease:recent'].includes(previousKey);
-      const legacyDaily = homeState.action === 'daily' && previousKey === `${playbackState.selectedSource}:daily` &&
-        matchesLegacyDailyTracks(playbackState.normalQueueTracks, tracks);
-      const activeIndex =
-        queueType === 'playlist' &&
-        playbackState.queueType === 'playlist' &&
-        (previousKey === collection.sourceKey || legacyRecent || legacyDaily)
-          ? findSourcePlaylistIndex(playbackState.normalQueueTracks, selectedTrack,
-            homeState.action === 'recent' ? track : null, playbackState.playlistIndex)
-          : -1;
-
-      if (activeIndex >= 0) {
-        callbacks.jumpToPlaylistTrack(activeIndex, homeState.action === 'daily' ? collection.sourceKey : undefined);
-      } else {
-        callbacks.startPlaybackCollection(tracks, index, queueType, collection.title, collection.sourceKey, collection.radioOffset,
-          { waitForStream: homeState.action === 'daily' });
-      }
+      callbacks.startPlaybackCollection(tracks, index, queueType, collection.title, collection.sourceKey, collection.radioOffset,
+        { waitForStream: homeState.action === 'daily' });
       return;
     }
 

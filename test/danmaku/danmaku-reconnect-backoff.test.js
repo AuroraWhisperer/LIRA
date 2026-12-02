@@ -95,6 +95,7 @@ for (const [failure, fail] of [
     await flush();
     assert.equal(first.readyState, 3);
     assert.ok(client.historyPoller.timer);
+    assert.equal(statuses.filter((status) => status.connected).length, 1, 'one fallback transition per handshake failure');
 
     t.mock.timers.tick(1000);
     await flush();
@@ -139,6 +140,35 @@ test('connection recovery tries the next available Bilibili host', async (t) => 
   await flush();
   assert.deepEqual(sockets.map((socket) => socket.host), ['first.invalid', 'second.invalid']);
   assert.equal(client.ws, sockets[1]);
+});
+
+test('history fallback follows the resolved room while the replacement socket is authenticating', async (t) => {
+  const { client, messages } = await fixture(t, { autoAuthenticate: false });
+  client.ws.packet(8, { code: 0 });
+  const oldHistory = Promise.withResolvers();
+  const command = (text) => ({ uid: 42, nickname: 'Viewer', text, timeline: new Date().toISOString() });
+  const rooms = [];
+  client.apiClient.fetchHistory = async (roomId) => {
+    rooms.push(String(roomId));
+    return String(roomId) === '123' ? oldHistory.promise : { room: [command('点歌新房')] };
+  };
+  client.ws.disconnect();
+  t.mock.timers.tick(1);
+  await flush();
+  assert.deepEqual(rooms, ['123']);
+
+  client.apiClient.resolveRoomInfo = async () => ({ roomId: 789, uid: 987, liveStatus: 1 });
+  t.mock.timers.tick(999);
+  await flush();
+  oldHistory.resolve({ room: [command('点歌旧房')] });
+  await flush();
+  assert.equal(messages.length, 0, 'late commands from the former room must not reach the new run');
+  t.mock.timers.tick(2500);
+  await flush();
+  assert.deepEqual(rooms, ['123', '789']);
+  assert.deepEqual(messages.map(({ message }) => message), ['点歌新房']);
+  client.ws.packet(8, { code: 0 });
+  assert.equal(client.historyPoller.timer, null);
 });
 
 test('open-close failures back off 1/2/4/8/16/30 seconds and remain capped', async (t) => {
@@ -329,7 +359,7 @@ test('closing the previous socket during live-start lookup leaves retry ownershi
   const liveCheck = client.liveStatusMonitor.checkLiveStatus();
   await flush();
   assert.equal(lookups, 2);
-  assert.equal(client.ws, previousSocket);
+  assert.equal(client.getLikeState().connected, false, 'the old authentication cannot make the pending attempt ready');
 
   previousSocket.disconnect();
   reconnectLookup.resolve(liveRoom);

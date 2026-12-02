@@ -156,22 +156,25 @@ test('changed leaderboard filters refresh even when a coalesced snapshot has ano
   assert.equal(requests.length, 1);
 });
 
-test('a reconnect and its first snapshot fetch the blind box stats once', async () => {
+test('a reconnect and its first snapshot fetch the blind box stats once', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const { sandbox, api } = await createOverlay('?r=0');
-  const listeners = new Map();
-  let reconnect;
+  const sockets = [];
   let reads = 0;
-  sandbox.WebSocket = class {
-    addEventListener(event, listener) { listeners.set(event, listener); }
+  sandbox.WebSocket = class extends EventTarget {
+    constructor() { super(); sockets.push(this); }
   };
-  sandbox.setTimeout = callback => { reconnect = callback; return 1; };
-  sandbox.clearTimeout = () => {};
+  sandbox.setTimeout = setTimeout;
+  sandbox.clearTimeout = clearTimeout;
   sandbox.fetch = async () => { reads++; return { json: async () => ({ ok: true, data: { summary: {} } }) }; };
   api.connectSocket();
-  listeners.get('close')();
-  reconnect();
-  listeners.get('open')();
-  listeners.get('message')({ data: JSON.stringify({ type: 'snapshot', reason: 'connect', state: { settings: {} } }) });
+  sockets[0].dispatchEvent(new Event('close'));
+  t.mock.timers.tick(800);
+  assert.equal(sockets.length, 2);
+  sockets[1].dispatchEvent(new Event('open'));
+  sockets[1].dispatchEvent(new MessageEvent('message', {
+    data: JSON.stringify({ type: 'snapshot', reason: 'connect', state: { settings: {} } }),
+  }));
   await new Promise(setImmediate);
   assert.equal(reads, 1);
 });

@@ -78,17 +78,15 @@ export function updateVolumeUI(volume) {
  * @param {HTMLAudioElement} audio - 音频元素
  * @param {number} restoredTime - 恢复的时间位置
  */
-export function renderProgress(audio, restoredTime = 0, durationMs = 0) {
+export function renderProgress(audio, restoredTime = 0, track) {
   // readyState === 0 (HAVE_NOTHING) 表示没有媒体加载，此时 audio.currentTime 为 0
   // 应使用 restoredTime 来显示上次退出时保存的播放位置
   const hasMedia = audio && audio.readyState >= 1;
-  const currentTime = hasMedia && Number.isFinite(audio.currentTime) ? audio.currentTime : restoredTime;
-  const duration =
-    hasMedia && Number.isFinite(audio.duration) && audio.duration > 0
-      ? audio.duration
-      : durationMs > 0
-        ? durationMs / 1000
-        : 0;
+  const mediaLimit = PlaybackUtils.getPlaybackMediaLimit(track);
+  const currentTime = Math.min(mediaLimit, hasMedia && Number.isFinite(audio.currentTime) ? audio.currentTime : restoredTime);
+  const mediaDuration = hasMedia && Number.isFinite(audio.duration) && audio.duration > 0
+    ? audio.duration : (track?.durationMs || 0) / 1000;
+  const duration = Math.min(mediaLimit, mediaDuration);
 
   const seek = document.getElementById('playbackSeek');
   if (seek) {
@@ -99,10 +97,12 @@ export function renderProgress(audio, restoredTime = 0, durationMs = 0) {
   }
 
   const current = document.getElementById('playbackCurrentTime');
-  if (current) current.textContent = PlaybackUtils.formatTime(currentTime);
+  const elapsedText = PlaybackUtils.formatTime(currentTime);
+  if (current && current.textContent !== elapsedText) current.textContent = elapsedText;
 
   const total = document.getElementById('playbackDuration');
-  if (total) total.textContent = PlaybackUtils.formatTime(duration);
+  const durationText = PlaybackUtils.formatTime(duration);
+  if (total && total.textContent !== durationText) total.textContent = durationText;
 }
 
 /**
@@ -147,10 +147,10 @@ export function updateMediaSession(track, audio, handlers = {}) {
 
     navigator.mediaSession.setActionHandler('seekto', (details) => {
       if (!audio || !Number.isFinite(details.seekTime)) return;
-      audio.currentTime = Math.max(0, Math.min(audio.duration || details.seekTime, details.seekTime));
+      audio.currentTime = Math.max(0, Math.min(audio.duration || details.seekTime, details.seekTime, PlaybackUtils.getPlaybackMediaLimit(track)));
     });
 
-    updateMediaSessionPosition(audio);
+    updateMediaSessionPosition(audio, track);
   } catch (_) {
     // Media Session is best-effort and should never block playback.
   }
@@ -160,15 +160,16 @@ export function updateMediaSession(track, audio, handlers = {}) {
  * 更新 Media Session 播放位置
  * @param {HTMLAudioElement} audio - 音频元素
  */
-export function updateMediaSessionPosition(audio) {
+export function updateMediaSessionPosition(audio, track) {
   if (!('mediaSession' in navigator) || typeof navigator.mediaSession.setPositionState !== 'function') return;
   if (!audio || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
 
   try {
+    const duration = Math.min(audio.duration, PlaybackUtils.getPlaybackMediaLimit(track));
     navigator.mediaSession.setPositionState({
-      duration: audio.duration,
+      duration,
       playbackRate: audio.playbackRate || 1,
-      position: Math.max(0, Math.min(audio.currentTime || 0, audio.duration)),
+      position: Math.max(0, Math.min(audio.currentTime || 0, duration)),
     });
   } catch (_) {
     // Ignore invalid transient duration/position values.

@@ -282,7 +282,7 @@ test('tags are rechecked and published only after the final installer passes ver
   assert.equal(f.commands.filter(([command, action]) => command === 'git' && action === 'ls-remote').length, 2);
 });
 
-test('publication delegates final verification to its own gate exactly once', async () => {
+test('an ordinary release without signing credentials verifies the final installer exactly once', async () => {
   const f = fixture();
   await f.publisher.main();
   const build = f.commands.find(([command]) => command === 'npx');

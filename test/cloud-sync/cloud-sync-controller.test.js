@@ -100,8 +100,7 @@ test('only non-credential uninitialized scopes are seeded from the authorized de
       }),
     },
     bilibiliAuth: {
-      getAuthState: async () => ({ loggedIn: true, uid: 42 }),
-      getCookieHeader: async () => 'DedeUserID=42; SESSDATA=local; bili_jct=local-csrf',
+      getUploadCookie: async () => 'DedeUserID=42; SESSDATA=local; bili_jct=local-csrf',
     },
   });
   await fixture.controller.start();
@@ -290,6 +289,31 @@ test('a failed dirty upload is retried and blocks an older cloud pull', async ()
   fixture.controller.dispose();
 });
 
+test('an uninitialized summary cannot reseed a pending upload that just failed in the same pass', async (t) => {
+  let writes = 0, pending = { mutationId: 1, songs: [{ name: 'Pending' }] };
+  const f = createFixture({ licenseManager: {
+    async getCloudState() {
+      return { settings: { initialized: true, revision: 1, values: { giftBlindBoxConfig: [] } },
+        songs: { initialized: writes > 1, revision: writes > 1 ? 1 : 0 }, bilibili: { initialized: false, revision: 0 } };
+    },
+    getCloudSongs: async () => ({ initialized: false, revision: 0, songs: [] }),
+    async syncSongs() {
+      if (++writes === 1) throw Object.assign(new Error(), { code: 'NETWORK_UNAVAILABLE' });
+      return { ok: true, revision: 1, count: 1 };
+    },
+  }, runtime: {
+    getPendingCloudSongs: () => pending, hasPendingCloudSongs: () => Boolean(pending),
+    acknowledgePendingCloudSongs(_key, id) { assert.equal(id, pending.mutationId); pending = null; },
+  } });
+  t.after(() => f.controller.dispose());
+  await f.controller.start();
+  assert.equal(writes, 1);
+  assert.equal(pending.mutationId, 1);
+  await f.controller.syncNow();
+  assert.equal(writes, 2);
+  assert.equal(pending, null);
+});
+
 test('a mutation during upload remains dirty and uploads the newer snapshot', async () => {
   let localSongs = [{ name: 'First local song' }];
   let releaseFirstUpload;
@@ -400,8 +424,7 @@ test('a local Bilibili mutation during a cloud pull blocks stale credentials', a
       },
     },
     bilibiliAuth: {
-      getAuthState: async () => ({ loggedIn: true, uid: 288594073 }),
-      getCookieHeader: async () => localCookie,
+      getUploadCookie: async () => localCookie,
     },
   });
 
@@ -422,6 +445,24 @@ test('a local Bilibili mutation during a cloud pull blocks stale credentials', a
     ['push-bilibili', 'DedeUserID=288594073; SESSDATA=local-latest'],
   );
   fixture.controller.dispose();
+});
+
+test('a Bilibili session change during the partition read discards the captured upload', async t => {
+  const reading = Promise.withResolvers();
+  const cookie = Promise.withResolvers();
+  let revision = 1;
+  const f = createFixture({ bilibiliAuth: {
+    getSessionRevision: () => revision,
+    getUploadCookie() { reading.resolve(); return cookie.promise; },
+  } });
+  t.after(() => f.controller.dispose());
+  await f.controller.start();
+  f.emitLocal('bilibili');
+  await reading.promise;
+  revision++;
+  cookie.resolve('old-synthetic-cookie');
+  await f.controller.whenIdle();
+  assert.equal(f.calls.some(([op]) => op === 'push-bilibili' || op === 'clear-bilibili'), false);
 });
 
 test('authorization loss stops polling and dispose removes both subscriptions', async () => {

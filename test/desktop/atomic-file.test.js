@@ -4,6 +4,25 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { writeAtomicFile, writeAtomicFileAsync, renameWithRetry } = require('../../src/electron/atomic-file');
+const path = require('node:path');
+const { createScratchDirectory } = require('../helpers/scratch-directory');
+
+test('a brief sharing violation leaves the previous registry available until the replacement succeeds', t => {
+  const file = path.join(createScratchDirectory('registry-sharing-', t), 'desktop-accounts.json');
+  fs.writeFileSync(file, 'previous');
+  const rename = fs.renameSync;
+  let locked = true;
+  t.mock.method(fs, 'renameSync', (from, to) => {
+    if (to === file && locked) {
+      locked = false;
+      assert.equal(fs.readFileSync(file, 'utf8'), 'previous');
+      throw Object.assign(new Error('sharing violation'), { code: 'EPERM' });
+    }
+    return rename(from, to);
+  });
+  writeAtomicFile(file, 'current');
+  assert.equal(fs.readFileSync(file, 'utf8'), 'current');
+});
 
 test('atomic write cleanup preserves the original failure and skips cleanup after rename', async t => {
   const original = new Error('synthetic rename failure');

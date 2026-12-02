@@ -1,6 +1,6 @@
 'use strict';
 
-const { readGiftDisplaySettings } = require('../bilibili/gift/display-settings');
+const { GIFT_DISPLAY_SETTING, readGiftDisplaySettings } = require('../bilibili/gift/display-settings');
 const { buildGiftCards, addGiftCardTotals, giftCardSettledCents } = require('../../public/js/shared/gift-card-model.js');
 const { shanghaiToday } = require('../../public/js/shared/gift-feed-state.js');
 const { createGiftCardRuntime } = require('./gift-card-runtime');
@@ -154,7 +154,7 @@ function createGiftExportRuntime({ getServices, getSettingsStore, broadcastSnaps
         items: buildGiftCards(items, { day: profiles?.day, profiles: profiles?.items, mergeToday: false }),
         selectedCount: snapshot.items.length,
         cardsPartial: false,
-        config: readGiftDisplaySettings(getSettingsStore().getSettings()),
+        config: readGiftDisplaySettings(getSettingsStore().getSettings([GIFT_DISPLAY_SETTING])),
         catalog: structuredClone(services.overtimeGiftCatalog.getGlobalSnapshot()?.gifts || []),
       };
       profilesBySnapshot.set(original, profiles);

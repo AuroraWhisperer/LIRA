@@ -61,7 +61,6 @@ test('client imports nautical style, applies it and renders tier, live identity,
   await confirmation.getByRole('button', { name: '添加样式', exact: true }).click();
   await confirmation.waitFor({ state: 'hidden' });
   const settings = library.getByRole('region', { name: '航海旗帜 · 上舰感谢设置', exact: true });
-  await settings.getByRole('button', { name: '在画布中预览', exact: true }).click();
   await desktop.waitForFunction(() => window.controllers.canvas.getState().draft.document.items.length === 1);
   await settings.locator('[data-parameter-group="appearance"] > summary').click();
   const styleSaved = desktop.waitForResponse(response => new URL(response.url()).pathname === '/api/component-styles/config');

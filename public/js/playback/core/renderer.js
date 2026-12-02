@@ -40,7 +40,7 @@ export function createRenderer(deps) {
       const canAdd = playbackState.selectedSource !== 'wesing' && PlaybackUtils.canAddTrackToPlaylist(track);
       addToPlaylistBtn.disabled = !canAdd;
       addToPlaylistBtn.title = canAdd
-        ? `添加到${track.source === 'netease' ? '网易云音乐' : 'QQ 音乐'}歌单`
+        ? `添加到${PlaybackUtils.getSourceName(track.source)}歌单`
         : '当前歌曲无法添加到歌单';
     }
 
@@ -51,12 +51,18 @@ export function createRenderer(deps) {
     renderPlaybackProgress();
   }
 
-  // Online providers share discovery/search panels; WeSing owns a separate capture workspace.
   function renderSourceView() {
-    const isWeSing = playbackState.selectedSource === 'wesing';
+    const source = playbackState.selectedSource;
+    const isWeSing = source === 'wesing';
+    const hasAccountLibrary = PlaybackUtils.isAccountMusicSource(source);
     document.querySelectorAll('[data-online-source-view]').forEach((element) => {
-      element.hidden = isWeSing;
+      element.hidden = !hasAccountLibrary;
     });
+    const dailyCaption = document.getElementById('playbackDailyCaption');
+    if (dailyCaption) {
+      const text = source === 'kugou' ? '每天更新，根据听歌偏好推荐歌曲' : '每天刷新，100 首基于听歌偏好的推荐';
+      if (dailyCaption.textContent !== text) dailyCaption.textContent = text;
+    }
     const weSingView = document.getElementById('playbackWeSingView');
     if (weSingView) weSingView.hidden = !isWeSing;
     document.querySelector('.playback-player-panel')?.classList.toggle('is-external-source', isWeSing);
@@ -73,13 +79,16 @@ export function createRenderer(deps) {
     ].forEach((id) => {
       const control = document.getElementById(id);
       if (!control) return;
+      // The quality control already follows the internal track, including a replayed history item.
+      if (source === 'kugou' && id === 'playbackQualityBtn') return;
       const importing = control.dataset.importing === 'true';
-      control.disabled = isWeSing || importing;
-      if (Object.hasOwn(IMPORT_CONTROL_LABELS, id)) {
+      const isImportControl = Object.hasOwn(IMPORT_CONTROL_LABELS, id);
+      control.disabled = isWeSing || importing || (isImportControl && !hasAccountLibrary);
+      if (isImportControl) {
         control.textContent = importing ? '导入中…' : IMPORT_CONTROL_LABELS[id];
         control.setAttribute('aria-busy', String(importing));
         control.title = importing ? '正在读取点歌队列并匹配歌曲，请稍候'
-          : isWeSing ? '全民 K 歌不支持导入点歌，请切换到 QQ 音乐或网易云音乐'
+          : !hasAccountLibrary ? '请切换到在线音乐平台导入点歌'
             : ONLINE_CONTROL_TITLES[id];
       } else if (isWeSing) {
         control.title = '全民 K 歌播放请在全民 K 歌客户端中控制';
@@ -153,9 +162,9 @@ export function createRenderer(deps) {
 
   function renderPlaybackProgress() {
     const audio = getPlaybackAudio();
-    const trackDurationMs = playbackState.current ? playbackState.current.durationMs : 0;
-    uiRenderer.renderProgress(audio, playbackState.restoredTime, trackDurationMs);
-    uiRenderer.updateMediaSessionPosition(audio);
+    const track = playbackState.current;
+    uiRenderer.renderProgress(audio, playbackState.restoredTime, track);
+    uiRenderer.updateMediaSessionPosition(audio, track);
   }
 
   function updatePlaybackMediaSession(togglePlayback, playbackPrevious, playbackNext) {

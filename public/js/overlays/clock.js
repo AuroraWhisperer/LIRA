@@ -158,6 +158,10 @@ function partValue(parts, type, fallback = '') {
   return parts.find((part) => part.type === type)?.value || fallback;
 }
 
+function writeText(node, value) {
+  if (node.textContent !== value) node.textContent = value;
+}
+
 function createClockFormatters(config) {
   const timelineStyle = config.style.startsWith('timeline-');
   return {
@@ -324,17 +328,17 @@ async function initClock() {
     const seconds = partValue(parts, 'second', '00').padStart(2, '0');
     const period = partValue(parts, 'dayPeriod');
 
-    periodNode.textContent = ['digital', 'flip', 'orbit', 'moonlit-fan'].includes(config.style)
+    writeText(periodNode, ['digital', 'flip', 'orbit', 'moonlit-fan'].includes(config.style)
       ? (now.getHours() < 12 ? 'AM' : 'PM')
-      : period;
+      : period);
     const dateParts = formatters.date.formatToParts(now);
     const month = partValue(dateParts, 'month', '01').padStart(2, '0');
     const day = partValue(dateParts, 'day', '01').padStart(2, '0');
     const timelineStyle = config.style.startsWith('timeline-');
     const digitalStyle = config.style === 'digital';
     const orbitStyle = config.style === 'orbit';
-    yearNode.textContent = String(now.getFullYear());
-    timeSeparatorNode.textContent = timelineStyle ? '—' : ':';
+    writeText(yearNode, String(now.getFullYear()));
+    writeText(timeSeparatorNode, timelineStyle ? '—' : ':');
     const date = digitalStyle
       ? `${now.getFullYear()}-${month}-${day}`
       : orbitStyle
@@ -352,11 +356,11 @@ async function initClock() {
         cell.update(values[index], animate && visible);
       });
     } else {
-      hoursNode.textContent = hours;
-      minutesNode.textContent = minutes;
-      secondsNode.textContent = seconds;
-      dateNode.textContent = date;
-      weekdayNode.textContent = weekday;
+      writeText(hoursNode, hours);
+      writeText(minutesNode, minutes);
+      writeText(secondsNode, seconds);
+      writeText(dateNode, date);
+      writeText(weekdayNode, weekday);
     }
     timeNode.dateTime = now.toISOString();
     timeNode.setAttribute('aria-label', `${hours}点${minutes}分${config.showSeconds ? `${seconds}秒` : ''}`);

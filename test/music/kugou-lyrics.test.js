@@ -1,0 +1,310 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createKugouLyricsAdapter } = require('../../src/music/providers/kugou-lyrics');
+const { buildMusicRuntime } = require('../../src/server/music-runtime');
+
+const HASH = 'AB'.repeat(16);
+const OTHER = '23'.repeat(16);
+const title = 'Meter Fixture (Live)';
+const artists = ['North & West Fixture', 'South Fixture'];
+const track = { source: 'kugou', sourceTrackId: HASH, title, artists, durationMs: 181000 };
+
+function song(overrides) {
+  return { FileHash: HASH, SongName: title, SingerName: artists.join('、'), Duration: 181, ...overrides };
+}
+
+function catalogue(...songs) {
+  return { status: 1, error_code: 0, data: { lists: songs } };
+}
+
+function candidate(overrides) {
+  return { song: title, singer: artists.join('、'), duration: 181981, id: '17', accesskey: 'fixture-key', ...overrides };
+}
+
+function lyricSearch(...candidates) {
+  return { status: 200, errcode: 200, candidates };
+}
+
+function download(overrides) {
+  const fixture = '[00:00.00]Marker zero\n[00:02.37][00:05.125]Marker repeat';
+  return { status: 200, error_code: 0, fmt: 'lrc', id: 17, content: Buffer.from(fixture).toString('base64'), ...overrides };
+}
+
+function upstream(...replies) {
+  const calls = [];
+  return {
+    calls,
+    async fetchImpl(url, options) {
+      calls.push(url);
+      assert.ok(options.signal instanceof AbortSignal);
+      assert.equal(options.credentials, 'omit');
+      assert.equal(options.redirect, 'error');
+      assert.ok(replies.length, `Unexpected request to ${url.pathname}`);
+      const reply = replies.shift();
+      if (reply instanceof Error) throw reply;
+      return reply instanceof Response ? reply : Response.json(reply);
+    },
+  };
+}
+
+async function runtimeCapture(t, fetchImpl) {
+  t.mock.method(globalThis, 'fetch', fetchImpl);
+  let sample;
+  const runtime = buildMusicRuntime({
+    dataDir: {}, settingsStore: { getSettings: () => ({}) }, webSocketHub: { broadcast() {} },
+    runtimeOptions: {
+      qqClientPlatform: 'linux', neteaseClientPlatform: 'linux', weSingPlatform: 'linux', kugouClientPlatform: 'win32',
+      kugouClientMonitorFactory(send) { sample = send; return { start() {}, stop() {} }; },
+    },
+  });
+  t.after(() => runtime.stop());
+  runtime.setMusicRegistry({ fetchImpl });
+  await runtime.start();
+  const paused = { detected: true, title, artists, durationMs: track.durationMs, positionMs: 0,
+    playbackStatus: 'Paused', timelineUpdatedAt: Date.now() };
+  return { runtime, sample, paused };
+}
+
+test('server resolver identifies the version, checks hash-scoped credits and preserves native LRC anchors', async () => {
+  const { calls, fetchImpl } = upstream(
+    catalogue(
+      song({ FileHash: OTHER, SongName: 'Meter Fixture' }),
+      song({ FileHash: '34'.repeat(16), Singers: [{ name: artists[0] }] }),
+      song({ FileHash: '45'.repeat(16), Duration: 153 }),
+      song({ FileHash: OTHER, Duration: 150, Grp: [
+        song({ FileHash: HASH.toLowerCase(), SongName: 'Meter Fixture', Suffix: '(Live)',
+          AlbumImage: 'http://imge.kugou.com/album/{size}/fixture.jpg' }), song(),
+      ] }),
+    ),
+    lyricSearch(candidate({ id: '12', hash: OTHER }), candidate({ id: '13', song: 'Meter Fixture' }),
+      candidate({ id: '14', singer: artists[0] }), candidate({ id: '15', duration: 179100 }),
+      candidate({ id: '16', accesskey: '' }), candidate(), candidate({ id: '18' })),
+    download(),
+  );
+  const { resolveExternalLyrics: resolve } = createKugouLyricsAdapter({ fetchImpl });
+  const result = await resolve({ title: 'meter fixture（Live）', artists: ['South Fixture / North & West Fixture'], durationMs: 181980 });
+  assert.equal(result.source, 'kugou');
+  assert.equal(result.sourceTrackId, HASH);
+  assert.equal(result.title, title);
+  assert.deepEqual(result.artists, artists);
+  assert.equal(result.durationMs, 181980);
+  assert.equal(result.coverUrl, 'https://imge.kugou.com/album/400/fixture.jpg');
+  assert.deepEqual(result.lines.map(line => [line.startMs, line.endMs, line.words.length]), [
+    [0, 2370, 0], [2370, 5125, 0], [5125, undefined, 0],
+  ]);
+  assert.deepEqual(calls.map(url => url.origin + url.pathname), [
+    'https://songsearch.kugou.com/song_search_v2', 'https://lyrics.kugou.com/search', 'https://lyrics.kugou.com/download',
+  ]);
+  assert.equal(calls[1].searchParams.get('hash'), HASH);
+  assert.ok(!calls[1].searchParams.get('keyword'));
+  const grant = calls[2].searchParams;
+  assert.equal(grant.get('id'), '17');
+  assert.equal(grant.get('accesskey'), 'fixture-key');
+  assert.equal(grant.get('fmt'), 'lrc');
+});
+
+test('public catalogue bounds each search and only exposes tracks with a recording hash', async () => {
+  const { fetchImpl, calls } = upstream(catalogue(
+    song({ FileHash: '', ID: '123', HQFileHash: OTHER }),
+    song({ FileHash: HASH.toLowerCase(), AlbumID: '41', AlbumName: 'Synthetic album' }), song(),
+  ));
+  const tracks = await createKugouLyricsAdapter({ fetchImpl }).searchTracks(title, { limit: 500 });
+  assert.deepEqual(tracks.map(item => item.id), [`kugou:${HASH}`]);
+  assert.equal(tracks[0].durationMs, 181000);
+  assert.equal(tracks[0].playable, false);
+  assert.equal(tracks[0].album, 'Synthetic album');
+  assert.ok(Number(calls[0].searchParams.get('pagesize')) <= 30);
+  assert.equal(calls.length, 1);
+});
+
+test('uncertain external identity stops before lyric lookup', async () => {
+  const fillers = Array.from({ length: 21 }, (_, i) => song({ FileHash: i.toString(16).padStart(32, '0'), Duration: 150 }));
+  const { fetchImpl, calls } = upstream(catalogue(song(),
+    song({ FileHash: OTHER, Duration: 150, Grp: [...fillers, song({ FileHash: OTHER, Duration: 182 })] })),
+    catalogue(song({ Duration: 150 }), song({ FileHash: OTHER, SongName: 'Meter Fixture (Remix)' })));
+  const { resolveExternalLyrics: resolve } = createKugouLyricsAdapter({ fetchImpl });
+  assert.equal(await resolve({ title, artists, durationMs: 181000 }), null);
+  assert.equal(await resolve({ title, artists, durationMs: 181000 }), null);
+  assert.equal(await resolve({ title }), null);
+  assert.equal(await resolve({ title, artists, sourceTrackId: '123' }), null);
+  assert.deepEqual(calls.map(url => url.pathname), ['/song_search_v2', '/song_search_v2']);
+});
+
+test('external identity requires a complete catalogue page before accepting its one matching hash', async () => {
+  const full = catalogue(song(), ...Array.from({ length: 19 }, () => song({ FileHash: OTHER, Duration: 150 })));
+  const short = catalogue(song());
+  short.data.total = 21;
+  const complete = { ...full, data: { ...full.data, total: 20 } };
+  const { fetchImpl, calls } = upstream(full, short, complete, lyricSearch(candidate()), download());
+  const adapter = createKugouLyricsAdapter({ fetchImpl });
+  const metadata = { title, artists, durationMs: 181000 };
+  assert.equal(await adapter.resolveExternalLyrics(metadata), null);
+  assert.equal(await adapter.resolveExternalLyrics(metadata), null);
+  assert.deepEqual(calls.map(url => url.pathname), ['/song_search_v2', '/song_search_v2']);
+  assert.equal((await adapter.resolveExternalLyrics(metadata)).sourceTrackId, HASH);
+});
+
+test('internal and external hash reads share a positive result and retry an empty result', async () => {
+  const { fetchImpl, calls } = upstream(lyricSearch(), lyricSearch(candidate()), download(), lyricSearch(candidate()));
+  const adapter = createKugouLyricsAdapter({ fetchImpl });
+  assert.deepEqual((await adapter.resolveExternalLyrics(track)).lines, []);
+  assert.deepEqual(calls.map(url => url.pathname), ['/search']);
+  const [internal, external] = await Promise.all([adapter.getLyrics(track), adapter.resolveExternalLyrics(track)]);
+  internal.lines[0].text = 'Mutated by caller';
+  assert.equal(external.lines[0].text, 'Marker zero');
+  const warm = await adapter.getLyrics({ ...track, sourceTrackId: HASH.toLowerCase() });
+  assert.equal(warm.lines[0].text, 'Marker zero');
+  assert.deepEqual(calls.map(url => url.pathname), ['/search', '/search', '/download']);
+  const conflict = await adapter.getLyrics({ ...track, title: 'Meter Fixture (Remix)' });
+  assert.deepEqual(conflict.lines, []);
+  assert.equal(calls.length, 4);
+});
+
+test('the music runtime reuses built-in lyrics after the external monitor confirms the same recording', async t => {
+  const calls = [];
+  const replies = { '/search': lyricSearch(candidate()), '/download': download(), '/song_search_v2': catalogue(song()) };
+  const { runtime, sample, paused } = await runtimeCapture(t, url => {
+    calls.push(url.pathname);
+    return Response.json(replies[url.pathname]);
+  });
+  const read = () => runtime.lyricsService.getMusicTrackLyrics(runtime.getMusicRegistry(), { track });
+  await read();
+  const warm = await read();
+
+  sample(paused);
+  sample(paused);
+  await new Promise(setImmediate);
+  assert.equal(runtime.getLyricState().lineText, warm.lines[0].text);
+  assert.deepEqual(calls, ['/search', '/download', '/song_search_v2']);
+});
+
+test('an external retry reuses the concurrent built-in result after its own lookup was cancelled', async t => {
+  const held = Promise.withResolvers();
+  const searches = [];
+  const paths = [];
+  const { runtime, sample, paused } = await runtimeCapture(t, (url, { signal }) => {
+    paths.push(url.pathname);
+    if (url.pathname === '/song_search_v2') return Response.json(catalogue(song()));
+    if (url.pathname === '/download') return Response.json(download());
+    assert.equal(url.pathname, '/search');
+    searches.push(signal);
+    return held.promise.then(() => Response.json(lyricSearch(candidate())));
+  });
+  t.after(() => held.resolve());
+  const internal = runtime.lyricsService.getMusicTrackLyrics(runtime.getMusicRegistry(), { track });
+  await new Promise(setImmediate);
+  sample(paused);
+  sample(paused);
+  await new Promise(setImmediate);
+  assert.equal(searches.length, 2);
+  sample({ detected: false });
+  assert.equal(searches[1].aborted, true);
+  assert.equal(searches[0].aborted, false);
+  held.resolve();
+  assert.equal((await internal).lines[0].text, 'Marker zero');
+
+  sample(paused);
+  sample(paused);
+  await new Promise(setImmediate);
+  assert.equal(runtime.getLyricState().lineText, 'Marker zero');
+  assert.deepEqual(paths, ['/search', '/song_search_v2', '/search', '/download', '/song_search_v2']);
+});
+
+test('a late result for another recording cannot evict the recording reselected from cache', async () => {
+  const held = Promise.withResolvers();
+  const hashes = [];
+  const adapter = createKugouLyricsAdapter({ async fetchImpl(url) {
+    if (url.pathname === '/download') return Response.json(download());
+    const hash = url.searchParams.get('hash');
+    hashes.push(hash);
+    if (hash === OTHER) await held.promise;
+    return Response.json(lyricSearch(candidate({ hash })));
+  } });
+  await adapter.getLyrics(track);
+  const other = adapter.getLyrics({ ...track, sourceTrackId: OTHER });
+  await adapter.getLyrics(track);
+  held.resolve();
+  assert.equal((await other).sourceTrackId, OTHER);
+  assert.equal((await adapter.getLyrics(track)).sourceTrackId, HASH);
+  assert.deepEqual(hashes, [HASH, OTHER]);
+});
+
+test('transport, business and wrong-format responses reject and remain retryable', async () => {
+  const offline = new TypeError('fixture offline');
+  const { fetchImpl, calls } = upstream(
+    offline,
+    new Response('', { status: 503 }),
+    { status: 200, errcode: 403, candidates: [] },
+    lyricSearch(candidate()), download({ fmt: 'krc' }),
+    lyricSearch(candidate()), download({ content: 'invalid base64!' }),
+    lyricSearch(candidate()), download(),
+  );
+  const read = () => adapter.getLyrics(track);
+  const adapter = createKugouLyricsAdapter({ fetchImpl });
+  await assert.rejects(read, error => error === offline);
+  for (let i = 0; i < 4; i++) await assert.rejects(read, { statusCode: 502 });
+  assert.equal((await read()).lines.length, 3);
+  assert.equal(calls.length, 9);
+});
+
+test('catalogue errors and oversized responses are distinct from an empty search', async () => {
+  const { fetchImpl } = upstream(catalogue(), { status: 1, error_code: 0, data: {} },
+    new Response('', { headers: { 'content-length': 2 * 1024 * 1024 } }));
+  const { resolveExternalLyrics: resolve } = createKugouLyricsAdapter({ fetchImpl });
+  assert.equal(await resolve({ title, artists }), null);
+  await assert.rejects(resolve({ title, artists }), { statusCode: 502 });
+  await assert.rejects(resolve({ title, artists }), { code: 'MUSIC_RESPONSE_TOO_LARGE' });
+});
+
+test('a cancelled hash read cannot claim a retry or download from a late search body', async () => {
+  const body = Promise.withResolvers();
+  const reading = Promise.withResolvers();
+  const { calls, fetchImpl } = upstream(lyricSearch(candidate()), download());
+  let oldRequest = true;
+  const adapter = createKugouLyricsAdapter({ fetchImpl(url, options) {
+    if (!oldRequest) return fetchImpl(url, options);
+    oldRequest = false;
+    return { ok: true, text() { reading.resolve(); return body.promise; } };
+  } });
+  const owner = new AbortController();
+  const old = adapter.getLyrics(track, owner.signal);
+  await reading.promise;
+  owner.abort();
+  const retry = adapter.getLyrics(track, new AbortController().signal);
+  body.resolve(JSON.stringify(lyricSearch(candidate({ id: '21' }))));
+  const [, result] = await Promise.all([assert.rejects(old, { name: 'AbortError' }), retry]);
+  assert.equal(result.lines[0].text, 'Marker zero');
+  await assert.rejects(adapter.getLyrics(track, owner.signal), { name: 'AbortError' });
+  assert.equal((await adapter.getLyrics(track)).lines.length, 3);
+  assert.deepEqual(calls.map(url => url.pathname), ['/search', '/download']);
+});
+
+for (const [action, stage] of [['switch', '/song_search_v2'], ['refresh', '/search'], ['stop', '/download']]) {
+  test(`KuGou capture ${action} aborts the active ${stage} fetch and discards its late response`, async (t) => {
+    const started = Promise.withResolvers();
+    const held = Promise.withResolvers();
+    const replies = { '/song_search_v2': catalogue(song()), '/search': lyricSearch(candidate()), '/download': download() };
+    const paths = [];
+    const { runtime, sample, paused } = await runtimeCapture(t, (url, { signal }) => {
+      paths.push(url.pathname);
+      if (url.pathname !== stage) return Response.json(replies[url.pathname]);
+      started.resolve(signal);
+      return held.promise;
+    });
+    t.after(() => held.resolve(Response.json(replies[stage])));
+    sample(paused);
+    sample(paused);
+    const signal = await started.promise;
+    const before = paths.length;
+    if (action === 'switch') sample({ ...paused, title: 'Next recording' });
+    else if (action === 'refresh') await runtime.refreshLyricSource('kugou-client');
+    else runtime.stop();
+    assert.equal(signal.aborted, true);
+    held.resolve(Response.json(replies[stage]));
+    await new Promise(setImmediate);
+    assert.equal(paths.length, before);
+    assert.deepEqual(runtime.getLyricTimeline().lines, []);
+  });
+}

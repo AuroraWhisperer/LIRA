@@ -19,10 +19,9 @@ export function createEventHandlers(deps) {
   const {
     playbackState,
     getPlaybackAudio,
-    searchService,
     savePlaybackState,
     renderPlayback,
-    renderPlaybackSearchResults,
+    resetPlaybackSearchResults,
     renderFullscreenPlayer,
     syncPlaybackLyricWindow,
     clearPlaybackQueue,
@@ -258,7 +257,7 @@ export function createEventHandlers(deps) {
         const isWeSing = newSource === 'wesing';
         stateActions.selectSource(newSource);
         if (wasWeSing || isWeSing) void setWeSingSelected(isWeSing);
-        searchService.clearResults();
+        resetPlaybackSearchResults();
         if (isWeSing) {
           // The WeSing client is the playback clock while this source is selected.
           suspendPlaybackForExternalSource();
@@ -269,7 +268,6 @@ export function createEventHandlers(deps) {
           stateActions.commit();
         }
         void refreshSelectedMusicProviderState();
-        renderPlaybackSearchResults();
         closePlaybackDrawer();
         if (!isWeSing) void syncPlaybackLyricWindow(true);
 
@@ -470,16 +468,16 @@ export function createEventHandlers(deps) {
     document.getElementById('playbackSeek')?.addEventListener('input', (event) => {
       const track = playbackState.current;
       const hasMedia = audio.src && audio.readyState !== 0 && Number.isFinite(audio.duration);
-      const duration = hasMedia ? audio.duration : track?.durationMs / 1000;
+      const duration = Math.min(PlaybackUtils.getPlaybackMediaLimit(track), hasMedia ? audio.duration : track?.durationMs / 1000);
       const value = Number(event.target.value);
       if (!track || !(duration > 0) || !Number.isFinite(value)) return;
       const time = Math.max(0, Math.min(duration, value));
       if (hasMedia) audio.currentTime = time;
       // A quality preview may have metadata before this track has started.
       if (!hasMedia || audio.dataset.trackId !== track.id) stateActions.setRestoredTime(time);
-      PlaybackComponents.renderProgress(hasMedia ? audio : null, time, track.durationMs);
+      PlaybackComponents.renderProgress(hasMedia ? audio : null, time, track);
       renderFullscreenPlayer();
-      syncPlaybackLyricWindow(true);
+      if (hasMedia) syncPlaybackLyricWindow('seeking');
       savePlaybackState();
     });
   }

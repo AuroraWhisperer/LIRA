@@ -6,6 +6,7 @@ const { randomUUID } = require('node:crypto');
 const { crc32 } = require('node:zlib');
 const yauzl = require('yauzl');
 const { createComponentStyleStore } = require('../storage/component-style-store');
+const { installedPackage } = require('../storage/component-style-package');
 const { installComponentStyle } = require('./component-style-install');
 const { receiveMedia, saveMedia, MAX_MEDIA_BYTES } = require('./component-media-files');
 const { normalizeSceneConfig } = require('./scene-components');
@@ -14,7 +15,7 @@ const { DEFAULT_SETTINGS } = require('../storage/settings-store');
 const { createLayout } = require('../shared/danmaku-layout');
 const { createSceneExtraDefaults, SCENE_EXTRA_COMPONENTS } = require('../../public/js/shared/scene-extra-components.js');
 const { SCENE_TYPES } = require('../../public/js/shared/scene-components.js');
-const { createMediaStyle, MEDIA_STYLE_TYPES } = require('../../public/js/shared/component-media-style.js');
+const { createMediaStyle, isGiftFramePreview, medallionAppearance, MEDIA_STYLE_TYPES } = require('../../public/js/shared/component-media-style.js');
 const { getBackgroundAppearance } = require('../../public/js/shared/background-appearance.js');
 const { COMPONENT_RESOURCE_PRESETS } = require('../../public/js/shared/component-resource-style.js');
 
@@ -48,17 +49,26 @@ function baseConfig(type) {
   return config;
 }
 
-function createStyle(packId, description, media) {
+function createStyle(packId, description, media, files) {
   if (!MEDIA_STYLE_TYPES.includes(description.type)) fail('素材包含有当前版本不支持的组件。');
   const id = randomUUID();
   const mediaStyle = { ...createMediaStyle(description.type, { kind: media.kind }), ...description.media,
+    ...(description.giftFrameLayout !== undefined && { giftFrameLayout: description.giftFrameLayout }),
+    ...(description.giftCaption !== undefined && { giftCaption: description.giftCaption }),
     id, src: `/component-media/${packId}/${media.basename}`, kind: media.kind, width: description.width, height: description.height };
   const config = normalizeSceneConfig(description.type, { ...baseConfig(description.type), ...description.config, mediaStyle });
   if (description.type === 'background') {
     if (description.config?.volume === undefined) config.volume = mediaStyle.volume;
     config.backgroundDefaults = getBackgroundAppearance(config);
   }
-  return { id, type: description.type, name: title(description.name), config };
+  const style = { id, type: description.type, name: title(description.name), config };
+  if (description.giftPreview !== undefined) {
+    const sample = description.giftPreview;
+    const preview = { ...sample, avatar: files?.get(sample?.avatar)?.basename };
+    if (!mediaStyle.giftFrameLayout || !isGiftFramePreview(preview)) fail('礼物预览示例或头像素材无效。');
+    style.giftPreview = preview;
+  }
+  return style;
 }
 
 function createResourceStyle(packId, description, files) {
@@ -100,6 +110,13 @@ function createComponentStyleLibrary(dataDir) {
       if (!patch || typeof patch !== 'object' || Array.isArray(patch)
         || Object.keys(patch).some(key => ['resourceStyle', 'mediaStyle', 'cssStyle'].includes(key))) fail('只能调整样式参数，不能替换素材。');
       return store.updateConfig(id, style => {
+        const media = style.config.mediaStyle;
+        if (style.type === 'gift-frame' && media?.giftCaption) {
+          const editable = medallionAppearance(media);
+          if (Object.keys(patch).some(key => !Object.hasOwn(editable, key))) fail('只能调整此花环样式的显示参数。');
+          const { showText, fontSize, textColor, ...giftCaption } = { ...editable, ...patch };
+          return normalizeSceneConfig(style.type, { ...style.config, mediaStyle: { ...media, showText, fontSize, textColor, giftCaption } });
+        }
         if (!style.config.resourceStyle) fail('此样式不支持客户端参数设置。');
         return normalizeSceneConfig(style.type, { ...style.config, ...patch });
       });
@@ -121,7 +138,7 @@ function createComponentStyleLibrary(dataDir) {
         const media = await saveMedia(stream, store.directory(id, true), description.filename);
         const style = createStyle(id, description, media);
         authorize();
-        store.stage({ id, name: style.name, createdAt: Date.now(), styles: [style], bytes: media.size });
+        store.stage(installedPackage({ id, name: style.name, styles: [style] }, media.size));
         return await installComponentStyle(store, id, authorize);
       } finally { store.endPending(id); store.removePending(id); }
     },
@@ -172,11 +189,11 @@ function createComponentStyleLibrary(dataDir) {
           if (description.preset && manifest.schemaVersion === 2) return createResourceStyle(id, description, files);
           const media = files.get(description.file);
           if (!media) fail(`素材包缺少素材：${String(description.file).slice(0, 100)}`);
-          return createStyle(id, description, media);
+          return createStyle(id, description, media, files);
         });
         authorize();
-        const pack = { id, packageId: manifest.id, name: title(manifest.name), version: manifest.version,
-          createdAt: Date.now(), digest: uploaded.digest, styles, bytes: total };
+        const pack = installedPackage({ id, packageId: manifest.id, name: title(manifest.name), version: manifest.version,
+          digest: uploaded.digest, styles }, total);
         const preview = store.describe(pack);
         checkImportTarget(preview, target);
         store.stage(pack);

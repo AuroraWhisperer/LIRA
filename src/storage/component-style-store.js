@@ -99,6 +99,19 @@ function createComponentStyleStore(dataDir) {
       if (same) {
         if (same.digest !== pack.digest) throw Object.assign(new Error('同名同版本素材包内容不同，请作者更新版本号后再导入。'), { statusCode: 409 });
         const restored = !!same.removed || same.styles.some(style => style.removed);
+        // An older importer kept the fallback text from these identical ZIP bytes.
+        // Keep installed IDs, media URLs and trigger settings when enabling the richer caption.
+        let upgradedCaption = false;
+        for (const [i, style] of same.styles.entries()) {
+          const member = pack.styles[i];
+          const media = style.config.mediaStyle;
+          const authored = member?.config.mediaStyle;
+          if (!media || !authored?.giftFrameLayout || media.giftFrameLayout && (!authored.giftCaption || media.giftCaption)) continue;
+          media.giftFrameLayout = authored.giftFrameLayout;
+          if (authored.giftCaption) media.giftCaption = authored.giftCaption;
+          if (member.giftPreview) style.giftPreview = member.giftPreview;
+          upgradedCaption = true;
+        }
         delete same.removed;
         delete same.restorePending;
         for (const style of same.styles) delete style.removed;
@@ -108,12 +121,12 @@ function createComponentStyleStore(dataDir) {
           fs.writeFileSync(path.join(directory(id, true), 'package.json'), JSON.stringify(same), { mode: 0o600 });
           renameStyleDirectory(directory(id, true), directory(same.id));
         } else restoreMissingFiles(directory(id, true), directory(same.id), same);
-        if (restored || replaced.length) {
+        if (restored || replaced.length || upgradedCaption) {
           try { write(index); }
           catch (error) { if (restoreFiles) renameStyleDirectory(directory(same.id), directory(id, true)); throw error; }
         }
         removePending(id);
-        return { ...same, alreadyInstalled: !restored && !replaced.length, restored, replaced: replaced.length };
+        return { ...same, alreadyInstalled: !restored && !replaced.length && !upgradedCaption, restored, replaced: replaced.length };
       }
       if (index.packages.length >= 1000) throw Object.assign(new Error('样式库已达到上限。'), { statusCode: 400 });
       fs.renameSync(directory(id, true), directory(id));

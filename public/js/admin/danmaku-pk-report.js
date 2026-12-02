@@ -1,6 +1,7 @@
 import { validMessages } from './danmaku-welcome-model.js';
 import { revealEditorItem } from './danmaku-editor-pagination.js';
 import { createAutosave } from './settings-autosave.js';
+import { observeLicenseState } from './authorized-account.js';
 
 const SWITCHES = { enabled: 'Toggle', reportEnabled: 'ReportToggle', visitorWelcomeEnabled: 'VisitorToggle' };
 const EXTENSION_FIELDS = ['reportEnabled', 'visitorWelcomeEnabled', 'visitorWelcomeDelaySeconds', 'visitorWelcomeMessages'];
@@ -204,15 +205,14 @@ export function initDanmakuPkReport({
   }
   element('SaveBtn').addEventListener('click', () => saveDraft());
   windowRef.addEventListener('online', reload);
-  const unsubscribe = bridge?.onStateChanged?.(account);
-  const initial = generation;
-  Promise.resolve(bridge?.getState?.()).then((snapshot) => { if (generation === initial) account(snapshot); }).catch(() => {
-    if (!disposed && generation === initial) { notice = '账号信息读取失败，请重新连接账号。'; controls(); }
+  const { unsubscribe } = observeLicenseState(bridge, account, () => {
+    notice = '账号信息读取失败，请重新连接账号。';
+    controls();
   });
   windowRef.addEventListener('pagehide', () => {
     disposed = true;
     generation++;
-    unsubscribe?.();
+    unsubscribe();
     windowRef.removeEventListener('online', reload);
   }, { once: true });
   controls();

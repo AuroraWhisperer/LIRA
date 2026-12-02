@@ -238,6 +238,8 @@ test('song service only returns enabled library songs satisfying every term', (t
 
   const rows = t.mock.method(songStore, 'listRandomRows');
   const matches = songService.listRandomSongCandidates(songStore, '国语+周杰伦+抒情');
+  assert.equal(songService.lookupSongNumber(songStore, 1).count, 2);
+  assert.equal(songService.lookupSongNumber(songStore, 2).song.name, '缺少标签');
   assert.deepEqual(
     matches.map((song) => song.name),
     ['完整匹配'],
@@ -251,6 +253,7 @@ test('song service only returns enabled library songs satisfying every term', (t
   assert.deepEqual(songService.listRandomSongCandidates(songStore, '国语+周杰伦+摇滚'), []);
   assert.equal(rows.mock.callCount(), 1);
   songService.toggleSong(songStore, matches[0].id);
+  assert.equal(songService.lookupSongNumber(songStore, 1).song.name, '缺少标签');
   assert.deepEqual(songService.listRandomSongCandidates(songStore, '国语+周杰伦+情歌'), []);
   assert.equal(rows.mock.callCount(), 2);
 });

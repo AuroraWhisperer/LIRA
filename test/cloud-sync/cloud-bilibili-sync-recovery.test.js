@@ -70,7 +70,7 @@ function fixture(t, { trackRevision = true } = {}) {
       bilibiliAuth: {
         getSessionRevision: trackRevision ? () => sessionRevision : undefined,
         getAuthState: async () => ({ loggedIn: localLoggedIn }),
-        getCookieHeader: async () => 'synthetic-cookie',
+        getUploadCookie: async () => localLoggedIn ? 'synthetic-cookie' : null,
         async replaceCookieHeader() { sessionRevision++; imports.push(key()); localLoggedIn = true; },
         async logout({ isCurrent, signal } = {}) {
           if (isCurrent) {
@@ -272,6 +272,22 @@ test('failed Bilibili logout survives database reopen and blocks old cloud crede
   assert.equal(f.cloud.get(f.key()).loggedIn, false);
   assert.equal(f.settings.getPendingCloudBilibiliLogout(f.key()), null);
   await f.restart();
+  assert.equal(f.localLoggedIn, false);
+});
+
+test('a logout committed before the response drops clears its pending intent without repeating DELETE', async (t) => {
+  const f = fixture(t);
+  await f.controller.start();
+  f.setDelete(async () => {
+    f.cloud.set(f.key(), { loggedIn: false, revision: 2 });
+    throw Object.assign(new Error(), { code: 'REQUEST_TIMEOUT' });
+  });
+  await f.controller.logoutBilibili();
+  await f.controller.whenIdle();
+  await f.controller.syncNow();
+  assert.deepEqual(f.writes, [['delete', f.key()]]);
+  assert.deepEqual(f.localClears, [f.key()]);
+  assert.equal(f.settings.getPendingCloudBilibiliLogout(f.key()), null);
   assert.equal(f.localLoggedIn, false);
 });
 

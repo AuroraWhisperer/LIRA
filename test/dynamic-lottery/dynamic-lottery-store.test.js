@@ -180,6 +180,33 @@ test('page evidence and cursor checkpoint commit atomically', () => {
   }
 });
 
+test('a conflicting second reaction checkpoint rolls back the first and permits retry', (t) => {
+  const db = openDatabase();
+  t.after(() => db.close());
+  const store = createDynamicLotteryStore(db);
+  const task = seedTask(store);
+  const scan = store.beginScan({
+    id: 'reaction-scan', taskId: task.id, sessionEpoch: 4, sources: ['like', 'repost'], startedAtMs: 2_100,
+  });
+  const inputs = ['like', 'repost'].map((source) => ({
+    taskId: task.id, scanId: scan.id, source, expectedCursor: null, sessionEpoch: 4, committedAtMs: 2_200,
+    page: { records: [{ ...evidence(), source }], nextCursor: 'page-2', ended: false },
+  }));
+  const revision = store.getTask(task.id).revision;
+  assert.throws(() => store.commitPages([inputs[0], { ...inputs[1], expectedCursor: 'stale' }]),
+    { code: 'LOTTERY_CURSOR_CONFLICT' });
+  assert.equal(store.getEvidence(scan.id).length, 0);
+  assert.equal(store.getScan(scan.id).sources.like.cursor, null);
+  assert.equal(store.getTask(task.id).revision, revision);
+
+  const result = store.commitPages(inputs);
+  assert.equal(result.readCount, 2);
+  assert.equal(result.sources.like.cursor, 'page-2');
+  assert.equal(result.sources.repost.cursor, 'page-2');
+  assert.equal(store.getEvidence(scan.id).length, 2);
+  assert.equal(store.getTask(task.id).revision, revision + 2);
+});
+
 test('repeating the same scan pause is idempotent', () => {
   const db = openDatabase();
   const store = createDynamicLotteryStore(db);

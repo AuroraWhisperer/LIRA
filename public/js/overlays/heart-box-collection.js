@@ -17,7 +17,12 @@ function render() {
 }
 const feed = createGiftWishFeed({
   path: '/api/gifts/heart-box-collection',
-  onData(value) { data = value; revision = value.viewRevision; render(); status.hidden = true; },
+  onData(value) {
+    data = value;
+    revision = value.viewRevision;
+    render();
+    if (!status.hidden) status.hidden = true;
+  },
   onError(error) {
     if (['GIFT_SOURCE_UNAVAILABLE', 'GIFT_VIEW_STALE'].includes(error.code)) { data = null; render(); }
     status.textContent = error.message;
@@ -27,16 +32,20 @@ const feed = createGiftWishFeed({
 const socket = createOverlaySocket({
   onMessage(message) {
     if (message.type !== 'snapshot') return;
-    if (!query.has('showRewards')) {
-      showRewards = message.state?.settings?.heartBoxCollectionShowRewards !== 'false';
+    const settings = message.state?.settings;
+    const nextRewards = query.has('showRewards') ? showRewards : settings?.heartBoxCollectionShowRewards !== 'false';
+    const nextBackground = query.has('backgroundStyle') ? backgroundStyle : settings?.heartBoxCollectionBackgroundStyle || 'white';
+    const nextRevision = message.state?.gifts?.viewRevision;
+    const sourceChanged = nextRevision !== revision;
+    if (!sourceChanged && nextRewards === showRewards && nextBackground === backgroundStyle) return;
+    showRewards = nextRewards;
+    backgroundStyle = nextBackground;
+    if (sourceChanged) {
+      data = null;
+      revision = nextRevision;
     }
-    if (!query.has('backgroundStyle')) backgroundStyle = message.state?.settings?.heartBoxCollectionBackgroundStyle || 'white';
     render();
-    if (message.state?.gifts?.viewRevision === revision) return;
-    data = null;
-    revision = message.state?.gifts?.viewRevision;
-    render();
-    feed.refresh();
+    if (sourceChanged) feed.refresh();
   },
 });
 const component = mountSceneExtraClient('heart-box-collection', {

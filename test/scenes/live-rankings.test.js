@@ -19,11 +19,13 @@ test('ranking display configuration follows scene validation and data versions a
   const config = normalizeSceneConfig('live-rankings', { ...createSceneExtraDefaults('live-rankings'), nearby: 0, columns: '4' });
   assert.equal(config.nearby, 0);
   assert.throws(() => normalizeSceneConfig('live-rankings', { ...config, nearby: 1000 }));
-  const snapshot = { version: 'one', room: { roomId: '8' }, boards: [] };
+  const snapshot = { version: 'one', room: { roomId: '8' }, boards: [{ id: 'hot', version: 'hot-1' }] };
   const display = createSceneExtraDisplay({ displayPorts: { liveRankings: { getSnapshot: () => snapshot } } });
   const versions = { known: {}, current: {} };
-  assert.equal(display('live-rankings', null, { dataVersions: versions }).room.roomId, '8');
+  const first = display('live-rankings', null, { dataVersions: versions });
+  assert.equal(first.room.roomId, '8');
   assert.equal(display('live-rankings', null, { dataVersions: { known: versions.current, current: {} } }), undefined);
+  assert.equal(first.boards[0].version, 'hot-1');
 });
 
 test('height-based nearby rows keep the current room visible and use available neighbors at either end', () => {

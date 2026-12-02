@@ -29,7 +29,7 @@ function reconcileMonitoringSettings(values, previous) {
   };
 }
 
-function bootstrapSettingsStore(db) {
+function bootstrapSettingsStore(db, options) {
   db.exec('BEGIN IMMEDIATE');
   try {
     const read = db.prepare('SELECT value FROM settings WHERE key = ?');
@@ -42,7 +42,7 @@ function bootstrapSettingsStore(db) {
     // Migrate only persisted legacy fonts, before inserting current defaults.
     settingsMigrations.migrateQueueFontSizeSettings(db, fontSizeVersion);
     settingsMigrations.migrateIdentityQueueFontFamily(db);
-    const settingsStore = createSettingsStore(db);
+    const settingsStore = createSettingsStore(db, options);
     settingsMigrations.migrateQueueScrollSpeedSetting(db, queueSpeedVersion);
     if (!songSpeed && !songSpeedVersion) {
       // A new default is already in the current range; persist its checkpoint.
@@ -65,8 +65,23 @@ function bootstrapSettingsStore(db) {
   }
 }
 
-function createSettingsStore(db) {
+function readPublicSettings(db) {
+  const settings = { ...DEFAULT_SETTINGS };
+  for (const { key, value } of db.prepare('SELECT key, value FROM settings').all()) {
+    if (key === CLOUD_ROOM_ACCOUNT_KEY || key === CLOUD_SONG_ACCOUNT_KEY || key === CLOUD_SETTINGS_ACCOUNT_KEY
+      || key.startsWith(CLOUD_SONG_SYNC_PENDING_PREFIX) || key.startsWith(CLOUD_SETTINGS_SYNC_PENDING_PREFIX)
+      || key.startsWith(CLOUD_BILIBILI_LOGOUT_PENDING_PREFIX)) continue;
+    settings[key] = value;
+  }
+  return settings;
+}
+
+function createSettingsStore(db, { onAccountAvatarCommitted } = {}) {
   const legacyMonitoring = db.prepare('SELECT value FROM settings WHERE key = ?').get('enableBilibili')?.value;
+  const insertDefault = db.prepare(`
+    INSERT OR IGNORE INTO settings (key, value, updated_at)
+    VALUES (?, ?, ?)
+  `);
   // Initialize defaults into DB on first call
   for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
     if (key === 'desktopLyricKaraokeMode') {
@@ -83,12 +98,7 @@ function createSettingsStore(db) {
       }
       continue;
     }
-    db.prepare(
-      `
-      INSERT OR IGNORE INTO settings (key, value, updated_at)
-      VALUES (?, ?, ?)
-    `,
-    ).run(key, MONITORING_KEYS.includes(key) ? (legacyMonitoring ?? value) : value, now());
+    insertDefault.run(key, MONITORING_KEYS.includes(key) ? (legacyMonitoring ?? value) : value, now());
   }
 
   let cache = null;
@@ -101,21 +111,19 @@ function createSettingsStore(db) {
     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
   `);
   const readSetting = db.prepare('SELECT value FROM settings WHERE key = ?');
+  const readAccountAvatar = () => readSetting.get('accountAvatar')?.value;
+  let avatarProjectionFailed = false;
+
+  function projectAccountAvatar() {
+    avatarProjectionFailed = onAccountAvatarCommitted?.(readAccountAvatar) === false;
+  }
   const combinedMonitoring = String(MONITORING_KEYS.some((key) => readSetting.get(key)?.value === 'true'));
   if (readSetting.get('enableBilibili')?.value !== combinedMonitoring) {
     writeSetting.run('enableBilibili', combinedMonitoring, now());
   }
 
   function getSettings(keys) {
-    if (!cache) {
-      const rows = db.prepare('SELECT key, value FROM settings').all();
-      cache = { ...DEFAULT_SETTINGS };
-      for (const row of rows) {
-        if (row.key === CLOUD_ROOM_ACCOUNT_KEY || row.key === CLOUD_SONG_ACCOUNT_KEY || row.key === CLOUD_SETTINGS_ACCOUNT_KEY || row.key.startsWith(CLOUD_SONG_SYNC_PENDING_PREFIX)
-          || row.key.startsWith(CLOUD_SETTINGS_SYNC_PENDING_PREFIX) || row.key.startsWith(CLOUD_BILIBILI_LOGOUT_PENDING_PREFIX)) continue;
-        cache[row.key] = row.value;
-      }
-    }
+    if (!cache) cache = readPublicSettings(db);
     return keys
       ? Object.fromEntries(keys.filter(key => Object.hasOwn(cache, key)).map(key => [key, cache[key]]))
       : { ...cache };
@@ -132,7 +140,11 @@ function createSettingsStore(db) {
     }
     const changes = Object.entries(reconcileMonitoringSettings(values, previous))
       .filter(([key, value]) => previous[key] !== value);
-    if (changes.length === 0 && !accountKey) return [];
+    const retryAvatar = avatarProjectionFailed && Object.hasOwn(values, 'accountAvatar');
+    if (changes.length === 0 && !accountKey) {
+      if (retryAvatar) projectAccountAvatar();
+      return [];
+    }
     const changedKeys = changes.map(([key]) => key);
     const cloudChanged = syncPending && (hasCloudSettingChanges(changedKeys) || (
       changedKeys.some(isKeywordMenuSetting) && showsKeywordCommand(previous) !== showsKeywordCommand({ ...previous, ...values })
@@ -151,6 +163,7 @@ function createSettingsStore(db) {
     }
     cache = null;
     if (changedKeys.includes('roomId')) roomRevision += 1;
+    if (changedKeys.includes('accountAvatar') || retryAvatar) projectAccountAvatar();
     if (cloudChanged) onCloudChange?.();
     return changedKeys;
   }
@@ -163,6 +176,11 @@ function createSettingsStore(db) {
     getSettings,
     getRoomRevision: () => roomRevision,
     getPendingCloudSettings: cloudSync.readPending,
+    mergePendingCloudDraftIds(accountKey, mutationId, assigned) {
+      const changed = cloudSync.mergeDraftIds(accountKey, mutationId, assigned);
+      if (changed) cache = null;
+      return changed;
+    },
     acknowledgePendingCloudSettings: cloudSync.acknowledge,
     assertCloudSettingsAccount: cloudSync.assertAccount,
     acceptCloudSettingsAccount: cloudSync.acceptAccount,
@@ -199,7 +217,7 @@ function createSettingsStore(db) {
     },
 
     setSetting(key, value) {
-      if (CLOUD_SYNC_KEYS.includes(key) || isKeywordMenuSetting(key)) {
+      if (key === 'accountAvatar' || CLOUD_SYNC_KEYS.includes(key) || isKeywordMenuSetting(key)) {
         setSettings({ [key]: value });
         return;
       }
@@ -212,6 +230,7 @@ function createSettingsStore(db) {
 }
 
 module.exports = {
+  readPublicSettings,
   DEFAULT_SETTINGS,
   createSettingsStore,
   bootstrapSettingsStore,

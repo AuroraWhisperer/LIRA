@@ -1,5 +1,9 @@
 {
-  "description": "The client glyphs listed below were visually checked in QQ Music and NetEase Cloud Music on 2026-11-16. All icons are bundled locally and use QQ green (#31c27c) or NetEase red (#ec4141).",
+  "description": "The client glyphs listed below were visually checked in QQ Music and NetEase Cloud Music on 2026-11-16. The three player tabs share locally bundled shortcut artwork.",
+  "kugou": {
+    "tabIcon": "kugou-music-icon.png, the 32px application icon from KuGou Music for Windows 20.1.61.28014",
+    "shortcuts": "The existing outline shortcut glyphs use KuGou blue (#147ad6)."
+  },
   "liraGlyphs": {
     "qq-daily": "Outline calendar with the local day for QQ Music",
     "created-playlists": "List with a music note, shared by both platforms",

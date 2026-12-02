@@ -1,3 +1,5 @@
+@import './advanced-lyric-word-rail.css';
+
 .advanced-lyric-renderer {
   position: relative;
   width: 100%;
@@ -26,6 +28,15 @@
 .advanced-lyric-item[data-tone="accent"] { --item-color: var(--advanced-accent); }
 .advanced-lyric-item[data-tone="secondary"] { --item-color: var(--advanced-secondary); --item-tone: var(--advanced-secondary); --item-ribbon: var(--advanced-secondary-ribbon); }
 .advanced-lyric-item[data-source="translation"] { opacity: 0.7; font-weight: 400; }
+.advanced-lyric-renderer[data-layout="subtitle-pair"] .advanced-lyric-art {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: calc(min(var(--advanced-stage-height) * 0.035, 14px) * var(--advanced-subtitle-gap, 1));
+}
+.advanced-lyric-renderer[data-layout="subtitle-pair"] .advanced-lyric-item { position: static; }
+.advanced-lyric-renderer[data-layout="subtitle-pair"] [data-source="translation"] { --item-color: var(--advanced-secondary); }
 .advanced-lyric-enter, .advanced-lyric-stage, .advanced-lyric-hold, .advanced-lyric-exit { transform-origin: center; }
 .advanced-lyric-text {
   position: relative;
@@ -217,7 +228,7 @@
 .advanced-lyric-item[data-plate] .advanced-lyric-text { padding: 0.18em 0.3em; }
 /* Plates and brackets wrap the words they carry, not the whole layout slot. */
 .advanced-lyric-item:is([data-plate="tile"], [data-plate="speech-left"], [data-plate="speech-right"], [data-plate="postcard"],
-  [data-plate="fan"], [data-plate="label"], [data-plate="block"], [data-treatment="bracket"]) .advanced-lyric-text {
+  [data-plate="fan"], [data-plate="label"], [data-plate="block"], [data-plate="sweep"], [data-treatment="bracket"]) .advanced-lyric-text {
   width: fit-content;
   max-width: 100%;
   margin-inline: auto;
@@ -232,6 +243,72 @@
 }
 .advanced-lyric-item[data-plate] .advanced-lyric-ink { opacity: 0.78; }
 .advanced-lyric-item[data-plate] .advanced-lyric-highlight { color: var(--advanced-text); }
+.advanced-lyric-item[data-plate="sweep"] .advanced-lyric-text {
+  isolation: isolate;
+  padding: 0 0.22em;
+  --item-color: var(--advanced-text);
+}
+.advanced-lyric-item[data-plate="sweep"] .advanced-lyric-ink { opacity: 1; }
+.advanced-lyric-sweep {
+  position: absolute;
+  inset: 0 max(-0.63em, calc(var(--advanced-stage-width) * -0.05)) 0 0;
+  /* One band through the middle of each wrapped line. */
+  background: repeating-linear-gradient(transparent 0 calc(0.5lh - 0.26em),
+    var(--item-tone) 0 calc(0.5lh + 0.26em), transparent 0 1lh);
+  mix-blend-mode: difference;
+}
+.advanced-lyric-dial {
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--dial-height);
+  clip-path: inset(0 0 0 calc(var(--dial-radius) * -1.16));
+}
+.advanced-lyric-renderer[data-layout="escapement"] .advanced-lyric-position { height: 100%; }
+.advanced-lyric-dial-train { transform-origin: 0 0; }
+.advanced-lyric-dial::before,
+.advanced-lyric-dial::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.advanced-lyric-dial::before {
+  left: calc(var(--dial-radius) * 0.77);
+  width: calc(var(--dial-anchor) - var(--dial-radius) * 0.77 - 0.15em);
+  height: max(1px, calc(var(--dial-radius) * 0.005));
+  background: linear-gradient(90deg, var(--advanced-secondary-45), var(--advanced-accent));
+}
+.advanced-lyric-dial::after {
+  left: calc(var(--dial-anchor) - var(--dial-radius) * 0.036 - 0.15em);
+  width: calc(var(--dial-radius) * 0.036);
+  aspect-ratio: 1;
+  background: var(--advanced-accent);
+  clip-path: polygon(0 0, 100% 50%, 0 100%, 24% 50%);
+}
+.advanced-lyric-dial-wheel {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 100%;
+  height: 0;
+  transform-origin: 0 0;
+}
+.advanced-lyric-dial-face {
+  position: absolute;
+  /* The wheel's tooth tips sit at radius 104 in a 240-unit viewBox. */
+  width: calc(var(--dial-radius) * 240 / 104);
+  height: calc(var(--dial-radius) * 240 / 104);
+  transform: translate(-50%, -50%);
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--advanced-secondary) 9%, transparent),
+    color-mix(in srgb, var(--advanced-secondary) 3%, transparent) 76%, transparent 80%);
+}
+.advanced-lyric-dial-wheel .advanced-lyric-item {
+  top: 0;
+  left: 0;
+  width: var(--dial-label-width);
+  transform-origin: 0 0;
+}
+.advanced-lyric-dial-wheel .advanced-lyric-stage { transform-origin: left center; }
 .advanced-lyric-item[data-plate="tile"] .advanced-lyric-text {
   background: var(--item-tone);
   border-radius: 0.12em;

@@ -14,6 +14,7 @@ async function run() {
   const { servePageOrAsset } = require('../../src/server/page-assets');
   const { createWeeklyScheduleExportController } = require('../../src/electron/weekly-schedule-export-controller');
   const { registerWeeklyScheduleIpc } = require('../../src/electron/ipc/weekly-schedule-ipc');
+  const { acknowledgePlaybackFlush, requestPlaybackFlush } = require('../../src/electron/playback-flush');
 
   app.disableHardwareAcceleration();
   const root = path.resolve(__dirname, '../..');
@@ -89,6 +90,12 @@ async function run() {
     webPreferences: { preload: path.join(root, 'src/electron/preload.js'), contextIsolation: true,
       sandbox: true, nodeIntegration: false, offscreen: true, backgroundThrottling: false },
   });
+  state.acks = 0;
+  state.flushRenderer = (sessionQuery = false) => requestPlaybackFlush(window, undefined, { sessionQuery });
+  ipcMain.handle('playback:flush-ack', (_event, queryId) => {
+    state.acks++;
+    return { ok: acknowledgePlaybackFlush(queryId) };
+  });
   session.defaultSession.webRequest.onBeforeSendHeaders((details, callback) => {
     const url = new URL(details.url);
     if (details.resourceType === 'mainFrame' && details.webContentsId === window.webContents.id
@@ -117,6 +124,7 @@ async function run() {
   });
   app.once('before-quit', () => {
     dispose();
+    ipcMain.removeHandler('playback:flush-ack');
     session.defaultSession.webRequest.onBeforeSendHeaders(null);
     server.closeAllConnections();
     server.close();

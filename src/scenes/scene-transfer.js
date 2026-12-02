@@ -24,9 +24,14 @@ function createSceneTransfer({ withOwner, store, browserSources, issueCapability
             // Native gift motion parameters belong to live settings. Its scene config stores only the style.
             const shared = getSharedAppearances?.(items.filter(item =>
               item.type !== 'gift-frame' || item.appearance.config.resourceStyle)) || {};
-            const document = normalizeSceneDocument({ ...source, items: items.map(item => ({ ...item,
-              appearance: { mode: 'independent', config: { ...item.appearance.config, ...shared[item.id] } } })) }, { normalizeConfig });
-            documents.push({ kind, document });
+            const expanded = { ...source, items: items.map(item => ({ ...item, appearance: { mode: 'independent',
+              config: normalizeConfig(item.type, { ...item.appearance.config, ...shared[item.id] }) } })) };
+            // A restored layout occupies one bounded SQLite row, including its sealed browser URLs.
+            // Shared references resolve through the receiving client and imported style library.
+            const stored = kind === 'saved' ? record.document : record.publishedDocument;
+            const sealedBytes = stored === source ? 0 : Buffer.byteLength(JSON.stringify(stored)) - Buffer.byteLength(JSON.stringify(source));
+            const layout = Buffer.byteLength(JSON.stringify(expanded)) + sealedBytes <= MAX_SCENE_BYTES ? expanded : source;
+            documents.push({ kind, document: normalizeSceneDocument(layout, { normalizeConfig }) });
           }
         }
         return { documents, binding: hash([owner.scope, owner.epoch]), scopeKey: hash(owner.scope), assertCurrent };

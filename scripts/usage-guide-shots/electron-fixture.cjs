@@ -2,7 +2,7 @@
 
 // Documentation fixture: real Electron/preload/local runtime, synthetic remote replies.
 // Never launches src/electron/main.js or opens the user's desktop data/profile.
-const { app, BrowserWindow, ipcMain, nativeImage, session } = require('electron');
+const { app, BrowserWindow, ipcMain, nativeImage, screen, session } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { version } = require('../../package.json');
@@ -11,6 +11,7 @@ const { createDesktopRequestAuth } = require('../../src/electron/desktop-request
 const { configureMediaRequestHeaders } = require('../../src/electron/media-request-headers');
 const { createGiftExportController } = require('../../src/electron/gift-export-controller');
 const { registerGiftExportIpc } = require('../../src/electron/ipc/gift-export-ipc');
+const { registerFloatingLyrics } = require('../../src/electron/floating-lyrics');
 const { createFanProfileController } = require('../../src/electron/fan-profile-controller');
 const { registerFanProfileIpc } = require('../../src/electron/ipc/fan-profile-ipc');
 const { readGiftDisplaySettings } = require('../../src/bilibili/gift/display-settings');
@@ -25,6 +26,7 @@ app.on('window-all-closed', () => {});
 let mainWindow;
 let runtime;
 let disposeExport;
+let disposeFloatingLyrics;
 let requestAuth;
 let fanController;
 let stopping = false;
@@ -147,9 +149,10 @@ app
       await response.arrayBuffer();
     }
     const preload = path.resolve(__dirname, '../../src/electron/preload.js');
-    for (const match of fs.readFileSync(preload, 'utf8').matchAll(/ipcRenderer\.invoke\('([^']+)'/g)) {
-      const channel = match[1];
-      if (channel.startsWith('gift-export:') || channel === 'fan-profiles:invoke') continue;
+    const invocations = fs.readFileSync(preload, 'utf8').matchAll(/ipcRenderer\.invoke\('([^']+)'/g);
+    const channels = new Set(Array.from(invocations, match => match[1]));
+    for (const channel of channels) {
+      if (channel.startsWith('gift-export:') || channel === 'fan-profiles:invoke' || channel.startsWith('floating-lyrics:')) continue;
       ipcMain.handle(channel, (event, ...args) => {
         if (
           event.sender !== mainWindow?.webContents ||
@@ -167,6 +170,12 @@ app
       getToken: () => runtime.getApiToken(),
     });
     configureMediaRequestHeaders(session.defaultSession, requestAuth);
+    disposeFloatingLyrics = registerFloatingLyrics({
+      ipcMain, BrowserWindow, screen, session, getMainWindow: () => mainWindow, getDesktopBaseUrl: () => baseUrl,
+      getAuthorizedIdentity: () => fixture.license.state === 'authorized'
+        ? { origin: 'https://demo.example.test', streamerId: 'demo', generation: 1 } : null,
+      onAuthorizationChanged: () => () => {},
+    });
     session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
       const url = new URL(details.url);
       callback({
@@ -282,6 +291,7 @@ app.on('before-quit', (event) => {
   if (stopping) return;
   event.preventDefault();
   stopping = true;
+  disposeFloatingLyrics?.();
   disposeExport?.();
   fanController?.dispose();
   requestAuth?.dispose();

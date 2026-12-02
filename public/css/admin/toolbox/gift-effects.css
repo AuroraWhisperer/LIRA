@@ -238,7 +238,7 @@
   white-space: nowrap;
 }
 
-/* 全屏礼物感谢：内置与导入样式同列，每张卡片独立开关、金额、预览与保存。 */
+/* 全屏礼物感谢：内置与导入样式共用卡片，只显示各自支持的操作。 */
 .gift-frame-effects {
   display: grid;
   gap: 14px;
@@ -247,12 +247,16 @@
 .gift-effect-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 540px), 1fr));
+  align-items: start;
   gap: 16px;
 }
 
+.gift-effect-card,
+.gift-motion-canvas-settings {
+  container-type: inline-size;
+}
+
 .gift-effect-card {
-  display: grid;
-  grid-template-rows: auto 1fr auto auto;
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--border);
@@ -274,29 +278,38 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 14px;
-  padding: 16px 18px 14px;
+  min-height: 82px;
+  gap: 12px;
+  padding: 10px 18px;
+}
+
+.gift-effect-card-head :is(.gift-effect-icon, .gift-effect-thumb) {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+}
+
+.gift-effect-icon,
+.gift-effect-thumb {
+  background: var(--surface-2);
 }
 
 .gift-effect-icon {
   display: grid;
   flex-shrink: 0;
   place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 10px;
-  background: var(--surface-2);
-  color: var(--muted);
+  color: var(--text);
   transition: background-color 160ms ease, color 160ms ease;
 }
 
-.gift-effect-icon[hidden] {
+.gift-effect-icon[hidden],
+.gift-effect-thumb[hidden] {
   display: none;
 }
 
-.gift-effect-icon svg {
-  width: 24px;
-  height: 24px;
+.gift-effect-card-head .gift-effect-icon svg {
+  width: 28px;
+  height: 28px;
 }
 
 .gift-effect-card:has(.gift-effect-switch input:checked) .gift-effect-icon {
@@ -306,16 +319,8 @@
 
 .gift-effect-thumb {
   display: block;
-  width: 78px;
-  height: 44px;
-  border-radius: 8px;
-  object-fit: cover;
-  background: var(--surface-2);
+  object-fit: contain;
   box-shadow: inset 0 0 0 1px var(--border);
-}
-
-.gift-effect-thumb[hidden] {
-  display: none;
 }
 
 .gift-effect-thumb-text {
@@ -344,13 +349,6 @@
   overflow-wrap: anywhere;
 }
 
-.gift-effect-card-title p {
-  margin: 2px 0 0;
-  color: var(--muted);
-  font-size: var(--type-size-caption);
-  line-height: 18px;
-}
-
 .gift-effect-tag {
   display: inline-flex;
   align-items: center;
@@ -371,19 +369,33 @@
 }
 
 .gift-effect-fields {
-  display: flex;
-  flex-wrap: wrap;
-  align-content: flex-start;
-  align-items: flex-end;
-  gap: 14px 28px;
-  padding: 14px 18px 18px;
+  display: grid;
+  align-content: start;
+}
+
+.gift-motion-canvas-settings .gift-effect-fields {
+  gap: 12px;
+}
+
+.gift-effect-card .gift-effect-fields {
+  --gift-effect-columns: 2;
+  grid-template-columns: repeat(var(--gift-effect-columns), minmax(0, 1fr));
+  gap: 8px;
+  padding: 12px 18px;
   border-top: 1px solid var(--border);
 }
 
 .gift-effect-field {
   display: grid;
-  gap: 6px;
+  min-width: 0;
+  align-content: start;
+  gap: 4px 8px;
   margin: 0;
+}
+
+.gift-effect-field > input {
+  width: 100%;
+  min-width: 0;
 }
 
 .gift-effect-field-label {
@@ -410,23 +422,14 @@
   font-variant-numeric: tabular-nums;
 }
 
-.gift-motion-settings .gift-effect-card-head {
-  min-height: 82px;
-  gap: 12px;
-  padding: 10px 18px;
-}
-
-.gift-motion-settings {
-  container-type: inline-size;
-}
-
-.gift-motion-actions {
+.gift-effect-head-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
-.gift-motion-actions > button {
+.gift-effect-head-actions > button {
   white-space: nowrap;
 }
 
@@ -446,38 +449,8 @@
   overflow-wrap: anywhere;
 }
 
-.gift-motion-settings .gift-effect-icon {
-  width: 42px;
-  height: 42px;
-  border-radius: 12px;
-  color: var(--text);
-}
-
-.gift-motion-settings .gift-effect-icon svg {
-  width: 28px;
-  height: 28px;
-}
-
-.gift-motion-settings .gift-effect-fields {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: stretch;
-  gap: 12px;
-  padding: 16px 20px;
-}
-
-.gift-motion-settings .gift-effect-field {
-  min-width: 0;
-  align-content: start;
-  gap: 4px 8px;
-}
-
-.gift-effect-card.gift-motion-settings .gift-effect-fields {
-  gap: 8px;
-  padding: 12px 18px;
-}
-
-.gift-effect-card.gift-motion-settings .gift-effect-field {
+.gift-effect-card .gift-effect-field,
+.gift-effect-appearance .component-style-fields > label {
   min-height: 72px;
   padding: 8px 12px;
   border: 1px solid var(--border);
@@ -562,73 +535,46 @@
 }
 
 @container (min-width: 760px) {
-  .gift-motion-settings .gift-effect-card-head {
+  .gift-effect-card-head {
     min-height: 64px;
   }
 
-  .gift-motion-settings .gift-effect-fields {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+  .gift-effect-card .gift-effect-fields {
+    --gift-effect-columns: 3;
   }
 }
 
 @container (max-width: 440px) {
-  .gift-motion-settings .gift-effect-card-head {
+  .gift-effect-card-head {
     grid-template-columns: auto minmax(0, 1fr);
   }
 
-  .gift-motion-actions {
+  .gift-effect-head-actions {
     grid-column: 1 / -1;
     justify-self: end;
   }
 
-  .gift-motion-settings .gift-effect-fields {
-    grid-template-columns: minmax(0, 1fr);
+  .gift-effect-card .gift-effect-fields {
+    --gift-effect-columns: 1;
   }
 }
 
-.gift-effect-sample {
-  display: grid;
-  flex: 1 0 100%;
-  gap: 8px;
-  min-width: 0;
-  padding-top: 12px;
-  border-top: 1px dashed var(--border);
-}
-
-.gift-effect-sample-label {
-  color: var(--muted);
-  font-size: var(--type-size-caption);
-  font-weight: var(--type-weight-semibold);
-  line-height: 18px;
-}
-
-.gift-effect-sample-fields {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 16px;
-}
-
-.gift-effect-sample-fields .gift-effect-field {
-  grid-template-columns: auto auto;
-  align-items: center;
-  gap: 8px;
-}
-
-.live-components-page .gift-effect-sample-fields input {
-  width: 132px;
+.gift-effect-appearance {
+  grid-column: 1 / -1;
   min-width: 0;
 }
 
-.live-components-page .gift-effect-sample-fields .gift-effect-sample-count {
-  width: 72px;
-  font-variant-numeric: tabular-nums;
-}
-
-.gift-effect-note {
+.gift-effect-appearance .gift-medallion-settings {
   margin: 0;
-  color: var(--muted);
-  font-size: var(--type-size-caption);
-  line-height: 18px;
+}
+
+.gift-effect-appearance .gift-medallion-settings .component-style-fields {
+  grid-template-columns: repeat(var(--gift-effect-columns), minmax(0, 1fr));
+  gap: 8px;
+}
+
+.gift-effect-appearance .gift-medallion-settings:not([open]) summary {
+  margin: 0;
 }
 
 .gift-effect-notice {
@@ -694,29 +640,55 @@
 }
 
 .gift-effect-add {
-  display: grid;
   grid-column: 1 / -1;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+.gift-effect-add .gift-effect-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  color: var(--muted);
+}
+
+.gift-effect-add .gift-effect-icon svg {
+  width: 24px;
+  height: 24px;
+}
+
+.gift-effect-add > .component-style-add {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: 8px 16px;
+  gap: 16px;
+  width: 100%;
+  min-height: 0;
   padding: 16px 18px;
   border: 1px dashed var(--color-border-strong, var(--border));
   border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--surface-2) 60%, transparent);
+  text-align: start;
 }
 
-.gift-effect-add-copy h3 {
-  margin: 0;
+.gift-effect-add > .component-style-add:is(:hover, :focus-visible):enabled {
+  border-color: var(--components-accent);
+}
+
+.gift-effect-add-copy {
+  display: grid;
+  gap: 2px;
+}
+
+.gift-effect-add-copy strong {
   color: var(--text);
   font-size: var(--type-size-card-title);
   font-weight: var(--type-weight-semibold);
   line-height: 22px;
 }
 
-.gift-effect-add-copy p {
-  margin: 2px 0 0;
+.gift-effect-add-hint {
   color: var(--muted);
   font-size: var(--type-size-caption);
+  font-weight: var(--type-weight-regular);
   line-height: 18px;
 }
 
@@ -731,38 +703,11 @@
 
 .gift-effect-library .component-style-library-inline > .hint:not([hidden]) {
   display: block;
-  grid-row: 2;
-  grid-column: 1 / -1;
-  margin: 0;
+  margin: 8px 0 0;
 }
 
 .gift-effect-add > .resource-style-settings-host {
   display: none;
-}
-
-.gift-effect-add > .component-style-add {
-  grid-row: 1;
-  grid-column: 3;
-}
-
-.live-components-page .gift-effect-add > .component-style-add {
-  width: auto;
-  min-height: var(--component-control-height);
-  padding: 7px 16px;
-  border-style: solid;
-  color: var(--text);
-  white-space: nowrap;
-}
-
-@media (max-width: 720px) {
-  .gift-effect-add {
-    grid-template-columns: auto minmax(0, 1fr);
-  }
-  .gift-effect-add > .component-style-add {
-    grid-row: auto;
-    grid-column: 2;
-    justify-self: start;
-  }
 }
 
 @media (max-width: 1200px) {

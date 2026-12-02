@@ -1,11 +1,171 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const test = require('node:test');
 const { useSharedBrowser } = require('../helpers/shared-browser');
 const { startComponentPreviewServer } = require('../helpers/component-preview-server');
 
 const openBrowserSession = useSharedBrowser();
+
+test('keyboard selection of a subscription account survives an intervening status poll', async t => {
+  const fragment = fs.readFileSync(path.resolve(__dirname, '../../public/pages/admin/toolbox/danmaku-ai.html'), 'utf8');
+  const fixture = await startComponentPreviewServer({ parentHtml: fragment });
+  const session = openBrowserSession();
+  t.after(async () => { await session.close(); await fixture.close(); });
+  const page = await session.newPage();
+  const url = `${fixture.origin}/preview-test-host`;
+  assert.equal((await fetch(url)).status, 200);
+  await page.goto(url);
+  await page.evaluate(async () => {
+    const { enhanceSelects } = await import('/js/shared/select-menu.js');
+    const { createSubscriptionControls } = await import('/js/admin/ai-assistant-subscription.js');
+    document.getElementById('xiaomiAiModelProvider').value = 'openai';
+    document.getElementById('xiaomiAiModelAuthMode').value = 'subscription';
+    const status = { available: true, ready: true, activeId: 'first',
+      profiles: ['first', 'second'].map(id => ({ id, label: id, loggedIn: true })) };
+    const controls = createSubscriptionControls({ flushPendingSave: () => true, onAccountChange() {},
+      readApi(endpoint, options) {
+        if (endpoint.endsWith('/select')) status.activeId = JSON.parse(options.body).profileId;
+        return structuredClone(status);
+      } });
+    window.pollAccounts = controls.refresh;
+    await controls.refresh();
+    enhanceSelects(document.getElementById('xiaomiAiChatGptAccount'));
+  });
+  await page.locator('#xiaomiAiChatGptProfiles-trigger').press('Enter');
+  await page.keyboard.press('ArrowDown');
+  await page.evaluate(() => window.pollAccounts());
+  await page.keyboard.press('Enter');
+  assert.equal(await page.locator('#xiaomiAiChatGptProfiles').inputValue(), 'second');
+});
+
+test('the license picker shows the saved account image in the menu and trigger and clears it for another account', async t => {
+  const fixture = await startComponentPreviewServer();
+  const session = openBrowserSession();
+  t.after(async () => { await session.close(); await fixture.close(); });
+  const page = await session.newPage();
+  await page.addInitScript(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 128;
+    window.testThumbnail = canvas.toDataURL('image/webp');
+    // The gallery's unreadable-thumbnail fixture has a 128px VP8L header but no decodable frame.
+    const broken = 'data:image/webp;base64,UklGRhIAAABXRUJQVlA4TAYAAAAvf8AfIAA=';
+    window.brokenAvatarErrors = 0;
+    document.addEventListener('error', ({ target }) => {
+      if (target instanceof HTMLImageElement && target.getAttribute('src') === broken) window.brokenAvatarErrors++;
+    }, true);
+    window.liraLicense = {
+      getState: async () => ({ state: 'authorized' }),
+      listAccounts: async () => ({ switching: true, accounts: [
+        { accountName: 'first', current: true, accountAvatar: broken },
+        { accountName: 'second', accountAvatar: window.testThumbnail },
+        { accountName: 'preset', accountAvatar: 'otter' },
+        { accountName: 'legacy' },
+      ] }),
+    };
+  });
+  const url = `${fixture.origin}/license`;
+  assert.equal((await fetch(url)).status, 200);
+  await page.goto(url);
+  const trigger = page.locator('.lira-select-trigger');
+  const source = row => row.locator('img').getAttribute('src');
+  const fox = 'img[src="/img/account-avatars/fox.webp"]';
+  await trigger.locator(fox).evaluate(img => img.decode());
+  await trigger.click();
+  const first = page.getByRole('option', { name: /first/ });
+  await first.locator(fox).evaluate(img => img.decode());
+  const initialErrors = await page.evaluate(() => window.brokenAvatarErrors);
+  assert.ok(initialErrors > 0, 'the unreadable thumbnail must reach the browser decoder');
+  await page.getByRole('option', { name: 'preset' }).click();
+  assert.equal(await source(trigger), '/img/account-avatars/otter.webp');
+  await trigger.click();
+  const uploaded = page.getByRole('option', { name: 'second', exact: true });
+  assert.equal(await source(page.getByRole('option', { name: 'legacy' })), '/img/account-avatars/fox.webp');
+  const thumbnail = await page.evaluate(() => window.testThumbnail);
+  assert.equal(await source(uploaded), thumbnail);
+  await uploaded.click();
+  assert.equal(await source(trigger), thumbnail);
+  assert.equal(await trigger.locator('img').evaluate(async img => { await img.decode(); return img.naturalWidth; }), 128);
+  await trigger.click();
+  await first.click();
+  await trigger.locator(fox).evaluate(img => img.decode());
+  assert.equal(await page.evaluate(() => window.brokenAvatarErrors), initialErrors, 'reselecting must not retry the broken image');
+  await trigger.click();
+  const other = page.getByRole('option', { name: '使用其他账号' });
+  assert.equal(await other.locator('img').count(), 0);
+  await other.click();
+  assert.equal(await trigger.locator('img').count(), 0);
+  assert.equal(await page.locator('#licenseAccountName').isVisible(), true);
+});
+
+test('a labeled account select follows focus, replacement choices and its native form boundary', async t => {
+  const fixture = await startComponentPreviewServer({ parentHtml: `<!doctype html>
+    <link rel="stylesheet" href="/css/components/select-menu.css">
+    <form><fieldset><div id="field"><label for="account">Account</label><select id="account">
+      <option value="current">Current</option><option value="saved">Saved</option></select></div></fieldset>
+      <button type="button">Cancel</button></form>
+    <script type="module">
+      import { enhanceSelects } from '/js/shared/select-menu.js';
+      enhanceSelects();
+      document.querySelector('select').addEventListener('change', () => window.changes = (window.changes || 0) + 1);
+    </script>` });
+  const session = openBrowserSession();
+  t.after(async () => { await session.close(); await fixture.close(); });
+  const page = await session.newPage();
+  page.setDefaultTimeout(3000);
+  const url = `${fixture.origin}/preview-test-host`;
+  assert.equal((await fetch(url)).status, 200);
+  await page.goto(url);
+  const trigger = page.getByRole('button', { name: 'Account', exact: true });
+  const select = page.locator('#account');
+  const menu = page.getByRole('listbox');
+  const focused = locator => locator.evaluate(node => document.activeElement === node);
+  await trigger.waitFor();
+  await page.locator('label').click();
+  assert.ok(await focused(trigger), 'clicking the label must focus the visible control');
+  await page.keyboard.press('Space');
+  await select.evaluate(node => {
+    const stale = node.parentElement.querySelectorAll('[role=option]')[1];
+    node.replaceChildren(new Option('Current', 'current'), new Option('Replacement', 'replacement'));
+    stale.click();
+  });
+  assert.equal(await select.inputValue(), 'current', 'a pending click must not choose the account now at the same index');
+  await page.keyboard.press('End');
+  assert.ok(await focused(page.getByRole('option', { name: 'Replacement' })));
+  await page.keyboard.press('Escape');
+  assert.ok(await focused(trigger));
+  assert.equal(await page.evaluate(() => window.changes || 0), 0);
+
+  await select.evaluate(node => node.focus());
+  assert.ok(await focused(trigger), 'the form can focus the account picker through the native select');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  assert.ok(await focused(page.getByRole('button', { name: 'Cancel' })));
+  await trigger.click();
+  await select.evaluate(node => {
+    node.closest('fieldset').disabled = true;
+    node.parentElement.querySelectorAll('[role=option]')[1].click();
+  });
+  await menu.waitFor({ state: 'hidden' });
+  assert.ok(await trigger.isDisabled());
+  assert.equal(await select.inputValue(), 'current');
+  await page.locator('fieldset').evaluate(node => { node.disabled = false; });
+  await trigger.click();
+  await page.locator('#field').evaluate(node => { node.hidden = true; });
+  await menu.waitFor({ state: 'hidden' });
+  await select.evaluate(node => {
+    node.hidden = true;
+    node.closest('#field').hidden = false;
+  });
+  assert.equal(await trigger.isVisible(), false, 'a hidden select must not leave a trigger');
+  await select.evaluate(node => { node.hidden = false; });
+  await trigger.click();
+  await page.getByRole('option', { name: 'Replacement' }).click();
+  assert.equal(await select.inputValue(), 'replacement');
+  assert.equal(await page.evaluate(() => window.changes), 1);
+});
 
 test('hidden native choices stay out of search and keyboard selection while their saved value is retained', async t => {
   const fixture = await startComponentPreviewServer({ parentHtml: `<!doctype html>

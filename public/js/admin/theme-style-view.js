@@ -1,7 +1,5 @@
 import { componentField } from './component-preview-panel.js';
-import { theme } from '../shared/theme.js';
 import { normalizePersistedQueueStyle } from '../shared/queue-style-settings.js';
-import { renderPresetCards } from './theme-preset-cards.js';
 
 const ILLUSTRATED_QUEUE_STYLES = new Set(['storybook', 'neon-vinyl', 'cherry-ribbon', 'golden-lily']);
 const ILLUSTRATED_DEFAULT_LABELS = {
@@ -12,7 +10,6 @@ const ILLUSTRATED_DEFAULT_LABELS = {
 };
 
 export function setOverlayStyle(style, root = document, resourcePreset) {
-  const { classicThemePresets, classicPresetLabels, classicPresetSwatches } = theme;
   const nextStyle = normalizePersistedQueueStyle(style);
   const moonlit = resourcePreset === 'moonlit-queue';
   const fontArea = componentField(root, 'queueFontArea');
@@ -47,6 +44,5 @@ export function setOverlayStyle(style, root = document, resourcePreset) {
   } else {
     if (classicArea) classicArea.hidden = false;
     if (identityArea) identityArea.hidden = true;
-    renderPresetCards('classicPresets', classicThemePresets, classicPresetLabels, classicPresetSwatches, root);
   }
 }

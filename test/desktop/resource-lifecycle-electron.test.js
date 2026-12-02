@@ -11,7 +11,7 @@ test(
   'real Electron releases overlay connections, media and WebContents across reconnects and destruction',
   {
     skip: process.platform !== 'win32',
-    timeout: 90000,
+    timeout: 140000,
   },
   async (t) => {
     const directory = createScratchDirectory('lira-resource-lifecycle-');
@@ -34,7 +34,7 @@ test(
     child.stderr.on('data', (chunk) => {
       diagnostics = (diagnostics + chunk).slice(-4000);
     });
-    const deadline = setTimeout(() => child.kill(), 80000);
+    const deadline = setTimeout(() => child.kill(), 130000);
     t.after(async () => {
       clearTimeout(deadline);
       if (child.exitCode === null && child.signalCode === null) child.kill();

@@ -4,7 +4,7 @@
 
 本文档是数据库与数据目录的**单一事实来源**，集中说明数据目录布局、SQLite 六库表清单、DDL 要点、迁移版本与保留/清理策略；其他文档涉及存储细节时统一链接此处。
 
-**内部模块边界：** `database.js` 负责打开六个数据库、配置 PRAGMA 并向外提供连接句柄；`database-migrations.js` 维护原五库的 schema 与数据迁移顺序，并转发 [legacy-superchat-migration.js](../../../src/storage/legacy-superchat-migration.js) 的历史醒目留言跨库迁移（负责旧表读取、目标库事务、去重及成功后的旧表清理）。`dynamic-lottery-migrations.js` 维护抽奖库独立的迁移版本序列，表结构、业务事务与请求预算分别由 `dynamic-lottery-schema.js`、`dynamic-lottery-store.js`、`dynamic-lottery-budget-store.js` 负责；`database-maintenance.js` 负责清库、优化与关闭等维护操作。设置域由 `settings-store.js` 提供统一读写门面，`settings-defaults.js` 仅声明不可变默认值，`settings-migrations.js` 仅执行设置键迁移。上层不得绕过这些门面直接调用迁移或维护模块。
+**内部模块边界：** `database.js` 负责打开六个业务库与账号工作区使用的设备预算库、配置 PRAGMA 并向外提供连接句柄；`database-migrations.js` 维护原五库的 schema 与数据迁移顺序，并转发 [legacy-superchat-migration.js](../../../src/storage/legacy-superchat-migration.js) 的历史醒目留言跨库迁移（负责旧表读取、目标库事务、去重及成功后的旧表清理）。`dynamic-lottery-migrations.js` 维护抽奖库独立的迁移版本序列，表结构、业务事务与请求预算分别由 `dynamic-lottery-schema.js`、`dynamic-lottery-store.js`、`dynamic-lottery-budget-store.js` 负责；`database-maintenance.js` 负责清库、优化与关闭等维护操作。设置域由 `settings-store.js` 提供统一读写门面，`settings-defaults.js` 仅声明不可变默认值，`settings-migrations.js` 仅执行设置键迁移。上层不得绕过这些门面直接调用迁移或维护模块。
 
 单个数据库在 PRAGMA 初始化完成前由 `openSqliteDatabase` 管理，失败时关闭尚未登记的句柄并保留原错误。`createDatabases` 失败时清理此前已登记的数据库，全部成功后才把整组句柄交由服务器生命周期管理。抽奖库在原五库完成初始化后单独打开与迁移，失败时关闭新连接并返回 `lotteryDb: null`（由抽奖 runtime 禁用该功能，不影响点歌、礼物和播放启动）。关闭失败沿用 `closeDatabases` 的逐库警告并继续清理，不撤销已提交的初始化或迁移数据。
 
@@ -29,7 +29,8 @@ data/
 ├── gift-data.db               # 礼物库（gift_events + 保留快照 + 加班机三表）
 ├── music-data.db              # 播放器库（历史/队列态/收藏/歌单）
 ├── checkin-data.db            # 签到库（旧库只读兼容）
-├── lottery-data.db            # 动态抽奖任务、证据、冻结轮次、结果与请求预算
+├── lottery-data.db            # 动态抽奖任务、证据、冻结轮次与结果（旧布局还含请求预算）
+├── lottery-request-budget.db  # 账号工作区共用的设备请求预算，位于设备根
 ├── cache/                     # 可重建的业务缓存
 │   ├── overtime-gift-catalog-v2.json      # 官方金瓜子礼物与盲盒关系镜像
 │   ├── overtime-gift-assets-state-v2.json # 图片扫描完成状态
@@ -57,6 +58,7 @@ data/
 ├── doubao-auth/cookies.enc            # 豆包账号 Cookie 快照（safeStorage 加密）
 ├── license/                   # 设备授权资料与 safeStorage 加密私钥
 ├── opening-music/             # 用户上传音乐，经典舞台与像素卡带分别保存选择
+├── opening-character/         # 经典人物、像素头像、兔耳名牌与进度头的上传原件
 ├── scene-text-images/         # 文本框上传图片，保持原字节与持久保存
 ├── component-library/         # 本机组件素材、索引与待确认套装
 └── local-media-access.json    # 本地媒体文件允许清单
@@ -65,6 +67,14 @@ data/
 认证文件格式与生命周期见 [desktop/auth.md](../desktop/auth.md)；`logs/` 目录（`runtime/`、`errors/` 等）位于 `data/` 目录的**父目录**。豆包账号的加密 Cookie 快照位于 `dataDir/doubao-auth/cookies.enc`（加密不可用时仅用内存会话，不保存快照，详见 [auth.md §17](../desktop/auth.md#17-豆包个人账号)）；ChatGPT 订阅复用 `ai_configuration` 的私有键 `chatgptHostId` 与 `chatgptAccounts`（详见 [ai.md §4.5](ai.md#45-chatgpt-订阅与-kimi-api)）。大播放器外观属于默认会话的 `localStorage` 界面偏好，不写入 SQLite 设置或播放快照，见 [播放器外观](../frontend/playback.md#81-大播放器外观)。
 
 路径由 [data-paths.js](../../../src/shared/data-paths.js) 统一计算。桌面持有原数据根的单实例锁后，[data-directory-migration.js](../../../src/storage/data-directory-migration.js) 在 `ready` 前迁移已知浏览器文件与缓存；独立服务与礼物初始化脚本在使用缓存前执行相同缓存迁移。迁移采用落盘日志与同卷重命名，中断可续作，目标冲突、缺失条目、符号链接及活动服务均阻止迁移，未知文件保留原处。日志原子替换遇到 `EPERM` / `EBUSY` 时，仅对同一临时文件最多重试 4 次（累计等待 ≤ 500 ms），不重放数据移动；持续失败保留原日志并中止启动。`browser/` 包含登录与界面资料，不可当作缓存整目录清理，详见 [ADR-0016](../../architecture/adr/0016-separated-client-data-lifecycles.md)。
+
+### 本机账号头像
+
+账号头像保存在当前桌面工作区的 SQLite `settings.accountAvatar`。值为内置头像 ID（默认 `fox`），或本地居中裁好的 128 × 128 WebP data URL，含编码至多 32 KiB。选择器接受最大 8 MiB、长边至多 8192 像素且总像素至多 16,777,216 的 PNG、JPEG 和 WebP。[预设与存储校验](../../../public/js/shared/account-avatar.js)
+
+桌面端在工作区获得授权或头像提交成功后，将这个头像同步到本机账号列表中相同服务器源、相同 `streamerId` 的活动记录。登录页通过受限的 `license:list-accounts` 读取记住的用户名和头像。旧记录在该账号下次获授权前使用默认狐狸。忘记账号时一起移除列表里的缩略图，工作区的头像仍可在重新登录后使用。[桌面账号记录](../../../src/electron/license/desktop-accounts.js) · [登录页 IPC](../desktop/preload.md)
+
+如果 SQLite 已提交头像，但账号列表文件原子替换失败，桌面进程会在内存中保留已核实的头像。再次保存同一头像会重试。查询名单或正常关闭应用时，桌面端会核对原工作区的当前授权和活动记录，再用该值补写。退出账号或切换账号时，补写并入账号变更的同一次原子替换。若进程在补写前中断，下次授权该工作区时从 SQLite 重新同步。
 
 ### 本机通知偏好
 
@@ -111,6 +121,8 @@ data/
 
 [component-style-store.js](../../../src/storage/component-style-store.js) 负责设备本机 `dataDir/component-library/`（不写云设置或礼物库）。`index.json` 格式为 `{version:1, packages:[]}`，写入同目录随机临时文件后原子重命名替换；媒体保存为 `<包 UUID>/<SHA-256>.<扩展名>`，网页保存为 `<包 UUID>/web/<原相对路径>`。场景独立外观配置持有互斥的 `mediaStyle`、`resourceStyle` 或 `cssStyle` 快照；HTML 导入保存为 `browser` 配置（可选 `category` 记录原分类），浏览器地址沿用加密保存与模板脱敏契约。
 
+花环礼物样式的可选 `giftPreview` 存在样式库成员上。头像引用同包内的图片摘要文件名，随素材库备份与恢复。再次导入旧客户端曾读取的同一份 ZIP 时，导入器可按相同摘要补齐 `mediaStyle.giftFrameLayout`、作者提供的 `giftCaption` 和示例，沿用原样式 ID 与路径。已有场景快照通过重选样式采用新版排版。可编辑题词的外观存在安装样式的 `config.mediaStyle`，随素材库备份。桌面 `POST /api/component-styles/gift-trigger` 与授权画布外观接口按样式 ID 向既有 `giftFrameStyleTriggers` 合并开关和门槛。公开场景接收渲染外观与达标事件。
+
 索引格式保持 v1。`component-style-index.js` 在主索引提交后同步保存副本 `index.backup.json`（副本失败仅报告恢复能力降级，不回滚主提交；旧库首次读取自动补齐副本）。主索引缺失、损坏或结构无效时从有效副本恢复，损坏原件保留为 `index.damaged-<UUID>.json` 并在 `index.recovery.json` 记录恢复提示；两份均不可用时返回不可用错误而不重建空库；高于支持版本的索引拒绝读取，不用旧副本降级。每包 `package.json` 仅为导入快照，后续参数以索引及恢复副本为准。
 
 **索引缓存与只读快照**：
@@ -142,7 +154,7 @@ data/
 | 内容 | 触发及保留规则 | 归属模块 |
 | --- | --- | --- |
 | 文本框上传图片、开播音乐与角色素材 | 上传、清空选择或访问素材管理时检查，每个数据目录每小时至多一次；仅回收命名匹配、超过 30 天且无引用的文件。被引用文件每日至多刷新一次修改时间，`.tmp` 残留保留 24 小时；设置提交失败仅删本次未选中的新上传 | [uploaded-media-retention.js](../../../src/server/uploaded-media-retention.js)、[opening-service.js](../../../src/server/opening-service.js) |
-| 礼物图片 | 复用初始化完成后的完整目录检查，每小时至多一次；保护当前目录、历史 last-good 映射、全账号场景/素材配置、未保存预览、在途下载与近期文件。无引用生成文件 30 天后回收；总量超过 512 MiB 时额外淘汰至少 24 小时未用的最旧候选（受保护与近期文件可超预算，不牺牲离线回退）。索引不可读且已有图片时本次进程停止淘汰 | [remote-gift-image-cache.js](../../../src/bilibili/gift/remote-gift-image-cache.js)、[gift-catalog-initializer.js](../../../src/bilibili/gift/gift-catalog-initializer.js) |
+| 礼物图片 | 复用初始化完成后的完整目录检查，每小时至多一次；保护当前目录、历史 last-good 映射、全账号场景/素材配置、未保存预览、在途下载与近期文件。无引用生成文件 30 天后回收；总量超过 512 MiB 时额外淘汰至少 24 小时未用的最旧候选（受保护与近期文件可超预算，不牺牲离线回退）。旧设备公共图片清单缺失或截断时从缓存文件名重建并原子发布。工作区干净关闭时也原子发布其引用清单。索引不可读且已有图片时本次进程停止淘汰 | [remote-gift-image-cache.js](../../../src/bilibili/gift/remote-gift-image-cache.js)、[gift-catalog-initializer.js](../../../src/bilibili/gift/gift-catalog-initializer.js) |
 | 礼物缓存临时文件 | 缓存实例创建时回收超过 24 小时、符合原子写入命名的临时文件，不清理未知 `.tmp` | 同上 |
 | 公共资源下载残留 | 初始化或显式重试时清理超过 24 小时的临时文件与字体下载 ZIP；正式摘要文件、旧版本 URL 与旧字体兼容缓存保留 | [resource-library.js](../../../src/resources/resource-library.js) |
 | 音频组件 | 准备时检查 `.prepare-*` 和替换残留，目录及子项均超过 24 小时且无链接时回收。当前组件就绪后按[音频组件文件](#音频组件文件)回收闲置旧版。路由恢复记录独立保存 | [audio-component-files.js](../../../src/electron/audio-component-files.js) |
@@ -188,7 +200,7 @@ data/
 
 #### 歌库显式更新事务
 
-`songStore.applyImportUpdate(buildPlan)` 在单事务内读取完整歌曲与曲风，将稳定行对象交音乐域计划器重新校验预览，再执行计划的 INSERT/UPDATE（整份替换同时 DELETE 未列歌曲）。匹配歌曲保留 ID 与引用，删除歌曲先解除 `queue`/`requests` 的 `song_id` 关联并保留点歌文本；曲风目录、歌曲变更、引用解除与云同步待传快照同事务提交或回滚。`importRows`、`applyImportUpdate` 与 `replaceAll` 在单事务内按曲风名复用曲风行并复用预编译语句，批量入口不逐首回读已插入行。导入计数仅经实时响应返回，不再写入 `import_batches`；预览令牌含完整歌曲/曲风内容、时间戳与导入选项（见 [点歌资料规范](../../../specs/song-request-metadata.md)）。
+`songStore.applyImportUpdate(buildPlan)` 在单事务内读取完整歌曲与曲风，将稳定行对象交音乐域计划器重新校验预览，再复用这份曲风目录匹配或创建分类并执行计划的 INSERT/UPDATE。整份替换按未列歌曲的 ID 分批删除，每批最多 500 首，先解除 `queue`/`requests` 的 `song_id` 关联，再删除歌曲。匹配歌曲保留 ID 与引用，队列与点歌记录保留原有文本。曲风目录、歌曲变更、引用解除与云同步待传快照同事务提交或回滚。`importRows`、`applyImportUpdate` 与 `replaceAll` 在单事务内按曲风名复用曲风行并复用预编译语句，批量入口不逐首回读已插入行。导入计数仅经实时响应返回，不再写入 `import_batches`；预览令牌含完整歌曲/曲风内容、时间戳与导入选项（见 [点歌资料规范](../../../specs/song-request-metadata.md)）。
 
 #### 本地场景持久化
 
@@ -222,7 +234,7 @@ data/
 - **点歌汇总与自动清理（songDb v13 / v14）**：`requests` 保存 `stable_id`、`owner_scope`、`identity_type` 与 `fan_recorded`，普通点歌入队、更新档案歌曲汇总与标记已归档同事务提交（切号后延迟请求置空 `owner_scope` 并跳过归档、每日次数与冷却；队列终态删除不扣减已归档次数）。v13（[fan-song-migration.js](../../../src/storage/fan-song-migration.js)）将同档案规范化歌名/歌手的 `song` 合并为单条汇总（含 `count`、最近 3 个上海日期 `recentDates`、`dailyCounts` 与合并手记，规则见 [song-summary.js](../../../src/fans/song-summary.js)）；读写、导出与保留维护自动清理早于上海近 30 天的 `dailyCounts`。v14（[fan-roster-observation-migration.js](../../../src/storage/fan-roster-observation-migration.js)）通过可空 `roster_template_id` 对未修订自动名单观察做无损去重，编辑时在事务内展开。档案表不参与 `clearAllData`；自动恢复点每 scope 保留两份（[fan-snapshot-retention.js](../../../src/storage/fan-snapshot-retention.js)）。
 - **完整备份与替换**：
   - 导出 `lira-fan-profiles` v2 前先核对 [恢复容量与数量预算](../desktop/preload.md#5-粉丝档案-action-与-dto)（超限不生成文件，内部自动恢复点不受外部预算限制），导入兼容 v1 并转换逐次歌曲为汇总。
-  - 歌曲 `data.mergedRecordIds?: string[]` 保留被吸收汇总的稳定 ID。压缩 v1 逐次记录时，每组以现有记录 ID 为代表，另存归属范围、原档案与规范化歌名/歌手的组标记，以及与代表不同的最早记录 ID。还有其他记录时加存排序后 ID 集合的摘要。常规点歌只更新汇总。`merges[].songsTracked: true` 表示合并时保留了汇总身份，后续合并继承双方历史。旧合并的 `sourceId` / `mergedAt` 仍用于兼容判断。上述凭据均复用现有 JSON。整组覆盖、部分重叠及旧资料的恢复规则见[粉丝档案持久化契约](../../../specs/fan-profiles.md#持久化契约)。
+  - 歌曲汇总在可选字段 `data.contributionVersion` 保存当前贡献版本，新增点歌时更新。旧版无版本汇总在首次更新时保留原汇总摘要。合并时 `data.mergedRecordIds` 保留被吸收汇总的稳定 ID、合并前的贡献摘要和已有凭据。压缩 v1 逐次记录时，每组以现有记录 ID 为代表，另存归属范围、原档案与规范化歌名/歌手的组标记，以及与代表不同的最早记录 ID。还有其他记录时加存排序后 ID 集合的摘要。`merges[].songsTracked: true` 表示合并时保留了汇总身份，后续合并继承双方历史。旧版 v2 恢复可以核对原汇总内容或合并前恢复点，证据不足时整笔回滚。上述凭据均复用现有 JSON。详见[粉丝档案持久化契约](../../../specs/fan-profiles.md#持久化契约)。
   - `keep` 按记录 ID、稳定来源键及歌曲合并身份保留本机内容与归属；备份中的屏蔽标记不改变现存本机档案的可见性，新导入档案仍接受其备份标记。`replace` 按备份恢复冲突档案及其记录归属，可新增屏蔽，但两种方式均不解除当前黑名单。预览字段见 [preload.md §5](../desktop/preload.md#5-粉丝档案-action-与-dto)。
   - 恢复前校验数据与预览摘要并保存恢复点；完整替换在单事务内先验导入集合与保留档案的身份唯一性，再经 `removeMany(scope, ids)` 分批删除批准替换的档案，仅清理一次无引用名单模板后写入新数据（支持档案间 UID 互换），失败连同恢复点创建与裁剪整体回滚；其他账号不受影响。
 
@@ -237,7 +249,9 @@ v2 的 [superchat-receipt-migration.js](../../../src/storage/superchat-receipt-m
 
 **SC 10 秒可撤销删除**：手动删除立即删除数据库行并写入防重 ID；`superchat-undo.js` 仅在内存中保存当前 10 秒批次的原记录。`superchat-store.restoreDeleted()` 在单事务内恢复原 ID、正文、处理状态与时间，同时移除该批次的防重 ID（任意一行失败整批回滚）。仅接受服务端捕获且未过期的批次，平台撤回与整库清空不可通过此路径恢复，无新增表或持久化格式。
 
-历史数据由 `migrateLegacySuperChatsToDedicatedDatabase` 从 `songDb` 旧表迁入后删源表（[legacy-superchat-migration.js](../../../src/storage/legacy-superchat-migration.js)）：有平台 ID 按平台 ID 与撤回凭证去重，无平台 ID 按 UID、正文、创建时间与规范化金额去重；目标事务失败时保留源表。
+历史歌曲库的 `super_chats` 按旧 `id` 顺序迁入。有平台 ID 的留言按平台 ID 与撤回凭证去重。无平台 ID 但有创建时间的留言按 UID、正文、创建时间与规范化金额去重。
+
+无平台 ID 的有效行均按来源表和旧行主键登记复制凭据。有创建时间且内容已匹配的行也登记。源表暂时无法删除时，下一次迁移跳过已处理行，保留用户在目标库中的删除。迁移持有歌曲库写锁，用带随机标识的空索引标记这张旧表。目标事务一起提交留言和临时复制凭据 `legacy_super_chat_copies`，只补缺失的时间。删源表遇锁后可重试，两条同内容的旧行各保留一次。目标事务失败时整批回滚并保留源记录。删源表时索引随表移除，歌曲库在同一事务留下含来源标识的 `legacy_super_chat_copy_cleanup` 标记。下次启动优先完成这个来源的凭据回收，其他待重试来源的凭据继续保留。旧版已经写入且缺少来源凭据的历史留言保持原样。[迁移实现](../../../src/storage/legacy-superchat-migration.js)
 
 ### 3.3 `gift-data.db`（礼物库，17 表，含 §9 礼物保留表）
 
@@ -296,7 +310,7 @@ v2 的 [superchat-receipt-migration.js](../../../src/storage/superchat-receipt-m
 
 抽奖库仅存最小业务证据，不存 Cookie、认证头或完整上游响应。`dynamic-lottery-store.js` 管理分页证据与游标的 `BEGIN IMMEDIATE` 事务；`dynamic-lottery-budget-store.js` 复用三条预编译语句，在请求出站前同事务预留本机与账号预算。`dynamic-lottery-draw-store.js` 读取完整冻结顺序时，按当前 order ID 与 `order_json` 原文复用解析结果。逐候选的 `recordCheck({includeOrder: false})` 在同一事务中从 SQLite 取游标处的 UID 和名单长度，核对后原子推进授奖与游标。读取进度和结果时，整份顺序留在 SQLite 内。
 
-抽奖私有 `streamer_id`、创建回执与账号预算 scope 使用主进程派生的服务器 origin + 账号编号 namespace（算法见 [auth.md §14](../desktop/auth.md#14-动态抽奖专用账号)），本机预算仍按整台安装共享；旧无 origin 数据保留，不自动映射。
+抽奖私有 `streamer_id`、创建回执与账号预算 scope 使用主进程派生的服务器 origin + 账号编号 namespace（算法见 [auth.md §14](../desktop/auth.md#14-动态抽奖专用账号)），本机预算按整台安装共享。账号工作区在设备根 `lottery-request-budget.db` 的同一事务内预留 `local` 和对应账号的预算。首次打开时，[设备预算迁移](../../../src/storage/device-lottery-budget.js) 在设备锁内只读采集旧设备库和已有工作区的预算表，合并各自的本机请求和冷却。已有账号工作区的计数与解除冷却记录优先于设备根的历史副本。迁移与版本记录一起提交。v2 分别保存人工暂停原因和最早请求时间。升级已有 v1 时，从保留的旧库补回最晚的本机冷却截止，保留设备和账号的累计额度。恢复或新建任务时仍须等到原截止。预算不可用时仅暂停抽奖。旧无 origin 数据保留原键。
 
 - **历史清理**：创建新活动时在同事务调用 [dynamic-lottery-retention.js](../../../src/storage/dynamic-lottery-retention.js) 清理同 namespace 已完成或候选耗尽的旧活动及其级联数据（创建失败回滚）；runtime 首次取得或切换可信 scope 时按登记顺序（SQLite rowid）保留最新活动结果并清理其他已结束活动（暂停活动保留）。旧创建请求保留 `create-retired` 回执（同参数重试返回 `LOTTERY_TASK_CLEARED`，不同参数报冲突）。原五库清理入口不覆盖抽奖库，抽奖历史由活动生命周期维护，请求预算独立保留。
 - **结果展示（v2）**：抽奖库 v2 追加可空 `lottery_evidence.display_name TEXT`（≤256 字符，旧行保持 `NULL`，不回源补查）；中奖结果通过 round 的 scan 与 member 的 `source`/`recordId`/`uid` 精准读取对应昵称与评论（前端缺失昵称时回退 UID）。
@@ -316,6 +330,7 @@ v2 的 [superchat-receipt-migration.js](../../../src/storage/superchat-receipt-m
 | `musicDb` | `music_db` | v1 | 基线 |
 | `checkinDb` | `checkin_db` | v1 | 基线 |
 | `lotteryDb` | `lottery_db` | v1–v2 | v1 建九张抽奖业务表与唯一/查询索引；v2 为 `lottery_evidence` 增可空 `display_name TEXT`（独立失败边界，不加入原五库事务） |
+| `lotteryBudgetDb` | `device_lottery_budget` | v1–v2 | 账号工作区共享的设备预算。一次性纳入旧设备和已有工作区的预算行，失败时仅暂停动态抽奖 |
 
 初始化固定按序执行：五库只读版本准入 → 打开可写连接设 PRAGMA → 基础表 DDL → 不可变迁移 → 依赖迁移列的索引 DDL → 历史 SC 搬迁（任一步失败关闭全部已开句柄）；抽奖库在自身可选边界内执行同样只读准入。版本通过管理接口 `GET /api/database/stats` 或已授权 `GET /api/health` 的 `schemaVersions` 查看，不进入 `/api/state` 或 WS 业务快照。
 
@@ -413,13 +428,13 @@ Phase 1 失败且全部事务回滚成功时，仅解除本次请求取得的暂
 | --- | --- |
 | 直播间 | `roomId`、`danmakuMonitoringEnabled`、`giftMonitoringEnabled`、`enableBilibili`、`paused`、`queueLimit`、`userCooldownSeconds` |
 | 旧引导兼容 | `onboardingVersion`、`onboardingCompletedAt`、`onboardingSkippedOptional`（仅保留历史记录，当前引导见 [交互式引导](../frontend/interactive-tour.md)） |
-| 点歌规则与限制 | `onlyFromLibrary`、`allowDuplicate`、`allowCompactRequest`（历史默认键）、`guardPriorityEnabled`（默认 `false`，按账号同步）、`scSongRequestEnabled`（默认 `true`，按账号同步）、`songRequestCancelEnabled`（默认 `true`，按账号同步）、`songRequestMatchMode`（`unique`/`prefix`，按账号同步）、`songRequestRequireSpace`（控制点歌指令是否必须带空格，默认 `false`，按账号同步）、`songCooldownMode`/`songCooldownValue`（按账号同步，入队时间仅存本机）、`userQueueLimit`、`userCooldown*`、`userDaily*`、`songRequestMinMedalLevel`、`songRequestGuardLevel`、`songRequestGuardMedalBypass`、`songRequestUserBlacklist`（JSON 文本，按账号同步）、`songRequestBlacklist`（本机）、`queueRequestRequesterColor`/`queueRequestSongColor`（本机） |
+| 点歌规则与限制 | `onlyFromLibrary`、`allowDuplicate`、`allowCompactRequest`（历史默认键）、`guardPriorityEnabled`（默认 `false`，按账号同步）、`scSongRequestEnabled`（默认 `true`，按账号同步）、`songRequestCancelEnabled`（默认 `true`，按账号同步）、`songRequestNumberEnabled`（默认 `false`，按账号同步）、`songRequestMatchMode`（`unique`/`prefix`，按账号同步）、`songRequestRequireSpace`（控制点歌指令是否必须带空格，默认 `false`，按账号同步）、`songCooldownMode`/`songCooldownValue`（按账号同步，入队时间仅存本机）、`userQueueLimit`、`userCooldown*`、`userDaily*`、`songRequestMinMedalLevel`、`songRequestGuardLevel`、`songRequestGuardMedalBypass`、`songRequestUserBlacklist`（JSON 文本，按账号同步）、`songRequestBlacklist`（本机）、`queueRequestRequesterColor`/`queueRequestSongColor`（本机） |
 | 弹幕机器人 | `enableRandomTagReply`、`enableCheckinBot`、`enableFortuneBot`、`enableCustomReplyBot`、`checkinBlessings`、`fortunePool`、`customReplyRules` |
 | 礼物与特效 | `enableGiftSprint`、`giftSprintTargetRmb`、legacy `giftBlindBoxConfig`、云端私有 `giftBlindBoxCustomConfigV2`、`enableGiftNotification`、`giftEffectDanmakuEnabled`、`giftFrameEnabled`、`giftFrameThresholdRmb`、`giftFrameStyleTriggers`、`giftDrop*`、`giftSwing*`、`guardThanksAurora*`、`guardThanksClassic*`、`guardThanksNauticalEnabled`（旧 `guardThanksEnabled`/`TextMode`/`Style` 兼容保留；已撤销的 `giftFrameRibbon*` 与 `giftFrameTheme`/`MotionMode` 历史行原样保留但不参与运行） |
 | 滚动、字号与主题 | `scrollSeconds`、各队列风格独立的 `*QueueScrollMode`/`*Speed`/`*FontSize`/`*FontFamily`/`*FontWeight`/`*UseCustomTextColor`/`*TextColor`、`songBoard*`（歌单板用 `songBoardFontSize` 计算字号倍率，主题预设及其 v2 建库迁移仍收录旧键 `songBoardThemeFontScale`）、`themePrimary`/`Accent`/`Text`/`Background`/`Opacity`/`Radius`/`FontScale` 及迁移版本键 `*RangeVersion`/`queueStyleSettingsVersion` |
 | 叠加层与组件 | `danmakuOverlayStyle`、`danmakuFullscreenDurationSeconds`、`overlayQueueStyle`（遗留 `festival` 按 `identity` 处理）、`overlayLowPowerMode`、`backdropBlur`、`glowIntensity`、`overlayPin1-3`、`overlayRule1-6`、`heartBoxCollectionShowRewards`/`BackgroundStyle`、`liveRankingsRange`、`nowPlayingAppearance` |
 | 歌词与 WeSing | `desktopLyric*`、`advancedLyric*`、`weSingCachePath`、`weSingLyricOffsetMs` |
-| 开播动画 | `openingEnabled`、`openingTitle`/`Subtitle`/`Name`/`Footer`、`openingQuality`、`openingTrackMotion`、`openingShowNotes`/`Eq`、`openingAudio*`、`openingCharacter*`、`openingPixel*`（上传素材位于 `opening-music/`、`opening-character/`） |
+| 开播动画 | `openingEnabled`、`openingTitle`/`Subtitle`/`Name`/`Footer`、`openingQuality`、`openingTrackMotion`、`openingShowNotes`/`Eq`、`openingAudio*`、`openingCharacter*`、`openingPixel*`、`openingBunny*`（上传素材位于 `opening-music/`、`opening-character/`） |
 | 时钟 | `clockStyleOptions`、`clockStyleParameters`、`clockStyle`、`clockShowDate`/`Seconds`、`clockHourFormat`、`clockLabel`、`clockFlip*`、`clockMoonMode`/`IntervalSeconds`（供固定 `/clock` 浏览器源首帧读取） |
 | 投票与评分外观 | `interactionOverlayTitle`/`Hint`、`interactionRatingRules`、`interactionTextColor`/`BarColor`/`TrackColor`、`interactionOverallOpacity`、`interactionFontSize`、`interactionCornerRadius`、`interactionShowStatus`/`Participants`（旧 `interactionBackgroundColor`/`Opacity` 仅保留兼容；本机保存不同步，输入范围见 [api.md §2](api.md#2-设置域settings)） |
 | 保留期与更新 | `giftRawJsonRetentionDays`(30)、`giftEventRetentionDays`(0)、`requestRetentionDays`(0)、`superChatRetentionDays`(0)、`autoRetentionOnStartup`、`enableAutoUpdate` |
@@ -431,6 +446,7 @@ Phase 1 失败且全部事务回滚成功时，仅解除本次请求取得的暂
 - **心动收集与榜单**：`heartBoxCollectionShowRewards='true'`、`heartBoxCollectionBackgroundStyle='white'` 与 `liveRankingsRange='all'`（`all` 完整榜手动滚动 / `nearby` 附近名次，旧 `nearby/pageSize/pageSeconds` 兼容保留）均为本机显示设置，不同步云端，由 [scene-shared-appearance.js](../../../public/js/shared/scene-shared-appearance.js) 映射并复用场景校验（详见 [心动盲盒收集组件](../frontend/overlays.md#心动盲盒收集组件)）。
 - **歌曲信息外观**：`nowPlayingAppearance`（默认 `'{}'`，不同步云端）为本机外观 JSON，定义见 [now-playing-appearance.js](../../../public/js/shared/now-playing-appearance.js)，缺失或非法值回退默认黑胶横排；画布共享外观写回同一配置，保存逻辑见 [now-playing-settings.js](../../../src/server/now-playing-settings.js)。
 - **开播样式**：经典舞台沿用原键，像素卡带使用独立 `openingPixel*` 键（`openingPixelQuality='high'`、`openingPixelShowNotes='true'`、`openingPixelShowEq='true'`、`openingPixelAudioVolume='0.35'` 等），不覆盖经典配置；导入资源样式的公共参数由组件样式库维护。
+- 兔耳开播的 `openingBunny*` 设置保存宠物与名牌的选择、去绿幕开关、名牌中心位置、等比缩放和旋转。两个上传槽分别保存当前文件和显示名。内置的三张宠物图随安装提供。
 
 #### 歌词视觉设置
 
@@ -439,7 +455,8 @@ Phase 1 失败且全部事务回滚成功时，仅解除本次请求取得的暂
 - 基础歌词的「逐字跳动」使用布尔字符串 `desktopLyricWordBounceEnabled`，默认 `'true'`。切换逐字高亮方式会保留这个选择。
 - **基础歌词颜色与显隐**：已唱颜色 `desktopLyricSungColor`（默认 `''` 跟随高亮色，支持十六进制及 Alpha），未唱颜色复用 `desktopLyricTextColor`（默认 `#000000`），整体不透明度复用 `desktopLyricOpacity`；`desktopLyricShowTranslation` 与 `desktopLyricShowRoma` 默认 `'true'`。
 - **基础排版**：`desktopLyricLineHeight` 默认 `'1.4'`（1–2），`desktopLyricLineGap` 默认 `'24'`（0–120 整数像素），翻译/罗马音缩放 `desktopLyricTranslationScale` 默认 `'0.65'`（0.4–1）；管理页预览宽高另存 `localStorage`（见 [歌词输出与预览](../frontend/overlays.md#6-直播歌词页lyrics)）。
-- **高级歌词开关与编排**：`desktopLyricEnabled='true'`、`advancedLyricEnabled='false'` 为独立开关；高级输出仅显示当前句，`advancedLyricHideUnsung='true'`、`advancedLyricWordProgress='false'` 随命名搭配保存（旧 `advancedLyricShowNextLine` 保留布尔兼容，默认 `'false'`，渲染不使用）；`advancedLyricLayout` 默认 `'phrase-flow'`（目录见 [advanced-lyric-catalog.js](../../../public/js/shared/advanced-lyric-catalog.js)），完整编排复用 `advancedLyricMotionDuration`/`Amount`。视觉类型与校验统一定义于 [advanced-lyric-appearance.js](../../../public/js/shared/advanced-lyric-appearance.js)，排版/入场轮换序列至多 12 项逗号去重，非法值整批拒绝。
+- **高级歌词开关与编排**：`desktopLyricEnabled='true'`、`advancedLyricEnabled='false'` 为独立开关；高级输出默认围绕当前句，半圆时计可选择按整句显示相邻行。`advancedLyricHideUnsung='true'`、`advancedLyricWordProgress='false'` 随命名搭配保存（旧 `advancedLyricShowNextLine` 保留布尔兼容，默认 `'false'`，渲染不使用）；`advancedLyricLayout` 默认 `'phrase-flow'`（目录见 [advanced-lyric-catalog.js](../../../public/js/shared/advanced-lyric-catalog.js)），完整编排复用 `advancedLyricMotionDuration`/`Amount`。视觉类型与校验统一定义于 [advanced-lyric-appearance.js](../../../public/js/shared/advanced-lyric-appearance.js)，排版/入场轮换序列至多 12 项逗号去重，非法值整批拒绝。
+- **半圆时计**：`advancedLyricDialAdvance` 为 `phrase`（默认，按词组）或 `line`（按整句）。内置时计搭配选择 `line`。`advancedLyricDialRadius` 默认 `42`，范围为 `28`–`50` 的整数，单位为构图区短边的百分比。
 - **高级字体与字效细调（均以 `advancedLyric` 为前缀）**：
 
 | 字段后缀 | 默认值 | 范围与语义 |
@@ -447,6 +464,8 @@ Phase 1 失败且全部事务回滚成功时，仅解除本次请求取得的暂
 | `FontStyle` | `normal` | `normal` / `italic` |
 | `LetterSpacing` | `0` | −0.05–0.6em，步长 0.01 |
 | `LineHeight` | `1.2` | 0.9–1.8，步长 0.05；词组换行行距倍数，参与适配测量 |
+| `TranslationScale` | `1` | 0.6–1.6，步长 0.05，各编排原有译文字号的倍率 |
+| `SubtitleGap` | `1` | 0–3，步长 0.1，双语字幕原文与译文间距的倍率 |
 | `HighlightOpacity` | `1` | 0–1，步长 0.05；演唱填色浓度，0 仍保留逐字动作与时间 |
 | `ShadowColor` | `#00000085` | 投影颜色及 Alpha（6/8 位十六进制） |
 | `ShadowDistance` | `1` | 0–8，步长 0.25；原投影距离倍数 |
@@ -519,6 +538,35 @@ Phase 1 失败且全部事务回滚成功时，仅解除本次请求取得的暂
 - **设置待上传快照与基线门禁**：[cloud-settings-sync-store.js](../../../src/storage/cloud-settings-sync-store.js) 维护私有键 `cloudSettingsSyncPending:<accountKey SHA-256>`（同步白名单由 [cloud-settings.js](../../../src/shared/cloud-settings.js) 定义，不含 Cookie、设备凭据或礼物互动意图），`setSettings` 同事务写入；云端应用与待传恢复传 `{ syncPending: false, accountKey }` 防上传回声。私有键 `cloudSettingsAccountKey` 标记同步设置基线归属，切换账号清空房间时同事务置空该标记；未就绪时修改同步字段抛 `CLOUD_SETTINGS_NOT_READY` 回滚整批修改（本机设置仍可修改），待云端/待传快照原子提交后解除门禁。菜单通知在未就绪时被门禁拒绝会清除临时 dirty，待基线恢复后按菜单签名补传。跨账号接纳旧监控快照时，缺失的 `danmakuMonitoringEnabled`/`giftMonitoringEnabled` 从传入 `enableBilibili` 补齐（显式通道优先）。
 - **确认与引用保留**：所有上述私有键均不进入 `getSettings()`、defaults、HTTP/WS 或 Device 快照。设置与歌曲上传确认仅删除同账号且同 `mutationId` 的待传记录；重启或切回账号优先恢复并上传该账号待传快照。同账号且内容相同时保留队列/历史歌曲引用，跨账号应用时即便内容相同亦解除旧引用。
 
+### 8.1 旧设备数据导入账号工作区
+
+桌面主进程验证目标账号、持有设备锁并停止旧后端后，在打开目标数据库或浏览器前调用同步函数 `prepareAccountWorkspace({ deviceDataDir, workspaceDir, origin, streamerId, accountName, legacyIdentity, sceneSecretCodec, webFileReferences })`。`workspaceDir` 是 `account-workspaces/<SHA-256>/data`，摘要输入为 `JSON.stringify([origin, String(streamerId)])`。首次准备要求目标缺失或为空。后续打开会核对其中的账号完成标记。[迁移入口](../../../src/storage/account-workspace-migration.js)
+
+| 旧数据 | 可以自动恢复的依据 |
+| --- | --- |
+| 场景、画布、弹幕外观、输出尺寸、粉丝档案、歌曲冷却与每日额度 | 行的 `owner_scope` 或 `scope` 等于目标账号作用域。保留场景和档案 ID、修订、发布快照、已加密的来源凭据和浏览器地址。 |
+| 歌库、房间与同步设置 | `cloudSongAccountKey` 证明歌曲和引用曲风的归属，`cloudRoomAccountKey` 证明房间归属，`cloudSettingsAccountKey` 证明其余同步白名单字段的归属。待传修改另按账号键摘要恢复，保留 `mutationId` 及明确清空的快照。历史账号名须来自同源同主播的云归属标记或已核实的 `legacyIdentity`。若只剩摘要且缺少可核对的名字，需用主进程已验证的 `accountName` 重试。同一作用域更名后，唯一的待传内容对接到当前云键。存在多个不同的待传版本时，各自保留原键，当前云同步只读取与当前键完全匹配的版本。 |
+| 点歌队列和流水 | 流水自身须有目标归属。队列行须有关联流水，且全部流水都证明同一归属。只保留指向已恢复歌曲和队列的外键，保留流水原文和稳定 ID。随机历史须能与已恢复流水的原记录核对。 |
+| 私人上传 | 从该账号的草稿、发布快照和弹幕外观的结构化素材字段追踪文本框图片、开播媒体、样式素材和本地网页。保留原文件名并核验内容寻址素材的 SHA-256。桌面传入 `sceneSecretCodec` 复核场景来源令牌、解开已绑定的浏览器地址，由 `webFileReferences` 追踪静态网页依赖。可与素材索引对应的样式沿用原 ID 和账号快照参数，使用独立的恢复名称。同一成员有多份配置时优先采用修订号高的场景。普通文本中的路径和 UUID 不构成归属依据。 |
+| 礼物来源与动态抽奖 | 按已核实账号的 `gift-source-v2` 来源恢复许愿、调整和兼容版本的投影及游标。v22 起可复制的历史礼物以 `overtime_epoch=0` 迁入，加班机只补结新工作区当轮的礼物。v22 以前的礼物投影沿用原有云端重建流程。按 `lottery-v2` 账号作用域和父子外键恢复任务、证据、轮次、结果及该账号的请求预算。 |
+
+旧设备根是待核对资料的保留位置。没有可靠归属的共享队列和历史、私人歌单、加班机状态、未引用素材、第三方登录及旧 Chromium 资料继续保存在该根。即使只核实过一个账号，原设备身份也不能证明这些资料的历史所有者。各账号的活动、歌库和场景只在对应的已发布工作区中读写。设备预算库只持有调度用的计数和冷却。
+
+**升级后怎样核对和恢复**
+
+- **点歌歌库与点歌队列。** 在「点歌」查看歌名、曲风和排队顺序。旧 `queue` 行本身没有 scope，只要其关联 `requests.owner_scope` 全部指向当前主播，即可保留原队列 ID。歌曲也有同账号云基线时，队列保留原歌曲 ID，可继续完成点歌。流水混属、无归属或缺失时，队列原件留在设备根。核对歌曲可用本人保存的表格，在「点歌 → 歌单导入导出」导出当前歌库，将已确认的歌曲整理进完整 XLSX、CSV、TSV 或粘贴表格，点「下一步：检查歌单」。确认替换会删除完整表格中缺席的歌曲。需要继续播放已恢复的观众请求时，用点歌队列的「导入播放器」。[歌库和队列操作](../../../public/pages/admin/toolbox/usage-guide-song.html)
+- **播放器和本地音频。** `music-data.db` 的自建歌单、收藏、最近播放和 `client_id=default` 的队列快照没有 LIRA 账号标识。曲目上的 `songRequestKey` 只对应一次点歌，整张播放列表还可以含其他人的本地文件路径。此类资料留在设备根，当前界面没有从旧共享库按账号恢复它们的入口。按本人确认的曲目重新入队，本机音频重新选文件。QQ 音乐、网易云音乐的平台歌单在「播放」页选择平台并登录后读取。[播放器操作](../../../public/pages/admin/toolbox/usage-guide-playback.html)
+- **组件、图片和音频包。** 在「组件」预览已恢复的场景及附件。混合套装只取账号场景实际使用的成员和静态依赖。其余成员、运行时拼出的文件名、无引用的独立包及可变的共享参数留在旧 `component-library/`。有本人专用备份时，在「组件 → 素材管理 → 从备份恢复为副本」核对清单、恢复副本、预览后保存应用。混合备份先由资料所有者核对整份内容。也可重新导入已确认的作者 ZIP，再选择本人持有的原始音频或图片。只有旧目录时，由资料持有人在独立备份副本中核对所需文件后按素材类型重新导入。[素材与场景恢复](../../../public/pages/admin/toolbox/usage-guide-reference.html#ug-material-backup)
+- **第三方登录。** B 站绑定由当前 LIRA 账号的云同步恢复。迁移按原账号键恢复 `cloudBilibiliLogoutPending` 的 `mutationId`，当前键的待退出意图继续交给云同步处理。需要重新授权时，到「点歌 → 账号登录」扫码。QQ 音乐、网易云音乐在「播放」页分别登录，豆包在 AI 助手中选「豆包（账号登录·实验性）」后扫码。原 Chromium 分区、Cookie、本地媒体允许清单和 API Key 留在旧设备资料中。授权和媒体访问通过目标工作区的正常入口重新建立。[B 站登录](../../../public/pages/admin/toolbox/usage-guide-getting-started.html#ug-connection) · [音乐平台登录](../../../public/pages/admin/toolbox/usage-guide-playback.html#ug-playback) · [豆包登录](../../../public/pages/admin/toolbox/usage-guide-ai.html)
+
+每次首次准备在设备级 `account-workspaces/.legacy-import-v1-<SHA-256>/` 中进行。已检查点的原库以只读不可变模式读取。存在 WAL 或回滚日志时，在设备锁内连同原库复制到私有暂存区，比较源文件状态，在副本上读取已提交事务或恢复热日志。目标库独立提交筛选后的行并检查外键，附件在发布前落盘。缺失必需附件、链接、未来数据库版本或写入失败会中止发布。进程中断后，下次准备会识别并回收该账号的暂存区。完成后用同卷重命名发布整个工作区，再次启动先按已验证身份推导目录，读取并校验 `.legacy-import-v1.json` 的归属、版本与完成信息，校验通过后才启动该工作区的后端。迁移只对已确认归属的旧歌库补做其来源版本尚未执行的首字母修正。恢复的素材包按实际选入的文件生成 `bytes` 和 `createdAt`，验证账号时也会为早期已完成的导入补齐包清单和索引。已回收、无引用的包保留索引记录。补修与库存读取相同的公开设置，私人待同步歌单中的备注不参与素材引用判定。清单在样式库根目录暂存，旧修复留下的临时文件在清单和索引写妥后移出素材包。已完成的旧歌库导入只校正仍与可核实来源相符的派生字段。旧来源暂不可读时允许进入已核实的工作区，下一次准备时重试。目标库写入失败时事务回滚。返回 `{ status, rows, files }`，其中 `status` 为 `prepared` 或 `already-prepared`，`rows` 记录各表的导入行数，`files` 记录去重后的附件数。[SQLite 读取与事务](../../../src/storage/account-workspace-migration-sqlite.js)
+
+**已导入歌库的首字母补修。** 源库和工作区的 `cloudSongAccountKey` 须指向同一服务源和主播，源库歌曲数须等于完成标记的 `rows.songs`。补修逐行核对歌曲 ID、歌名、歌手、非空创建时间及两个原分组值。v1–17 源库沿用 v18 的重算规则，v18–21 源库只校正旧 G/H 边界，例如把“哈罗”从 G 移到 H。目标事务只写 `name_initial` 和 `name_pinyin`，保留后续编辑的备注、价格和修改时间。来源或旧分组无法确认的歌曲保留当前值。首次导入或补查成功后，`.legacy-import-v1.json` 记录 `songInitialsVersion: 1`。补查抛错时保留旧标记，下次准备工作区可重试。[歌库补修](../../../src/storage/account-workspace-migration-songs.js)
+
+**6.4.3 降级与受控回退。** 桌面取得设备单例锁并检查旧后端已停止后，先运行 `migrateBrowserData`，随后在读取账号注册表之前同步调用 `prepareAccountWorkspaceDevice({ deviceDataDir })`。它复用原 `migrateCacheData` 完成旧缓存布局，并原子替换设备根 `.cache-layout-v1.json`。v2 记录内的 `previousBase64` 和 `previousSha256` 保存完成态 v1 记录的原始字节和校验值。这个步骤只升级布局记录。所有业务数据库及其 schema 版本、设备身份和逐账号迁移来源均保留原值。发布前中断，旧布局仍有效且新版会重试。发布后中断，6.4.3 即已受阻，新版会校验完成记录继续启动。[设备布局入口](../../../src/storage/account-workspace-migration-device.js)
+
+6.4.3 桌面入口会显示「启动失败」及 `Invalid migration journal`，然后以退出码 1 结束。该版本的独立后端也会在打开业务库前拒绝设备根。受控回退使用支持账号工作区和退出标记的版本。确需恢复旧单账号安装时，在独立位置还原已核实的升级前单账号备份，保留现用多账号根供继续恢复。支持人员可将上述 `previousBase64` 解码并核对 SHA-256，在这个独立副本中还原 v1 布局记录。原账号的退出状态和服务端授权须另行核对。混合旧数据不能据此认作一个账号的资料。[中断及回退回归](../../../test/storage/account-workspace-migration-device.test.js) · [6.4.3 标签与 Windows Electron 实测](../../../test/storage/account-workspace-migration-release.test.js)
+
 ## 9. 礼物账本完整投影
 
 `gift-projection-reset.js` 集中维护同步元数据重置字段，在调用方已有事务内清空 epoch/cursor/bootstrap/验证时间并递增代次（generation）；手动清理清除当前来源全部事件，重建仅清除 `cmd = 'LIRA_SERVER_GIFT'`。
@@ -540,7 +588,7 @@ Phase 1 失败且全部事务回滚成功时，仅解除本次请求取得的暂
   - giftDb v24 建立远端最近记录索引 `idx_gift_events_remote_recent`，覆盖 `source_id IS NOT NULL`、`total_price > 0`、`final` 的远端记录（不限 `status` 且不要求统计合格），使普通 `active` 与已发布快照 `active`/`retention-staged` 读取沿同一时间序取数而无需临时排序（仅加索引，不改写数据）。
   - giftDb v26 在同一迁移事务中重建上述两个最近记录索引，排序键均为 `(source_id, datetime(created_at, 'subsec') DESC, id DESC)`。本地索引沿用 `status='active'`、`total_price>0`、`detection_status='final'` 和 `gift_stats_eligible=1`。远端索引沿用 `source_id IS NOT NULL`、`total_price>0` 和 `detection_status='final'`。同一来源按 UTC 毫秒从新到旧，同一毫秒再按本机行 ID 倒序。旧账本、保留成员与游标按原值保存。
   - giftDb v18：`idx_gift_events_retained_time` / `idx_gift_events_retained_time_asc` 索引 `final`、`status IN ('active','retention-staged')`、`total_price > 0`、`num >= 1` 的记录，结合成员证明与 365 天边界实现连续时间序扫描。
-- **分页计数与统计预汇总**：`gift-query-store.js` 的 `readHistoryPage` 同事务读取总数与分页并按连接缓存最多 64 个筛选计数（以 `total_changes()`、`data_version`、`schema_version` 失效）。`readStatistics` 同读事务按原始礼物 ID、名称、北京时间桶与盲盒成本状态预汇总明细，并与活动 retention 日汇总合并供总计、身份排行与时间序列复用，不新增持久表或跨请求缓存。
+- **分页计数与统计预汇总**：`gift-query-store.js` 的 `readHistoryPage` 同事务读取总数与分页并按连接缓存最多 64 个筛选计数（以 `total_changes()`、`data_version`、`schema_version` 失效）。每个分页读事务只查一次当前来源的活动保留快照，条件版本、计数、增量与游标分段共用结果（含 `null`）。完整分页的保留期与明细覆盖范围也在该事务内计算，`unchanged` 和 `delta` 在查询覆盖范围前返回。独立读取说明的调用仍用 `getRetention`。`readStatistics` 同读事务按原始礼物 ID、名称、北京时间桶与盲盒成本状态预汇总明细，并与活动 retention 日汇总合并供总计、身份排行与时间序列复用，不新增持久表或跨请求缓存。
 - **冲刺与盲盒连接级聚合追踪（`gift-aggregate-changes.js`）**：
   - 按数据库连接建立 TEMP 单行计数与触发器，分别跟踪冲刺与盲盒的实际输入变化（无关的同步校验时间、投递标记或普通礼物写入不触发失效）。
   - 盲盒追踪覆盖有来源的历史 `final` 与 `retention-staged` 行（不依赖实时消费者资格），并在 `gift_retention_state.active_snapshot_id` 切换时失效；冲刺结转与本机盲盒归档各自推进所属计数。

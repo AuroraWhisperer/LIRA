@@ -4,6 +4,7 @@
 
 import { bindAudioAssistantSpeed } from '../features/audio-assistant-speed.js';
 import { getPlaybackOutput } from '../features/output-device.js';
+import { getPlaybackMediaLimit } from '../utils.js';
 
 export function createInitializer(deps) {
   const {
@@ -48,11 +49,14 @@ export function createInitializer(deps) {
     // 设置全屏播放器 seek 回调
     uiRenderer.getFullscreenPlayer().setSeekCallback(seekPlayback);
 
-    window.musicAPI?.onPrepareShutdown?.(async () => {
+    window.musicAPI?.onPrepareShutdown?.(async queryId => {
       try {
-        const [playbackSaved, weeklySaved] = await Promise.all([flushPlaybackStateForShutdown(), flushWeeklySchedule()]);
-        if (playbackSaved && weeklySaved) await window.musicAPI.confirmShutdownFlush();
-        else console.warn('[Shutdown] Renderer state was not saved.');
+        const [playbackSaved, weeklySaved] = await Promise.all([
+          flushPlaybackStateForShutdown({ sessionQuery: queryId !== undefined }),
+          flushWeeklySchedule(),
+        ]);
+        if (playbackSaved && weeklySaved) await window.musicAPI.confirmShutdownFlush(queryId);
+        else console.warn(`[Shutdown] Renderer flush incomplete (playbackSaved=${playbackSaved}, weeklySaved=${weeklySaved}).`);
       } catch (error) {
         console.warn('[Shutdown] Renderer state flush failed:', error.message || error);
       }
@@ -80,50 +84,51 @@ export function createInitializer(deps) {
     audio.addEventListener('ratechange', () => {
       updatePlaybackMediaSession();
       renderFullscreenPlayer();
-      syncPlaybackLyricWindow(true);
+      syncPlaybackLyricWindow('transport');
     });
     audio.addEventListener('loadedmetadata', () => {
       applyRestoredTime();
       const track = playbackState.current;
-      if (track && Number.isFinite(audio.duration)) {
+      if (track && Number.isFinite(audio.duration) && getPlaybackMediaLimit(track) === Infinity) {
         track.durationMs = Math.round(audio.duration * 1000);
       }
       renderPlayback();
       savePlaybackState();
-      syncPlaybackLyricWindow();
+      syncPlaybackLyricWindow('loadedmetadata');
     });
 
     audio.addEventListener('timeupdate', () => {
       notePlaybackProgress(audio);
       renderPlaybackProgress();
       savePlaybackState();
-      syncPlaybackLyricWindow();
+      syncPlaybackLyricWindow('timeupdate');
       renderFullscreenPlayer();
     });
 
     audio.addEventListener('play', () => {
       renderPlayback();
       updatePlaybackMediaSession();
-      syncPlaybackLyricWindow(true);
+      syncPlaybackLyricWindow('transport');
     });
 
     audio.addEventListener('pause', () => {
       renderPlayback();
       updatePlaybackMediaSession();
-      syncPlaybackLyricWindow(true);
+      syncPlaybackLyricWindow('transport');
       savePlaybackState();
     });
 
     audio.addEventListener('seeking', () => {
+      syncPlaybackLyricWindow('seeking');
       renderPlaybackProgress();
+      uiRenderer.getFullscreenPlayer().clearLyricCue();
       renderFullscreenPlayer();
-      syncPlaybackLyricWindow(true);
     });
 
     audio.addEventListener('seeked', () => {
       renderPlaybackProgress();
       renderFullscreenPlayer();
-      syncPlaybackLyricWindow(true);
+      syncPlaybackLyricWindow('seeked');
       savePlaybackState();
     });
 

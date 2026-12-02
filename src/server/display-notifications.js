@@ -143,9 +143,12 @@ function createDisplayNotifications({ getAccess, onActivity = () => {}, createEr
     }
   }
 
-  function dispose() {
+  function dispose({ revoke = false } = {}) {
     disposed = true;
-    for (const stream of streams) close(stream, true);
+    for (const stream of streams) {
+      if (revoke) write(stream, 'data: revoked\n\n');
+      close(stream, !revoke);
+    }
   }
 
   return { open, notify, dispose, hasConnections: () => streams.size > 0 };

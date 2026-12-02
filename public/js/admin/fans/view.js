@@ -97,19 +97,19 @@ function songSummary(record) {
     ${data.note ? `<p class="fan-muted">${html(data.note)}</p>` : ''}</article>`;
 }
 
-function recordRow(record) {
+function recordRow(record, actions = '') {
   const data = record.data;
   const title =
     record.kind === 'preference'
       ? `${data.sentiment === 'like' ? '喜欢' : '不喜欢'} ${data.label}`
       : data.body || data.name || data.label;
   return `<article class="fan-record"><div class="fan-record-top"><div class="fan-record-copy"><p class="fan-record-body">${html(title || '')}</p><span class="fan-muted fan-record-meta">${record.kind === 'anniversary' ? `${html(dateLabel(data.date))}${data.annual ? ' · 每年重复' : ''} · 记录于 ` : ''}${html(dateLabel(record.occurredAt))}${data.archived ? ' · 已收起' : ''}${data.pinned ? ' · 置顶' : ''}${data.completed ? ' · 已完成' : ''}</span></div>${button('edit-record', '编辑', `data-record-id="${attr(record.id)}"`)}</div>
-    ${data.note || data.reason ? `<p class="fan-muted">${html(data.note || data.reason)}</p>` : ''}</article>`;
+    ${data.note || data.reason ? `<p class="fan-muted">${html(data.note || data.reason)}</p>` : ''}${actions}</article>`;
 }
 
 function recordHistory(records, label, render = recordRow) {
   return records.length
-    ? `<details class="fan-history"><summary>${label}（${records.length}）</summary>${records.map(render).join('')}</details>`
+    ? `<details class="fan-history"><summary>${label}（${records.length}）</summary>${records.map(record => render(record)).join('')}</details>`
     : '';
 }
 
@@ -119,7 +119,7 @@ function journal(profile) {
     .filter((r) => !r.data.archived)
     .sort((a, b) => Number(Boolean(b.data.pinned)) - Number(Boolean(a.data.pinned)));
   return (
-    (active.map(recordRow).join('') ||
+    (active.map(record => recordRow(record)).join('') ||
       '<div class="fan-empty lira-content-state"><p>还没有手记，点击“记一笔”记录今天聊过的事。</p></div>') +
     recordHistory(
       notes.filter((r) => r.data.archived),
@@ -133,6 +133,7 @@ function overview(profile) {
   const topics = profile.records.filter((r) => r.kind === 'topic' && !r.data.archived).sort(pinnedFirst);
   const cautions = profile.records.filter((r) => r.kind === 'caution' && !r.data.archived).sort(pinnedFirst);
   const followups = profile.records.filter((r) => r.kind === 'followup' && !r.data.archived && !r.data.completed).sort(pinnedFirst);
+  const anniversaryReminders = new Map((profile.reminders || []).filter(r => r.recordId && r.actionable).map(r => [r.recordId, r]));
   const archived = profile.records.filter(
     (r) => ['topic', 'caution', 'followup', 'anniversary'].includes(r.kind) && (r.data.archived || r.data.completed),
   );
@@ -140,13 +141,13 @@ function overview(profile) {
     <dl class="fan-facts fan-basic-facts"><div><dt>生日</dt><dd>${html(profile.birthday ? `${profile.birthday.monthDay}${profile.birthday.calendar === 'lunar' ? `（农历${profile.birthday.leapMonth ? '闰月' : ''}）` : '（公历）'}` : '待补充')}</dd></div>
     <div><dt>星座</dt><dd>${html(profile.zodiacHint || '未知')}</dd></div><div><dt>MBTI</dt><dd>${html(profile.mbti || '未知')}${profile.mbtiNote ? ` · ${html(profile.mbtiNote)}` : ''}</dd></div>
     ${formerNames(profile)}</dl></section>
-    <section class="fan-section"><div class="fan-section-title"><h4>可以聊的话题</h4><div class="fan-actions">${button('new-topic', '添加话题')}${button('new-followup', '记一个约定')}</div></div>${topics.length ? topics.map(recordRow).join('') : '<p class="fan-muted">从一次聊天开始记录。</p>'}
-    ${profile.nextTopic ? `<p>下次想聊：${html(profile.nextTopic)}</p>` : ''}${followups.length ? `<div class="fan-followups"><h5>待办约定</h5>${followups.map(recordRow).join('')}</div>` : ''}</section>
-    <section class="fan-section fan-cautions"><details><summary>相处提醒${cautions.length ? ` · ${cautions.length} 条` : ''}</summary><p class="fan-muted">哪些话题不适合提起，仅自己可见。</p>${cautions.map(recordRow).join('')}${button('new-caution', '添加相处提醒')}</details></section>
+    <section class="fan-section"><div class="fan-section-title"><h4>可以聊的话题</h4><div class="fan-actions">${button('new-topic', '添加话题')}${button('new-followup', '记一个约定')}</div></div>${topics.length ? topics.map(record => recordRow(record)).join('') : '<p class="fan-muted">从一次聊天开始记录。</p>'}
+    ${profile.nextTopic ? `<p>下次想聊：${html(profile.nextTopic)}</p>` : ''}${followups.length ? `<div class="fan-followups"><h5>待办约定</h5>${followups.map(record => recordRow(record)).join('')}</div>` : ''}</section>
+    <section class="fan-section fan-cautions"><details><summary>相处提醒${cautions.length ? ` · ${cautions.length} 条` : ''}</summary><p class="fan-muted">哪些话题不适合提起，仅自己可见。</p>${cautions.map(record => recordRow(record)).join('')}${button('new-caution', '添加相处提醒')}</details></section>
     <section class="fan-section"><h4>个人备注</h4><p class="fan-prose${profile.notes ? '' : ' fan-muted'}">${html(profile.notes || '还没有备注。')}</p></section>
     <section class="fan-section"><div class="fan-section-title"><h4>纪念日</h4>${button('new-anniversary', '添加纪念日')}</div>${profile.records
       .filter((r) => r.kind === 'anniversary' && !r.data.archived)
-      .map(recordRow)
+      .map(record => recordRow(record, reminderActions(anniversaryReminders.get(record.id))))
       .join('')}</section>${recordHistory(archived, '已完成或收起的资料')}`;
 }
 
@@ -241,6 +242,14 @@ export function renderDetail(profile, tab = 'overview', apiToken = '') {
     <div class="fan-detail-content">${content}</div>`;
 }
 
+function reminderActions(reminder) {
+  if (!reminder) return '';
+  const labels = { handled: '已处理', snoozed: '稍后提醒', ignored: '忽略本次' };
+  const target = `data-profile-id="${attr(reminder.profileId)}" data-reminder-key="${attr(reminder.key)}"`;
+  return `<div class="fan-actions fan-reminder-actions">${Object.entries(labels).map(([state, label]) =>
+    button(`reminder-${state}`, label, `${state === 'handled' ? 'class="fan-reminder-done" ' : ''}${target}`)).join('')}</div>`;
+}
+
 export function renderReminders(items) {
   const names = {
     today: '今天',
@@ -263,7 +272,7 @@ export function renderReminders(items) {
       return `<section class="fan-reminder-group" data-reminder-group="${group}"><header class="fan-reminder-heading"><h3>${names[group]}</h3><span class="fan-reminder-count">${records.length} 项</span></header><div class="fan-reminder-list">${[...people.values()]
         .map((day) => {
           const first = day[0];
-          return `<article class="fan-reminder-person"><header class="fan-reminder-identity">${button('open-reminder', html(first.name), `class="fan-reminder-name" data-profile-id="${attr(first.profileId)}" title="打开档案" aria-label="打开 ${attr(first.name)} 的档案"`)}<time datetime="${attr(first.date || '')}">${html(dateLabel(first.date))}</time></header><div class="fan-reminder-items">${day.map((r) => `<div class="fan-reminder-row"><div class="fan-reminder-copy"><div class="fan-reminder-title"><strong>${html(r.title)}</strong>${r.predicted ? '<span class="fan-reminder-prediction">预计</span>' : ''}</div><p class="fan-muted">${html(r.basis || '')}${r.revisedBelowThreshold ? ' · 修订后未达标，处理历史保留' : ''}${r.status === 'snoozed' ? ` · 延至 ${html(r.until)}` : ''}${r.status === 'handled' ? ' · 已处理' : r.status === 'ignored' ? ' · 已忽略' : ''}</p></div>${group === 'history' ? '' : `<div class="fan-actions fan-reminder-actions">${['handled', 'snoozed', 'ignored'].map((state) => button(`reminder-${state}`, { handled: '已处理', snoozed: '稍后提醒', ignored: '忽略本次' }[state], `${state === 'handled' ? 'class="fan-reminder-done" ' : ''}data-profile-id="${attr(r.profileId)}" data-reminder-key="${attr(r.key)}"`)).join('')}</div>`}</div>`).join('')}</div></article>`;
+          return `<article class="fan-reminder-person"><header class="fan-reminder-identity">${button('open-reminder', html(first.name), `class="fan-reminder-name" data-profile-id="${attr(first.profileId)}" title="打开档案" aria-label="打开 ${attr(first.name)} 的档案"`)}<time datetime="${attr(first.date || '')}">${html(dateLabel(first.date))}</time></header><div class="fan-reminder-items">${day.map((r) => `<div class="fan-reminder-row"><div class="fan-reminder-copy"><div class="fan-reminder-title"><strong>${html(r.title)}</strong>${r.predicted ? '<span class="fan-reminder-prediction">预计</span>' : ''}</div><p class="fan-muted">${html(r.basis || '')}${r.revisedBelowThreshold ? ' · 修订后未达标，处理历史保留' : ''}${r.status === 'snoozed' ? ` · 延至 ${html(r.until)}` : ''}${r.status === 'handled' ? ' · 已处理' : r.status === 'ignored' ? ' · 已忽略' : ''}</p></div>${group === 'history' ? '' : reminderActions(r)}</div>`).join('')}</div></article>`;
         })
         .join('')}</div></section>`;
     })

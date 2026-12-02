@@ -35,7 +35,8 @@ export function createCanvasSharedAppearance({ model, request }) {
   function entryFor(item) {
     if (!item) return null;
     const config = item.appearance.config;
-    if (!request || !config || !(config.resourceStyle || !hasInstalledAppearance(config) && LOCAL_TYPES.includes(item.type))) return null;
+    if (!request || !config || !(config.resourceStyle || config.mediaStyle?.giftCaption
+      || !hasInstalledAppearance(config) && LOCAL_TYPES.includes(item.type))) return null;
     const key = sceneAppearanceKey(item.type, config);
     if (entries.has(key)) {
       const entry = entries.get(key);

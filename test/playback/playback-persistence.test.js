@@ -3,7 +3,7 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { createPlaybackApp, flushAsyncWork, track } = require('../helpers/playback-app');
+const { closestTarget, createPlaybackApp, flushAsyncWork, track } = require('../helpers/playback-app');
 
 test('a restored track accepts a seek before metadata and saves the latest position across reopen', async () => {
   const state = { current: track('song', 'Song'), currentTime: 37, selectedSource: 'qq', mode: 'sequence', volume: 0.75 };
@@ -62,6 +62,35 @@ test('previous before first playback clears a restored position without history'
   Object.assign(audio, { readyState: 1, duration: 180 });
   await app.emit('music-player', 'loadedmetadata');
   assert.equal(audio.currentTime, 0);
+});
+
+test('a KuGou preview with a full-length MP3 header keeps its playable range across restart', async () => {
+  const hash = 'AB'.repeat(16);
+  const recording = { ...track(`kugou:${hash}`, '试听录音'), source: 'kugou', sourceTrackId: hash, durationMs: 205000 };
+  const app = await createPlaybackApp({ current: recording, selectedSource: 'kugou', mode: 'sequence', volume: 0.75 }, {
+    resolveStream: () => ({ url: 'https://example.test/preview.mp3', trial: true, trialStartMs: 80000, trialEndMs: 140000 }),
+  });
+  await app.init();
+  await flushAsyncWork();
+  await app.emit('playbackPlayPause', 'click');
+  const audio = app.element('music-player');
+  Object.assign(audio, { readyState: 4, currentTime: 205.424, duration: 205.424 });
+  await app.emit('music-player', 'timeupdate');
+  assert.equal(Number(app.element('playbackSeek').max), 60);
+  assert.equal(app.element('playbackCurrentTime').textContent, '01:00');
+  await app.emit('playbackSeek', 'input', { target: { value: '110' } });
+  assert.equal(audio.currentTime, 60);
+  audio.currentTime = 25;
+  await app.emitPrepareShutdown();
+
+  const restored = await createPlaybackApp(app.ipcSavedState());
+  restored.element('music-player').readyState = 0;
+  await restored.init();
+  await flushAsyncWork();
+  assert.equal(Number(restored.element('playbackSeek').max), 60);
+  await restored.emit('playbackSeek', 'input', { target: { value: '150' } });
+  await restored.emitPrepareShutdown();
+  assert.equal(restored.ipcSavedState().currentTime, 60);
 });
 
 for (const { before, after, position, expected, legacy = false } of [
@@ -339,6 +368,54 @@ test('playback persistence retains the numeric QQ song ID', async () => {
   assert.equal(persisted.current.sourceSongType, 1);
   assert.equal(persisted.normalQueueTracks[0].sourceSongId, 107402287);
   assert.equal(persisted.normalQueueTracks[0].sourceSongType, 1);
+});
+
+test('a KuGou search recording replays from restored local history on the QQ tab', async () => {
+  const hash = '0123456789ABCDEF0123456789ABCDEF';
+  const searches = [];
+  const streams = [];
+  const options = {
+    homeAction: 'recent',
+    sourceTabs: ['kugou', 'qq'],
+    searchTracks({ platform }) {
+      searches.push(platform);
+      return [{ source: 'kugou', sourceTrackId: hash, title: '历史录音' }];
+    },
+    resolveStream(_count, { track }) {
+      streams.push([track.source, track.sourceTrackId]);
+      return { url: `https://example.test/${track.sourceTrackId}.mp3` };
+    },
+  };
+  const first = await createPlaybackApp({ selectedSource: 'kugou', mode: 'sequence', volume: 0.75,
+    normalQueue: [track('next', '下一首')], qualityPreferences: { kugou: 'lossless' } }, options);
+  await first.init();
+  await flushAsyncWork();
+  first.element('playbackSearchKeyword').value = '历史录音';
+  await first.emit('playbackSearchBtn', 'click');
+  await first.emit('playbackSearchResults', 'click', { target: closestTarget({
+    playbackSearchAction: 'play', playbackSearchIndex: '0',
+  }, 'playback-search-action') });
+  await flushAsyncWork();
+  await first.emit('source-tab-qq', 'click');
+  await first.emit('playbackNext', 'click');
+  await flushAsyncWork();
+  await first.emitPrepareShutdown();
+  const saved = first.ipcSavedState();
+  assert.equal(saved.qualityPreferences.kugou, 'standard');
+  assert.equal(saved.displayHistory[1].id, `kugou:${hash}`);
+  assert.equal(saved.displayHistory[1].sourceTrackId, hash);
+
+  const reopened = await createPlaybackApp(saved, { ...options, localState: null });
+  await reopened.init();
+  await flushAsyncWork();
+  await reopened.emitHomeAction();
+  await reopened.emit('playbackDrawerBody', 'click', {
+    target: closestTarget({ playbackHomeTrackRowIndex: '1' }, 'playback-home-track-row-index'),
+  });
+  await flushAsyncWork();
+  assert.deepEqual(searches, ['kugou']);
+  assert.deepEqual(streams, [['kugou', hash], ['qq', 'next'], ['kugou', hash]]);
+  assert.equal(reopened.savedState().current.id, `kugou:${hash}`);
 });
 
 test('cold start restores the server queue and playback progress without local storage', async () => {

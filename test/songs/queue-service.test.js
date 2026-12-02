@@ -269,6 +269,17 @@ test('cancelling by full title removes only the latest own matching song and lea
   assert.deepEqual(getQueueSnapshot(f.context).waiting.map((item) => item.id), [newer.id, other.id]);
 });
 
+test('a legacy unreadable time on a different title preserves the latest named history target', (t) => {
+  const f = requestFixture(t);
+  const latest = f.request({ message: '点歌甲', messageTimestamp: '2026-10-27T04:00:10Z' }).queueItem;
+  const pinned = { messageTimestamp: '2026-10-27T04:00:08Z', isPinned: true };
+  const undated = f.request({ message: '点歌乙', ...pinned }).queueItem;
+  f.db.songDb.prepare("UPDATE queue SET created_at = '' WHERE id = ?").run(undated.id);
+  f.request({ message: '点歌甲', ...pinned });
+  const result = f.request({ message: '取消点歌甲', source: 'history', messageTimestamp: '2026-10-27T04:00:12Z' });
+  assert.equal(result.queueItem.id, latest.id);
+});
+
 test('cancellation requires the same stable identity and never authorizes by nickname', (t) => {
   const f = requestFixture(t);
   const own = f.request({ userName: '同名观众' }).queueItem;
@@ -352,9 +363,21 @@ test('request results reach display snapshots once while ordinary messages and c
     assert.equal(snapshots[1].queue.requestResult.accepted, false);
     assert.ok(snapshots[1].queue.requestResult.reason, 'the message entry preserves its public rejection reason');
     assert.equal(snapshots[1].queue.waiting.length, 1, 'rejected requests do not enter the queue');
-    const rejectedId = snapshots[1].queue.requestResult.id;
     client.handlers.onMessage({ ...event, message: '普通聊天' });
     assert.equal(snapshots.length, 2, 'ordinary messages do not broadcast request results');
+    services.songs.save({ name: '泡沫' });
+    settingsStore.setSettings({ songRequestNumberEnabled: 'true', enableRandomTagReply: 'true' });
+    client.handlers.onMessage({ ...event, message: '数字点歌 2' });
+    client.handlers.onMessage({ ...event, message: '数字点歌 5001' });
+    assert.equal(snapshots.length, 2, 'numbers without a song do not broadcast pause feedback');
+    client.handlers.onMessage({ ...event, message: '数字点歌 1' });
+    assert.equal(snapshots.length, 3);
+    const numbered = snapshots[2];
+    assert.equal(numbered.reason, 'queue:request-result');
+    assert.equal(numbered.queue.requestResult.reason, snapshots[1].queue.requestResult.reason);
+    assert.equal(numbered.queue.requestResult.songName, '泡沫');
+    assert.equal(numbered.queue.waiting.length, 1);
+    const rejectedId = numbered.queue.requestResult.id;
     client.handlers.onMessage({ ...event, message: '取消点歌' });
     assert.equal(services.queue.getSnapshot().requestResult.id, rejectedId, 'cancellation keeps the previous request result');
     assert.equal(services.queue.getSnapshot().waiting.length, 0);
@@ -906,17 +929,18 @@ test('LIVE protects the first song from identity priority and every manual pin',
   handleQueueAction(f.context, 'pin', newest.id);
   assert.deepEqual(ids(), [live.id, newest.id, manual.id, governor.id]);
   assert.equal(getQueueSnapshot(f.context).waiting[0].is_live, true);
-  handleQueueAction(f.context, 'unlive', live.id);
-  assert.deepEqual(ids(), [newest.id, manual.id, governor.id, live.id]);
-  assert.equal(getQueueSnapshot(f.context).waiting.some((item) => item.is_live), false);
+  const released = handleQueueAction(f.context, 'unlive', live.id).waiting;
+  assert.deepEqual(released.map(item => item.id), [newest.id, manual.id, governor.id, live.id]);
+  assert.equal(released.some((item) => item.is_live), false);
   handleQueueAction(f.context, 'unpin', newest.id);
   assert.deepEqual(ids(), [manual.id, governor.id, live.id, newest.id]);
 });
 
 test('LIVE rejects a stale or invalid selection without changing the actual head', (t) => {
   const f = historyFixture(t);
-  const first = f.add();
   const second = f.add();
+  const first = f.add({ requesterGuardLevel: 1 });
+  f.settings.guardPriorityEnabled = 'true';
   const before = getQueueSnapshot(f.context);
   for (const id of [second.id, 999, null]) {
     assert.throws(() => handleQueueAction(f.context, 'live', id), { code: 'QUEUE_LIVE_NOT_FIRST' });

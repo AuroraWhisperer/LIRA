@@ -1,8 +1,20 @@
 import { prepareComponentPreviews } from './component-preview-registry.js';
 import { getActiveComponentPreview } from './component-preview-session.js';
 import { openComponentPreview } from './component-preview-dialog.js';
-import { COMPONENT_PREVIEW_DEFINITIONS } from './component-preview-definitions.js';
+import { COMPONENT_PREVIEW_DEFINITIONS, createInitialPreviewItem } from './component-preview-definitions.js';
 import { MAX_NON_TEXT_BOX_SCENE_ITEMS, validateSceneDocument } from './scene-template.js';
+import { componentStyleMedia, findComponentStyleItem } from '../shared/component-resource-style.js';
+
+export function openCanvasStyle(style, { previewData, reuseExisting = true } = {}) {
+  return openOrCreateCanvasItem({ type: style.type, previewData,
+    findItem: reuseExisting ? items => findComponentStyleItem(items, style) : undefined,
+    createItem(document, component) {
+      const media = componentStyleMedia(style.config);
+      return createInitialPreviewItem(component, document, { id: crypto.randomUUID(), name: style.name,
+        config: structuredClone(style.config), size: media && [media.width, media.height] });
+    },
+  });
+}
 
 export async function openOrCreateCanvasItem({ type, findItem, createItem, previewData }) {
   const entries = await prepareComponentPreviews();

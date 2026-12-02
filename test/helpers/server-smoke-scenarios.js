@@ -27,10 +27,12 @@ function postJson(connection, pathname, body) {
   });
 }
 
-function readInitialWebSocketSnapshot(connection) {
+function readInitialWebSocketSnapshot(connection, snapshot) {
   const { baseUrl, token } = connection;
   return new Promise((resolve, reject) => {
-    const wsUrl = `${baseUrl.replace(/^http/, 'ws')}/ws${token ? '?token=' + encodeURIComponent(token) : ''}`;
+    const wsUrl = new URL('/ws', baseUrl.replace(/^http/, 'ws'));
+    if (token) wsUrl.searchParams.set('token', token);
+    if (snapshot) wsUrl.searchParams.set('snapshot', snapshot);
     const socket = new WebSocket(wsUrl);
     const timeout = setTimeout(() => {
       socket.close();
@@ -123,8 +125,21 @@ async function assertSmokeLyrics(connection) {
     ],
   });
   assert.equal(publishedTimeline.lines.length, 2);
-  const timelineSnapshot = await readInitialWebSocketSnapshot(connection);
+  const paused = await postJson(connection, '/api/playback/lyric-state', {
+    ...publishedLyric, generation: 10, sequence: 1, currentMs: 9000, playing: false,
+  });
+  const raw = await requestJson(connection, '/api/state');
+  for (const lyric of [publishedTimeline, paused, raw.lyricTimeline, raw.lyricState]) {
+    assert.equal(Object.hasOwn(lyric, 'timelineGeneration'), false);
+  }
+  const hydrated = await requestJson(connection, '/api/state', { headers: { 'X-Lira-Snapshot': 'music-events-v1' } });
+  const timelineSnapshot = await readInitialWebSocketSnapshot(connection, 'music-events-v1');
   assert.equal(timelineSnapshot.state.lyricTimeline.lines[0].text, '出品：Smoke Studio');
+  const stamp = hydrated.lyricTimeline.timelineGeneration;
+  assert.ok(Number.isSafeInteger(stamp) && stamp > 0 && stamp < paused.generation);
+  assert.equal(hydrated.lyricState.timelineGeneration, stamp);
+  assert.equal(timelineSnapshot.state.lyricTimeline.timelineGeneration, stamp);
+  assert.equal(timelineSnapshot.state.lyricState.timelineGeneration, stamp);
 }
 
 async function assertSmokeSongsAndSettings(connection) {

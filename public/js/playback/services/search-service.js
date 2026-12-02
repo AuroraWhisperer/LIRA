@@ -13,7 +13,7 @@ export class SearchService {
     this.readJsonResponse = options.readJsonResponse || ((r) => r.json());
     this.toast = options.toast || (() => {});
     this.searchResults = [];
-    this.searchGeneration = 0;
+    this.pendingSearch = null;
   }
 
   /**
@@ -23,8 +23,8 @@ export class SearchService {
    * @returns {Promise<Array>} 搜索结果
    */
   async search(keyword, limit = 9) {
-    const generation = ++this.searchGeneration;
     if (!keyword || !keyword.trim()) {
+      this.pendingSearch = null;
       this.toast('请输入要搜索的歌名或歌手');
       return [];
     }
@@ -33,19 +33,29 @@ export class SearchService {
       throw new Error('State not initialized');
     }
 
+    const body = JSON.stringify({
+      platform: this.state.selectedSource,
+      keyword: keyword.trim(),
+      limit: Number(limit) || 9,
+    });
+    if (this.pendingSearch?.body === body) return this.pendingSearch.promise;
+
+    const request = { body };
+    this.pendingSearch = request;
+    request.promise = this.#fetchResults(request);
+    return request.promise;
+  }
+
+  async #fetchResults(request) {
     try {
       const response = await fetch('/api/music/search', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          platform: this.state.selectedSource,
-          keyword: keyword.trim(),
-          limit: Number(limit) || 9,
-        }),
+        body: request.body,
       });
 
       const payload = await this.readJsonResponse(response, '在线搜索失败');
-      if (generation !== this.searchGeneration) return [];
+      if (request !== this.pendingSearch) return [];
 
       assertApiResponse(response, payload, '在线搜索失败');
 
@@ -53,10 +63,12 @@ export class SearchService {
 
       return this.searchResults;
     } catch (error) {
-      if (generation !== this.searchGeneration) return [];
+      if (request !== this.pendingSearch) return [];
       this.searchResults = [];
       this.onError(error);
       throw error;
+    } finally {
+      if (request === this.pendingSearch) this.pendingSearch = null;
     }
   }
 
@@ -84,7 +96,7 @@ export class SearchService {
    * 清空搜索结果
    */
   clearResults() {
-    this.searchGeneration += 1;
+    this.pendingSearch = null;
     this.searchResults = [];
   }
 }

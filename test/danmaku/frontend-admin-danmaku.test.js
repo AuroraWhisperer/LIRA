@@ -322,21 +322,24 @@ test('opening a disconnected danmaku panel reconnects once and refreshes the sta
     .map(file => readAdminFragmentHtml(`pages/admin/toolbox/${file}`)).join('\n');
   const page = await createDanmakuPage(t, { connected: false }, html);
   await page.evaluate(async () => {
-    window.localStorage.setItem('admin.toolboxSelectedFeature', 'otherPerformanceFeature');
+    window.danmakuRequests.length = 0;
+    window.localStorage.setItem('admin.toolboxSelectedFeature', 'otherDanmakuFeature');
     window.other = (await import('/js/admin/toolbox-navigation.js')).other;
     window.other.initOtherPage({ danmakuTool: window.danmakuTool, reconnectBilibili: window.reconnectBilibili });
-    window.other.selectFeatureById('otherDanmakuFeature');
   });
+  assert.equal(await page.evaluate(() => window.danmakuRequests.length), 0);
+  await page.evaluate(() => document.getElementById('otherAssistantPage').classList.add('active'));
   await page.waitForFunction(() => document.getElementById('danmakuToolStatus').className === 'connection-good', null, {
     timeout: 2000,
   });
   assert.equal(await page.evaluate(() => window.reconnects), 1);
   assert.deepEqual(await page.evaluate(() => window.reconnectOptions), { silent: true });
-  assert.equal(await page.evaluate(() => window.danmakuRequests.length), 3);
+  assert.equal(await page.evaluate(() => window.danmakuRequests.length), 2);
   await page.evaluate(() => window.other.selectFeatureById('otherDanmakuFeature'));
-  await page.waitForFunction(() => window.danmakuRequests.length === 4, null, {
-    timeout: 2000,
-  });
+  assert.equal(await page.evaluate(() => window.danmakuRequests.length), 2);
+  await page.evaluate(() => window.other.selectFeatureById('otherPerformanceFeature'));
+  await page.evaluate(() => window.other.selectFeatureById('otherDanmakuFeature'));
+  await page.waitForFunction(() => window.danmakuRequests.length === 3);
   assert.equal(await page.evaluate(() => window.reconnects), 1);
 });
 

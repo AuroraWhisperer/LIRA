@@ -10,18 +10,18 @@ test('only a completed Bilibili login uploads cloud credentials', async (t) => {
   const fixture = createFixture({
     bilibiliAuth: {
       login: async () => result,
-      getAuthState: async () => ({ loggedIn: true, uid: 42 }),
-      getCookieHeader: async () => cookie,
+      getUploadCookie: async () => cookie,
     },
   });
   t.after(() => fixture.controller.dispose());
+  const credentialWrites = () => fixture.calls.filter(([op]) => op === 'push-bilibili' || op === 'clear-bilibili');
   await fixture.controller.start();
   await fixture.controller.loginBilibili();
   await fixture.controller.whenIdle();
-  assert.equal(fixture.calls.filter(([operation]) => operation === 'push-bilibili').length, 0);
+  assert.equal(credentialWrites().length, 0);
 
   result = { state: { loggedIn: true } };
   await fixture.controller.loginBilibili();
   await fixture.controller.whenIdle();
-  assert.deepEqual(fixture.calls.filter(([operation]) => operation === 'push-bilibili'), [['push-bilibili', cookie]]);
+  assert.deepEqual(credentialWrites(), [['push-bilibili', cookie]]);
 });

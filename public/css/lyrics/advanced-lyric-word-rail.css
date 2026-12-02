@@ -1,0 +1,26 @@
+.advanced-lyric-renderer[data-layout="word-rail"] .advanced-lyric-item[data-source="current"].is-word-rail .advanced-lyric-exit {
+  overflow-x: clip;
+  overflow-y: visible;
+}
+.is-word-rail.rail-before { --rail-left: transparent; }
+.is-word-rail.rail-after { --rail-right: transparent; }
+.is-word-rail:is(.rail-before, .rail-after) .advanced-lyric-exit {
+  mask-image: linear-gradient(90deg, var(--rail-left, black), black .4em, black calc(100% - .4em), var(--rail-right, black));
+}
+
+.advanced-lyric-renderer[data-layout="word-rail"] .advanced-lyric-item[data-source="current"].is-word-rail .advanced-lyric-text {
+  width: max-content;
+  margin-inline: auto;
+  padding: 0.2em 0.4em;
+  white-space: pre;
+  text-align: left;
+}
+
+/* A shaped run can contain the entire lyric. Let it wrap inside the same
+   width the host measures, preserving spaces and ordinary word boundaries. */
+.advanced-lyric-renderer[data-layout="word-rail"] .advanced-lyric-item[data-source="current"]:not(.is-word-rail)
+  :is(.advanced-lyric-word-run, .advanced-lyric-reveal, .advanced-lyric-glyph, .advanced-lyric-ink) {
+  max-inline-size: 100%;
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
+}

@@ -160,10 +160,11 @@ function scheduleStateRefresh() {
 function computeStateKey(nextState) {
   var queue = nextState.queue || {};
   var rawSettings = nextState.settings || {};
-  var settings = resolveQueueStyleSettings(rawSettings, normalizeQueueStyle(rawSettings.overlayQueueStyle));
+  var style = normalizeQueueStyle(rawSettings.overlayQueueStyle);
+  var settings = resolveQueueStyleSettings(rawSettings, style);
   var current = queue.current;
   var waiting = queue.waiting || [];
-  var superChats = nextState.superChats || [];
+  var superChats = style === 'identity' ? nextState.superChats || [] : [];
   var identity = settings.overlayQueueStyle !== 'classic';
   function itemKey(item) {
     if (!item) return null;

@@ -199,13 +199,19 @@ body.player-dock-expanded .song-workspace {
 }
 
 .queues-row .queue-panel .panel-body {
+  --queue-body-bg: color-mix(in srgb, var(--surface) 72%, var(--color-bg-tertiary));
+  --queue-block-inset: 6px;
+  --queue-inline-inset: 12px;
+  --queue-fade-depth: 16px;
+  position: relative;
   flex: 1 1 auto;
   min-height: 0;
   overflow: hidden;
   display: flex;
   max-height: none;
-  padding: 12px 0 12px 12px;
-  background: color-mix(in srgb, var(--surface) 72%, var(--color-bg-tertiary));
+  padding-block: var(--queue-block-inset);
+  padding-inline: var(--queue-inline-inset) 0;
+  background: var(--queue-body-bg);
 }
 
 /* 队列面板内复用 collapsible 动画，但高度由 flex 决定 */
@@ -232,6 +238,44 @@ body.player-dock-expanded .song-workspace {
   padding-right: 0;
   /* 将滚动条固定预留在右侧留白内，避免条目随溢出状态横移。 */
   scrollbar-gutter: stable;
+  container: queue-list / scroll-state;
+  scroll-timeline: --queue-scroll block;
+}
+
+/* 渐隐层定位在面板上，只覆盖可继续滚动一侧的条目，留出滚动条。 */
+.queues-row .queue-list::before,
+.queues-row .queue-list::after {
+  position: absolute;
+  z-index: 1;
+  inset-inline: var(--queue-inline-inset) var(--scrollbar-size);
+  height: var(--queue-fade-depth);
+  pointer-events: none;
+  animation: queue-edge-fade linear both;
+  animation-timeline: --queue-scroll;
+}
+
+@container queue-list scroll-state(scrollable: top) {
+  .queues-row .queue-list::before {
+    content: '';
+    top: var(--queue-block-inset);
+    background: linear-gradient(to bottom, var(--queue-body-bg), transparent);
+    animation-range: 0px var(--queue-fade-depth);
+  }
+}
+
+@container queue-list scroll-state(scrollable: bottom) {
+  .queues-row .queue-list::after {
+    content: '';
+    bottom: var(--queue-block-inset);
+    background: linear-gradient(to top, var(--queue-body-bg), transparent);
+    animation-direction: reverse;
+    animation-range: calc(100% - var(--queue-fade-depth)) 100%;
+  }
+}
+
+@keyframes queue-edge-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 .queues-row .queue-panel .queue-list::-webkit-scrollbar {

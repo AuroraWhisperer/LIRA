@@ -1,6 +1,6 @@
 # preload 桥与 IPC 全量注册表
 
-[preload.js](../../../src/electron/preload.js) 向渲染进程暴露 `playbackOutput`、`audioAssistant`、`plannerReminders`、`desktopNotifications`、`dailyBots`、`fanProfiles`、`giftExport`、`weeklySchedule`、`songAssistantDesktop`、`musicAPI`、`bilibiliAuth`、`dynamicLotteryAuth`、`guardExpiryAuth`、`liraLicense` 十四个命名空间。本文档是 IPC 通道、方向、载荷与 action 的**单一事实来源**；窗口生命周期见 [main.md](main.md)，更新状态见 [update.md](update.md)，登录与会话见 [auth.md](auth.md)。下表按 `invoke` 通道、主进程推送事件与复用通道内的 `action` 分别登记，不合并计数。
+[preload.js](../../../src/electron/preload.js) 向渲染进程暴露 `playbackOutput`、`audioAssistant`、`plannerReminders`、`desktopNotifications`、`dailyBots`、`fanProfiles`、`giftExport`、`weeklySchedule`、`floatingLyrics`、`songAssistantDesktop`、`musicAPI`、`bilibiliAuth`、`dynamicLotteryAuth`、`guardExpiryAuth`、`liraLicense` 十五个命名空间。本文档是 IPC 通道、方向、载荷与 action 的**单一事实来源**；窗口生命周期见 [main.md](main.md)，更新状态见 [update.md](update.md)，登录与会话见 [auth.md](auth.md)。下表按 `invoke` 通道、主进程推送事件与复用通道内的 `action` 分别登记，不合并计数。
 
 ## 1. 安全模型
 
@@ -14,11 +14,13 @@
 | [daily-bot-ipc.js](../../../src/electron/ipc/daily-bot-ipc.js) | 必须 | 必须 | `/`、`/admin`、`/settings` |
 | [planner-reminder-ipc.js](../../../src/electron/ipc/planner-reminder-ipc.js) | 必须 | 必须 | 仅 `/admin` |
 | [desktop-notifications-ipc.js](../../../src/electron/ipc/desktop-notifications-ipc.js) | 必须 | 必须 | 仅 `/admin` |
+| [floating-lyrics.js](../../../src/electron/floating-lyrics.js) 的管理页控制与发布 | 必须 | 必须 | 仅 `/admin`，另校验实际 frame 源、当前工作区授权和窗口所属代次 |
 | [weekly-schedule-ipc.js](../../../src/electron/ipc/weekly-schedule-ipc.js)：周表 PNG 导出（复用主窗口注册器） | 必须 | 必须 | `/`、`/admin`、`/settings`、`/songs` |
 | [fan-profile-ipc.js](../../../src/electron/ipc/fan-profile-ipc.js)、[gift-export-ipc.js](../../../src/electron/ipc/gift-export-ipc.js)（复用主窗口注册器） | 必须 | 必须 | `/`、`/admin`、`/settings`、`/songs` |
 | [guard-expiry-ipc.js](../../../src/electron/ipc/guard-expiry-ipc.js)：大航海到期同步 | 必须 | 必须 | `/`、`/admin`、`/settings`、`/songs` |
 | [dynamic-lottery-auth-ipc.js](../../../src/electron/ipc/dynamic-lottery-auth-ipc.js)、[gift-interaction-ipc.js](../../../src/electron/ipc/gift-interaction-ipc.js)（复用主窗口注册器） | 必须 | 必须 | `/`、`/admin`、`/settings`、`/songs` |
 | [license-ipc.js](../../../src/electron/ipc/license-ipc.js)：统一 `safeHandle`，含 [font-library-ipc.js](../../../src/electron/ipc/font-library-ipc.js) | 必须 | 必须 | 复用主窗口注册器：`/`、`/admin`、`/settings`、`/songs`、`/license`；字体重试另要求已授权 |
+| [license-ipc.js](../../../src/electron/ipc/license-ipc.js) 的账号选择和注册 | 必须 | 必须 | 列表、登录、注册、忘记和取消仅 `/license`；切换和退出仅已授权的 `/`、`/admin`、`/settings` |
 
 非法来源返回 `{ok:false,error:'IPC_SOURCE_INVALID'}`；授权注册器通过共享拒绝回调额外保留脱敏 `state`。`/license` 用于首次激活、状态与初始化进度读取；同源子 frame 与其他同源页面不能通过授权来源检查。来源校验不替代远端授权，具体操作仍受 `LicenseManager` 的授权与代次约束。当前主窗口匹配同时限定实际 Chromium `session`，渲染进程不能指定分区。
 
@@ -60,7 +62,7 @@
 
 ### 2.2 musicAPI 与 bilibiliAuth
 
-归属模块：[music-ipc.js](../../../src/electron/ipc/music-ipc.js)、[bilibili-ipc.js](../../../src/electron/ipc/bilibili-ipc.js)，会话任务由 [desktop-auth-controller.js](../../../src/electron/desktop-auth-controller.js) 串行化与取消。音乐平台字符串经 `trim` / 转小写后仅接受 `qq` / `netease`，无效平台直接 reject；健康查询允许省略平台以查询全部。
+归属模块：[music-ipc.js](../../../src/electron/ipc/music-ipc.js)、[bilibili-ipc.js](../../../src/electron/ipc/bilibili-ipc.js)，会话任务由 [desktop-auth-controller.js](../../../src/electron/desktop-auth-controller.js) 串行化与取消。音乐平台字符串经 `trim` / 转小写后仅接受 `qq` / `netease` / `kugou`，无效平台直接 reject；健康查询允许省略平台以查询全部。
 
 | 通道 | 桥方法与输入 | 成功返回 / 特殊约束 |
 | --- | --- | --- |
@@ -74,7 +76,7 @@
 | `music:select-wesing-cache` | `musicAPI.selectWeSingCacheDirectory()` | `{ok:true,canceled,path}`；取消时 `path=''`，选目录不等于保存配置 |
 | `music:resolve-local-media-urls` | `musicAPI.resolveLocalMediaUrls(paths)`，字符串数组（非数组按 `[]`） | `{results:{[path]:{ok:true,url} 或 {ok:false,reason}}}`；`reason` 为 `missing` / `not-allowed` / `error`，URL 为 `local-media://media/<base64url>` |
 | `playback:save-state` | `musicAPI.savePlaybackState(clientId,payload)` → `{clientId,payload}` | `{saved:true,bytes}`（`bytes` 为 JSON 文本的 `String.length`）或 `{saved:false,reason:'stale-snapshot'}`；异常为 `{ok:false,error}`，运行时未就绪返回 `{ok:false,error:'Playback store not available'}`；缺省 `clientId='default'`、`payload={}`，快照格式见 [播放文档](../frontend/playback.md) |
-| `playback:flush-ack` | `musicAPI.confirmShutdownFlush()` | `{ok:true}`，确认当前退出冲刷 |
+| `playback:flush-ack` | `musicAPI.confirmShutdownFlush(queryId?)` | `{ok}`，确认当前双项保存。Windows 会话查询回传同一编号，正式退出省略编号。`ok` 表示回执是否匹配在途请求 |
 | `bilibili:get-auth-state` | `bilibiliAuth.getAuthState()` | `BilibiliAuth`（见下文） |
 | `bilibili:get-profile` | `bilibiliAuth.getProfile()` | `{uid,name,avatarUrl}`；未登录时 `uid` 为 `0` 或当前值，名称与头像为空 |
 | `bilibili:login` | `bilibiliAuth.login()` | `{snapshot,state}`，`state` 为 `BilibiliAuth`（读取失败时仅 `{loggedIn:false}`） |
@@ -100,11 +102,22 @@
 
 除礼物互动外，统一注册与来源检查由 [license-ipc.js](../../../src/electron/ipc/license-ipc.js) 负责；弹幕、欢迎和 PK 设置处理器位于 [license-overlay-ipc.js](../../../src/electron/ipc/license-overlay-ipc.js)，歌单与背景处理器位于 [license-songs-ipc.js](../../../src/electron/ipc/license-songs-ipc.js)，公共返回值过滤位于 [license-public-values.js](../../../src/electron/ipc/license-public-values.js)。子模块仅通过统一 `safeHandle` 注册。失败一般返回 `{ok:false,state,error,index?,fieldErrors?}`：`error` 匹配 `^[A-Z][A-Z0-9_]{0,63}$`（其余收敛为 `LICENSE_ERROR`），`index` 为非负安全整数，`fieldErrors` 仅保留欢迎设置白名单字段与原因。远端请求的凭据与授权代次由 `LicenseManager` 维护（见 [auth.md](auth.md) §15）。
 
+账号处理器检查参数个数。`login` 仅接受表中五个输入字段。`intent` 只支持 `recover_device`，须同时提供密码和管理员恢复码。`code_required.reason` 可为 `unregistered_key`、`hardware_unsupported` 或 `legacy_server`。`codeError` 表示本次填入的码被拒，用户可以换码重试。目标端口被占用时返回 `WORKSPACE_PORT_UNAVAILABLE`，工作区准备失败时返回 `ACCOUNT_WORKSPACE_UNAVAILABLE`。错误仅包含公开代码与可选的 `retryAfterMs`，内部路径、签名、令牌和回执保留在主进程。`relaunch` 表示选择已经落盘，由主进程完成切换。[账号控制器](../../../src/electron/license/desktop-account-controller.js)
+
+登录页按公开错误给出下一步。`DEVICE_KEY_BUSY` 可稍后重试，`DEVICE_KEY_ACCESS_DENIED` 需检查当前 Windows 用户，`DEVICE_KEY_ALREADY_REGISTERED` 可返回原机登录。`DEVICE_TPM_HELPER_UNAVAILABLE` 和 `DEVICE_TPM_HELPER_UNTRUSTED` 指向本机组件，`DEVICE_ATTESTATION_REQUIRED`、`DEVICE_ATTESTATION_INVALID` 和 `DEVICE_ATTESTATION_UNAVAILABLE` 指向设备证明。`DEVICE_ENROLLMENT_PAUSED`、`DEVICE_RECOVERY_PAUSED` 分别表示服务端暂停登记和定向恢复。`RECEIPT_STORAGE_UNAVAILABLE` 表示本机需要恢复回执保护。未知账号错误统一映射为 `LICENSE_ERROR`。[受限 IPC](../../../src/electron/ipc/license-ipc.js)
+
 | 通道 | 桥方法与输入 | 成功 DTO / 特有公开错误 | 直接调用方 |
 | --- | --- | --- | --- |
 | `license:get-state` | `getState()` | `{ok:true,...LicenseSnapshot}` | [license.js](../../../public/js/license.js)、`settings-auth` |
-| `license:activate` | `activate({accountName,password,activationCode})` | `{ok,state,error?,streamer?}`；`ACTIVATION_INPUT_INVALID` / `ACCOUNT_NAME_LENGTH` / `PASSWORD_TOO_LONG` / `ACTIVATION_CODE_INVALID` | `license.js` |
-| `license:retry` | `retry()` | `{ok,...LicenseSnapshot}`，`ok` 表示已授权 | `license.js` |
+| `license:list-accounts` | `listAccounts()` | `{ok,accounts:[{accountName,current,remembered,accountAvatar}],switching,canRememberLogin}`，最近使用项优先。`canRememberLogin` 控制是否提供记住登录选项。`accountAvatar` 是本机保存的预设 ID 或经校验的 WebP 缩略图，旧记录默认 `fox` | 登录页 |
+| `license:login` | `login({accountName,password?,activationCode?,remember?,intent?})` | `{ok:true,step:'authorized',state:'authorized'}`、`{ok:true,step:'relaunch'}`、`{ok:true,step:'code_required',reason,codeError?}` 或 `{ok:false,error,retryAfterMs?}` | 登录页 |
+| `license:forget-account` | `forgetAccount({accountName})` | `{ok,error?,step?}`，忘记活动项时同时退出，可返回 `step:'relaunch'` | 登录页 |
+| `license:open-account-switcher` | `openAccountSwitcher()` | `{ok,error?}`，从授权主窗口导航到账号选择页 | 账号设置 |
+| `license:cancel-account-switch` | `cancelAccountSwitch()` | `{ok,error?}`，取消候选验证，按当前授权状态导航。取消成功后打开目标页失败时返回 `ACCOUNT_RETURN_PAGE_UNAVAILABLE` | 登录页 |
+| `license:logout` | `logout()` | `{ok,error?,step?}`，持久退出并保留用户名，交接时返回 `step:'relaunch'` | 已授权账号设置，或主窗口 `/license` 处于 `needs_connection` 且主进程确认有活动槽时 |
+| `license:activate` | `activate({accountName,password,activationCode})` | `{ok,state,error?,streamer?,step?}`，`step:'relaunch'` 表示已交接给新工作区。输入错误包括 `ACTIVATION_INPUT_INVALID`、`ACCOUNT_NAME_LENGTH`、`PASSWORD_TOO_LONG`、`ACTIVATION_CODE_INVALID` | `license.js` |
+| `license:retry` | `retry()` | `{ok,...LicenseSnapshot}`，由用户主动重试，可接管当前设备会话 | 登录页重试按钮 |
+| `license:resume-connection` | `resumeConnection()` | `{ok,...LicenseSnapshot}`，自动恢复携带本进程上次会话条件并遵守等待期 | 主窗口 `/license` 的联网事件 |
 | `license:get-font-library-state` | `getFontLibraryState()` | `{ok:true,...FontLibrarySnapshot}` | `license.js`、`font-library-toast`、`font-library-loader` |
 | `license:retry-font-library` | `retryFontLibrary()`，无参数 | `{ok,...FontLibrarySnapshot}`；未授权 `LICENSE_REQUIRED`；重试公共资源清单与未完成下载 | `font-library-toast` |
 | `license:get-gift-catalog-state` | `getGiftCatalogState()` | `{ok:true,...CatalogSnapshot}` | `license.js`、[catalog-update-toast.js](../../../public/js/admin/gifts/catalog-update-toast.js) |
@@ -228,6 +241,8 @@
 
 主进程启动原生组件时用 `LIRA_AUDIO_METER_FRAMES=1` 协商周期电平帧。支持此约定的组件在名单稳定时发送 `levels`，首次状态和名单变更仍发送完整 `state`。桌面桥以当前子进程的完整帧为起点合并电平，也能直接消费旧组件连续发来的完整帧。主进程在 `audio-assistant:state` 上推送完整快照或带 `baseRevision` 的变更。每个页面首次订阅（包括重载后）或检测到版本断档时，preload 通过沿用主窗口来源校验的无参数 `audio-assistant:sync` 请求缓存，主进程在同一状态通道上发回完整快照，无需启动组件。页面内的迟订阅者直接收到已有快照。每次 `onState` 回调及 `invoke` 返回的 `state` 均为完整状态。
 
+命令结果取自工作程序在回复前推送的完整状态。管道支持精简回复，协商方式见[电音助手原生协议](../../../native/audio-assistant/README.md)。
+
 ### 大航海到期同步桥
 
 `window.guardExpiryAuth` 由 [guard-expiry-ipc.js](../../../src/electron/ipc/guard-expiry-ipc.js) 注册（沿用主窗口来源校验，见 §1），退出时幂等移除。
@@ -241,9 +256,22 @@
 
 成功返回 `{ok:true,account:{source,loggedIn,uid,displayName,revision}}`（未登录时 `uid` 为 `null`）；取消返回 `{ok:true,cancelled:true}`；失败返回 `{ok:false,error}`（仅透传白名单错误码，如 `GUARD_EXPIRY_OWNER_MISMATCH`、`GUARD_EXPIRY_ROOM_REQUIRED`、`GUARD_EXPIRY_SOURCE_CHANGED`、`GUARD_EXPIRY_UNSUPPORTED`，不返回原始异常或 Cookie）。认证生命周期见 [auth.md](auth.md#16-可选的大航海到期账号)。
 
+### 桌面悬浮歌词
+
+管理页使用 `window.floatingLyrics` 打开、锁定、解锁及关闭窗口。悬浮窗的独立 [preload](../../../src/electron/floating-lyrics-preload.js) 仅提供只读订阅 `window.floatingLyricView.onUpdate(cb)`。两侧订阅回调都仅收到数据，返回值是取消本次订阅的函数。
+
+| 通道 | 方向与方法 | 载荷和结果 |
+| --- | --- | --- |
+| `floating-lyrics:control` | 管理页 `invoke`，`open()`、`close()`、`setLocked(boolean)`、`getStatus()` | action 依次为 `open`、`close`、`set-locked`、`get-status`，仅 `set-locked` 接受一个布尔参数。成功返回 `{open,locked}`，关闭时两项均为 `false` |
+| `floating-lyrics:status` | 主进程 → 拥有窗口的管理页，`onStatus(cb)` | `{open,locked}`。悬浮页加载就绪后发送一次打开状态，供管理页交付当前快照。重复打开、读取状态或重复设置同一锁定状态均不触发新事件 |
+| `floating-lyrics:publish` | 管理页单向 `publish(kind,value)` | 允许 `appearance`、`state`、`timeline`。仅向当前已就绪窗口转发 |
+| `floating-lyrics:update` | 主进程 → 悬浮窗，`onUpdate(cb)` | `{kind,value}`。除三类展示数据外，`kind: 'status'` 携带窗口状态。订阅前每类保留最近一项 |
+
+非法管理页调用使 `invoke` 以 `IPC_SOURCE_INVALID`、`LICENSE_NOT_AUTHORIZED` 或 `IPC_ARGUMENTS_INVALID` 拒绝。悬浮页加载失败使用 `FLOATING_LYRICS_LOAD_FAILED`。单向消息来源和类型不符时直接丢弃。窗口行为见[辅助窗口](windows.md#6-桌面悬浮歌词)。
+
 ## 3. 消息、订阅与播放持久化
 
-当前 preload 不提供渲染进程 → 主进程的单向 `ipcRenderer.send`（退出确认同样走 `invoke`）。下表为主进程向渲染进程推送的事件，均由 preload 的私有 `subscribe` 封装为固定通道的 `on*` 订阅方法，不向渲染进程开放通道参数。回调前会先剥离 Electron `event` 参数，只传入数据载荷；无载荷事件不传参数。传入无效回调时返回空函数，否则返回取消订阅函数（仅移除本次注册的监听）。页面或工具箱卸载时必须调用取消函数，避免重复进入时叠加订阅。
+桌面悬浮歌词的单向发布与窗口控制见[上方协议](#桌面悬浮歌词)，退出确认走 `invoke`。下表为其余主进程向渲染进程推送的事件，由 preload 封装为固定通道的 `on*` 订阅方法，不向渲染进程开放通道参数。回调前会先剥离 Electron `event` 参数，只传入数据载荷；无载荷事件不传参数。传入无效回调时返回空函数，否则返回取消订阅函数（仅移除本次注册的监听）。页面或工具箱卸载时必须调用取消函数，避免重复进入时叠加订阅。
 
 | 通道 | 桥订阅方法 | 载荷 | 发送模块 / 直接调用方 |
 | --- | --- | --- | --- |
@@ -253,7 +281,7 @@
 | `desktop:update-state` | `songAssistantDesktop.onUpdateState(callback)` | 更新状态（见 [update.md](update.md)） | [desktop-update-controller.js](../../../src/electron/desktop-update-controller.js) 的 `sendUpdateState` / `desktop.js` |
 | `desktop:window-maximized` | `songAssistantDesktop.onWindowMaximized(callback)` | `boolean` | [desktop-main-window.js](../../../src/electron/desktop-main-window.js) / 桌面窗口控件 |
 | `bilibili:identity-changed` | `bilibiliAuth.onIdentityChanged(callback)` | 无 | 云端同步改变本机 B 站身份后，设置页重新读取本机登录态及资料 |
-| `app:prepare-shutdown` | `musicAPI.onPrepareShutdown(callback)` | 无 | [playback-flush.js](../../../src/electron/playback-flush.js) / 播放器初始化模块 |
+| `app:prepare-shutdown` | `musicAPI.onPrepareShutdown(callback)` | 正式退出无参数，Windows 会话查询传入正整数 `queryId` | [playback-flush.js](../../../src/electron/playback-flush.js) / 播放器初始化模块 |
 | `license:gift-interaction-state-changed` | `liraLicense.onGiftInteractionStateChanged(callback)` | `GiftInteractionSnapshot` | `gift-interaction-ipc` / `interaction-controls` |
 | `license:state-changed` | `liraLicense.onStateChanged(callback)` | `LicenseSnapshot` | `license-ipc` / `license.js`、Admin 账户与各云端面板 |
 | `license:font-library-state-changed` | `liraLicense.onFontLibraryStateChanged(callback)` | `FontLibrarySnapshot` | `font-library-ipc` / `license.js`、`font-library-toast`、`font-library-loader` |
@@ -261,7 +289,7 @@
 
 授权与目录事件仅发送到当前存活主窗口，不广播给辅助窗口；礼物互动发送另校验精确本地源，资源检查发送另校验管理页路径。主进程的来源校验与远端代次检查，不能替代渲染进程自身的任务 ID 与草稿版本校验。
 
-- **播放保存与退出冲刷**。播放器在读取队列快照前注册 `app:prepare-shutdown` 监听器，因此初始读取期间也能响应退出并保存周表。收到事件时，监听器并行发起播放状态保存和周表保存。播放快照由 `createStatePersistence` 经 `musicAPI.savePlaybackState`、`music-ipc` 与 `desktopRuntime.persistPlaybackSnapshot` 交给 `playback-store` 写入 `play_queue_state`。若 IPC 与 HTTP 保存均失败，则保留待存快照。周表编辑器等待本机 IndexedDB 事务提交。两项均成功或无待存内容时，该监听器调用一次 `musicAPI.confirmShutdownFlush()`。任一项失败时记录告警，主进程最多等待确认 2 秒后继续关闭。见[关闭时序](main.md#7-关闭序列与播放状态冲刷)。
+- **播放保存与退出冲刷**。播放器在读取队列快照前注册 `app:prepare-shutdown` 监听器，因此初始读取期间也能响应退出并保存周表。收到事件时，监听器并行发起播放状态保存和周表保存。播放快照由 `createStatePersistence` 经 `musicAPI.savePlaybackState`、`music-ipc` 与 `desktopRuntime.persistPlaybackSnapshot` 交给 `playback-store` 写入 `play_queue_state`。若 IPC 与 HTTP 保存均失败，则保留待存快照。周表编辑器等待读取中的选图和相应的 IndexedDB 事务。两项均成功或无待存内容时回传一次确认。任一项失败时记录两项的保存结果，主进程最多等待确认 2 秒。Windows 查询阶段保留队列的自动保存和临时故障重试。见[关闭时序](main.md#7-关闭序列与播放状态冲刷)。
 - **无 IPC 的主进程内部同步**：礼物日汇总、近期明细同步以及礼物 SSE / 增量拉取均仅在主进程内执行，不新增渲染进程 IPC，也不暴露 Device 令牌、UID 或服务端内部房间；前端统一通过本地 HTTP 与 WebSocket 快照/历史/`gift:frame` 读取投影结果（接口见 [API](../backend/api.md)）。
 
 ## 4. 每日机器人 action

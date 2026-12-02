@@ -8,9 +8,9 @@ const { createSceneCapabilityCodec } = require('./scene-capability-codec');
 const { createSceneBrowserSourceCodec } = require('./scene-browser-source-codec');
 const { createSceneTransfer } = require('./scene-transfer');
 
-function managementDto(record) {
+function managementDto(record, document = record.document) {
   return {
-    document: record.document,
+    document,
     revision: record.revision,
     publishedVersion: record.publishedVersion,
     hasPublication: record.publishedVersion > 0,
@@ -70,15 +70,20 @@ function createSceneService({ store, getOwner, secretCodec, normalizeConfig, get
   }
 
   const read = (scope, id) => browserSources.decode(readStored(scope, id), scope);
-  function readPreset(scope, id) {
+  function readStoredPreset(scope, id) {
     const record = readStored(scope, id);
     if (!record.isPreset) throw new SceneError('SCENE_NOT_FOUND', 404, '场景不存在。');
-    return browserSources.decode(record, scope);
+    return record;
+  }
+  const readPreset = (scope, id) => browserSources.decode(readStoredPreset(scope, id), scope);
+
+  function draftDto(record, scope) {
+    return managementDto(record, browserSources.decodeDocument(record.document, scope));
   }
 
   function confirm(record, document) {
     if (!record) throw conflict();
-    return managementDto({ ...record, document });
+    return managementDto(record, document);
   }
 
   function canvasBinding(scope) {
@@ -162,7 +167,7 @@ function createSceneService({ store, getOwner, secretCodec, normalizeConfig, get
     },
 
     list() {
-      return withOwner((owner) => store.list(owner.scope).map((record) => managementDto(browserSources.decode(record, owner.scope))));
+      return withOwner((owner) => store.list(owner.scope).map((record) => draftDto(record, owner.scope)));
     },
 
     create(input) {
@@ -181,7 +186,7 @@ function createSceneService({ store, getOwner, secretCodec, normalizeConfig, get
     },
 
     get(id) {
-      return withOwner((owner) => managementDto(readPreset(owner.scope, normalizeSceneId(id))));
+      return withOwner((owner) => draftDto(readStoredPreset(owner.scope, normalizeSceneId(id)), owner.scope));
     },
 
     delete(input) {

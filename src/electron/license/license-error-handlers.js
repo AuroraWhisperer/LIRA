@@ -33,6 +33,10 @@ const CONNECTION_CODES = new Set([
 function createLicenseErrorHandlers(options = {}) {
   const states = options.states;
 
+  function isConnectionError(error) {
+    return isRetryableAuthError(error) || CONNECTION_CODES.has(getErrorCode(error));
+  }
+
   function handleAuthError(error) {
     if (options.isDisposed()) return options.getState();
     const code = getErrorCode(error);
@@ -41,8 +45,7 @@ function createLicenseErrorHandlers(options = {}) {
     if (code === 'DEVICE_KEY_CORRUPT' || code === 'DEVICE_KEY_UNAVAILABLE')
       return options.setState(states.NEEDS_ACTIVATION, code);
     if (BLOCKED_CODES.has(code)) return options.setState(states.BLOCKED, code);
-    if (isRetryableAuthError(error) || CONNECTION_CODES.has(code))
-      return options.setState(states.NEEDS_CONNECTION, code);
+    if (isConnectionError(error)) return options.setState(states.NEEDS_CONNECTION, code);
     return options.setState(states.NEEDS_ACTIVATION, code);
   }
 
@@ -74,6 +77,7 @@ function createLicenseErrorHandlers(options = {}) {
   return {
     handleAuthError,
     handleProtectedRequestError,
+    isConnectionError,
     isBlockedCode: (code) => BLOCKED_CODES.has(code),
   };
 }

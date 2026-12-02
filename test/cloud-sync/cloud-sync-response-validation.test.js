@@ -37,6 +37,80 @@ test('malformed cloud state cannot seed remote scopes or clear a local login', a
   }
 });
 
+async function checkUnconfirmedSettings(t, status) {
+  let pending, writes = 0, reads = 0;
+  let values = { roomId: '1', giftBlindBoxConfig: [] };
+  const client = createRemoteLicenseClient({ baseUrl: 'https://api.example.test', fetchImpl: async () => new Response(null, { status }) });
+  const f = createFixture({ licenseManager: {
+    async updateCloudSettings(submitted) {
+      if (++writes === 1) return client.updateCloudSettings(submitted, 'synthetic');
+      values = submitted;
+      return { revision: 3, values };
+    },
+    async getCloudState() {
+      reads++;
+      return { settings: { initialized: true, revision: writes + 1, values },
+        songs: { initialized: true, revision: 3 }, bilibili: { initialized: false, revision: 0 } };
+    },
+  }, runtime: {
+    getPendingCloudSettings: () => pending,
+    acknowledgePendingCloudSettings(_account, id) { assert.equal(id, pending.mutationId); pending = null; },
+  } });
+  t.after(() => f.controller.dispose());
+  await f.controller.start();
+  pending = { mutationId: 7, values: { roomId: '2', giftBlindBoxConfig: [] } };
+  f.emitLocal('settings');
+  await f.controller.whenIdle();
+  f.emitCloud({ scopes: { settings: 2 } });
+  await f.controller.whenIdle();
+  assert.equal(pending.mutationId, 7);
+  assert.equal(writes, 1, 'a mismatching notification cannot replay an uncertain write');
+  assert.equal(reads, 3);
+  await f.controller.syncNow();
+  assert.equal(writes, 2);
+  assert.equal(reads, 5);
+  assert.equal(values.roomId, '2');
+  assert.equal(pending, null);
+}
+
+for (const status of [200, 504]) {
+  test(`an empty HTTP ${status} with a mismatching settings readback waits for an owned sync`,
+    t => checkUnconfirmedSettings(t, status));
+}
+
+for (const status of [502, 504, 408, 429]) {
+  test(`a committed settings PUT followed by an empty HTTP ${status} and its SSE echo is only written once`, async (t) => {
+    let values = { roomId: '1', giftBlindBoxConfig: [] };
+    let revision = 1, writes = 0, reads = 0, pending;
+    const client = createRemoteLicenseClient({ baseUrl: 'https://api.example.test', fetchImpl: async (_url, request) => {
+      if (request.method === 'PUT') {
+        values = JSON.parse(request.body);
+        f.emitCloud({ scopes: { settings: ++revision } });
+        // Bound the reproducer even if each echo triggers a fresh write.
+        return ++writes <= 3 ? new Response(null, { status }) : Response.json({ revision, values });
+      }
+      reads++;
+      return Response.json({ settings: { initialized: true, revision, values },
+        songs: { initialized: true, revision: 3 }, bilibili: { initialized: false, revision: 0 } });
+    } });
+    const f = createFixture({ licenseManager: {
+      updateCloudSettings: (submitted, options) => client.updateCloudSettings(submitted, 'synthetic', options),
+      getCloudState: options => client.getCloudState('synthetic', options),
+    }, runtime: {
+      getPendingCloudSettings: () => pending,
+      acknowledgePendingCloudSettings(_account, id) { assert.equal(id, pending.mutationId); pending = null; },
+    } });
+    t.after(() => f.controller.dispose());
+    await f.controller.start();
+    pending = { mutationId: 7, values: { ...values, roomId: '2' } };
+    f.emitLocal('settings');
+    await new Promise(setImmediate);
+    await f.controller.whenIdle();
+    assert.deepEqual({ writes, reads, revision }, { writes: 1, reads: 2, revision: 2 });
+    assert.equal(pending, null);
+  });
+}
+
 test('malformed cloud credentials preserve the login and remain retryable', async () => {
   for (const malformed of [
     {},
@@ -44,6 +118,7 @@ test('malformed cloud credentials preserve the login and remain retryable', asyn
     { revision: -1, loggedIn: false },
     { revision: 4, loggedIn: true },
     { revision: 4, loggedIn: true, cookie: {} },
+    { revision: 3, loggedIn: true, cookie: 'older-than-summary' },
   ]) {
     let response = malformed;
     const client = createRemoteLicenseClient({ fetchImpl: async () => new Response(JSON.stringify(response)) });

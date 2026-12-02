@@ -286,8 +286,8 @@ test('song display board bounds rendered rows and preserves the scroll anchor', 
     },
     cancelFrame() {},
   });
-  shortScroller.setRecords(records.slice(0, 2));
-  assert.equal(shortContent.children.length, 2);
+  shortScroller.setRecords(records.slice(0, 2), { key: 'song:1', offset: 5 });
+  assert.deepEqual(shortContent.children.map(node => node.dataset.recordKey), ['song:0', 'song:1']);
   assert.equal(shortScroller.isScrollable, false);
 });
 

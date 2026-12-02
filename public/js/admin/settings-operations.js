@@ -88,7 +88,6 @@ export function createSettingsOperations({
   dangerConfirm,
   showConfirmationDialog,
   getState,
-  getQueue,
 }) {
   async function clearDatabase() {
     const confirmed = await dangerConfirm({
@@ -274,17 +273,14 @@ export function createSettingsOperations({
       button.title = '正在连接直播间';
     }
     try {
+      const applyLiveStatus = getState?.()?.beginLiveStatusRefresh();
       const response = await fetchRef('/api/bilibili/reconnect', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: '{}',
       });
       const payload = await readJsonResponse(response, '重新连接直播间失败');
-      const appState = getState()?.getAppState?.();
-      if (payload?.data?.liveStatus) {
-        if (appState) appState.liveStatus = payload.data.liveStatus;
-        getQueue()?.renderState?.(appState, getState()?.getSongs?.());
-      }
+      if (payload?.data?.liveStatus) applyLiveStatus?.(payload.data.liveStatus);
       if (!response.ok || !payload?.ok) {
         const detail = response.ok ? '' : `（HTTP ${response.status}）`;
         throw Object.assign(new Error(payload?.error || `重新连接直播间失败${detail}，请稍后重试。`), { status: response.status, payload });

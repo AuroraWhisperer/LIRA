@@ -3,11 +3,12 @@
 'use strict';
 
 import { assertApiResponse } from '../../shared/json-response.js';
+import { PERSONALIZED_PAGE_SIZE, feedPageOptions } from '../../shared/music-feed-page.js';
 import { getHomeActionTitle } from '../utils.js';
 
 /** 可缓存的 action 列表 */
 export const CACHEABLE_ACTIONS = new Set(['liked', 'created-playlists', 'collected-playlists', 'playlist-tracks']);
-export const PERSONALIZED_PAGE_SIZE = 12;
+export const FEED_ACTIONS = new Set(['personalized', 'daily', 'radio']);
 
 /**
  * 内容加载器
@@ -49,7 +50,9 @@ export class ContentLoader {
       title: getHomeActionTitle(action),
       playlistId,
       platform,
+      page: options.page,
       cacheKey,
+      cacheable: platform !== 'kugou' && CACHEABLE_ACTIONS.has(action),
       generation,
       homeGeneration: options.requestGeneration,
     };
@@ -64,7 +67,7 @@ export class ContentLoader {
   }
 
   _fetchRequest(request, forceRefresh = false) {
-    if (!CACHEABLE_ACTIONS.has(request.action)) return this._fetchByAction(request);
+    if (!request.cacheable) return this._fetchByAction(request);
     const pending = this._pendingRequests.get(request.cacheKey);
     if (pending && !forceRefresh) return pending.promise;
 
@@ -106,6 +109,7 @@ export class ContentLoader {
    * 加载主页内容（推荐、每日、电台等）
    * @param {string} action - 动作类型
    * @param {Object} [options]
+   * @param {number} [options.page] - 返回推荐列表时重读的页码
    * @param {string} [options.playlistId] - 歌单 ID（playlist-tracks 时使用）
    * @param {boolean} [options.forceRefresh] - 强制跳过缓存
    * @returns {Promise<Object>} 加载结果
@@ -117,7 +121,7 @@ export class ContentLoader {
     const forceRefresh = options.forceRefresh === true;
 
     // —— 缓存优先：可缓存的 action 先查缓存（forceRefresh 除外） ——
-    if (!forceRefresh && CACHEABLE_ACTIONS.has(action) && this.cacheManager) {
+    if (!forceRefresh && request.cacheable && this.cacheManager) {
       const cached = this.cacheManager.get(request.cacheKey);
 
       if (cached) {
@@ -160,7 +164,7 @@ export class ContentLoader {
     if (request.action === 'playlist-tracks') {
       return this._fetchPlaylistTracks(request.title, request.playlistId, request.platform);
     }
-    return this._fetchGeneric(request.action, request.title, request.platform);
+    return this._fetchGeneric(request);
   }
 
   /**
@@ -205,7 +209,10 @@ export class ContentLoader {
       });
 
       const payload = await this.readJsonResponse(response, '加载我喜欢失败');
-      if (this._pendingRequests.get(cacheKey)?.request !== request) break;
+      const current = request.cacheable
+        ? this._pendingRequests.get(cacheKey)?.request === request
+        : this._isCurrentRequest(request);
+      if (!current) break;
 
       assertApiResponse(response, payload, '加载我喜欢失败');
 
@@ -268,20 +275,17 @@ export class ContentLoader {
 
   /**
    * 通用主页内容请求（推荐/每日/电台/歌单列表）
-   * @param {string} action
-   * @param {string} title
-   * @param {string} [platform] - 请求所属的平台
+   * @param {Object} request - 本次请求的动作、平台和页码
    * @returns {Promise<Object>}
    */
-  async _fetchGeneric(action, title, platform = this.state?.selectedSource || '') {
+  async _fetchGeneric({ action, title, platform, page }) {
+    const options = FEED_ACTIONS.has(action) && (platform === 'kugou' || page !== undefined)
+      ? feedPageOptions(action, page ?? 1)
+      : { limit: action === 'personalized' && platform === 'netease' ? PERSONALIZED_PAGE_SIZE : 5000 };
     const response = await fetch('/api/music/home', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        platform,
-        action: action,
-        limit: action === 'personalized' && platform === 'netease' ? PERSONALIZED_PAGE_SIZE : 5000,
-      }),
+      body: JSON.stringify({ platform, action, ...options }),
     });
 
     const payload = await this.readJsonResponse(response, '加载内容失败');
@@ -307,6 +311,7 @@ export class ContentLoader {
       items,
       itemType,
       action,
+      page: options.page ?? 1,
       title: title,
       ...(data.nextPage !== undefined && { nextPage: data.nextPage }),
     };

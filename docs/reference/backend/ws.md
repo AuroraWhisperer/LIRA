@@ -41,6 +41,8 @@ HTTP upgrade 的 `head` 在鉴权及握手成功后进入同一帧解析器，�
 
 协商参数不改变身份或权限。仅有已协商 Admin 连接时，增量读取在调用状态 getter 前排除上述五个音乐字段；混有旧版 Admin 或需要音乐字段的 overlay 时仍读取其所需字段，按连接类型分别复用编码帧。同微任务快照合并、投影、背压与重连规则保持不变；新版管理页连接旧版服务仍可兼容完整 `snapshot`。
 
+单独保存本机账号头像时，只有协商了 `music-events-v1` 的管理端收到 `settings:account-avatar`。这条 `snapshot:patch` 的 `state` 只含当前账号的完整 `settings` 字段。单独的头像变更跳过 B 站监听重配、场景及浏览器源刷新、盲盒缓存失效和云同步。与普通设置变更合并时，普通变更照常通知其订阅方。[设置保存](../../../src/server/settings-service.js) · [快照分发](../../../src/server/ws.js)
+
 `topic=danmaku` 订阅高频 `danmaku:message` 与 `danmaku:superchat-delete`。服务端按已验证的 Admin 或 `danmaku` 身份发送增量。旧 `/danmaku` 入口同时携带 `snapshot=danmaku-events-v1` 时，如果单一高频原因只影响该页的 `danmakuFeed`，页面由增量更新，无需再收一帧列表。只带 `topic` 的客户端继续接收原有快照。所有连接在首连和重连时获得作用域基线，换房状态和影响弹幕页的混合批次也用快照对账。连接契约测试见 [WebSocket 权限与分发](../../../test/transport/websocket-access-policy.test.js)。
 
 | 字段 | 生产者 | 内容概述 |
@@ -57,6 +59,7 @@ HTTP upgrade 的 `head` 在鉴权及握手成功后进入同一帧解析器，�
 | `categories` | `domainServices.songs.getMetadata()` | 曲风 |
 | `tags` | `domainServices.songs.getMetadata()` | 歌曲标签 |
 | `songCount` | `domainServices.songs.getMetadata()` | 曲库歌曲总数 |
+| `enabledSongCount` | 同一份歌库元数据 | 歌库中实际可点的歌曲数。管理页提示的数字点歌末号取该值与命令上限 5000 的较小值 |
 | `roomGuard` | `bilibiliRuntime.getRoomGuardState()` | 当前配置直播间的 `{ roomId, count }`；人数未知为 `null`，变化原因 `bilibili:room-guard` |
 | `liveStatus` | `liveStatus` 对象 | 直播间连接状态（`connected` / `enabled` / `roomId` / `mode` / `message` / `updatedAt`） |
 | `bilibiliDiagnostics` | `bilibiliDiagnostics` 对象 | Bilibili 诊断信息（最近包/命令/礼物时间戳、解析计数等），见 [bilibili/danmaku.md](bilibili/danmaku.md) |
@@ -109,8 +112,8 @@ HTTP upgrade 的 `head` 在鉴权及握手成功后进入同一帧解析器，�
 | `gift:frame` | `{type,eventId,giftEventId,giftId,giftName,num,totalPriceCents,userName,avatarUrl,themeId}`（头像缺失为空字符串，预览另含 `preview/previewSessionId`）；原生 `gift-drop` / `gift-swing` 另含 `startedAt/artworkPath/motion:{size,durationSeconds,speed,bounce?,count?,angle?,textMode?}`（兼容旧事件 `quantityMultiplier`，并存时以 `count` 为准）；导入图片/视频样式为 `themeId:'imported'` 并附 `styleIds:[样式 ID]`（仅发往场景窗口）；旧 `motionMode` 不再生成/投影 | `final` 礼物经 frame/motion 适配器按各款独立开关与金额门槛生成（详细触发规则见 [bilibili/gift.md](bilibili/gift.md#1-架构总览)）；`gift-effects` scope 与场景仅接收展示字段 |
 | `gift:guard-thanks` | `{type,eventId,giftEventId,tier,userName,months,avatarUrl,textMode,style}`（`style` 为 `aurora` / `classic`，预览另含 `preview`；`gift-effects` scope 保留 `style` 但不含 `giftEventId`） | `final` 大航海礼物按风格独立开关或管理端显式预览生成（旧设置兼容与广播顺序见 [bilibili/gift.md](bilibili/gift.md#1-架构总览)） |
 | `gift:effect` | `{type,source,eventId,giftId,effect}`（`effect` 为播放素材和布局展示 DTO） | 礼物特效发布；仅 Admin 与 `gift-effects` scope 接收 |
-| `lyric-state` | `{type:'lyric-state', state}`（含 `generation/sequence` 和默认 1 的 `playbackRate`，字段规则见 [歌词状态](music/services.md#13-歌词状态与时间轴lyric-statejs--lyric-timelinejs)） | `music-runtime` 更新实际输出来源（内置、QQ、网易云、WeSing）状态或切换输出来源时广播 |
-| `lyric-timeline` | `{type:'lyric-timeline', timeline}`，与快照 `lyricTimeline` 使用相同归一化及投影规则 | `music-runtime` 的实际输出来源时间轴变化或切换来源时广播 |
+| `lyric-state` | `{type:'lyric-state', state}`。`generation/sequence` 排序播放时钟，`playbackRate` 默认 1。Admin 另收该状态发布时的 `state.timelineGeneration` | `music-runtime` 更新实际输出来源状态或切换来源时广播 |
+| `lyric-timeline` | `{type:'lyric-timeline', timeline}`。Admin 另收该轴的 `timeline.timelineGeneration`。协商 `music-events-v1` 的首连和重连快照也携带两份数据各自的代次。歌词 overlay 按 §2.1 投影 | 实际输出来源换轴或切源时广播。配对规则见[音乐服务 §13](music/services.md#13-歌词状态与时间轴lyric-statejs--lyric-timelinejs) |
 | `now-playing` | `{type:'now-playing', state}`（`state` 与快照 `nowPlaying` 相同） | 当前来源、曲目信息、封面或实际播放状态变化时广播；进度采样不重复发送，仅 Admin 与 `now-playing` scope 接收，详见 [展示数据](music/services.md#正在播放展示数据) |
 | `lyric-source` | `{type:'lyric-source', state:{source,selection,playingSources,qqClient,neteaseClient,weSing}}` | 跟随偏好、实际来源或采集状态变化；仅 Admin，相同快照去重，重连从 `snapshot.lyricSource` 恢复 |
 | `wesing-state` | `{type:'wesing-state', state}` | WeSing 采集状态变化（[server.js:184](../../../src/server.js#L184)） |
@@ -133,6 +136,7 @@ HTTP upgrade 的 `head` 在鉴权及握手成功后进入同一帧解析器，�
 | --- | --- | --- |
 | `connect` | [ws.js](../../../src/server/ws.js) 握手成功后的初始快照 | `applySnapshot` 强制初始化；连接恢复流程仍独立重载 HTTP |
 | `settings` | 设置 patch、礼物显示设置、开播媒体选择/清除、歌曲信息外观保存成功；[settings-routes.js](../../../src/server/routes/settings-routes.js)、[gift-routes.js](../../../src/server/routes/gift-routes.js)、[opening-routes.js](../../../src/server/routes/opening-routes.js)、[now-playing-routes.js](../../../src/server/routes/now-playing-routes.js) | 仅状态应用 |
+| `settings:account-avatar` | [settings-service.js](../../../src/server/settings-service.js) 单独保存当前账号的头像 | 仅已协商增量的管理页更新 `settings`，投递范围见[快照契约](#2-快照snapshot21-字段) |
 | `theme:preset-applied` | [theme-routes.js](../../../src/server/routes/theme-routes.js) 预设应用后 | 仅状态应用 |
 | `songs:save`、`songs:delete`、`songs:toggle`、`songs:import`、`songs:import-xlsx` | [song-routes.js](../../../src/server/routes/song-routes.js) 写操作成功；CSV/兼容导入复用 `import` | 合并调度歌库重载 |
 | `cloud:songs` / `cloud:settings` | 远端快照应用到本地，或[盲盒映射摘要](../../../src/server/cloud-sync-runtime.js)变化后 | `songs` 调度歌库重载。云设置与映射同批确认时，管理页收到一份含两者的快照。仅映射变化时也通知一次，重复读取相同修订与摘要时跳过广播。 |
@@ -156,7 +160,7 @@ HTTP upgrade 的 `head` 在鉴权及握手成功后进入同一帧解析器，�
 
 [StateService](../../../public/js/admin/state.js) 对所有合法 snapshot 应用状态并更新各字段实时版本：`isSongsSnapshotReason` 接受 `songs:` 前缀和 `cloud:songs`（生产者合法后缀仍以上表为准）；`isGiftSnapshotReason` 仅包含表中四个明确标注的值。其余 reason 不触发这两类额外副作用；视图按 `changedKeys` 局部渲染，事件回调不等同于整页重绘。
 
-`createWebSocketHub.broadcastSnapshot` 合并同一微任务内的变动。管理端标量 `reason` 保留最后一次调用的原因，协商补丁的客户端根据同批 `reasons` 各刷新一次资源样式、曲库和礼物。只合并 `bilibili:gift`、`bilibili:danmaku`、`bilibili:superchat`、`queue:add`、`queue:request-result` 时，补丁仅读取相应字段的并集。
+`createWebSocketHub.broadcastSnapshot` 合并同一微任务内的变动。管理端标量 `reason` 为该连接可见的最后一个原因，协商补丁的客户端根据同批 `reasons` 各刷新一次资源样式、曲库和礼物。只合并 `settings:account-avatar`、`bilibili:gift`、`bilibili:danmaku`、`bilibili:superchat`、`queue:add`、`queue:request-result` 时，补丁仅读取相应字段的并集。
 
 展示页按字段和实际刷新入口选择接收方。例如礼物到达会唤醒盲盒的统计读取，独立游戏和歌词页跳过该批，手动队列操作仅唤醒点歌板。设置和未知原因沿用该页的范围快照。每页的标量原因来自适用变动，合并批次还可携带本页涉及的公开刷新原因 `reasons`。连接初始快照直接发送，旧版管理端仍使用标量。相关测试见 [websocket-transport.test.js](../../../test/transport/websocket-transport.test.js)、[admin-state-ordering.test.js](../../../test/admin/admin-state-ordering.test.js)、[runtime-event-publication.test.js](../../../test/server/runtime-event-publication.test.js)。
 

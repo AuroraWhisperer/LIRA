@@ -1,12 +1,13 @@
 'use strict';
 
-function createAuthorizedWorkController({ isLicenseAuthorized, getBilibiliRuntime, getOvertimeGiftCatalog }) {
+function createAuthorizedWorkController({ isLicenseAuthorized, getBilibiliRuntime, getOvertimeGiftCatalog, setKugouCaptureAuthorized }) {
   function resumeAuthorizedWork() {
     const bilibiliRuntime = getBilibiliRuntime();
     if (!isLicenseAuthorized() || !bilibiliRuntime) {
       return Promise.resolve(false);
     }
 
+    setKugouCaptureAuthorized(true);
     const catalogRefresh = getOvertimeGiftCatalog()?.refreshRemote?.({
       reason: 'authorization',
       force: true,
@@ -20,6 +21,7 @@ function createAuthorizedWorkController({ isLicenseAuthorized, getBilibiliRuntim
   }
 
   function pauseAuthorizedWork() {
+    setKugouCaptureAuthorized(false);
     getBilibiliRuntime()?.disconnect?.();
   }
 

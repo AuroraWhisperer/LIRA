@@ -319,8 +319,17 @@ test('scene blind-box confirmations skip unchanged projections and renew after o
   t.mock.timers.tick(6000);
   assert.equal(read(), undefined, 'reconciliation checks the ledger token without reprojecting unchanged rows');
   assert.equal(stats.mock.callCount(), 1);
-  runtime.notify({ types: ['blindbox'], invalidateTypes: ['blindbox'] });
+  const { createRuntimeTransport } = require('../../src/server/runtime-transport');
+  const transport = createRuntimeTransport({
+    getHost: () => '127.0.0.1', getStartedPort: () => 3000, getWebSocketHub: () => null,
+    notifySceneOutput: runtime.notify,
+  });
+  transport.broadcastSnapshot('settings:account-avatar');
+  assert.equal(read(), undefined);
+  assert.equal(stats.mock.callCount(), 1, 'the avatar keeps the warm blindbox result');
+  transport.broadcastSnapshot('settings');
   assert.equal(read().summary.boxCount, 10);
+  assert.equal(stats.mock.callCount(), 2);
   state.owner = { ...state.owner, epoch: 2 };
   assert.equal(read().summary.boxCount, 10, 'an old owner confirmation cannot suppress the baseline');
   const remote = ledger.resolveSource('a'.repeat(64));
@@ -532,6 +541,10 @@ test('unchanged scene gift windows skip cloning while new events and owner reset
   const changed = runtime.service.getOutput({ ...input, dataVersions: initial.dataVersions });
   assert.equal(changed.data['gift-frame'].events.at(-1).payload.eventId, 'new-gift');
   assert.equal(changed.data['guard-thanks'].events.length, 99, 'the shared window still evicts its oldest event');
+  runtime.receiveGift({ type: 'gift:frame', eventId: 'next-frame' });
+  const frameOnly = runtime.service.getOutput({ ...input, dataVersions: changed.dataVersions });
+  assert.equal(frameOnly.data['gift-frame'].events.at(-1).payload.eventId, 'next-frame');
+  assert.equal(frameOnly.data['guard-thanks'], undefined, 'adding and evicting only frames preserves the known guard window');
   changed.data['gift-frame'].events[0].payload.eventId = 'caller-mutation';
   assert.notEqual(runtime.service.getOutput(source).data['gift-frame'].events[0].payload.eventId, 'caller-mutation');
   state.owner = { ...state.owner, epoch: state.owner.epoch + 1 };
@@ -576,22 +589,22 @@ test('scene subscribers receive runtime events without WebSocket clients and dis
 });
 
 test('scene configuration notifications invalidate only requested slow projections', async t => {
-  let label = '原许愿';
+  let giftName = '原礼物';
   let reads = 0;
   const context = { gifts: { getViewRevision: () => 'same-revision' },
-    giftWishes: { getSnapshot: async () => { reads++; return { items: [{ label }] }; } } };
+    giftWishes: { getSnapshot: async () => { reads++; return { items: [{ giftName, label: '私人备注' }] }; } } };
   const { runtime } = fixture(t, context);
   const source = publish(runtime, 'gift-wishes');
   const output = () => runtime.service.getOutput(source);
-  assert.equal((await output()).data['gift-wishes'].items[0].label, '原许愿');
-  label = '新许愿';
+  assert.deepEqual((await output()).data['gift-wishes'].items[0], { giftName: '原礼物' });
+  giftName = '新礼物';
   runtime.notify({ types: ['gift-wishes'] });
-  assert.equal((await output()).data['gift-wishes'].items[0].label, '原许愿');
+  assert.equal((await output()).data['gift-wishes'].items[0].giftName, '原礼物');
   assert.equal(reads, 1);
   const changes = [];
   t.mock.method(runtime.events, 'notify', change => changes.push(change));
   runtime.notify({ types: ['gift-wishes'], invalidateTypes: ['gift-wishes'] });
   assert.deepEqual(changes, [{ types: ['gift-wishes'] }]);
-  assert.equal((await output()).data['gift-wishes'].items[0].label, '新许愿');
+  assert.equal((await output()).data['gift-wishes'].items[0].giftName, '新礼物');
   assert.equal(reads, 2);
 });

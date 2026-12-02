@@ -5,7 +5,7 @@ const path = require('node:path');
 const { pruneManagedFiles, isOwnedDirectory } = require('../shared/file-retention');
 const { activeImports } = require('../storage/component-style-files');
 const { collectStyleReferences } = require('./component-library-maintenance');
-const { AUDIO_EXTENSIONS, CHARACTER_EXTENSIONS } = require('./opening-contract');
+const { AUDIO_EXTENSIONS, BUNNY_MEDIA_EXTENSIONS } = require('./opening-contract');
 const { visitLocalAssetReferences } = require('./local-asset-references');
 
 const DAY_MS = 86400000;
@@ -14,7 +14,7 @@ const uuid = '[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12
 const mediaKinds = [
   ['scene-text-images', new RegExp(`^(${uuid})\\.(?:png|jpg|gif|webp)$`)],
   ['opening-music', new RegExp(`^opening-\\d+-(${uuid})(\\.[a-z0-9]+)$`), AUDIO_EXTENSIONS],
-  ['opening-character', new RegExp(`^opening-character-\\d+-(${uuid})(\\.[a-z0-9]+)$`), CHARACTER_EXTENSIONS],
+  ['opening-character', new RegExp(`^opening-character-\\d+-(${uuid})(\\.[a-z0-9]+)$`), BUNNY_MEDIA_EXTENSIONS],
 ];
 
 function pruneUploadedMedia(context, now = Date.now()) {
@@ -26,6 +26,7 @@ function pruneUploadedMedia(context, now = Date.now()) {
   if (lastChecks.size >= 8) lastChecks.delete(lastChecks.keys().next().value);
   lastChecks.set(root, now);
   try {
+    if (!mediaKinds.some(([name]) => isOwnedDirectory(root, path.join(root, name)))) return;
     const references = new Set();
     visitLocalAssetReferences(context, value => collectStyleReferences(value, references));
     for (const [name, pattern, extensions] of mediaKinds) {

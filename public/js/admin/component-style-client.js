@@ -1,29 +1,45 @@
-import { openOrCreateCanvasItem } from './canvas-item-entry.js';
+import { openCanvasStyle } from './canvas-item-entry.js';
 import { previewElement } from './component-preview-elements.js';
-import { mountComponentStyleLibrary, openComponentStyleLibrary } from './component-style-library.js';
+import { mountComponentStyleLibrary, observeComponentStyleChanges, openComponentStyleLibrary } from './component-style-library.js';
 import { openComponentLibraryManager } from './component-library-manager.js';
 import { loadComponentStyleCss, requestComponentStyles } from './component-style-api.js';
-import { componentStyleMedia } from '../shared/component-resource-style.js';
-import { createInitialPreviewItem } from './component-preview-definitions.js';
-import { mountResourceStyleSettings } from './component-resource-settings-panel.js';
+import { mountResourceStyleSettings, renderGuardThanksStyleCard } from './component-resource-settings-panel.js';
 import { renderGiftFrameStyleState } from './gift-frame.js';
-import { renderGiftFrameStyles } from './gift-frame-styles.js';
+import { giftFrameStylePreview, renderGiftFrameStyles } from './gift-frame-styles.js';
 import { isPanelVisible } from './panel-visibility.js';
+import { toast } from '../shared/utils.js';
 
 export async function addStyleToCanvas(style, { previewData, reuseExisting = false } = {}) {
-  const styleKey = config => config?.resourceStyle?.id || config?.mediaStyle?.id;
-  return openOrCreateCanvasItem({ type: style.type, previewData,
-    findItem: items => reuseExisting && styleKey(style.config) && items.find(item => item.type === style.type
-      && styleKey(item.appearance.config) === styleKey(style.config)),
-    createItem(document, component) {
-      const media = componentStyleMedia(style.config);
-      return createInitialPreviewItem(component, document, { id: crypto.randomUUID(), name: style.name,
-        config: structuredClone(style.config), size: media && [media.width, media.height] });
-    },
-  });
+  if (!previewData && style.giftPreview) previewData = giftFrameStylePreview(style);
+  return openCanvasStyle(style, { previewData, reuseExisting });
+}
+
+export function openImportedStyle(style) {
+  // Gift layers use sample events only when the user asks for a preview.
+  const previewData = ['gift-frame', 'guard-thanks'].includes(style.type) ? { preview: true, events: [] } : undefined;
+  return openCanvasStyle(style, { previewData });
 }
 
 let initialized = false;
+
+function renderPickerOption(type, button, style) {
+  const sample = button.firstElementChild;
+  if (type === 'clock') {
+    button.className = 'clock-style-option';
+    sample.classList.add('clock-style-swatch');
+    button.replaceChildren(sample, previewElement('strong', '', style.name));
+  } else if (type === 'queue') {
+    button.className = 'style-option';
+    const action = style.config.resourceStyle ? '调整样式' : '打开画布';
+    button.replaceChildren(previewElement('strong', '', style.name), previewElement('span', '', action));
+  } else if (type === 'danmaku') {
+    button.className = 'danmaku-style-option';
+    sample.classList.add('danmaku-style-sample');
+    const caption = previewElement('span', 'danmaku-style-caption');
+    caption.append(previewElement('span', 'danmaku-style-name', style.name));
+    button.replaceChildren(sample, caption);
+  }
+}
 
 export function initComponentStyleLibraries() {
   if (initialized) return;
@@ -71,7 +87,7 @@ export function initComponentStyleLibraries() {
   for (const [selector, type] of locations) {
     const host = document.querySelector(selector);
     if (!host || host.querySelector('[data-local-styles]')) continue;
-    const list = previewElement('div', ['clock', 'danmaku', 'gift-wishes', 'gift-frame'].includes(type) ? 'component-style-inline-host' : 'component-style-list');
+    const list = previewElement('div', type === 'guard-thanks' ? 'component-style-list' : 'component-style-inline-host');
     list.dataset.localStyles = type;
     const wishes = type === 'gift-wishes';
     const guardThanks = type === 'guard-thanks';
@@ -85,6 +101,11 @@ export function initComponentStyleLibraries() {
     const editors = new Map();
     let selectedId = '';
     let nativeSelection = [];
+    function syncOption(button) {
+      const selected = button.dataset.styleSettingsId === selectedId;
+      button.classList.toggle('active', selected);
+      button.setAttribute('aria-pressed', String(selected));
+    }
     function select(style) {
       const nextId = hasResourceSettings(style) ? style.id : '';
       if (!selectedId && nextId) {
@@ -102,9 +123,7 @@ export function initComponentStyleLibraries() {
         mountResourceStyleSettings(settings, { style, request, onUse: addStyleToCanvas, onPreview: wishes ? previewWish : undefined }));
       for (const [id, editor] of editors) editor.show(id === selectedId);
       feature.classList.toggle('has-resource-style', Boolean(selectedId));
-      for (const card of list.querySelectorAll('[data-custom-style-id]')) {
-        if (!wishes) card.querySelector('.component-style-select')?.setAttribute('aria-pressed', String(card.dataset.customStyleId === selectedId));
-      }
+      for (const button of list.querySelectorAll('[data-style-settings-id]')) syncOption(button);
     }
     settingsViews.push({ dispose() { for (const editor of editors.values()) editor.dispose(); settings.remove(); } });
     feature.addEventListener('click', event => {
@@ -113,49 +132,45 @@ export function initComponentStyleLibraries() {
     host.addEventListener('change', event => {
       if (wishes && event.target.matches('input[type="radio"]')) select(null);
     }, { signal: requests.signal });
-    const library = mountComponentStyleLibrary(list, { type, request, inline: true,
+    const library = mountComponentStyleLibrary(list, { type, request, inline: true, refreshAfterRemoval: false, onImported: openImportedStyle,
+      onImportNotice: type === 'gift-frame' ? (message, result) => {
+        if (result.alreadyInstalled || result.replaced) toast(message);
+      } : undefined,
       onImportTarget(target, file, pack) {
         updateEditor = openComponentStyleLibrary({ type: target === 'suite' ? undefined : target, suitesOnly: target === 'suite',
-          initialFile: file, updatePack: pack, request, onUse: addStyleToCanvas });
+          initialFile: file, updatePack: pack, request, onUse: addStyleToCanvas, onImported: openImportedStyle });
       },
-      actionLabel: wishes ? '预览样式' : '添加到画布',
+      actionLabel: wishes ? '预览样式' : '打开画布',
       onUse: style => {
+        if (guardThanks) return openImportedStyle(style);
         select(style);
         if (wishes && !style.config.resourceStyle) previewWish(style);
-        else if (!hasResourceSettings(style)) return addStyleToCanvas(style);
+        else if (!hasResourceSettings(style)) return openImportedStyle(style);
       },
-      renderList({ cards, add }) {
+      renderList({ cards, add, loaded }) {
         // 全屏礼物感谢：每个导入样式一张效果卡片，与内置效果同列。
-        if (type === 'gift-frame') return renderGiftFrameStyles({ cards, add, use: addStyleToCanvas });
+        if (type === 'gift-frame') return renderGiftFrameStyles({ cards, add, loaded, use: addStyleToCanvas });
         if (type === 'danmaku') {
           add.className = 'secondary';
           add.textContent = '添加样式';
           host.closest('dialog').querySelector('.danmaku-library-actions').append(add);
         }
         for (const { style, card } of cards) {
-          const button = card.querySelector('.component-style-select');
-          if (guardThanks && hasResourceSettings(style)) {
-            const remove = card.querySelector('.component-style-delete');
-            button.remove();
-            if (!editors.has(style.id)) editors.set(style.id,
-              mountResourceStyleSettings(card, { style, request, onUse: addStyleToCanvas, compactGuardThanks: true }));
-            const editor = editors.get(style.id);
-            card.append(editor.element);
-            if (remove) {
-              editor.element.querySelector('.guard-thanks-remove')?.remove();
-              remove.className = 'secondary guard-thanks-remove'; remove.textContent = '移除';
-              editor.element.querySelector('.component-toolbar-group').prepend(remove);
-            }
-            editor.update(style);
+          if (guardThanks) {
+            renderGuardThanksStyleCard({ style, card, editors, request, onUse: addStyleToCanvas });
             continue;
           }
-          if (guardThanks) card.classList.add('guard-thanks-card', 'guard-thanks-media-card');
+          const button = card.querySelector('.component-style-select');
           if (wishes) {
             button.firstElementChild.remove();
             button.setAttribute('aria-pressed', String(style.id === host.dataset.previewStyleId));
-          } else if (hasResourceSettings(style)) {
-            button.setAttribute('aria-label', `调整样式：${style.name}`);
-            button.setAttribute('aria-pressed', String(style.id === selectedId));
+          } else {
+            renderPickerOption(type, button, style);
+            if (hasResourceSettings(style)) {
+              button.dataset.styleSettingsId = style.id;
+              button.setAttribute('aria-label', `调整样式：${style.name}`);
+              syncOption(button);
+            }
           }
           editors.get(style.id)?.update(style);
         }
@@ -170,19 +185,11 @@ export function initComponentStyleLibraries() {
     });
     libraries.push({ library, visible: () => isPanelVisible(list) || (selectedId && isPanelVisible(settings)) });
   }
-  let changeTimer;
-  window.addEventListener('component-styles:changed', () => {
-    // Local acknowledgements and WS invalidations can describe the same save.
-    clearTimeout(changeTimer);
-    changeTimer = setTimeout(() => {
-      pendingList = null;
-      for (const { library, visible } of libraries) if (visible()) void library.refresh();
-    }, 50);
-  }, { signal: requests.signal });
+  const stopChanges = observeComponentStyleChanges(libraries, () => { pendingList = null; });
   window.addEventListener('pagehide', () => {
     requests.abort();
     manager?.dispose(); updateEditor?.dispose();
-    clearTimeout(changeTimer);
+    stopChanges();
     for (const { library } of libraries) library.dispose();
     for (const view of settingsViews) view.dispose();
   }, { once: true });

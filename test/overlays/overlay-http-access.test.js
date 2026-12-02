@@ -111,6 +111,7 @@ async function fixture(t) {
           {
             id: 'wish',
             giftName: '花',
+            label: SECRET,
             count: 3,
             target: 10,
             displayStyle: 'text',

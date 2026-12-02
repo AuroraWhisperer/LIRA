@@ -1,9 +1,10 @@
 <div id="desktopLyricPage" class="other-feature-panel" role="tabpanel" aria-labelledby="desktopLyricFeatureTab" data-other-feature-panel hidden>
   <div class="other-feature-panel-body">
     <div class="desktop-lyric-workspace">
+      <div class="desktop-lyric-editor-column">
       <section id="desktopLyricForm" class="desktop-lyric-settings stack" aria-labelledby="desktopLyricSettingsTitle">
         <h3 id="desktopLyricSettingsTitle" class="sr-only">歌词样式</h3>
-        <span id="desktopLyricAutosaveState" class="desktop-lyric-autosave-state" aria-live="polite">修改会自动保存并应用到直播画面</span>
+        <span id="desktopLyricAutosaveState" class="desktop-lyric-autosave-state" aria-live="polite"></span>
         <fieldset id="desktopLyricSourceControls" class="theme-section desktop-lyric-source-settings" disabled>
           <legend>
             <span id="desktopLyricSourceLabel">音乐跟随</span>
@@ -30,7 +31,7 @@
           <div id="desktopLyricExternalControls" class="desktop-lyric-external-controls" hidden>
             <div class="desktop-lyric-source-picker">
               <span id="desktopLyricExternalLabel" class="desktop-lyric-source-label">优先跟随</span>
-              <div class="desktop-lyric-source-options desktop-lyric-external-options" role="radiogroup" aria-labelledby="desktopLyricExternalLabel" aria-describedby="desktopLyricSourceHint">
+              <div class="desktop-lyric-source-options" role="radiogroup" aria-labelledby="desktopLyricExternalLabel" aria-describedby="desktopLyricSourceHint">
                 <label class="desktop-lyric-source-option">
                   <input type="radio" name="desktopLyricSource" value="auto" />
                   <span class="desktop-lyric-source-choice">智能</span>
@@ -42,6 +43,10 @@
                 <label class="desktop-lyric-source-option">
                   <input type="radio" name="desktopLyricSource" value="netease-client" />
                   <span class="desktop-lyric-source-choice"><img src="/img/playback/netease-music-icon.ico" alt="" draggable="false" />网易云音乐</span>
+                </label>
+                <label class="desktop-lyric-source-option">
+                  <input type="radio" name="desktopLyricSource" value="kugou-client" />
+                  <span class="desktop-lyric-source-choice">酷狗音乐</span>
                 </label>
               </div>
             </div>
@@ -55,6 +60,10 @@
                 <img src="/img/playback/netease-music-icon.ico" alt="" draggable="false" />
                 <p class="muted" role="status" aria-atomic="true"><span class="sr-only">网易云音乐：</span><span id="desktopLyricNetEaseStatus">正在检测…</span></p>
                 <button id="desktopLyricNetEaseRetry" type="button" class="btn secondary" aria-label="重新检测网易云音乐">重新检测</button>
+              </div>
+              <div class="desktop-lyric-client-status">
+                <p class="muted" role="status" aria-atomic="true">酷狗音乐：<span id="desktopLyricKugouStatus">正在检测…</span></p>
+                <button id="desktopLyricKugouRetry" type="button" class="btn secondary" aria-label="重新检测酷狗音乐">重新检测</button>
               </div>
             </div>
           </div>
@@ -121,6 +130,7 @@
         <div class="lyric-editor-modes" role="tablist" aria-label="编辑歌词样式">
           <button id="desktopLyricBasicTab" type="button" role="tab" aria-selected="true" aria-controls="desktopLyricBasicPanel" data-lyric-editor="basic">基础样式</button>
           <button id="desktopLyricAdvancedTab" type="button" role="tab" aria-selected="false" aria-controls="desktopLyricAdvancedPanel" data-lyric-editor="advanced" tabindex="-1">高级样式</button>
+          <button id="desktopLyricFloatingTab" type="button" role="tab" aria-selected="false" aria-controls="desktopLyricFloatingPanel" data-lyric-editor="floating" tabindex="-1">桌面歌词</button>
         </div>
 
         <section id="desktopLyricBasicPanel" role="tabpanel" aria-labelledby="desktopLyricBasicTab">
@@ -135,6 +145,8 @@
           <div id="advancedLyricEditor"></div>
         </section>
       </section>
+      <!-- admin-fragment: pages/admin/song/desktop-lyric-floating.html -->
+      </div>
       <!-- admin-fragment: pages/admin/song/desktop-lyric-preview.html -->
     </div>
   </div>

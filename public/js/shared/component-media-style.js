@@ -3,7 +3,27 @@ export const MEDIA_STYLE_TITLES = Object.freeze({ background: '背景', opening:
   'gift-wishes': '许愿装饰', 'gift-frame': '全屏礼物感谢', 'guard-thanks': '大航海感谢', queue: '点歌板' });
 export const COMPONENT_MEDIA_SOURCE = /^\/component-media\/[a-f0-9-]{36}\/[a-f0-9]{64}\.(png|jpg|gif|webp|mp4|webm)$/;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
-const KEYS = ['id', 'src', 'kind', 'width', 'height', 'content', 'textColor', 'fontSize', 'showText', 'textTemplate', 'textDelayMs', 'durationMs', 'volume'];
+const KEYS = ['id', 'src', 'kind', 'width', 'height', 'content', 'textColor', 'fontSize', 'showText', 'textTemplate', 'textDelayMs', 'durationMs', 'volume', 'giftFrameLayout', 'giftCaption'];
+export const FLORAL_MEDALLION = 'floral-medallion';
+export function giftFrameLayoutKey(media) {
+  return media?.giftFrameLayout ? `${media.giftFrameLayout}:${Boolean(media.giftCaption)}` : '';
+}
+export const FRAME_PALETTES = Object.freeze({
+  original: { label: '粉金 · 原画', hue: 0 }, lilac: { label: '藤紫', hue: -55 },
+  blue: { label: '晴蓝', hue: -130 }, jade: { label: '青瓷', hue: 150 }, peach: { label: '杏桃', hue: 32 },
+});
+
+export function medallionAppearance(media) {
+  return { showText: media.showText, fontSize: media.fontSize, textColor: media.textColor, ...media.giftCaption };
+}
+
+export function isGiftFramePreview(sample) {
+  return sample && Object.keys(sample).length === 5
+    && [sample.userName, sample.giftName].every(value => typeof value === 'string' && value.trim() && value.length <= 80)
+    && Number.isSafeInteger(sample.num) && sample.num > 0
+    && Number.isSafeInteger(sample.totalPriceCents) && sample.totalPriceCents > 0
+    && typeof sample.avatar === 'string' && /^[a-f0-9]{64}\.(png|jpg|webp)$/.test(sample.avatar);
+}
 
 export function createMediaStyle(type, media) {
   return { ...media, content: { x: 10, y: 10, width: 80, height: 80 }, textColor: '#ffffff',
@@ -19,6 +39,14 @@ export function normalizeMediaStyle(type, input) {
   const value = createMediaStyle(type, input);
   // Defaults must not replace values supplied by the editor or package author.
   Object.assign(value, input);
+  if (value.giftFrameLayout !== undefined && (type !== 'gift-frame' || value.giftFrameLayout !== FLORAL_MEDALLION)) return fail();
+  if (value.giftCaption !== undefined) {
+    const caption = value.giftCaption;
+    if (value.giftFrameLayout !== FLORAL_MEDALLION || !caption || typeof caption !== 'object'
+      || Object.keys(caption).length !== 4 || typeof caption.inscription !== 'string' || caption.inscription.length > 80
+      || ![caption.amountColor, caption.inscriptionColor].every(color => typeof color === 'string' && /^#[a-f0-9]{6}$/i.test(color))
+      || typeof caption.palette !== 'string' || !Object.hasOwn(FRAME_PALETTES, caption.palette)) return fail();
+  }
   if (!UUID.test(value.id) || !COMPONENT_MEDIA_SOURCE.test(value.src)) return fail();
   if (!['image', 'video'].includes(value.kind) || (value.kind === 'video') !== /\.(mp4|webm)$/.test(value.src)) return fail();
   for (const axis of ['width', 'height']) if (!Number.isInteger(value[axis]) || value[axis] < 1 || value[axis] > 7680) return fail();

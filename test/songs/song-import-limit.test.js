@@ -140,6 +140,25 @@ test('historical oversized libraries can still edit, export and delete existing 
   assert.equal(store.countSongs(), 5000);
 });
 
+test('the displayed numbered-request range on a historical library ends at the last accepted number', async (t) => {
+  const { db, store } = fixture(t, 5001);
+  db.exec('UPDATE songs SET is_enabled = 1');
+  const { createSongMetadataReader } = require('../../src/music/song-metadata');
+  const { parseSongNumber } = require('../../src/bilibili/numbered-song-request');
+  const { loadModuleExports } = require('../helpers/frontend-modules');
+  const range = {};
+  const { createAdminStateRenderer } = await loadModuleExports(require.resolve('../../public/js/admin/state-renderer.js'), {
+    document: { getElementById: () => range },
+  });
+  const state = { ...createSongMetadataReader(store)(), settings: { songRequestNumberEnabled: 'true' } };
+  createAdminStateRenderer()({ state, changedKeys: ['enabledSongCount'] });
+  const last = Number(range.textContent.match(/\d+/g).at(-1));
+  assert.equal(state.enabledSongCount, 5001);
+  assert.equal(last, 5000);
+  assert.equal(parseSongNumber(`数字点歌 ${last}`), last);
+  assert.equal(parseSongNumber(`数字点歌 ${last + 1}`), 0);
+});
+
 for (const format of ['import', 'import-xlsx']) {
   test(`legacy ${format} route returns 422 without broadcasting or syncing a rejected import`, async (t) => {
     const { store, snapshot } = fixture(t, 4999);

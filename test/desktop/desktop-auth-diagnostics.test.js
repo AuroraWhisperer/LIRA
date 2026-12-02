@@ -6,6 +6,7 @@ const { createRequire } = require('node:module');
 const test = require('node:test');
 const vm = require('node:vm');
 const { createFixture: createCloudFixture } = require('../helpers/cloud-sync-controller-fixture');
+const { emptyMusicSearchResult } = require('../helpers/music-search-fixture');
 
 function controller(auth, login, music = {}, onCloudBilibiliIdentityChanged) {
   const filename = require.resolve('../../src/electron/desktop-auth-controller');
@@ -88,9 +89,9 @@ test('desktop and embedded music providers use the partition session while the U
   await auth.getMusicProviderRegistry().get('qq').requireLogin();
   await runtime.getMusicRegistry().get('netease').requireLogin();
   assert.deepEqual(reads.splice(0), [['session', 'qq'], ['session', 'netease']]);
-  const search = t.mock.method(globalThis, 'fetch', async (_url, options) => {
+  const search = t.mock.method(globalThis, 'fetch', async (url, options) => {
     assert.equal(options.headers.Cookie, 'fixture-secret');
-    return Response.json({ code: 200, result: { songCount: 0 } });
+    return Response.json(emptyMusicSearchResult(url));
   });
   for (const source of ['qq', 'netease']) {
     const provider = runtime.getMusicRegistry().get(source);
@@ -109,6 +110,7 @@ test('desktop and embedded music providers use the partition session while the U
 
 test('a cloud credential read started before logout cannot restore or re-upload the old Cookie', async (t) => {
   let state = { loggedIn: true, uid: 42 };
+  const sampledLoginStates = [];
   let snapshot = true;
   let writes = 0;
   const logoutStarted = Promise.withResolvers();
@@ -117,7 +119,10 @@ test('a cloud credential read started before logout cannot restore or re-upload 
   const credentials = Promise.withResolvers();
   const auth = controller({
     getBilibiliAuthState: async () => state,
-    getBilibiliCookieHeader: async () => 'synthetic-cookie',
+    async getBilibiliUploadCookie() {
+      sampledLoginStates.push(state.loggedIn);
+      return state.loggedIn ? 'synthetic-cookie' : null;
+    },
     async logoutBilibiliAccount() {
       logoutStarted.resolve();
       await finishLogout.promise;
@@ -134,7 +139,7 @@ test('a cloud credential read started before logout cannot restore or re-upload 
     licenseManager: { getBilibiliCredentialsInternal() { credentialsRequested.resolve(); return credentials.promise; } },
     bilibiliAuth: {
       getAuthState: auth.getBilibiliAuthState,
-      getCookieHeader: auth.getBilibiliCookieHeader,
+      getUploadCookie: auth.getBilibiliUploadCookie,
       getSessionRevision: auth.getBilibiliSessionRevision,
       replaceCookieHeader: auth.replaceBilibiliCookieHeader,
       logout: auth.logoutBilibiliAccount,
@@ -154,6 +159,7 @@ test('a cloud credential read started before logout cannot restore or re-upload 
   assert.equal(state.loggedIn, false);
   assert.equal(snapshot, false);
   assert.equal(writes, 0);
+  assert.deepEqual(sampledLoginStates, [false]);
   assert.equal(f.calls.filter(call => call[0] === 'clear-bilibili').length, 1);
   assert.equal(f.calls.filter(call => call[0] === 'push-bilibili').length, 0);
 });

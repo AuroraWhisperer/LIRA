@@ -1,4 +1,5 @@
-import { normalizeMediaStyle, formatMediaThanks } from '../shared/component-media-style.js';
+import { normalizeMediaStyle, formatMediaThanks, FLORAL_MEDALLION } from '../shared/component-media-style.js';
+import { createMedallionCaption } from './gift-medallion-caption.js';
 
 function stylesheet() {
   if (document.querySelector('link[data-component-media]')) return;
@@ -116,9 +117,12 @@ export function createMediaEventPlayer(style) {
   stylesheet();
   const root = document.createElement('div'); root.className = 'component-media-playback'; root.hidden = true;
   const media = createMediaElement(style);
-  const text = document.createElement('div'); text.className = 'component-media-thanks';
-  setMediaContentArea(text, style);
+  const medallion = style.giftFrameLayout === FLORAL_MEDALLION;
+  const text = document.createElement('div'); text.className = medallion ? 'gift-medallion' : 'component-media-thanks';
+  if (medallion) media.classList.add('gift-medallion-frame');
+  else setMediaContentArea(text, style);
   root.append(media, text); document.body.append(root);
+  const caption = medallion ? createMedallionCaption(root, media, text) : null;
   let finish;
   let disposed = false;
   const loading = new AbortController();
@@ -128,6 +132,14 @@ export function createMediaEventPlayer(style) {
     ? Math.min(style.durationMs, Math.max(250, media.duration * 1000)) : style.durationMs;
   return {
     ready,
+    configureMedallion(next) {
+      if (style.kind === 'video' && style.volume !== next.volume) {
+        media.volume = next.volume;
+        media.muted = next.volume === 0;
+      }
+      style = next;
+      caption.configure(style);
+    },
     get durationMs() { return duration(); },
     setMuted(muted) { if (style.kind === 'video') media.muted = muted || style.volume === 0; },
     play(payload = {}) {
@@ -139,6 +151,7 @@ export function createMediaEventPlayer(style) {
           if (completed) return;
           completed = true;
           clearTimeout(timer); clearTimeout(textTimer); root.hidden = true;
+          caption?.clear();
           media.removeEventListener('ended', finishPlayback); media.removeEventListener('error', finishPlayback);
           if (style.kind === 'video') media.pause();
           finish = null; resolve();
@@ -146,11 +159,13 @@ export function createMediaEventPlayer(style) {
         const finishPlayback = finish;
         void ready().then(() => {
           if (disposed || finish !== finishPlayback) return;
-          text.textContent = formatMediaThanks(style.textTemplate, payload);
-          text.hidden = !style.showText || style.textDelayMs > 0;
-          if (style.showText && style.textDelayMs > 0) textTimer = setTimeout(() => { text.hidden = false; }, style.textDelayMs);
+          const playbackMs = duration();
+          if (caption) caption.play(style, payload, playbackMs);
+          else text.textContent = formatMediaThanks(style.textTemplate, payload);
+          text.hidden = (!caption && !style.showText) || style.textDelayMs > 0;
+          if ((caption || style.showText) && style.textDelayMs > 0) textTimer = setTimeout(() => { text.hidden = false; }, style.textDelayMs);
           root.hidden = false;
-          timer = setTimeout(finishPlayback, duration());
+          timer = setTimeout(finishPlayback, playbackMs);
           if (style.kind === 'video') {
             media.currentTime = 0;
             media.addEventListener('ended', finishPlayback, { once: true });

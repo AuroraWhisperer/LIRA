@@ -1,4 +1,5 @@
 import { MOONLIT_OPENING_DEFAULTS } from './opening-appearance.js';
+import { isComponentWebSource } from './component-css-style.js';
 
 const opening = name => `/img/overlays/opening-moon-fan/${name}.webp`;
 const danmaku = name => `/img/overlays/danmaku-moonlit/${name}.webp`;
@@ -87,6 +88,15 @@ export function componentStyleMedia(config) {
   if (config.cssStyle) return { ...config.cssStyle, kind: 'css' };
   if (Object.hasOwn(config, 'url')) return { kind: 'html', width: config.viewportWidth, height: config.viewportHeight };
   return config.resourceStyle ? { ...config.resourceStyle, src: config.resourceStyle.preview, kind: 'image' } : config.mediaStyle;
+}
+
+export function findComponentStyleItem(items, style) {
+  function key(config) {
+    if (isComponentWebSource(config?.url)) return config.url;
+    return config?.cssStyle?.id || config?.resourceStyle?.id || config?.mediaStyle?.id;
+  }
+  const target = key(style.config);
+  return target && items.find(item => item.type === style.type && key(item.appearance.config) === target);
 }
 
 export function isExternalComponentStyle(value) {

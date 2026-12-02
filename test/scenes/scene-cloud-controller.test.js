@@ -85,6 +85,7 @@ function fixture(t, options = {}) {
       streams.push(source);
       return source.response;
     },
+    now: options.now,
     timers: {
       setTimeout(callback, delay) { const id = ++timerId; tasks.set(id, { callback, delay }); return id; },
       clearTimeout(id) { tasks.delete(id); },
@@ -136,6 +137,7 @@ test('idle desktops make no upstream requests and active readers share one cance
   env.demand(true);
   await flush();
   assert.equal(env.requests.length, 1);
+  assert.equal(env.updates.filter(update => update.status === 'connecting').length, 1);
   env.streams[0].send(state());
   env.streams[0].send(gift());
   await flush();
@@ -511,11 +513,17 @@ test('stop is idempotent, cancels blocked reads and permits a clean restart', as
 });
 
 test('retries use bounded backoff and stalled first-state/idle reads are aborted', async (t) => {
-  const env = fixture(t);
+  let time = Date.parse(TIMESTAMP);
+  const env = fixture(t, { now: () => time });
   env.controller.start();
   for (const delay of [1000, 2000, 4000, 8000, 16000, 30000, 30000]) {
     await flush();
-    env.fire(15000);
+    if (delay < 4000) {
+      env.fire(15000);
+    } else {
+      env.streams.at(-1).send(state());
+      env.streams.at(-1).close();
+    }
     await flush();
     assert.equal(env.updates.at(-1).status, 'offline');
     assert.equal(env.tasks.size, 1);
@@ -524,6 +532,7 @@ test('retries use bounded backoff and stalled first-state/idle reads are aborted
   await flush();
   env.streams.at(-1).send(state());
   await flush();
+  time += 45_000;
   env.fire(45000);
   await flush();
   assert.equal(env.updates.at(-1).status, 'offline');
@@ -531,6 +540,36 @@ test('retries use bounded backoff and stalled first-state/idle reads are aborted
   env.fire(1000);
   await flush();
   assert.equal(env.updates.at(-1).status, 'connecting');
+});
+
+test('public overlay admission survives an idle display and retries once after Retry-After', async (t) => {
+  let time = Date.parse(TIMESTAMP);
+  let finishBodyCancel;
+  const slowBody = new ReadableStream({ cancel: () => new Promise(resolve => { finishBodyCancel = resolve; }) });
+  const resumed = stream();
+  const env = fixture(t, {
+    now: () => time,
+    fetchImpl: () => env.requests.length === 1
+      ? new Response(slowBody, { status: 429, headers: { 'Retry-After': '60' } })
+      : resumed.response,
+  });
+  env.controller.start();
+  await flush();
+  t.after(() => finishBodyCancel?.());
+  assert.deepEqual([...env.tasks.values()].map(task => task.delay), [60_000]);
+  env.demand(false);
+  time += 20_000;
+  env.demand(true);
+  await flush();
+  assert.equal(env.settingsReads, 1);
+  assert.equal(env.requests.length, 1);
+  time += 40_000;
+  env.fire(40_000);
+  await flush();
+  resumed.send(state());
+  await flush();
+  assert.equal(env.requests.length, 2);
+  assert.equal(env.updates.at(-1).status, 'connected');
 });
 
 for (const invalidUrl of [
@@ -553,10 +592,10 @@ for (const invalidUrl of [
 }
 
 test('rejects redirects, unexpected final URL, HTTP errors and non-SSE with body cancellation', async (t) => {
-  for (const kind of ['redirect', 'final-url', 'http', 'content-type']) {
+  for (const kind of ['redirect', 'final-url', 'http', 'content-type', 'partial']) {
     let cancelled = 0;
     const response = new Response(new ReadableStream({ cancel() { cancelled++; } }), {
-      status: kind === 'http' ? 403 : kind === 'redirect' ? 302 : 200,
+      status: { http: 403, redirect: 302, partial: 206 }[kind] ?? 200,
       headers: { 'content-type': kind === 'content-type' ? 'application/json' : 'text/event-stream', Location: 'https://other.example.test' },
     });
     if (kind === 'final-url') Object.defineProperty(response, 'url', { value: 'https://other.example.test/' });

@@ -31,6 +31,33 @@ test('Device SSE aborts an opening connection after 15 seconds', async (t) => {
   assert.equal(signal.aborted, true);
 });
 
+test('a stalled SSE error body preserves the received Retry-After', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const client = createRemoteLicenseClient({ fetchImpl: async (_url, { signal }) => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(Buffer.from('{"error":'));
+      signal.addEventListener('abort', () => controller.error(signal.reason), { once: true });
+    },
+  }), { status: 503, headers: { 'retry-after': '120' } }) });
+  const rejected = assert.rejects(client.watchGiftEvents('fixture'), { status: 503, retryable: true, retryAfterMs: 120_000 });
+  await new Promise(setImmediate);
+  t.mock.timers.tick(15_000);
+  await rejected;
+});
+
+test('a partial SSE response cannot open a subscription or deliver events', async t => {
+  const opened = t.mock.fn();
+  const received = t.mock.fn();
+  const client = createRemoteLicenseClient({ fetchImpl: async () => new Response(
+    'event: cloud-state-changed\ndata: {"scopes":{"songs":1}}\n\n',
+    { status: 206, headers: { 'content-type': 'text/event-stream' } },
+  ) });
+  await assert.rejects(client.watchCloudStateChanges('fixture', { onOpen: opened, onChange: received }),
+    { code: 'INVALID_RESPONSE', retryable: true });
+  assert.equal(opened.mock.callCount(), 0);
+  assert.equal(received.mock.callCount(), 0);
+});
+
 test('Device SSE comments renew the 60-second idle deadline and a silent body is cancelled', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   let body;

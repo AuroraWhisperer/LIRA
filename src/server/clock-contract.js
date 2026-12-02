@@ -43,14 +43,24 @@ function normalizeBooleanSetting(value) {
   return null;
 }
 
-function normalizeClockSettingValue(key, rawValue) {
-  if (key === 'clockStyleOptions') {
-    try { return JSON.stringify(normalizeClockStyleOptions(JSON.parse(String(rawValue)))); }
-    catch { return null; }
+function parseClockStyleSetting(key, rawValue, canonicalizeZero = false) {
+  try {
+    const json = String(rawValue);
+    // Match numeric fields that could decode to -0. Storage writes already canonicalize them.
+    const revive = canonicalizeZero && /:\s*-(?:0|[\d.]+e-)/i.test(json)
+      ? (_, value) => value === 0 ? 0 : value
+      : undefined;
+    const value = JSON.parse(json, revive);
+    return key === 'clockStyleOptions' ? normalizeClockStyleOptions(value) : normalizeStyleParameters('clock', value);
+  } catch {
+    return null;
   }
-  if (key === 'clockStyleParameters') {
-    try { return JSON.stringify(normalizeStyleParameters('clock', JSON.parse(String(rawValue)))); }
-    catch { return null; }
+}
+
+function normalizeClockSettingValue(key, rawValue) {
+  if (key === 'clockStyleOptions' || key === 'clockStyleParameters') {
+    const value = parseClockStyleSetting(key, rawValue);
+    return value === null ? null : JSON.stringify(value);
   }
   if (Object.hasOwn(CLOCK_COLOR_DEFAULTS, key)) {
     const value = String(rawValue ?? '').trim();
@@ -83,7 +93,7 @@ function getClockConfig(settings = {}) {
   const config = {
     style,
     ...(settings.clockStyleParameters === undefined ? {} : { styleParameters:
-      JSON.parse(normalizeClockSettingValue('clockStyleParameters', settings.clockStyleParameters) || '{}') }),
+      parseClockStyleSetting('clockStyleParameters', settings.clockStyleParameters, true) ?? {} }),
     showDate: normalizeClockSettingValue('clockShowDate', settings.clockShowDate) !== 'false',
     showSeconds: normalizeClockSettingValue('clockShowSeconds', settings.clockShowSeconds) !== 'false',
     hourFormat: normalizeClockSettingValue('clockHourFormat', settings.clockHourFormat) || '24',
@@ -98,7 +108,7 @@ function getClockConfig(settings = {}) {
     moonIntervalSeconds: Number(normalizeClockSettingValue('clockMoonIntervalSeconds', settings.clockMoonIntervalSeconds) || 30),
   };
   if (settings.clockStyleOptions === undefined) return config;
-  const options = clockStyleOptions(config, JSON.parse(normalizeClockSettingValue('clockStyleOptions', settings.clockStyleOptions) || '{}'));
+  const options = clockStyleOptions(config, parseClockStyleSetting('clockStyleOptions', settings.clockStyleOptions) ?? {});
   return { ...config, ...options[style], styleOptions: options };
 }
 

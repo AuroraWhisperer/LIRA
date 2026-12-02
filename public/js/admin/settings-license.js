@@ -1,6 +1,10 @@
 'use strict';
 
-function assertProfileResponse(response) {
+import { showConfirmationDialog } from '../shared/confirmation-dialog.js';
+import { licenseErrorMessage } from '../license-errors.js';
+import { initSettingsAccountAvatar } from './settings-account-avatar.js';
+
+function assertLicenseResult(response) {
   if (response?.ok === false || response?.error) {
     const code = String(response?.error || 'LICENSE_ERROR');
     throw Object.assign(new Error(code), { code });
@@ -8,37 +12,110 @@ function assertProfileResponse(response) {
   return response;
 }
 
-export async function initLicenseAccountDevice({ documentRef, licenseBridge }) {
+export async function initLicenseAccountDevice({ documentRef, licenseBridge, getSettings }) {
   const section = documentRef.getElementById('licenseAccountDevice');
   if (!section || !licenseBridge?.getProfile) return;
 
   const accountEl = documentRef.getElementById('licenseAccountName');
   const deviceEl = documentRef.getElementById('licenseDeviceName');
-  const avatarEl = documentRef.getElementById('licenseAccountAvatar');
+  initSettingsAccountAvatar({ documentRef, getSettings });
+  const switchButton = documentRef.getElementById('licenseOpenSwitcher');
+  const logoutButton = documentRef.getElementById('licenseLogout');
+  const actionStatus = documentRef.getElementById('licenseAccountActionStatus');
+  let accountName = '';
+  let pending = false;
   const helpToggle = documentRef.getElementById('licensePasswordHelpToggle');
   const helpPanel = documentRef.getElementById('licensePasswordHelp');
   if (helpToggle && helpPanel) {
     helpToggle.addEventListener('click', () => {
       const open = helpPanel.classList.toggle('is-open');
+      helpPanel.inert = !open;
       helpToggle.setAttribute('aria-expanded', String(open));
     });
   }
   section.hidden = false;
 
-  try {
-    const profile = assertProfileResponse(await licenseBridge.getProfile());
-    const accountName = profile?.streamer?.accountName || '已授权账户';
-    accountEl.textContent = accountName;
-    deviceEl.textContent = profile?.device?.name || '当前电脑';
-    if (avatarEl) {
-      const firstChar = Array.from(String(accountName).trim())[0];
-      avatarEl.textContent = firstChar ? firstChar.toUpperCase() : 'L';
+  async function accountAction(switching) {
+    if (pending) return;
+    pending = true;
+    actionStatus.hidden = true;
+    const target = accountName ? `「${accountName}」` : '';
+    try {
+      const confirmed = await showConfirmationDialog(switching ? {
+        title: '切换 LIRA 账号？',
+        description: '如有未保存的编辑，请先取消并保存。切换成功后，当前账号在本机的直播组件会停止输出。',
+        confirmLabel: '选择账号',
+        cancelLabel: '留在当前账号',
+        variant: 'caution',
+      } : {
+        title: `退出此电脑上的 LIRA 账号${target}？`,
+        description: '本机会停止此账号的直播组件输出，并停用快捷登录。下次登录需要输入密码。已保存的数据和设备授权会保留。',
+        confirmLabel: '退出登录',
+        cancelLabel: '取消',
+        variant: 'caution',
+      });
+      if (!confirmed) return;
+      switchButton.disabled = logoutButton.disabled = true;
+      const result = switching ? await licenseBridge.openAccountSwitcher() : await licenseBridge.logout();
+      assertLicenseResult(result);
+    } catch (error) {
+      actionStatus.textContent = error?.code === 'RECEIPT_STORAGE_UNAVAILABLE' ? licenseErrorMessage(error.code)
+        : switching ? '未能打开账号选择页，请重试。' : '退出登录失败，请重试。';
+      actionStatus.hidden = false;
+    } finally {
+      pending = false;
+      switchButton.disabled = logoutButton.disabled = false;
     }
-  } catch (error) {
+  }
+  if (switchButton && logoutButton && actionStatus) {
+    switchButton.hidden = typeof licenseBridge.openAccountSwitcher !== 'function';
+    logoutButton.hidden = typeof licenseBridge.logout !== 'function';
+    switchButton.addEventListener('click', () => accountAction(true));
+    logoutButton.addEventListener('click', () => accountAction(false));
+  }
+  const view = documentRef.defaultView;
+  if (view?.sessionStorage?.getItem('lira.returnToAccountSettings')) {
+    view.sessionStorage.removeItem('lira.returnToAccountSettings');
+    const restoreAccountTab = () => {
+      documentRef.querySelector('.main-page-tab[data-main-page="otherAssistantPage"]')?.click();
+      documentRef.querySelector('[data-other-feature="otherSettingsFeature"]')?.click();
+      documentRef.getElementById('settingsAccountTab')?.click();
+      view.requestAnimationFrame(() => {
+        if (documentRef.activeElement === documentRef.body) switchButton?.focus({ preventScroll: true });
+      });
+    };
+    // The startup screen hides the toolbox until initialization finishes, sometimes for several frames.
+    const root = documentRef.documentElement;
+    if (root.classList.contains('admin-starting')) {
+      const observer = new view.MutationObserver(() => {
+        if (root.classList.contains('admin-starting')) return;
+        observer.disconnect();
+        restoreAccountTab();
+      });
+      observer.observe(root, { attributes: true, attributeFilter: ['class'] });
+    } else {
+      restoreAccountTab();
+    }
+  }
+  let profile;
+  try {
+    profile = assertLicenseResult(await licenseBridge.getProfile());
+  } catch {
+    // The local snapshot can still identify the account for an offline logout.
+    try {
+      const saved = await licenseBridge.getState?.();
+      if (saved?.state === 'authorized' && saved.ok !== false) profile = saved;
+    } catch {
+      profile = null;
+    }
+  }
+  if (profile) {
+    accountName = profile?.streamer?.accountName || '';
+    accountEl.textContent = accountName || '已授权账户';
+    deviceEl.textContent = profile?.device?.name || '当前电脑';
+  } else {
     accountEl.textContent = '暂时无法读取';
     deviceEl.textContent = '暂时无法读取';
-    if (avatarEl) avatarEl.textContent = 'L';
-    void error;
   }
 }
 

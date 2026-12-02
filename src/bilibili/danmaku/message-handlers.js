@@ -287,25 +287,25 @@ class MessageHandlers {
   handleIdentityMessage(message) {
     const identity = extractBilibiliGiftIdentity(message);
     if (!identity) return;
-    this.ingestIdentity(identity.hint, 'gift', identity.roomIdentityVerified);
+    this.ingestIdentity(identity.hint, 'gift', identity.roomIdentityVerified, { projectSnapshot: false });
   }
 
-  ingestIdentity(hint, source, roomIdentityVerified) {
-    const fallback = {
+  ingestIdentity(hint, source, roomIdentityVerified, snapshotOptions) {
+    const result = this.roomRunContext && this.userInfoService.ingestHint(hint, {
+      ...snapshotOptions,
+      ...this.roomRunContext,
+      source,
+      roomIdentityVerified: roomIdentityVerified === true,
+    });
+    if (snapshotOptions?.projectSnapshot === false) return;
+    return compatibilityRequester(result?.snapshot, {
       uid: cleanText(hint && hint.uid),
       userName: cleanText(hint && hint.name) || '观众',
       avatarUrl: cleanText(hint && hint.avatarUrl),
       guardLevel: 0,
       medalName: '',
       medalLevel: 0,
-    };
-    if (!this.roomRunContext) return fallback;
-    const result = this.userInfoService.ingestHint(hint, {
-      ...this.roomRunContext,
-      source,
-      roomIdentityVerified: roomIdentityVerified === true,
     });
-    return compatibilityRequester(result.snapshot, fallback);
   }
 }
 

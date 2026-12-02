@@ -39,15 +39,15 @@ async function* encodeBackup(files, manifest, authorize) {
     header.writeUInt32LE(0x04034b50); header.writeUInt16LE(20, 4); header.writeUInt16LE(0x808, 6);
     header.writeUInt16LE(33, 12); header.writeUInt16LE(filename.length, 26);
     yield header; yield filename; offset += header.length + filename.length;
-    const hash = createHash('sha256'); let checksum = 0; let bytes = 0;
+    const hash = source.manifest ? null : createHash('sha256'); let checksum = 0; let bytes = 0;
     const content = source.manifest ? [Buffer.from(JSON.stringify({ ...manifest, files: descriptions }))] : fs.createReadStream(source.file);
     for await (const chunk of content) {
-      authorize(); checksum = crc32(chunk, checksum); hash.update(chunk); bytes += chunk.length; offset += chunk.length;
+      authorize(); checksum = crc32(chunk, checksum); hash?.update(chunk); bytes += chunk.length; offset += chunk.length;
       if (offset > MAX_BACKUP_BYTES) throw invalidBackup(BACKUP_SIZE_LIMIT_MESSAGE);
       if (source.manifest && bytes > MAX_MANIFEST_BYTES) throw invalidBackup(`备份清单不能超过 ${formatByteLimit(MAX_MANIFEST_BYTES)}，请减少素材后重试。`);
       yield chunk;
     }
-    if (!source.manifest) descriptions.push({ name: source.name, bytes, sha256: hash.digest('hex') });
+    if (hash) descriptions.push({ name: source.name, bytes, sha256: hash.digest('hex') });
     const descriptor = Buffer.alloc(16);
     descriptor.writeUInt32LE(0x08074b50); descriptor.writeUInt32LE(checksum, 4); descriptor.writeUInt32LE(bytes, 8); descriptor.writeUInt32LE(bytes, 12);
     yield descriptor; offset += descriptor.length;

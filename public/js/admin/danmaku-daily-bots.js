@@ -1,4 +1,5 @@
 import { createDailyLibraryEditor } from './danmaku-daily-library.js';
+import { observeLicenseState } from './authorized-account.js';
 
 const REASONS = {
   pending: '',
@@ -164,24 +165,16 @@ export function initDanmakuDailyBots({
   };
   windowRef.addEventListener('offline', offline);
   windowRef.addEventListener('online', refresh);
-  const unsubscribe = license?.onStateChanged?.(account);
-  const initial = generation;
-  Promise.resolve(license?.getState?.())
-    .then((snapshot) => {
-      if (initial === generation) account(snapshot);
-    })
-    .catch(() => {
-      if (!disposed && initial === generation) {
-        notice = '账号信息读取失败，请重新连接后刷新。';
-        render();
-      }
-    });
+  const { unsubscribe } = observeLicenseState(license, account, () => {
+    notice = '账号信息读取失败，请重新连接后刷新。';
+    render();
+  });
   windowRef.addEventListener(
     'pagehide',
     () => {
       disposed = true;
       generation++;
-      unsubscribe?.();
+      unsubscribe();
       windowRef.removeEventListener('online', refresh);
       windowRef.removeEventListener('offline', offline);
     },

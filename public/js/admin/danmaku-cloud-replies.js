@@ -3,6 +3,7 @@ import { createScheduledLibraryEditor } from './danmaku-scheduled-library.js';
 import { initDanmakuInteractionThanks } from './danmaku-interaction-thanks.js';
 import { createAutosave } from './settings-autosave.js';
 import { renderSaveStatus } from '../shared/save-status.js';
+import { observeLicenseState } from './authorized-account.js';
 
 export function initDanmakuCloudReplies({
   documentRef = globalThis.document,
@@ -228,12 +229,8 @@ export function initDanmakuCloudReplies({
     void sync();
   }
   const refresh = () => { if (dirty) scheduledAutosave.schedule(); return sync(); };
-  const unsubscribe = bridge?.onStateChanged?.(account);
-  const initial = generation;
-  Promise.resolve(bridge?.getState?.()).then((snapshot) => {
-    if (generation === initial) account(snapshot);
-  }).catch(() => {
-    if (generation === initial && !disposed) exactState.textContent = scheduledState.textContent = '账号信息读取失败，请重新连接。';
+  const { unsubscribe } = observeLicenseState(bridge, account, () => {
+    exactState.textContent = scheduledState.textContent = '账号信息读取失败，请重新连接。';
   });
   windowRef.addEventListener('online', refresh);
   windowRef.addEventListener('pagehide', () => {
@@ -241,7 +238,7 @@ export function initDanmakuCloudReplies({
     generation += 1;
     scheduledAutosave.dispose();
     exactEditor.reset();
-    unsubscribe?.();
+    unsubscribe();
     windowRef.removeEventListener('online', refresh);
   }, { once: true });
   exactState.textContent = scheduledState.textContent = available ? '正在读取云端设置…' : '请升级桌面客户端后设置';

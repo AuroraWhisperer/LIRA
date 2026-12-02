@@ -1,4 +1,5 @@
 import { SCENE_EXTRA_COMPONENTS } from './scene-extra-components.js';
+import { giftFrameLayoutKey } from './component-media-style.js';
 
 // Scene placement and the selected style belong to the scene. These fields belong
 // to the existing component owner, including when the item was saved as a snapshot.
@@ -49,6 +50,7 @@ export function sharedControllerAppearance(type, config, defaults) {
 export function sceneAppearanceKey(type, config = {}) {
   return JSON.stringify([type, config.resourceStyle?.id || config.mediaStyle?.id || config.cssStyle?.id || '',
     config.resourceStyle ? '' : config.style || config.displayStyle || config.overlayQueueStyle || config.kind || '',
+    ...(type === 'gift-frame' && config.mediaStyle?.giftFrameLayout ? [giftFrameLayoutKey(config.mediaStyle)] : []),
     ...(type === 'now-playing' ? [config.nowPlayingPart || 'all'] : [])]);
 }
 

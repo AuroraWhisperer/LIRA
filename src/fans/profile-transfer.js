@@ -6,49 +6,70 @@ const { createHash } = require('node:crypto');
 const { profilePatch, identity, identityKey, timestamp, recordData, entrySnapshot, text } = require('./validation');
 const { DAY_MS, dateValue, dayStart } = require('./dates');
 const { normalizeGuardAccompany, accompanySettings } = require('./guard-accompany');
-const { validateSongSummary, summarizeSongs, songIdentity, LEGACY_SONG_GROUP_PREFIX } = require('./song-summary');
+const { validateSongSummary, summarizeSongs, songIdentity, songSummaryProof, LEGACY_SONG_GROUP_PREFIX } = require('./song-summary');
 
 const MAX_BACKUP_BYTES = 16 * 1024 * 1024;
 const MAX_BACKUP_PROFILES = 10000;
+const PARTIAL_SONG_OVERLAP = '备份点歌汇总与本机记录部分重叠，无法安全合并。请核对后选择完整替换或恢复本机恢复点。';
 
 function digest(value) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
-function retainedSongLookup(profiles) {
+function retainedSongLookup(profiles, readSnapshot) {
   const byId = new Map();
   const mergesBySource = new Map();
   for (const profile of profiles) {
-    const songs = new Set();
+    const songs = new Map();
     for (const record of profile.records.filter(record => record.kind === 'song')) {
-      songs.add(songIdentity(record.data));
       const ids = new Set([record.id, ...(record.data.mergedRecordIds || [])]);
-      for (const id of ids) byId.set(id, ids);
+      const owner = { record, ids };
+      songs.set(songIdentity(record.data), owner);
+      for (const id of ids) byId.set(id, owner);
     }
     for (const merge of profile.merges || []) {
       if (!mergesBySource.has(merge.sourceId)) mergesBySource.set(merge.sourceId, []);
       mergesBySource.get(merge.sourceId).push({ merge, songs });
     }
   }
+  const snapshotProofs = new Map();
+  function sourceAtMerge(merge) {
+    const key = JSON.stringify([merge.snapshotId, merge.sourceId]);
+    if (!snapshotProofs.has(key)) {
+      const snapshot = typeof merge.snapshotId === 'string' && readSnapshot(merge.snapshotId);
+      const source = snapshot?.version === 2 && snapshot.profiles.find(profile => profile.id === merge.sourceId);
+      snapshotProofs.set(key, source ? new Map(source.records.filter(record => record.kind === 'song')
+        .map(record => [songIdentity(record.data), songSummaryProof(record)])) : null);
+    }
+    return snapshotProofs.get(key);
+  }
   return (profileId, record, backup) => {
     const lineage = record.data.mergedRecordIds || [];
     const ids = [record.id, ...lineage];
     const owner = byId.get(ids.find(id => byId.has(id)));
-    if (owner) {
-      // Older aggregates can prove individual IDs even without the later group tag.
-      if (owner.has(record.id) && lineage.every(id => owner.has(id) ||
-        (id.startsWith(LEGACY_SONG_GROUP_PREFIX) && !byId.has(id)))) return true;
-      throw createPublicError('备份点歌汇总与本机记录部分重叠，无法安全合并。请核对后选择完整替换或恢复本机恢复点。');
-    }
-    // Pre-upgrade summaries may have lost every ID present in an older v1 file.
     const key = songIdentity(record.data);
-    for (const { merge, songs } of mergesBySource.get(profileId) || []) {
-      if (!songs.has(key)) continue;
-      if (merge.songsTracked !== true && backup.version === 2 && !lineage.length &&
-          Date.parse(backup.exportedAt) <= Date.parse(merge.mergedAt)) return true;
-      if (merge.songsTracked !== true || lineage.some(id => id.startsWith(LEGACY_SONG_GROUP_PREFIX)))
-        throw createPublicError('旧版合并缺少点歌来源标识，无法确认这份备份是否重复。请使用合并前备份并选择完整替换，或恢复本机恢复点。');
+    const proof = backup.version === 2 ? songSummaryProof(record) : null;
+    if (owner) {
+      const allIds = owner.ids.has(record.id) && lineage.every(id => owner.ids.has(id) ||
+        (id.startsWith(LEGACY_SONG_GROUP_PREFIX) && !byId.has(id)));
+      if (!allIds || songIdentity(owner.record.data) !== key || owner.record.data.count < record.data.count)
+        throw createPublicError(PARTIAL_SONG_OVERLAP);
+      if (!proof || owner.ids.has(proof) || songSummaryProof(owner.record) === proof) return true;
     }
+    // Before versioned merge evidence, an unpruned snapshot can still prove exactly what was moved.
+    let uncertain = false;
+    for (const { merge, songs } of mergesBySource.get(profileId) || []) {
+      const target = songs.get(key);
+      if (!target || (owner && owner !== target)) continue;
+      // A fresh versioned group has its own stable ID. An old v1 conversion could have lost that identity.
+      if (!owner && merge.songsTracked === true && record.data.contributionVersion && !lineage.length) continue;
+      const source = sourceAtMerge(merge);
+      if (source && !source.has(key)) continue;
+      if (proof && target.record.data.count >= record.data.count && source?.get(key) === proof) return true;
+      uncertain = true;
+    }
+    if (owner) throw createPublicError(PARTIAL_SONG_OVERLAP);
+    if (uncertain) throw createPublicError('旧版合并缺少点歌来源标识，无法确认这份备份是否重复。请使用合并前备份并选择完整替换，或恢复本机恢复点。');
     return false;
   };
 }
@@ -128,13 +149,13 @@ function createFanBackupService({ store, now, detail, requireProfile }) {
       if (!Array.isArray(profile.records) || !Array.isArray(profile.reminders)) throw createPublicError('备份缺少完整记录。');
       for (const record of profile.records) {
         const summary = record.kind === 'song' && input.version === 2;
-        const validated = recordData(record.kind, summary ? { ...record.data, note: '' } : record.data);
+        // Accepted library credits and accumulated notes can exceed the manual entry limits.
+        const validated = recordData(record.kind, summary ? { ...record.data, artist: '', note: '' } : record.data);
         // Restore the effective interval while preserving the source evidence, decisions and revisions.
         records.push(record.kind === 'membership' && validated.type === 'interval'
           ? { ...record, data: { ...record.data, startAt: validated.startAt, endAt: validated.endAt } }
           : record);
-        if (summary && typeof record.data.note !== 'string') throw createPublicError('备份中的点歌说明无效。');
-        if (record.kind === 'song' && input.version === 2) validateSongSummary(record.data);
+        if (summary) validateSongSummary(record.data);
         if (record.kind === 'song' && input.version === 1 && Object.hasOwn(record.data, 'count'))
           throw createPublicError('点歌汇总需要第 2 版备份格式。');
         timestamp(record.occurredAt);
@@ -168,26 +189,37 @@ function createFanBackupService({ store, now, detail, requireProfile }) {
   }
 
   function preview(scope, value) {
+    const current = store.exportScope(scope);
+    const byId = new Map();
+    const byIdentity = new Map();
+    const incomingSuppressions = new Set(value.suppressions);
+    const existingSuppressions = new Set(current.suppressions);
+    const suppressionConflicts = [];
+    for (const profile of current.profiles) {
+      const key = identityKey(profile.identity);
+      if (value.profiles.length) {
+        byId.set(profile.id, profile);
+        if (key) byIdentity.set(key, profile);
+      }
+      if (key && incomingSuppressions.has(key) && !existingSuppressions.has(key)) {
+        suppressionConflicts.push({ existingId: profile.id, name: profile.alias || profile.platformName });
+      }
+    }
     const conflicts = [];
     let added = 0;
     for (const profile of value.profiles) {
-      const current =
-        store.get(scope, profile.id) || (profile.identity && store.byIdentity(scope, identityKey(profile.identity)));
-      if (current)
+      // Compare file IDs as SQLite TEXT (UTF-8), keeping the original ID in the preview.
+      const match = byId.get(profile.id.toWellFormed()) || byIdentity.get(identityKey(profile.identity));
+      if (match)
         conflicts.push({
           incomingId: profile.id,
-          existingId: current.id,
-          name: current.alias || current.platformName,
-          revision: current.revision,
+          existingId: match.id,
+          name: match.alias || match.platformName,
+          revision: match.revision,
         });
       else added++;
     }
-    const current = store.exportScope(scope);
     const { cursor, epoch, synchronizedAt, coverageSince, syncStatus, ...settings } = current.settings;
-    const suppressionConflicts = current.profiles.filter(profile => {
-      const key = identityKey(profile.identity);
-      return key && value.suppressions.includes(key) && !current.suppressions.includes(key);
-    }).map(profile => ({ existingId: profile.id, name: profile.alias || profile.platformName }));
     return {
       added,
       updated: conflicts.length,
@@ -224,7 +256,7 @@ function createFanBackupService({ store, now, detail, requireProfile }) {
     const before = backup(scope);
     const retainedRecordIds = new Set();
     const retainedSourceKeys = new Set();
-    const keepsSong = input.conflicts === 'keep' && retainedSongLookup(before.profiles);
+    const keepsSong = input.conflicts === 'keep' && retainedSongLookup(before.profiles, id => store.findSnapshot(scope, id));
     if (input.conflicts === 'keep') {
       for (const profile of before.profiles) {
         for (const record of profile.records) {
@@ -234,16 +266,20 @@ function createFanBackupService({ store, now, detail, requireProfile }) {
         }
       }
     }
+    // Preflight song ownership before this restore's recovery point can retire an old merge snapshot.
+    const pending = profiles.map(profile => {
+      const records = restoredRecords(scope, profile.id.toWellFormed(), profile.records, value.version);
+      return { ...profile, records: keepsSong
+        ? records.filter(record => record.kind !== 'song' || !keepsSong(profile.id, record, value)) : records };
+    });
     const snapshotId = store.snapshot(scope, before, now());
     store.removeMany(scope, [...replacedIds]);
-    for (const profile of profiles) {
+    for (const profile of pending) {
       const { records, reminders, ...data } = profile;
       const restored = store.restoreProfile(scope, data, identityKey(data.identity), now());
       const retainedElsewhere = new Set();
-      for (const record of restoredRecords(scope, restored.id, records, value.version)) {
-        if (record.kind === 'song') {
-          if (keepsSong && keepsSong(profile.id, record, value)) continue;
-        } else if (retainedRecordIds.has(record.id) || retainedSourceKeys.has(record.sourceKey)) {
+      for (const record of records) {
+        if (record.kind !== 'song' && (retainedRecordIds.has(record.id) || retainedSourceKeys.has(record.sourceKey))) {
           retainedElsewhere.add(record.id);
           continue;
         }

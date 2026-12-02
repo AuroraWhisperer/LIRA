@@ -62,6 +62,10 @@ function init({ notify = showStackedToast, confirm } = {}) {
   let editVersion = 0;
   let configRevision = 0;
   let accountRevision = 0;
+  let doubaoStatusRevision = 0;
+  let acceptedDoubaoRevision = 0;
+  let latestDoubaoOperation = 0;
+  let confirmedDoubaoOperation = 0;
   let initialLoadPromise = null;
   let restoreManualEndpointAfterProviderSave = false;
   let modelTestRevision = 0;
@@ -97,6 +101,7 @@ function init({ notify = showStackedToast, confirm } = {}) {
     const requestRevision = configRevision;
     let requestedAccount = accountRevision;
     const statusRead = subscriptionControls.beginStatusRead();
+    const doubaoRead = ++doubaoStatusRevision;
     pendingConfigRefreshes += 1;
     try {
       let [config, status] = await Promise.all([readApi('/api/ai/config'), readApi('/api/ai/status')]);
@@ -110,6 +115,7 @@ function init({ notify = showStackedToast, confirm } = {}) {
       }
       applyConfig(config);
       renderStatus(status);
+      if (status.doubao) acceptDoubaoStatus(status.doubao, doubaoRead);
       if (status.chatgpt && !accountChanged) subscriptionControls.accept(status.chatgpt, statusRead);
       if (!configLoaded) {
         configLoaded = true;
@@ -400,25 +406,40 @@ function init({ notify = showStackedToast, confirm } = {}) {
       return configLoaded && flushPendingSave();
     },
   });
+  function acceptDoubaoStatus(status, revision) {
+    if (revision < acceptedDoubaoRevision) return;
+    acceptedDoubaoRevision = revision;
+    renderDoubaoStatus(status);
+  }
   async function refreshDoubaoStatus() {
     if (providerInput?.value !== 'doubao' || doubaoRefreshPending) return;
     doubaoRefreshPending = true;
-    try { renderDoubaoStatus(await readApi('/api/ai/doubao/status')); }
-    catch (error) { setState(document.getElementById('xiaomiAiDoubaoState'), error.message, 'warn'); }
-    finally { doubaoRefreshPending = false; }
+    const revision = ++doubaoStatusRevision;
+    try {
+      acceptDoubaoStatus(await readApi('/api/ai/doubao/status'), revision);
+    } catch (error) {
+      if (revision >= acceptedDoubaoRevision) setState(document.getElementById('xiaomiAiDoubaoState'), error.message, 'warn');
+    } finally { doubaoRefreshPending = false; }
   }
   for (const [id, operation] of [['xiaomiAiDoubaoLogin', 'login'], ['xiaomiAiDoubaoLogout', 'logout']]) {
     const button = document.getElementById(id);
     button?.addEventListener('click', async () => {
+      let operationId = latestDoubaoOperation;
       button.disabled = true;
       try {
         if (operation === 'login') {
           await initialLoadPromise;
-          if (!configLoaded || !(await flushPendingSave())) return;
+          if (!configLoaded || !(await flushPendingSave()) || operationId !== latestDoubaoOperation) return;
         }
-        renderDoubaoStatus(await readApi(`/api/ai/doubao/${operation}`, { method: 'POST' }));
+        operationId = ++latestDoubaoOperation;
+        const status = await readApi(`/api/ai/doubao/${operation}`, { method: 'POST' });
+        // Only a later success supersedes this operation. Reads begun before confirmation are stale.
+        if (operationId > confirmedDoubaoOperation) {
+          confirmedDoubaoOperation = operationId;
+          acceptDoubaoStatus(status, ++doubaoStatusRevision);
+        }
       } catch (error) {
-        setState(document.getElementById('xiaomiAiDoubaoState'), error.message, 'warn');
+        if (operationId === latestDoubaoOperation) setState(document.getElementById('xiaomiAiDoubaoState'), error.message, 'warn');
       } finally { button.disabled = false; }
     });
   }
@@ -427,6 +448,7 @@ function init({ notify = showStackedToast, confirm } = {}) {
     const panel = document.getElementById('otherDanmakuFeature');
     let timer = null;
     let disposed = false;
+    let refreshConfigOnEntry = true;
     const visible = () => !document.hidden && page.classList.contains('active') && !form.closest('[hidden]');
     function refreshAccounts() {
       if (disposed || !visible()) return;
@@ -434,14 +456,19 @@ function init({ notify = showStackedToast, confirm } = {}) {
       void subscriptionControls.refresh();
     }
     function syncPolling() {
+      if (!page.classList.contains('active') || panel.hidden) refreshConfigOnEntry = true;
       if (disposed || !visible()) {
         clearInterval(timer);
         timer = null;
         return;
       }
       if (timer !== null) return;
-      // Feature navigation already includes account status in its full refresh.
-      if (!pendingConfigRefreshes) refreshAccounts();
+      if (!pendingConfigRefreshes) {
+        if (!configLoaded) initialLoadPromise = refreshConfig();
+        else if (refreshConfigOnEntry) void refreshConfig();
+        else refreshAccounts();
+      }
+      refreshConfigOnEntry = false;
       timer = setInterval(refreshAccounts, 3000);
     }
     const observer = new MutationObserver(syncPolling);
@@ -455,9 +482,8 @@ function init({ notify = showStackedToast, confirm } = {}) {
       observer.disconnect();
       document.removeEventListener('visibilitychange', syncPolling);
     }, { once: true });
-    if (visible()) timer = setInterval(refreshAccounts, 3000);
+    syncPolling();
   }
-  initialLoadPromise = refreshConfig();
 }
 
 function showProviderToast(notify, { provider, good, title, message }) {

@@ -28,7 +28,7 @@ async function startComponentPreviewServer({ getOwner = () => null, parentHtml, 
       if (parentHtml && url.pathname === '/preview-test-host') {
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
         res.end(parentHtml);
-      } else return servePageOrAsset(publicDir, req, res, url, token, undefined, undefined, Boolean(fontLibrary));
+      } else return servePageOrAsset(publicDir, req, res, url, token, undefined, { fontLibraryEnabled: Boolean(fontLibrary) });
     } });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;

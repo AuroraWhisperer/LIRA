@@ -6,6 +6,7 @@ function createOvertimeStore(giftDb) {
   if (!giftDb || typeof giftDb.prepare !== 'function') {
     throw new Error('giftDb is required to create OvertimeStore.');
   }
+  const readLedgerVersion = giftDb.prepare('SELECT total_changes() AS local, data_version AS external FROM pragma_data_version');
 
   function getState() {
     return giftDb.prepare('SELECT * FROM overtime_machine_state WHERE id = 1').get() || null;
@@ -398,6 +399,10 @@ function createOvertimeStore(giftDb) {
   }
 
   return {
+    getLedgerVersion() {
+      const { local, external } = readLedgerVersion.get();
+      return `${local}:${external}`;
+    },
     getState,
     ensureState,
     saveState,

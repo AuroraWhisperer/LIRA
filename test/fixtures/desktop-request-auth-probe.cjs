@@ -59,8 +59,8 @@ function createWindow(partition, webPreferences = {}) {
   return window;
 }
 
-async function waitFor(predicate) {
-  const deadline = Date.now() + 3000;
+async function waitFor(predicate, timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs;
   while (!(await predicate())) {
     if (Date.now() > deadline) throw new Error('Synthetic browser request did not arrive');
     await new Promise((resolve) => setTimeout(resolve, 15));

@@ -14,6 +14,7 @@ import { createWelcomeLibrary } from './danmaku-welcome-library.js';
 import { createWelcomeCustom } from './danmaku-welcome-custom.js';
 import { createWelcomeAudience } from './danmaku-welcome-audience.js';
 import { createAutosave, validAutosaveFields } from './settings-autosave.js';
+import { observeLicenseState } from './authorized-account.js';
 
 export function initDanmakuWelcome({
   documentRef = globalThis.document,
@@ -579,21 +580,13 @@ export function initDanmakuWelcome({
       showView('libraries');
     });
   refresh.addEventListener('click', reload);
-  const unsubscribe = bridge?.onStateChanged?.(account);
-  const initialGeneration = generation;
-  Promise.resolve(bridge?.getState?.())
-    .then((snapshot) => {
-      if (generation === initialGeneration) account(snapshot);
-    })
-    .catch(() => {
-      if (generation === initialGeneration && !disposed) displayNotice('账号信息尚未确认，请刷新核对。');
-    });
+  const { unsubscribe } = observeLicenseState(bridge, account, () => displayNotice('账号信息尚未确认，请刷新核对。'));
   windowRef.addEventListener(
     'pagehide',
     () => {
       disposed = true;
       generation += 1;
-      unsubscribe?.();
+      unsubscribe();
     },
     { once: true },
   );

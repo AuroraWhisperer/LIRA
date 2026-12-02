@@ -10,6 +10,7 @@ const {
 } = require('./music-cache');
 const { estimateWordTimings, parseLyricResult } = require('./lyric-parser');
 const { normalizeMusicTrackForProvider } = require('./track-contract');
+const { recordingHints } = require('./providers/kugou-recording');
 
 const CONNECTION_ERRORS = new Set([
   'ENETDOWN', 'ENETUNREACH', 'EHOSTUNREACH', 'ENOTFOUND', 'EAI_AGAIN',
@@ -26,11 +27,14 @@ function isConnectionFailure(error) {
 }
 
 async function readLegacyLyrics(directory, { source, sourceTrackId }) {
-  const versions = source === 'qq' ? ['lyrics-v6', 'lyrics-v5'] : ['lyrics-v6'];
+  const versions = source === 'qq' ? ['lyrics-v7', 'lyrics-v6', 'lyrics-v5'] : ['lyrics-v7', 'lyrics-v6'];
   for (const version of versions) {
     const legacy = await readLyricJsonCache(directory, musicCacheKey(version, { source, sourceTrackId }));
     if (Array.isArray(legacy?.lines) && legacy.lines.length &&
-        legacy.lines.every(line => Number.isFinite(line?.startMs) && typeof line.text === 'string')) return legacy;
+        legacy.lines.every(line => Number.isFinite(line?.startMs) && typeof line.text === 'string')) {
+      if (version === 'lyrics-v7') return { result: { ...legacy, cached: true, retryable: true } };
+      return { legacy };
+    }
   }
   return null;
 }
@@ -71,10 +75,14 @@ async function getMusicTrackLyrics(registry, body, lyricCacheDir = '', inFlight 
 
 async function readTrackLyrics(registry, normalizedTrack, lyricCacheDir, inFlight) {
   const { source, sourceTrackId } = normalizedTrack;
-  const cacheKey = musicCacheKey('lyrics-v7', { source, sourceTrackId });
+  // KuGou's public lyric candidates are validated against the recording credits and duration.
+  const cacheKey = musicCacheKey(source === 'kugou' ? 'lyrics-v7' : 'lyrics-v8', {
+    source, sourceTrackId, ...(source === 'kugou' && { recording: recordingHints(normalizedTrack) }),
+  });
   const cached = await readLyricJsonCache(lyricCacheDir, cacheKey);
   if (cached) return { result: { ...cached, cached: true } };
-  const revision = await registry.getAuthorizationRevision?.(normalizedTrack.source);
+  const getRevision = () => source === 'kugou' ? undefined : registry.getAuthorizationRevision?.(source);
+  const revision = await getRevision();
   const qqMatch = source === 'qq' && [normalizedTrack.durationMs, normalizedTrack.sourceSongId,
     !normalizedTrack.sourceSongId && [normalizedTrack.title, normalizedTrack.artists[0]]];
   const requestKey = JSON.stringify([cacheKey, revision, qqMatch]);
@@ -89,16 +97,16 @@ async function readTrackLyrics(registry, normalizedTrack, lyricCacheDir, inFligh
         ? await provider.getLyrics(normalizedTrack, { deferFinalTiming: true })
         : await provider.getLyrics(normalizedTrack);
     } catch (error) {
-      if (isConnectionFailure(error)) {
-        const legacy = await readLegacyLyrics(lyricCacheDir, normalizedTrack);
-        if (legacy && revision === await registry.getAuthorizationRevision?.(source)) return { legacy };
+      if (source !== 'kugou' && isConnectionFailure(error)) {
+        const fallback = await readLegacyLyrics(lyricCacheDir, normalizedTrack);
+        if (fallback && revision === await getRevision()) return fallback;
       }
       throw error;
     }
     // 空歌词结果允许登录后重试。
     if (Array.isArray(result?.lines) && result.lines.length) {
       await writeLyricJsonCache(lyricCacheDir, cacheKey, result,
-        async () => revision === await registry.getAuthorizationRevision?.(normalizedTrack.source));
+        async () => revision === await getRevision());
     }
     return { result };
   })();

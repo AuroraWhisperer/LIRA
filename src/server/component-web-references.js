@@ -1,5 +1,7 @@
 'use strict';
 
+const { localWebReference } = require('../shared/component-web-paths');
+
 const path = require('node:path');
 
 function stripWebComments(source, opening, closing) {
@@ -16,15 +18,35 @@ function stripWebComments(source, opening, closing) {
   return parts.join('');
 }
 
+function cssStringValue(token) {
+  return token.slice(1, -1).replace(/\\(?:([0-9a-f]{1,6})(?:\r\n|[\t\n\f\r ])?|\r\n|[\r\n\f]|([\s\S]))/gi,
+    (_escape, hex, character) => {
+      if (hex === undefined) return character || '';
+      const code = parseInt(hex, 16);
+      return code && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : '\ufffd';
+    });
+}
+
 function cssReferences(source) {
   const references = [];
   // Remove comments outside quoted strings so they may also separate @import and its path.
   const text = source.replace(/"(?:\\[\s\S]|[^"\\])*(?:"|$)|'(?:\\[\s\S]|[^'\\])*(?:'|$)|\/\*[\s\S]*?(?:\*\/|$)/g,
     token => token.startsWith('/*') ? ' ' : token);
-  const tokens = /\burl\(\s*(?:"([^"]*)"|'([^']*)'|([^\s()"']+))\s*\)|@import\s*(?:"([^"]*)"|'([^']*)')|"(?:\\[\s\S]|[^"\\])*(?:"|$)|'(?:\\[\s\S]|[^'\\])*(?:'|$)/gi;
+  const tokens = /\burl\(\s*(?:"([^"]*)"|'([^']*)'|([^\s()"']+))\s*\)|@import\s*(?:"([^"]*)"|'([^']*)')|(?<![\w-])(?:-webkit-)?image-set\(|[(),]|"(?:\\[\s\S]|[^"\\])*(?:"|$)|'(?:\\[\s\S]|[^'\\])*(?:'|$)/gi;
+  const groups = [];
+  let candidateStart = -1;
   for (const match of text.matchAll(tokens)) {
+    const token = match[0];
     const reference = match.slice(1).find(value => value !== undefined);
     if (reference !== undefined) references.push(reference);
+    if (candidateStart >= 0 && (token[0] === '"' || token[0] === "'") && token.endsWith(token[0])
+      && !text.slice(candidateStart, match.index).trim()) references.push(cssStringValue(token));
+    // Only the first string of a direct image-set option is a URL. Nested functions own their commas and strings.
+    candidateStart = -1;
+    if (token === ')') groups.pop();
+    else if (token === '(') groups.push(false);
+    else if (/^(?:-webkit-)?image-set\($/i.test(token)) { groups.push(true); candidateStart = match.index + token.length; }
+    else if (token === ',' && groups.at(-1)) candidateStart = match.index + 1;
   }
   return references;
 }
@@ -291,12 +313,6 @@ function* webFileReferences(source, entry, documentEntry = entry) {
     }
     for (const value of references) yield { reference: rebase(value, base, entry), documentEntry: base };
   }
-}
-
-function localWebReference(reference) {
-  if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(reference)) return null;
-  const value = reference.split(/[?#]/)[0];
-  return /\.(?:html?|css|js|mjs|json|png|jpe?g|gif|webp|avif|svg|ico|mp4|webm|mp3|wav|ogg|woff2?|ttf|otf)$/i.test(value) ? value : null;
 }
 
 module.exports = { webFileReferences, localWebReference, stripWebComments };

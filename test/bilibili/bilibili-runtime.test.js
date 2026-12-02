@@ -4,13 +4,27 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const { createBilibiliRuntime } = require('../../src/server/bilibili-runtime');
 
+test('different live statuses retain their order within a single millisecond', t => {
+  t.mock.method(require('../../src/shared/utils'), 'now', () => '2026-12-01T00:00:00.000Z');
+  const runtime = createBilibiliRuntime({ settingsStore: {}, domainServices: {}, broadcastSnapshot() {} });
+  t.after(() => runtime.stop());
+  runtime.updateStatus({ connected: false });
+  const before = { ...runtime.getLiveStatus() };
+  runtime.updateStatus({ connected: true });
+  const after = runtime.getLiveStatus();
+  assert.equal(before.updatedAt, after.updatedAt);
+  assert.ok(after.revision > before.revision);
+});
+
 test('configured-room guard counts update even while local danmaku monitoring is disabled', async (t) => {
   const settings = { roomId: '52030', enableBilibili: 'false' };
   const broadcasts = [];
   const pending = [];
+  const setActiveDanmakuRoom = t.mock.fn();
   const runtime = createBilibiliRuntime({
     settingsStore: { getSettings: () => settings }, domainServices: {},
     broadcastSnapshot: reason => broadcasts.push(reason),
+    setActiveDanmakuRoom,
     readRoomGuardCount(roomId, { signal }) {
       const read = Promise.withResolvers();
       pending.push({ ...read, roomId, signal });
@@ -30,6 +44,12 @@ test('configured-room guard counts update even while local danmaku monitoring is
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(runtime.getRoomGuardState(), { roomId: '42', count: 999 });
   assert.ok(broadcasts.includes('bilibili:room-guard'));
+  setActiveDanmakuRoom.mock.resetCalls();
+  const { liveStatus } = await runtime.reconnect();
+  assert.equal(liveStatus.enabled, false);
+  assert.deepEqual(setActiveDanmakuRoom.mock.calls.map(call => call.arguments[0]), ['']);
+  assert.equal(pending[1].signal.aborted, true);
+  assert.equal(pending[2].roomId, '42');
 });
 
 test('switching rooms with monitoring disabled clears only the previous owner profile', async (t) => {
@@ -165,6 +185,283 @@ test('queued reconnect is invalidated before it starts and can be enabled again'
 
   assert.equal(fixture.clients.length, 1);
   assert.equal(fixture.clients[0].restartCount, 1);
+});
+
+test('a settings save during credential loading preserves the manual reconnect and its failure', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const read = Promise.withResolvers();
+  const cookie = t.mock.fn(() => read.promise);
+  const fixture = createReplacementFixture({
+    getCookieHeader: cookie, async getAuthState() { throw new Error('account state unavailable'); },
+  });
+  t.after(() => fixture.runtime.stop());
+  const manual = fixture.runtime.reconnect();
+  await new Promise(resolve => setImmediate(resolve));
+  // An independent sender status read fails without owning the pending listener.
+  await assert.rejects(fixture.runtime.getDanmakuSender().getState(), { code: 'BILIBILI_AUTH_UNAVAILABLE' });
+  t.mock.timers.tick(1000);
+  await new Promise(resolve => setImmediate(resolve));
+  fixture.runtime.configure(false, { onlyIfNeeded: true });
+  const failure = assert.rejects(manual, { code: 'BILIBILI_AUTH_UNAVAILABLE' });
+  read.reject(new Error('temporary credential read fault'));
+  await failure;
+  assert.equal(cookie.mock.callCount(), 2);
+  assert.equal(fixture.clients.length, 0);
+});
+
+test('a new credential session replaces a same-room client that is still restarting', async t => {
+  const restart = Promise.withResolvers();
+  const f = createReplacementFixture({ restart: () => restart.promise });
+  t.after(() => f.runtime.stop());
+  let revision = 1;
+  f.runtime.setAuthProvider({
+    getSessionRevision: () => revision, getUid: async () => revision, getCookieHeader: async () => '',
+  });
+  const old = f.runtime.reconnect();
+  await new Promise(resolve => setImmediate(resolve));
+  revision++;
+  f.runtime.configure(false, { onlyIfNeeded: true });
+  restart.resolve();
+  await old;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.clients[0].stopCount, 1);
+  assert.equal(f.clients[1].context.bilibiliAuthCache.uid, 2);
+});
+
+test('a sender fault in a new credential session schedules recovery despite an obsolete pending read', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const obsolete = Promise.withResolvers();
+  let revision = 1;
+  let available = false;
+  const f = createReplacementFixture();
+  t.after(() => f.runtime.stop());
+  f.runtime.setAuthProvider({
+    getSessionRevision: () => revision, getUid: async () => revision, getAuthState: async () => ({}),
+    async getCookieHeader() {
+      if (revision === 1) return obsolete.promise;
+      if (!available) throw new Error('new credentials temporarily unavailable');
+      return 'recovered-cookie';
+    },
+  });
+  const manual = assert.rejects(f.runtime.reconnect(), { code: 'BILIBILI_AUTH_UNAVAILABLE' });
+  await new Promise(resolve => setImmediate(resolve));
+  revision++;
+  await assert.rejects(f.runtime.getDanmakuSender().getState(), { code: 'BILIBILI_AUTH_UNAVAILABLE' });
+  obsolete.resolve('');
+  await manual;
+  available = true;
+  t.mock.timers.tick(1000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.clients[0]?.context.bilibiliAuthCache.uid, 2);
+});
+
+test('a pending listener recovers if its session changes after a sender credential fault', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const oldCookie = Promise.withResolvers();
+  let revision = 1;
+  const f = createReplacementFixture();
+  t.after(() => f.runtime.stop());
+  f.runtime.setAuthProvider({
+    getSessionRevision: () => revision, getUid: () => revision,
+    getCookieHeader: () => revision === 1 ? oldCookie.promise : 'new-cookie',
+    async getAuthState() { throw new Error('temporary sender failure'); },
+  });
+  const manual = assert.rejects(f.runtime.reconnect(), { code: 'BILIBILI_AUTH_UNAVAILABLE' });
+  await new Promise(resolve => setImmediate(resolve));
+  await assert.rejects(f.runtime.getDanmakuSender().getState(), { code: 'BILIBILI_AUTH_UNAVAILABLE' });
+  revision = 42;
+  oldCookie.resolve('old-cookie');
+  await manual;
+  assert.equal(f.clients.length, 0);
+  t.mock.timers.tick(1000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(f.clients.map(client => client.context.bilibiliAuthCache.uid), [42]);
+});
+
+test('a sender credential fault survives a settings read failure until monitoring can be checked again', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const cookie = Promise.withResolvers();
+  const f = createReplacementFixture({
+    getCookieHeader: () => cookie.promise,
+    async getAuthState() { throw new Error('temporary sender failure'); },
+  });
+  t.after(() => f.runtime.stop());
+  const manual = assert.rejects(f.runtime.reconnect(), /diagnostic read failed/);
+  await new Promise(resolve => setImmediate(resolve));
+  await assert.rejects(f.runtime.getDanmakuSender().getState(), { code: 'BILIBILI_AUTH_UNAVAILABLE' });
+  Object.defineProperty(f.settings, 'paused', { configurable: true, get() { throw new Error('diagnostic read failed'); } });
+  Object.defineProperty(f.settings, 'enableBilibili', { configurable: true, get() { throw new Error('monitoring read failed'); } });
+  cookie.resolve('synthetic-cookie');
+  await manual;
+  t.mock.timers.tick(1000);
+  assert.equal(f.clients.length, 0);
+  delete f.settings.paused;
+  Object.defineProperty(f.settings, 'enableBilibili', { value: 'true' });
+  t.mock.timers.tick(2000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(f.clients.map(client => client.context.bilibiliAuthCache.uid), [42]);
+});
+
+test('a successful listener takeover gives the next credential fault a fresh retry budget', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(console, 'warn', () => {});
+  const pending = Promise.withResolvers();
+  let readCookie = () => { throw new Error('temporarily unavailable'); };
+  const f = createReplacementFixture({
+    getCookieHeader: () => readCookie(),
+    async getAuthState() { throw new Error('sender unavailable'); },
+  });
+  t.after(() => f.runtime.stop());
+  const settled = () => new Promise(resolve => setImmediate(resolve));
+  await assert.rejects(f.runtime.reconnect(), { code: 'BILIBILI_AUTH_UNAVAILABLE' });
+  readCookie = () => pending.promise;
+  t.mock.timers.tick(1000);
+  await settled();
+  await assert.rejects(f.runtime.getDanmakuSender().getState(), { code: 'BILIBILI_AUTH_UNAVAILABLE' });
+  pending.resolve('synthetic-cookie');
+  await settled();
+  assert.equal(f.clients.length, 1);
+  readCookie = () => { throw new Error('new credential fault'); };
+  await assert.rejects(f.runtime.getDanmakuSender().getState(), { code: 'BILIBILI_AUTH_UNAVAILABLE' });
+  assert.equal(f.clients[0].stopCount, 1);
+  for (let elapsed = 0; elapsed < 6500; elapsed += 500) {
+    t.mock.timers.tick(500);
+    await settled();
+  }
+  readCookie = () => 'synthetic-cookie';
+  t.mock.timers.tick(500);
+  await settled();
+  assert.deepEqual(f.clients.map(client => client.context.bilibiliAuthCache.uid), [42, 42]);
+});
+
+test('valid credentials on the last retry end the credential failure even if listener setup then fails', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(console, 'warn', () => {});
+  let available = false;
+  const f = createReplacementFixture({
+    getCookieHeader() { if (!available) throw new Error('credentials unavailable'); return 'synthetic-cookie'; },
+    async getAuthState() { throw new Error('new sender credential fault'); },
+  });
+  t.after(() => f.runtime.stop());
+  const advance = async ms => { t.mock.timers.tick(ms); await new Promise(resolve => setImmediate(resolve)); };
+  await assert.rejects(f.runtime.reconnect(), { code: 'BILIBILI_AUTH_UNAVAILABLE' });
+  await advance(1000);
+  await advance(2000);
+  available = true;
+  Object.defineProperty(f.settings, 'paused', { configurable: true, get() { throw new Error('diagnostic read failed'); } });
+  await advance(4000);
+  delete f.settings.paused;
+  await advance(1000);
+  assert.equal(f.clients.length, 0);
+  await assert.rejects(f.runtime.getDanmakuSender().getState(), { code: 'BILIBILI_AUTH_UNAVAILABLE' });
+  await advance(1000);
+  assert.deepEqual(f.clients.map(client => client.context.bilibiliAuthCache.uid), [42]);
+});
+
+test('completing an old-room listener preserves the retry budget for the current room', async t => {
+  const cookie = Promise.withResolvers();
+  const timers = [];
+  t.mock.method(global, 'setTimeout', (callback, ms) => {
+    const timer = { callback, ms, unref() {} };
+    if ([1000, 2000, 4000].includes(ms)) timers.push(timer);
+    return timer;
+  });
+  t.mock.method(global, 'clearTimeout', timer => { if (timer) timer.cancelled = true; });
+  t.mock.method(console, 'warn', () => {});
+  let currentRoomFault = false;
+  const f = createReplacementFixture({
+    getCookieHeader() { if (currentRoomFault) throw new Error('credentials unavailable'); return cookie.promise; },
+    async getAuthState() { throw new Error('sender unavailable'); },
+  });
+  t.after(() => f.runtime.stop());
+  const manual = f.runtime.reconnect();
+  await new Promise(resolve => setImmediate(resolve));
+  f.settings.roomId = '99';
+  await assert.rejects(f.runtime.getDanmakuSender().getState(), { code: 'BILIBILI_AUTH_UNAVAILABLE' });
+  cookie.resolve('synthetic-cookie');
+  await manual;
+  currentRoomFault = true;
+  for (const delay of [1000, 2000, 4000]) {
+    const timer = timers.find(candidate => !candidate.cancelled && !candidate.ran);
+    assert.equal(timer?.ms, delay);
+    timer.ran = true;
+    timer.callback();
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.equal(timers.length, 3);
+});
+
+for (const changedRoom of ['99', '']) {
+  test(`recovery rechecks ${changedRoom ? 'a changed room' : 'disabled monitoring'} before waiting for pending auth`, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const cookie = Promise.withResolvers();
+    const f = createReplacementFixture({
+      getCookieHeader: () => cookie.promise,
+      async getAuthState() { throw new Error('sender unavailable'); },
+    });
+    t.after(() => f.runtime.stop());
+    const manual = f.runtime.reconnect();
+    await new Promise(resolve => setImmediate(resolve));
+    await assert.rejects(f.runtime.getDanmakuSender().getState(), { code: 'BILIBILI_AUTH_UNAVAILABLE' });
+    if (changedRoom) f.settings.roomId = changedRoom;
+    else f.settings.enableBilibili = 'false';
+    t.mock.timers.tick(1000);
+    cookie.resolve('synthetic-cookie');
+    await manual;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(f.clients.map(client => client.roomId), changedRoom ? [changedRoom] : []);
+  });
+}
+
+test('a reconnect waiting at retry expiry installs only the room requested when credentials return', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const pending = Promise.withResolvers();
+  let allowed = false;
+  let reads = 0;
+  const f = createReplacementFixture({
+    getCookieHeader() {
+      if (++reads === 1) return pending.promise;
+      if (!allowed) throw new Error('temporary credential failure');
+      return 'current-cookie';
+    },
+    async getAuthState() { return { loggedIn: true, uid: 42 }; },
+  });
+  t.after(() => f.runtime.stop());
+  const manual = f.runtime.reconnect();
+  await new Promise(resolve => setImmediate(resolve));
+  await assert.rejects(f.runtime.getDanmakuSender().getState(), { code: 'BILIBILI_AUTH_UNAVAILABLE' });
+  t.mock.timers.tick(1000);
+  f.settings.roomId = '99';
+  pending.resolve('first-cookie');
+  await manual;
+  allowed = true;
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(f.clients.map(client => client.roomId), ['99']);
+});
+
+test('a sender fault between credential refresh and listener creation recovers without starting anonymously', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const cookie = Promise.withResolvers();
+  const account = Promise.withResolvers();
+  const f = createReplacementFixture();
+  t.after(() => f.runtime.stop());
+  f.runtime.setAuthProvider({
+    getSessionRevision: () => 1, getUid: () => 42,
+    getCookieHeader: () => cookie.promise, getAuthState: () => account.promise,
+  });
+  const manual = f.runtime.reconnect();
+  await new Promise(resolve => setImmediate(resolve));
+  const sender = assert.rejects(f.runtime.getDanmakuSender().getState(), { code: 'BILIBILI_AUTH_UNAVAILABLE' });
+  await new Promise(resolve => setImmediate(resolve));
+  cookie.resolve('synthetic-cookie');
+  account.reject(new Error('temporary account state failure'));
+  await sender;
+  await assert.rejects(manual, { code: 'BILIBILI_AUTH_UNAVAILABLE' });
+  assert.equal(f.clients.length, 0);
+  t.mock.timers.tick(1000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(f.clients.map(client => client.context.bilibiliAuthCache.uid), [42]);
 });
 
 test('only the latest requested room starts after pending auth resolves', async (t) => {
@@ -403,6 +700,7 @@ function createReplacementFixture(options = {}) {
     },
   });
   runtime.setAuthProvider({
+    getAuthState: options.getAuthState,
     getCookieHeader: options.getCookieHeader || (async () => 'synthetic-cookie'),
     getUid: async () => 42,
   });
@@ -497,8 +795,31 @@ test('temporary credential failures retry with bounded backoff and stop cancels 
   assert.equal(f.clients.length, 1);
 });
 
+test('an explicit settings confirmation can recover while the last automatic retry is still reading', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(console, 'warn', () => {});
+  const last = Promise.withResolvers();
+  let reads = 0;
+  const f = createReplacementFixture({ async getCookieHeader() {
+    if (++reads < 4) throw new Error('temporary read fault');
+    return reads === 4 ? last.promise : 'recovered-cookie';
+  } });
+  t.after(() => f.runtime.stop());
+  await assert.rejects(f.runtime.reconnect(), { code: 'BILIBILI_AUTH_UNAVAILABLE' });
+  for (const delay of [1000, 2000, 4000]) {
+    t.mock.timers.tick(delay);
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  f.runtime.configure(false, { onlyIfNeeded: true });
+  last.reject(new Error('last automatic read failed'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.clients.length, 1);
+  assert.equal(f.clients[0].context.bilibiliAuthCache.cookieHeader, 'recovered-cookie');
+});
+
 test('an obsolete read failure cannot clear credentials loaded for a newer account revision', async (t) => {
   const f = createReplacementFixture();
+  f.settings.roomId = ''; // This credential check needs no public room profile.
   t.after(() => f.runtime.stop());
   const oldRead = Promise.withResolvers();
   let revision = 1;

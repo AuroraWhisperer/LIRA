@@ -51,7 +51,7 @@ async function refreshWheel() {
 }
 
 export function renderWheelState(state, options = {}) {
-  const syncEntries = options.syncEntries || !hasWheelDraft();
+  const previousLimits = wheelLimits;
   wheelState = state || {
     entries: [],
     totalWeight: 0,
@@ -61,12 +61,17 @@ export function renderWheelState(state, options = {}) {
   if (state?.limits) wheelLimits = state.limits;
   const entries = wheelState.entries?.length ? wheelState.entries
     : Array.from({ length: wheelLimits?.minEntries || 0 }, () => ({ label: '', weight: wheelLimits.minWeight }));
-  savedEntries = JSON.stringify(entries.map((entry) => ({ label: String(entry.label || '').trim(), weight: Number(entry.weight) })));
-  if (syncEntries && wheelLimits) {
+  const nextSavedEntries = JSON.stringify(entries.map((entry) => ({ label: String(entry.label || '').trim(), weight: Number(entry.weight) })));
+  if (wheelLimits && (!previousLimits || options.syncEntries || (nextSavedEntries !== savedEntries && !hasWheelDraft()))) {
     byId('wheelEntries').replaceChildren();
     appendWheelEntries(entries);
+  } else if (wheelLimits && ['maxLabelLength', 'minWeight', 'maxWeight'].some(key => wheelLimits[key] !== previousLimits[key])) {
+    for (const row of byId('wheelEntries').children) {
+      setWheelInputLimits(row.querySelector('.wheel-label-input'), row.querySelector('.wheel-weight-input'));
+    }
   }
-  updateWheelTotal();
+  savedEntries = nextSavedEntries;
+  updateWheelControls();
   const spinning = Boolean(wheelState.spin);
   byId('wheelCardResult').textContent = spinning
     ? '转盘转动中…'
@@ -76,24 +81,32 @@ export function renderWheelState(state, options = {}) {
   document.querySelector('[data-wheel-card]').classList.toggle('is-running', spinning);
 }
 
-function hasWheelDraft() {
-  return Boolean(savedEntries) && JSON.stringify(readWheelEntries()) !== savedEntries;
+function hasWheelDraft(entries = readWheelEntries()) {
+  return Boolean(savedEntries) && JSON.stringify(entries) !== savedEntries;
 }
 
 function updateWheelControls() {
-  const spinning = Boolean(wheelState?.spin);
-  const locked = spinning || pending;
-  const dirty = hasWheelDraft();
   const rows = byId('wheelEntries').children;
-  const canSpin = Boolean(wheelLimits) && (wheelState?.entries || []).length >= wheelLimits.minEntries;
-  byId('wheelSpinBtn').disabled = locked || dirty || !canSpin;
-  byId('wheelSaveBtn').disabled = locked;
-  byId('wheelAddEntryBtn').disabled = locked || !wheelLimits || rows.length >= wheelLimits.maxEntries;
+  const locked = Boolean(wheelState?.spin) || pending;
   for (const row of rows) {
     row.querySelector('.wheel-label-input').disabled = locked;
     row.querySelector('.wheel-weight-input').disabled = locked;
     row.querySelector('.wheel-remove-entry').disabled = locked || rows.length <= wheelLimits.minEntries;
   }
+  updateWheelSummary();
+}
+
+function updateWheelSummary() {
+  const entries = readWheelEntries();
+  const total = entries.reduce((sum, entry) => sum + (Number.isInteger(entry.weight) && entry.weight > 0 ? entry.weight : 0), 0);
+  byId('wheelTotalWeight').textContent = `总份数 ${total}`;
+  const spinning = Boolean(wheelState?.spin);
+  const locked = spinning || pending;
+  const dirty = hasWheelDraft(entries);
+  const canSpin = Boolean(wheelLimits) && (wheelState?.entries || []).length >= wheelLimits.minEntries;
+  byId('wheelSpinBtn').disabled = locked || dirty || !canSpin;
+  byId('wheelSaveBtn').disabled = locked;
+  byId('wheelAddEntryBtn').disabled = locked || !wheelLimits || entries.length >= wheelLimits.maxEntries;
   byId('wheelStatus').textContent = spinning
     ? '转盘正在转动…'
     : pending
@@ -120,6 +133,12 @@ function toggleWheelDetails() {
   }
 }
 
+function setWheelInputLimits(labelInput, weightInput) {
+  labelInput.maxLength = wheelLimits.maxLabelLength;
+  weightInput.min = String(wheelLimits.minWeight);
+  weightInput.max = String(wheelLimits.maxWeight);
+}
+
 function appendWheelEntries(entries) {
   const root = byId('wheelEntries');
   for (const entry of entries) {
@@ -129,7 +148,6 @@ function appendWheelEntries(entries) {
     label.textContent = `内容 ${root.children.length + 1}`;
     const labelInput = document.createElement('input');
     labelInput.type = 'text';
-    labelInput.maxLength = wheelLimits.maxLabelLength;
     labelInput.className = 'wheel-label-input';
     labelInput.value = String(entry.label || '');
     labelInput.placeholder = '例如：唱一首歌';
@@ -138,8 +156,7 @@ function appendWheelEntries(entries) {
     weight.textContent = '份数';
     const weightInput = document.createElement('input');
     weightInput.type = 'number';
-    weightInput.min = String(wheelLimits.minWeight);
-    weightInput.max = String(wheelLimits.maxWeight);
+    setWheelInputLimits(labelInput, weightInput);
     weightInput.step = '1';
     weightInput.className = 'wheel-weight-input';
     weightInput.value = String(Number(entry.weight) || wheelLimits.minWeight);
@@ -151,10 +168,10 @@ function appendWheelEntries(entries) {
     remove.addEventListener('click', () => {
       row.remove();
       renumberWheelEntries();
-      updateWheelTotal();
+      updateWheelControls();
     });
-    labelInput.addEventListener('input', updateWheelTotal);
-    weightInput.addEventListener('input', updateWheelTotal);
+    labelInput.addEventListener('input', updateWheelSummary);
+    weightInput.addEventListener('input', updateWheelSummary);
     row.append(label, weight, remove);
     root.append(row);
   }
@@ -165,15 +182,12 @@ function addWheelEntry() {
   const rows = byId('wheelEntries').children;
   if (rows.length >= wheelLimits.maxEntries) return;
   appendWheelEntries([{ label: '', weight: wheelLimits.minWeight }]);
-  updateWheelTotal();
+  updateWheelControls();
 }
 
 function renumberWheelEntries() {
   [...byId('wheelEntries').children].forEach((row, index) => {
     row.querySelector('label').firstChild.textContent = `内容 ${index + 1}`;
-    row.querySelectorAll('button').forEach((button) => {
-      button.disabled = byId('wheelEntries').children.length <= wheelLimits.minEntries;
-    });
   });
 }
 
@@ -182,15 +196,6 @@ function readWheelEntries() {
     label: row.querySelector('.wheel-label-input').value.trim(),
     weight: Number(row.querySelector('.wheel-weight-input').value),
   }));
-}
-
-function updateWheelTotal() {
-  const total = readWheelEntries().reduce(
-    (sum, entry) => sum + (Number.isInteger(entry.weight) && entry.weight > 0 ? entry.weight : 0),
-    0,
-  );
-  byId('wheelTotalWeight').textContent = `总份数 ${total}`;
-  updateWheelControls();
 }
 
 async function saveWheel() {

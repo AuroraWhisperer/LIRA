@@ -61,8 +61,8 @@ function createGiftQueryStore(giftDb) {
   const historyChanges = createGiftHistoryChanges(giftDb);
   const aggregateChanges = createGiftAggregateChanges(giftDb);
 
-  function ledgerFilter(options) {
-    return retentionLedgerFilter(giftDb, options, buildLedgerFilter(options));
+  function ledgerFilter(options, snapshot) {
+    return retentionLedgerFilter(giftDb, options, buildLedgerFilter(options), { snapshot });
   }
 
   function resetSprint({ sourceScope, updatedAt }) {
@@ -120,7 +120,7 @@ function createGiftQueryStore(giftDb) {
     limit,
     sortField = 'created_at',
     sortDirection = 'desc',
-  }) {
+  }, snapshot = activeSnapshot(giftDb, sourceId)) {
     const sort = normalizeHistorySort(sortField, sortDirection);
     const filterOptions = {
       sourceId,
@@ -136,7 +136,7 @@ function createGiftQueryStore(giftDb) {
       sortField: sort.field,
       sortDirection: sort.direction,
     };
-    const filter = ledgerFilter(filterOptions);
+    const filter = ledgerFilter(filterOptions, snapshot);
     if (cursor && sort.field === 'created_at') {
       const sameTime = giftDb
         .prepare(
@@ -149,7 +149,7 @@ function createGiftQueryStore(giftDb) {
         )
         .all(...filter.params, cursor.sortValue, cursor.id, limit);
       if (sameTime.length === limit) return sameTime;
-      const nextFilter = ledgerFilter({ ...filterOptions, timeCursor: cursor });
+      const nextFilter = ledgerFilter({ ...filterOptions, timeCursor: cursor }, snapshot);
       const remaining = giftDb
         .prepare(
           `
@@ -175,7 +175,7 @@ function createGiftQueryStore(giftDb) {
       .all(...filter.params, limit);
   }
 
-  function countHistory({
+  function countHistoryRows({
     sourceId,
     query,
     rangeStart,
@@ -186,7 +186,7 @@ function createGiftQueryStore(giftDb) {
     asOf,
     sortField = 'created_at',
     sortDirection = 'desc',
-  }) {
+  }, snapshot) {
     const sort = normalizeHistorySort(sortField, sortDirection);
     const filter = ledgerFilter({
       sourceId,
@@ -199,7 +199,7 @@ function createGiftQueryStore(giftDb) {
       asOf,
       sortField: sort.field,
       sortDirection: sort.direction,
-    });
+    }, snapshot);
     const row = giftDb
       .prepare(
         `
@@ -224,14 +224,15 @@ function createGiftQueryStore(giftDb) {
       const changes = giftDb.prepare('SELECT total_changes() AS value').get().value;
       const dataVersion = giftDb.prepare('PRAGMA data_version').get().data_version;
       const stamp = `${changes}:${dataVersion}:${schemaVersion}`;
+      const retention = activeSnapshot(giftDb, options.sourceId);
       let contentRevision;
       if (options.conditional) {
         // Use the same indexed visibility filter: omitting status/final would
         // sort the entire source just to check its latest visible timestamp.
         const boundary = listHistoryRows({ ...options, cursor: null,
-          sortField: 'created_at', sortDirection: 'desc', limit: 1 })[0]?.created_at;
+          sortField: 'created_at', sortDirection: 'desc', limit: 1 }, retention)[0]?.created_at;
         historySnapshot = historyChanges.read(options, {
-          dataVersion, schemaVersion, boundary, retention: activeSnapshot(giftDb, options.sourceId),
+          dataVersion, schemaVersion, boundary, retention,
         });
         contentRevision = historySnapshot.contentRevision;
         if (!options.cursor && options.contentRevision === contentRevision) {
@@ -239,20 +240,24 @@ function createGiftQueryStore(giftDb) {
         }
         if (options.delta && !options.cursor) {
           const previous = historyChanges.base(options.contentRevision, historySnapshot);
-          const delta = previous && readHistoryDelta(options, previous, historySnapshot);
+          const delta = previous && readHistoryDelta(options, previous, historySnapshot, retention);
           if (delta) return { ...delta, contentRevision };
         }
       }
       const previous = historyCountCaches.get(giftDb);
       const counts = previous?.stamp === stamp ? new Map(previous.counts) : new Map();
-      const filter = ledgerFilter({ ...options, cursor: null });
+      const filter = ledgerFilter({ ...options, cursor: null }, retention);
       const key = JSON.stringify([filter.sql, filter.params]);
-      const total = counts.has(key) ? counts.get(key) : countHistory(options);
+      const total = counts.has(key) ? counts.get(key) : countHistoryRows(options, retention);
       counts.delete(key);
       counts.set(key, total);
       if (counts.size > MAX_HISTORY_COUNTS) counts.delete(counts.keys().next().value);
       nextCache = { stamp, counts };
-      return { total, rows: listHistoryRows(options), ...(contentRevision ? { contentRevision } : {}) };
+      return {
+        total, rows: listHistoryRows(options, retention),
+        retention: readDetailAvailability(giftDb, options.sourceId, retention, options),
+        ...(contentRevision ? { contentRevision } : {}),
+      };
     });
     // A failed read transaction must never publish a cached count.
     if (nextCache) historyCountCaches.set(giftDb, nextCache);
@@ -260,13 +265,13 @@ function createGiftQueryStore(giftDb) {
     return page;
   }
 
-  function readHistoryDelta(options, previous, current) {
+  function readHistoryDelta(options, previous, current, retention) {
     const limit = options.limit - 1;
     const ids = new Set(historyChanges.changedIds(previous, limit + 1));
     if (ids.size > limit) return null;
     if (previous.upper < current.upper) {
       const newlyVisible = listHistoryRows({ ...options,
-        rangeStart: options.rangeStart > previous.upper ? options.rangeStart : previous.upper });
+        rangeStart: options.rangeStart > previous.upper ? options.rangeStart : previous.upper }, retention);
       for (const row of newlyVisible) ids.add(row.id);
       if (ids.size > limit) return null;
     }
@@ -274,7 +279,7 @@ function createGiftQueryStore(giftDb) {
     // Drive these lookups by the bounded IDs, not the full source/time index.
     const identities = giftDb.prepare(`SELECT g.platform_id FROM json_each(?) changed
       CROSS JOIN gift_events g ON g.id=changed.value WHERE g.source_id=?`).all(serializedIds, options.sourceId);
-    const filter = ledgerFilter(options);
+    const filter = ledgerFilter(options, retention);
     const rows = giftDb.prepare(`SELECT g.* FROM json_each(?) changed
       CROSS JOIN gift_events g ON g.id=changed.value WHERE ${filter.sql}
       ORDER BY g.created_at ASC, g.id DESC`).all(serializedIds, ...filter.params);
@@ -424,7 +429,7 @@ function createGiftQueryStore(giftDb) {
     resetSprint,
     listRecent,
     listHistory: (options) => withReadTransaction(giftDb, () => listHistoryRows(options)),
-    countHistory,
+    countHistory: (options) => countHistoryRows(options),
     readStatistics,
     readSprint,
     search,

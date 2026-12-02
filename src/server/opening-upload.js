@@ -3,30 +3,57 @@
 
 const path = require('node:path');
 const { readRawBody } = require('./http-utils');
-const { AUDIO_EXTENSIONS, CHARACTER_EXTENSIONS, MAX_UPLOAD_BYTES,
+const { AUDIO_EXTENSIONS, CHARACTER_EXTENSIONS, BUNNY_MEDIA_EXTENSIONS, MAX_UPLOAD_BYTES,
   MAX_CHARACTER_UPLOAD_BYTES, cleanOpeningText } = require('./opening-contract');
 
-const MAX_CHARACTER_REQUEST_BYTES = MAX_CHARACTER_UPLOAD_BYTES + 64 * 1024;
+const MULTIPART_OVERHEAD = 64 * 1024;
+const BUNNY_UPLOAD_EXTENSIONS = new Set([...BUNNY_MEDIA_EXTENSIONS, '.apng', '.m4v']);
+const EXTENSION_ALIASES = { '.jpeg': '.jpg', '.apng': '.png', '.m4v': '.mp4' };
 const OPENING_UPLOAD_ERRORS = {
   music: '请选择 MP3、OGG、WAV 等音频文件。',
   character: '请选择有效的 PNG、JPG 或 WebP 图片（最大 16 MB）。',
+  bunny: '请选择 PNG、APNG、JPEG、GIF、WebP、AVIF 图片或 MP4、WebM 视频。',
 };
 
 function readOpeningUpload(req, kind) {
-  return kind === 'music' ? readMultipartAudio(req) : readMultipartCharacter(req);
+  return kind === 'music' ? readMultipartAudio(req) : readMultipartCharacter(req, kind === 'bunny');
 }
 
 async function readMultipartAudio(req) {
   return readMultipartFile(req, MAX_UPLOAD_BYTES, AUDIO_EXTENSIONS, '上传音乐');
 }
 
-async function readMultipartCharacter(req) {
-  const upload = await readMultipartFile(req, MAX_CHARACTER_REQUEST_BYTES, CHARACTER_EXTENSIONS, '上传人物图');
-  if (!upload || upload.content.length > MAX_CHARACTER_UPLOAD_BYTES) return null;
-  const detectedExtension = detectCharacterExtension(upload.content);
-  const expectedExtension = upload.extension === '.jpeg' ? '.jpg' : upload.extension;
+async function readMultipartCharacter(req, bunny) {
+  const upload = await readMultipartFile(req, (bunny ? MAX_UPLOAD_BYTES : MAX_CHARACTER_UPLOAD_BYTES) + MULTIPART_OVERHEAD,
+    bunny ? BUNNY_UPLOAD_EXTENSIONS : CHARACTER_EXTENSIONS, '上传素材');
+  if (!upload) return null;
+  const expectedExtension = EXTENSION_ALIASES[upload.extension] || upload.extension;
+  const video = expectedExtension === '.mp4' || expectedExtension === '.webm';
+  if (upload.content.length > (video ? MAX_UPLOAD_BYTES : MAX_CHARACTER_UPLOAD_BYTES)) {
+    if (!bunny) return null;
+    throw Object.assign(new Error('图片最大 16 MiB，视频最大 64 MiB。'), { statusCode: 413, code: 'REQUEST_BODY_TOO_LARGE' });
+  }
+  const detectedExtension = detectCharacterExtension(upload.content) || (bunny && detectBunnyExtension(upload.content));
   if (!detectedExtension || detectedExtension !== expectedExtension) return null;
   return { ...upload, extension: detectedExtension };
+}
+
+function detectBunnyExtension(content) {
+  if (['GIF87a', 'GIF89a'].includes(content.toString('latin1', 0, 6))) return '.gif';
+  if (content.length >= 4 && content.readUInt32BE(0) === 0x1a45dfa3
+    && content.subarray(4, 4096).includes(Buffer.from([0x42, 0x82, 0x84, 0x77, 0x65, 0x62, 0x6d]))) return '.webm';
+  if (content.length < 16 || content.toString('latin1', 4, 8) !== 'ftyp') return '';
+  const size = content.readUInt32BE(0);
+  if (size < 16 || size > content.length || size % 4 !== 0) return '';
+  const major = content.toString('latin1', 8, 12);
+  let mp4 = false;
+  for (let offset = 8; offset + 4 <= Math.min(size, 4096); offset += 4) {
+    if (offset === 12) continue; // Minor version between the major and compatible brands.
+    const brand = content.toString('latin1', offset, offset + 4);
+    if (brand === 'avif' || brand === 'avis') return '.avif';
+    if (/^(?:mp4[12]|iso[m2-9]|avc1|M4V[ HP])$/.test(brand)) mp4 = true;
+  }
+  return mp4 && !/^(?:M4A |qt  |hei.|mif.|msf.)$/.test(major) ? '.mp4' : '';
 }
 
 function detectCharacterExtension(content) {

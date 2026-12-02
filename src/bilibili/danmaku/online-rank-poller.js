@@ -3,6 +3,7 @@
 'use strict';
 
 const packetParser = require('../packet-parser');
+const { readOnlineRankUid } = require('../utils/user-meta-extractor');
 const { toRankIdentityHint } = require('./rank-identity-hint');
 
 const BILIBILI_ONLINE_RANK_POLL_MS = 60 * 1000;
@@ -66,9 +67,10 @@ class OnlineRankPoller {
     const onlineUids = new Set();
     for (const item of items) {
       if (localGeneration !== this.localGeneration) return;
-      const userMeta = packetParser.extractBilibiliOnlineRankUserMeta(item, context.ownerUid);
-      if (!userMeta.uid || onlineUids.has(userMeta.uid)) continue;
-      onlineUids.add(userMeta.uid);
+      const uid = readOnlineRankUid(item);
+      if (!uid || onlineUids.has(uid)) continue;
+      onlineUids.add(uid);
+      const userMeta = packetParser.extractBilibiliOnlineRankUserMeta(item, context.ownerUid, uid);
       const result = this.sink.ingestHint(toRankIdentityHint(userMeta), {
         ...context,
         source: 'online_rank',

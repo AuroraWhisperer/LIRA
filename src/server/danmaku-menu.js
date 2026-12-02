@@ -6,7 +6,10 @@ const { parseCustomReplyRules } = require('../bilibili/custom-reply-service');
 function buildDesktopMenuCommands({ settings = {}, ai = {}, game = null, interaction = null } = {}) {
   if ((settings.danmakuMonitoringEnabled ?? settings.enableBilibili) !== 'true') return [];
   const commands = [];
-  if (settings.paused !== 'true') commands.push('点歌 歌名', '随机点歌 [条件]');
+  if (settings.paused !== 'true') {
+    commands.push('点歌 歌名', '随机点歌 [条件]');
+    if (settings.songRequestNumberEnabled === 'true') commands.push('数字点歌 编号');
+  }
   if (hasKeywordMenuCommand(settings, parseCustomReplyRules)) {
     commands.push('关键词回复（发送已设置关键词）');
   }

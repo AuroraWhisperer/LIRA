@@ -4,8 +4,8 @@ const { sendJson } = require('./http-utils');
 const { getOverlayStateFields, projectOverlayResponse } = require('./overlay-projection');
 const { getClockConfig } = require('./clock-contract');
 const { getOpeningConfig } = require('./opening-service');
-const { readNowPlayingConfig } = require('./now-playing-settings');
-const { readGiftDisplaySettings } = require('../bilibili/gift/display-settings');
+const { NOW_PLAYING_SETTING, readNowPlayingConfig } = require('./now-playing-settings');
+const { GIFT_DISPLAY_SETTING, readGiftDisplaySettings } = require('../bilibili/gift/display-settings');
 const { routes: bilibiliRoutes } = require('./routes/bilibili-routes');
 const { routes: danmakuDisplayRoutes } = require('./routes/danmaku-display-routes');
 const { readComponentSize } = require('./routes/scene-routes');
@@ -41,7 +41,7 @@ async function handleOverlayApi(context, principal, request, res) {
           return sendJson(res, 400, { ok: false, code: error.code, error: error.message });
         }
       case '/api/gifts/display-settings':
-        return reply(readGiftDisplaySettings(context.settings.get()));
+        return reply(readGiftDisplaySettings(context.settings.get([GIFT_DISPLAY_SETTING])));
       case '/api/gifts/wishes':
       case '/api/gifts/heart-box-collection':
         if (query.has('sourceId') || query.has('source_id')) {
@@ -111,7 +111,7 @@ async function handleOverlayApi(context, principal, request, res) {
       case '/api/opening/config':
         return reply(getOpeningConfig(context));
       case '/api/now-playing/config':
-        return reply(readNowPlayingConfig(context.settings.get()));
+        return reply(readNowPlayingConfig(context.settings.get([NOW_PLAYING_SETTING])));
       case '/api/bilibili/avatar':
         return bilibiliRoutes['GET /api/bilibili/avatar'](context, request, res);
       case '/api/bilibili/room/profile':

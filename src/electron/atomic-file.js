@@ -3,12 +3,13 @@
 const fs = require('node:fs');
 const { randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
+const { renameWithRetry: renameSyncWithRetry } = require('../shared/atomic-write');
 
 function writeAtomicFile(filePath, contents) {
   const temporaryPath = `${filePath}.${randomUUID()}.tmp`;
   try {
     fs.writeFileSync(temporaryPath, contents, { flag: 'wx', mode: 0o600 });
-    fs.renameSync(temporaryPath, filePath);
+    renameSyncWithRetry(temporaryPath, filePath);
   } catch (error) {
     try { fs.rmSync(temporaryPath, { force: true }); }
     catch { throw error; }

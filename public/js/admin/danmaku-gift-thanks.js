@@ -1,6 +1,7 @@
 import { createGiftThanksTextEditor } from './gift-thanks-text-editor.js';
 import { createGiftThanksLibrary } from './gift-thanks-library.js';
 import { createAutosave } from './settings-autosave.js';
+import { observeLicenseState } from './authorized-account.js';
 import { DEFAULT_GIFT_THANKS_TEMPLATES, normalizeGiftThanksTemplates, renderGiftThanksTemplate,
   createGiftThanksReplies, normalizeGiftThanksReplies } from '../shared/gift-thanks-templates.js';
 
@@ -174,18 +175,14 @@ export function initDanmakuGiftThanks({
   }
   listen(form, 'submit', event => { event.preventDefault(); void saveTemplates(); });
   load(DEFAULT_GIFT_THANKS_TEMPLATES);
-  const unsubscribe = bridge?.onStateChanged?.(account);
-  const initial = generation;
-  Promise.resolve(bridge?.getState?.()).then(value => {
-    if (initial === generation) account(value);
-  }).catch(() => {
-    if (!disposed && initial === generation) status.textContent = '账号信息读取失败，请刷新云端状态。';
+  const { unsubscribe } = observeLicenseState(bridge, account, () => {
+    status.textContent = '账号信息读取失败，请刷新云端状态。';
   });
   windowRef.addEventListener('pagehide', () => {
     disposed = true;
     generation++;
     lifetime.abort();
-    unsubscribe?.();
+    unsubscribe();
     Object.values(editors).forEach(editor => editor.dispose());
     library.dispose();
   }, { once: true });

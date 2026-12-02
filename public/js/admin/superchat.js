@@ -1,8 +1,8 @@
 import { api, showError } from '../shared/utils.js';
-import { escapeHtml, escapeAttr } from '../shared/html-escape.js';
+import { escapeHtml } from '../shared/html-escape.js';
 import { formatTime, formatSuperChatPrice } from '../shared/display-format.js';
 import { stateService } from './state.js';
-import { bindQueueCopyButtons, bindQueueWheel } from './queue-list-view.js';
+import { bindQueueWheel, createQueueRow, queueButton, renderQueueRows } from './queue-list-view.js';
 
 let superChatUndo = null;
 let superChatUndoTimer = null;
@@ -63,45 +63,37 @@ export function renderSuperChatQueue(items) {
   const size = document.getElementById('superChatSize');
   if (!list || !size) return;
 
-  size.textContent = `${items.length} 条`;
-  if (items.length === 0) {
-    list.innerHTML = `
+  const label = `${items.length} 条`;
+  if (size.textContent !== label) size.textContent = label;
+  renderQueueRows(list, items, createSuperChatRow, `
       <div class="empty sc-empty">
         <div class="empty-icon" aria-hidden="true"><img class="empty-queue-image" src="/img/admin/queue/admin-queue-sc.webp" alt="" draggable="false"></div>
         <div class="empty-text">暂无醒目留言</div>
         <div class="empty-hint">收到醒目留言后，会优先显示在这里</div>
       </div>
-    `;
-    return;
+    `);
+}
+
+function createSuperChatRow(id) {
+  const { element, song, meta, actions, copy } = createQueueRow('复制 SC', 'SC 已复制');
+  const onAction = button => superChatAction(button.dataset.scAction, button.dataset.id);
+  const assist = queueButton('', '', onAction);
+  const remove = queueButton('删除 SC', '×', onAction);
+  assist.dataset.id = remove.dataset.id = String(id);
+  remove.dataset.scAction = 'delete';
+  actions.prepend(assist);
+  actions.append(remove);
+  function update(item, index) {
+    const assisted = item.status === 'assisted';
+    element.className = assisted ? 'queue-row sc-row assisted' : 'queue-row sc-row';
+    song.innerHTML = `<span class="sc-admin-price">SC ¥${escapeHtml(formatSuperChatPrice(item.price))}</span> ${index + 1}. ${escapeHtml(item.message || '醒目留言')}`;
+    meta.innerHTML = `${escapeHtml(item.user_name || '观众')} · ${formatTime(item.created_at)}${assisted ? ' <span class="sc-badge-assisted">✓ 已处理</span>' : ''}`;
+    copy.dataset.copy = item.message || '';
+    assist.dataset.scAction = assisted ? 'unassist' : 'assist';
+    assist.textContent = assisted ? '↺' : '✓';
+    assist.title = assisted ? '取消处理' : '标记已处理';
   }
-
-  list.innerHTML = items
-    .map(
-      (item, index) => `
-    <div class="queue-row sc-row ${item.status === 'assisted' ? 'assisted' : ''}">
-      <div>
-        <div class="song">
-          <span class="sc-admin-price">SC ¥${escapeHtml(formatSuperChatPrice(item.price))}</span>
-          ${index + 1}. ${escapeHtml(item.message || '醒目留言')}
-        </div>
-        <div class="meta">${escapeHtml(item.user_name || '观众')} · ${formatTime(item.created_at)}${item.status === 'assisted' ? ' <span class="sc-badge-assisted">✓ 已处理</span>' : ''}</div>
-      </div>
-      <div class="queue-actions">
-        <button class="icon" title="${item.status === 'assisted' ? '取消处理' : '标记已处理'}" type="button" data-sc-action="${item.status === 'assisted' ? 'unassist' : 'assist'}" data-id="${item.id}">${item.status === 'assisted' ? '↺' : '✓'}</button>
-        <button class="icon" title="复制 SC" aria-label="复制 SC" type="button" data-copy="${escapeAttr(item.message || '')}">
-          <svg class="queue-action-icon" aria-hidden="true"><use href="/img/admin/workbench-icons.svg#copy"></use></svg>
-        </button>
-        <button class="icon" title="删除 SC" type="button" data-sc-action="delete" data-id="${item.id}">×</button>
-      </div>
-    </div>
-  `,
-    )
-    .join('');
-
-  list.querySelectorAll('[data-sc-action]').forEach((button) => {
-    button.addEventListener('click', () => superChatAction(button.dataset.scAction, button.dataset.id));
-  });
-  bindQueueCopyButtons(list, 'SC 已复制');
+  return { element, update };
 }
 
 async function superChatAction(action, id) {

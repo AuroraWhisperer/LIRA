@@ -144,7 +144,8 @@ test('previews never save the settings draft and restored values are no longer d
   page.setDefaultTimeout(5000);
   let settingsWrites = 0;
   await page.route('**/api/component-styles/list', route => route.fulfill({ json: { ok: true, data:
-    [{ packageId: 'lira.woodland-gift-frame', styles: [{ config: { resourceStyle: { preset: 'woodland-gift-frame' } } }] }] } }));
+    [{ packageId: 'lira.woodland-gift-frame', styles: [{ type: 'gift-frame', name: '林间花信', config: {
+      resourceStyle: { id: '22222222-2222-4222-8222-222222222222', preset: 'woodland-gift-frame', width: 1920, height: 1080 } } }] }] } }));
   await page.route('**/api/settings', route => { settingsWrites += 1; return route.fulfill({ json: { ok: true } }); });
   const url = `${fixture.origin}/preview-test-host`;
   assert.equal((await fetch(url)).status, 200);

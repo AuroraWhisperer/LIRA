@@ -8,7 +8,7 @@ import { initWheelAdmin } from './games-wheel.js';
 import { createDrawAdmin } from './games-draw-admin.js';
 
 let initialized = false;
-let interactionCollecting = false;
+let interactionCollecting = null;
 let activeGameSession = null;
 let sessionRequest = 0;
 let viewerRefreshPromise = null;
@@ -16,18 +16,29 @@ let viewerGeneration = 0;
 let viewerRoomId = '';
 let lastLiveConnectionKey = '';
 let panelDataStale = false;
+let hostDataStale = false;
 let drawAdmin = null;
 
 const VIEWER_REFRESH_RETRY_DELAYS_MS = [250, 500, 1000, 2000];
 
-export function initGames() {
+function liveRoomKey(state) {
+  const live = state?.liveStatus;
+  return live?.connected === true && live.roomId ? String(live.roomId) : '';
+}
+
+export function initGames(initialState) {
   if (initialized || !document.getElementById('gamesAdminPanel')) return;
   initialized = true;
+  lastLiveConnectionKey = liveRoomKey(initialState);
   drawAdmin = createDrawAdmin({
     startSession,
+    refreshSession,
     onSession: renderSession,
-    onRefreshFailure: reportPanelRefreshFailure,
-    onRefreshSuccess: clearPanelRefreshFailure,
+    onHostStatus(stale) {
+      if (stale === hostDataStale) return;
+      hostDataStale = stale;
+      renderDataFreshnessHint();
+    },
   });
   bindCopyUrl(byId('gamesOverlayUrl'), {
     getUrl: overlayBaseUrl,
@@ -47,37 +58,40 @@ export function initGames() {
       });
     }),
   );
+  const syncGameHost = () => drawAdmin.syncHostState().catch(() => false);
+  const refreshSessionAndHost = async () => {
+    if (await refreshSession()) await syncGameHost();
+  };
   const updateGame = event => {
     sessionRequest += 1;
     renderSession(event.detail);
-    drawAdmin.refreshHostState().catch(reportPanelRefreshFailure);
+    void syncGameHost();
   };
   const patchGame = event => {
     const patch = event.detail;
     if (patch.sessionId !== activeGameSession?.sessionId) {
-      refreshSession().then(drawAdmin.refreshHostState).catch(reportPanelRefreshFailure);
+      refreshSessionAndHost().catch(reportPanelRefreshFailure);
       return;
     }
     if (patch.eventRevision <= activeGameSession.eventRevision) return;
     sessionRequest += 1;
-    const phaseChanged = patch.state.phase !== activeGameSession.state.phase;
     renderSession({
       ...activeGameSession,
       eventRevision: patch.eventRevision,
       restartBlocked: patch.restartBlocked,
       state: { ...patch.state, canvas: activeGameSession.state.canvas },
     });
-    if (phaseChanged) drawAdmin.refreshHostState().catch(reportPanelRefreshFailure);
+    if (drawAdmin.needsHostState()) void syncGameHost();
   };
   window.addEventListener('app:game-update', updateGame);
   window.addEventListener('app:game-patch', patchGame);
   const offReconnect = eventBus.on('ws:connected', () => {
+    drawAdmin.beginConnection();
     drawAdmin.refreshCategories().catch(reportPanelRefreshFailure);
-    refreshSession().then(drawAdmin.refreshHostState).catch(reportPanelRefreshFailure);
+    refreshSessionAndHost().catch(reportPanelRefreshFailure);
   });
   const offState = eventBus.on(Events.STATE_LOADED, ({ state }) => {
-    const liveStatus = state?.liveStatus || {};
-    const connectionKey = liveStatus.connected === true && liveStatus.roomId ? `${liveStatus.roomId}` : '';
+    const connectionKey = liveRoomKey(state);
     const connectionChanged = connectionKey !== lastLiveConnectionKey;
     lastLiveConnectionKey = connectionKey;
     if (connectionChanged) {
@@ -94,7 +108,9 @@ export function initGames() {
   const wheelRefresh = initWheelAdmin();
   const interactions = createInteractionClient({
     onState(state) {
-      interactionCollecting = state.session?.phase === 'collecting';
+      const collecting = state.session?.phase === 'collecting';
+      if (collecting === interactionCollecting) return;
+      interactionCollecting = collecting;
       renderSession(activeGameSession);
       document.querySelectorAll('[data-start-game]').forEach((button) => {
         button.title = interactionCollecting ? '请先到「组件」结束投票或评分' : '';
@@ -126,7 +142,7 @@ export function initGames() {
   syncViewerMode();
   Promise.all([
     requestViewerRefresh({ notify: false }),
-    refreshSession().then(drawAdmin.refreshHostState),
+    refreshSessionAndHost(),
     drawAdmin.refreshCategories(),
     wheelRefresh,
     interactions.load(),
@@ -211,15 +227,22 @@ function renderViewerOptions(select, viewers) {
   select.value = [...select.options].some((option) => option.value === previous) ? previous : '';
 }
 
-async function refreshSession() {
+async function refreshSession(stillWanted = () => true) {
   const request = ++sessionRequest;
-  const response = await fetch('/api/games/session');
-  const payload = await readJsonResponse(response, '读取游戏状态失败');
-  if (!payload.ok) throw new Error(payload.error || '读取游戏状态失败');
-  if (request === sessionRequest) {
-    renderSession(payload.data);
-    clearPanelRefreshFailure();
+  const isCurrent = () => request === sessionRequest && stillWanted();
+  let payload;
+  try {
+    const response = await fetch('/api/games/session');
+    payload = await readJsonResponse(response, '读取游戏状态失败');
+  } catch (error) {
+    if (!isCurrent()) return false;
+    throw error;
   }
+  if (!isCurrent()) return false;
+  if (!payload.ok) throw new Error(payload.error || '读取游戏状态失败');
+  renderSession(payload.data);
+  clearPanelRefreshFailure();
+  return true;
 }
 
 async function startGame(game) {
@@ -270,7 +293,7 @@ function renderSession(session) {
     if (running) badge.textContent = session.state?.winner || session.state?.phase === 'finished' ? '本局结束' : '进行中';
   }
   document.querySelectorAll('[data-start-game]').forEach((button) => {
-    button.disabled = Boolean(session) || interactionCollecting;
+    button.disabled = Boolean(session || interactionCollecting);
     button.setAttribute('aria-disabled', String(button.disabled));
   });
   document.querySelectorAll('[data-game-card]').forEach((card) => {
@@ -298,7 +321,7 @@ function renderDataFreshnessHint() {
   const status = byId('gamesSessionStatus');
   if (!status) return;
   const base = sessionStatusText(activeGameSession);
-  status.textContent = panelDataStale ? `${base} · 数据可能已过期，正在重试` : base;
+  status.textContent = panelDataStale || hostDataStale ? `${base} · 数据可能已过期，正在重试` : base;
 }
 
 function reportPanelRefreshFailure() {

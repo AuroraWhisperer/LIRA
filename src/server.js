@@ -23,6 +23,7 @@ const { createFontLibrary } = require('./fonts/font-library');
 const { createResourceLibrary } = require('./resources/resource-library');
 const { startRetentionMaintenance } = require('./server/startup-retention');
 const { visitLocalAssetReferences } = require('./server/local-asset-references');
+const { createWorkspaceGiftRetention } = require('./server/workspace-gift-retention');
 const lifecycle = require('./server/lifecycle');
 const wsTransport = require('./server/ws');
 const { createDomainServices } = require('./server/domain-services');
@@ -65,6 +66,7 @@ function createServerRuntime(runtimeOptions = {}) {
     OPENING_MUSIC_DIR,
     AI_LOG_PATH,
   } = resolveServerRuntimeConfig(ROOT_DIR, runtimeOptions);
+  const publicResourceDataDir = runtimeOptions.publicResourceDataDir || DATA_DIR;
 
   let db = null;
   let settingsStore = null;
@@ -124,12 +126,16 @@ function createServerRuntime(runtimeOptions = {}) {
     beginPlaybackSnapshotSession: () => domainServices.playback.beginQueueStateSession(),
     getClientTheme: runtimeOptions.getClientTheme,
     getClientFont: runtimeOptions.getClientFont,
+    isLicenseAuthorized,
     getWebSocketHub: () => webSocketHub,
     getState,
-    getSettings: () => settingsStore.getSettings(),
+    getSettings: (keys) => settingsStore.getSettings(keys),
     getDanmakuFeedBuffer: () => danmakuFeedBuffer,
     resolveGiftEffect: (giftId) => domainServices.gifts.resolveEffect(giftId),
-    resolveGiftMotionArtwork: item => domainServices.overtimeGiftCatalog.getArtworkResolver()(item.gift_variant_id || String(item.gift_id)),
+    resolveGiftMotionArtwork: item => {
+      const resolve = domainServices.overtimeGiftCatalog.getArtworkResolver?.();
+      return resolve?.(item.gift_variant_id || String(item.gift_id), { onDemand: true });
+    },
     getGiftFrameStyleIds: () => listGiftFrameTriggerStyleIds(DATA_DIR),
     publishSceneGift: (payload) => sceneRuntime?.receiveGift(payload),
     notifySceneOutput: (change) => sceneRuntime?.notify(change),
@@ -138,6 +144,7 @@ function createServerRuntime(runtimeOptions = {}) {
     isLicenseAuthorized,
     getBilibiliRuntime: () => bilibiliRuntime,
     getOvertimeGiftCatalog: () => domainServices?.overtimeGiftCatalog,
+    setKugouCaptureAuthorized: active => musicRuntime?.setKugouCaptureAuthorized(active),
   });
   const cloudSync = createCloudSyncRuntime({
     getSettingsStore: () => settingsStore,
@@ -151,6 +158,10 @@ function createServerRuntime(runtimeOptions = {}) {
     broadcastSnapshot,
   });
   const giftSyncRuntime = createGiftSyncRuntime();
+  const giftRetention = createWorkspaceGiftRetention(publicResourceDataDir, DATA_DIR, visit => visitLocalAssetReferences({
+    system: { dataDir: DATA_DIR }, scenes: sceneRuntime?.service,
+    componentPreviews: server, settings: { get: settingsStore.getSettings },
+  }, visit));
 
   function startBackgroundMaintenance() {
     if (isShuttingDown || stopRetentionMaintenance || !domainServices) return;
@@ -166,22 +177,25 @@ function createServerRuntime(runtimeOptions = {}) {
       const reportPhase = typeof runtimeOptions.onPhase === 'function' ? runtimeOptions.onPhase : () => {};
       let phaseStartedAt = Date.now();
       migrateCacheData({ dataDir: DATA_DIR });
+      giftRetention.open();
       db = createDatabases({
         dataDir: DATA_DIR,
+        deviceDataDir: runtimeOptions.deviceDataDir,
         defaultSettings: DEFAULT_SETTINGS,
       });
       dynamicLottery = createDynamicLotteryRuntime({
         db: db.lotteryDb,
+        budgetDb: runtimeOptions.deviceDataDir ? db.lotteryBudgetDb ?? null : db.lotteryDb,
         auth: runtimeOptions.dynamicLotteryAuth,
       });
       fs.mkdirSync(OPENING_MUSIC_DIR, { recursive: true });
-      resourceLibrary = createResourceLibrary({ dataDir: DATA_DIR, publicDir: PUBLIC_DIR,
+      resourceLibrary = createResourceLibrary({ dataDir: publicResourceDataDir, publicDir: PUBLIC_DIR,
         fetch: runtimeOptions.resourceFetch || runtimeOptions.fontFetch, cdnBaseUrl: runtimeOptions.resourceCdnBase });
-      fontLibrary = createFontLibrary({ dataDir: DATA_DIR, publicDir: PUBLIC_DIR, resources: resourceLibrary });
+      fontLibrary = createFontLibrary({ dataDir: publicResourceDataDir, publicDir: PUBLIC_DIR, resources: resourceLibrary });
       worldClock = createWorldClockTemperature({ fetch: runtimeOptions.worldClockFetch });
       reportPhase('database-init', Date.now() - phaseStartedAt);
       phaseStartedAt = Date.now();
-      settingsStore = bootstrapSettingsStore(db.songDb);
+      settingsStore = bootstrapSettingsStore(db.songDb, { onAccountAvatarCommitted: runtimeOptions.onAccountAvatarCommitted });
       migrateGiftFrameStyleTriggers(settingsStore, DATA_DIR);
       webSocketHub = wsTransport.createWebSocketHub();
       danmakuFeedBuffer = createDanmakuFeedBuffer({
@@ -205,12 +219,10 @@ function createServerRuntime(runtimeOptions = {}) {
       });
       giftEffectResolver = giftEffectModule.createGiftEffectResolver();
       domainServices = createDomainServices({
+        publicResourceDataDir,
         runGiftMaintenance: operation => giftSyncRuntime.runLocalMaintenance(operation),
         db,
-        visitAssetReferences: visit => visitLocalAssetReferences({
-          system: { dataDir: DATA_DIR }, scenes: sceneRuntime?.service,
-          componentPreviews: server, settings: { get: settingsStore.getSettings },
-        }, visit),
+        visitAssetReferences: giftRetention.visit,
         getFanScope: runtimeOptions.getFanScope,
         getSceneOwner: runtimeOptions.getSceneOwner,
         settingsStore,
@@ -277,6 +289,7 @@ function createServerRuntime(runtimeOptions = {}) {
         runtimeOptions,
         settingsStore,
         webSocketHub,
+        isAuthorized: isLicenseAuthorized,
         onLyricsChanged: () => sceneRuntime?.notify({ types: ['lyrics'] }),
         onNowPlayingChanged: () => sceneRuntime?.notify({ types: ['now-playing'] }),
       });
@@ -380,6 +393,7 @@ function createServerRuntime(runtimeOptions = {}) {
   });
 
   const server = createHttpServer({
+    publicResourceDataDir,
     getRequestOwner: runtimeOptions.getSceneOwner,
     getPreviewOwner: runtimeOptions.getPreviewOwner || runtimeOptions.getSceneOwner,
     host: HOST,
@@ -388,6 +402,7 @@ function createServerRuntime(runtimeOptions = {}) {
     dataDir: DATA_DIR,
     getPhase: () => phase,
     getStartedPort: () => startedPort,
+    getSessionToken: () => sessionToken,
     isLicenseAuthorized,
     inflightTracker,
     createApiContext,
@@ -488,9 +503,10 @@ function createServerRuntime(runtimeOptions = {}) {
     return startPromise;
   }
 
-  function getState(fields, { exclude = [], includeRecentGifts = true } = {}) {
+  function getState(fields, { exclude = [], includeRecentGifts = true, musicEvents = false } = {}) {
     let songMetadata;
     const readSongMetadata = () => songMetadata ??= domainServices.songs.getMetadata();
+    const deliveredLyrics = musicEvents ? musicRuntime.getLyricDelivery() : null;
     const readers = {
       queue: () => domainServices.queue.getSnapshot(),
       superChats: () => domainServices.superChats.getSnapshot(),
@@ -504,11 +520,12 @@ function createServerRuntime(runtimeOptions = {}) {
       categories: () => readSongMetadata().categories,
       tags: () => readSongMetadata().tags,
       songCount: () => readSongMetadata().songCount,
+      enabledSongCount: () => readSongMetadata().enabledSongCount,
       liveStatus: () => liveStatus,
       roomGuard: () => bilibiliRuntime.getRoomGuardState(),
       bilibiliDiagnostics: () => bilibiliDiagnostics,
-      lyricState: () => musicRuntime.getLyricState(),
-      lyricTimeline: () => musicRuntime.getLyricTimeline(),
+      lyricState: () => deliveredLyrics?.lyricState ?? musicRuntime.getLyricState(),
+      lyricTimeline: () => deliveredLyrics?.lyricTimeline ?? musicRuntime.getLyricTimeline(),
       nowPlaying: () => musicRuntime.getNowPlayingState(),
       nowPlayingConfig: () => readNowPlayingConfig(settingsStore.getSettings([NOW_PLAYING_SETTING])),
       lyricSource: () => musicRuntime.getLyricSource(),
@@ -612,6 +629,7 @@ function createServerRuntime(runtimeOptions = {}) {
       }],
       ['overtime', () => domainServices?.overtime.dispose()],
       ['Music capture', () => musicRuntime?.stop()],
+      ['workspace gift references', () => applicationInitialized && giftRetention.close()],
       ['database optimize', () => options.optimize === true && db && optimizeDatabases(db)],
       ['database close', () => db && closeDatabases(db)],
     ];
@@ -714,6 +732,12 @@ function createServerRuntime(runtimeOptions = {}) {
   return {
     start: startServer,
     stop: shutdownApplication,
+    endWorkspaceOutputs() {
+      musicRuntime?.setKugouCaptureAuthorized(false);
+      webSocketHub?.stop({ shutdownPayload: { type: 'shutdown', reason: 'account_changed' } });
+      sceneRuntime?.events.dispose({ revoke: true });
+      sceneRuntime?.danmakuEvents.dispose({ revoke: true });
+    },
     initializeFontLibrary: options => fontLibrary?.initialize(options),
     getFontLibraryState: () => fontLibrary?.getState() || { status: 'idle' },
     onFontLibraryStateChanged: listener => fontLibrary?.onStateChanged(listener) || (() => {}),

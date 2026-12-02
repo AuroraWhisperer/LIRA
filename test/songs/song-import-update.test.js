@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSongImportParser } = require('../helpers/song-import-parser');
-const { DatabaseSync } = require('node:sqlite');
+const { DatabaseSync, StatementSync } = require('node:sqlite');
 const { SONG_SCHEMA } = require('../../src/storage/schema');
 const { createSongStore } = require('../../src/storage/song-store');
 const songService = require('../../src/music/song-service');
@@ -70,6 +70,9 @@ for (const operation of ['importRows', 'applyImportUpdate', 'replaceAll']) {
     };
     const result = plan ? apply(input, plan) : store[operation](rows);
     assert.equal(result.inserted ?? result.count, 5000);
+    if (plan) {
+      assert.equal(reads.filter(sql => /\bFROM song_categories\s+ORDER BY\b/i.test(sql)).length, 1);
+    }
     assert.ok(reads.length <= 14, `expected batch reads, got ${reads.length}`);
     assert.ok(preparations < 30, `expected reused write statements, got ${preparations}`);
     assert.ok(!reads.some(sql => /SELECT \* FROM songs WHERE/.test(sql)), 'batch callers do not need individual inserted rows');
@@ -117,19 +120,22 @@ test('replacement uses the complete table, clears old fields and preserves match
   }
 });
 
-test('replacement can apply only deletions and binds replacement intent to the preview token', (t) => {
+test('a deletion-only replacement batches removals and binds replacement intent to the preview token', (t) => {
   const { store, save, preview, apply } = fixture(t);
   save({ name: '保留' });
-  save({ name: '删除' });
+  store.importRows(Array.from({ length: 64 }, (_, index) => ({ name: `删除${index}` })));
   const input = { replaceAll: true, rows: [{ name: '保留' }] };
   const plan = preview(input);
   assert.equal(plan.canApply, true);
   assert.equal(plan.counts.updated, 0);
-  assert.equal(plan.counts.deleted, 1);
+  assert.equal(plan.counts.deleted, 64);
   assert.throws(() => apply({ ...input, replaceAll: false }, plan), { code: 'SONG_IMPORT_PREVIEW_STALE' });
   save({ name: '刚添加' });
   assert.throws(() => apply(input, plan), { code: 'SONG_IMPORT_PREVIEW_STALE' });
-  apply(input, preview(input));
+  const fresh = preview(input);
+  const writes = t.mock.method(StatementSync.prototype, 'run');
+  apply(input, fresh);
+  assert.ok(writes.mock.callCount() <= 3, `expected grouped unlinks and deletion, got ${writes.mock.callCount()} writes`);
   assert.deepEqual(store.listRows().map((song) => song.name), ['保留']);
   assert.equal(preview(input).canApply, false);
 });
@@ -516,6 +522,27 @@ test('update parsing preserves missing columns and empty-name data rows across t
   assert.equal(rows.length, 2);
   assert.equal(Object.hasOwn(rows[0], '是否可点'), false);
   assert.equal(preview({ rows }).counts.invalid, 1);
+});
+
+test('a sole artist in repeated CSV and XLSX headings preserves the original song on replacement', (t) => {
+  const csv = '歌名,歌手,歌手,备注\n晴天,甲,,新备注\n夜曲,,乙,新备注';
+  const files = readZipFiles(buildSongsWorkbook([
+    { name: '晴天', artist: '甲', note: '新备注', is_enabled: true },
+    { name: '夜曲', source_platform: '乙', note: '新备注', is_enabled: true },
+  ]));
+  const sheet = 'xl/worksheets/sheet1.xml';
+  files.set(sheet, files.get(sheet).replace('<t>核对平台</t>', '<t>歌手</t>'));
+  for (const rows of [textParser()(csv, { preserveMissing: true }), parseSongsFromXlsx(createZip([...files]), { preserveMissing: true })]) {
+    const { save, store, preview, apply } = fixture(t);
+    const first = save({ name: '晴天', artist: '甲' });
+    const second = save({ name: '夜曲', artist: '乙' });
+    const input = { rows, replaceAll: true };
+    const plan = preview(input);
+    assert.deepEqual([plan.counts.inserted, plan.counts.deleted, plan.counts.updated], [0, 0, 2]);
+    apply(input, plan);
+    const songs = store.listRows().sort((a, b) => a.id - b.id);
+    assert.deepEqual(songs.map(song => [song.id, song.artist, song.note]), [[first.id, '甲', '新备注'], [second.id, '乙', '新备注']]);
+  }
 });
 
 test('repeated price headings retain every source cell until preview validates the row', (t) => {

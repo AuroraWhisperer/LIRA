@@ -221,7 +221,7 @@ export class PlaybackBar {
     if (!this.qualityButton || !this.qualityLabel || !this.qualityPanel) return;
 
     const currentSource = state.current?.source;
-    const source = currentSource === 'qq' || currentSource === 'netease' ? currentSource : state.selectedSource;
+    const source = PlaybackUtils.isAccountMusicSource(currentSource) ? currentSource : state.selectedSource;
     const options = PlaybackUtils.getQualityOptions(source);
     const disabled = options.length === 0 || currentSource === 'local';
     const preferredQuality = PlaybackUtils.normalizeQuality(source, state.qualityPreferences?.[source]);
@@ -260,8 +260,8 @@ export class PlaybackBar {
     console.log('[PlaybackBar] renderProviderState called with selectedSource:', selectedSource);
 
     const sourceName = PlaybackUtils.getSourceName(selectedSource);
-    const loggedIn = Boolean(authState && authState.loggedIn);
-    const isWeSing = selectedSource === 'wesing';
+    const hasAccountLibrary = PlaybackUtils.isAccountMusicSource(selectedSource);
+    const loggedIn = hasAccountLibrary && Boolean(authState?.loggedIn);
 
     // 更新音乐源标签
     document.querySelectorAll('.source-tab').forEach((button) => {
@@ -276,9 +276,9 @@ export class PlaybackBar {
     // 更新状态显示
     const sourceStatus = document.getElementById('playbackSourceStatus');
     if (sourceStatus) {
-      sourceStatus.hidden = isWeSing || !loggedIn;
-      sourceStatus.textContent = '已登录';
-      sourceStatus.title = `${sourceName}已检测到登录`;
+      sourceStatus.hidden = !loggedIn;
+      sourceStatus.textContent = loggedIn ? '已登录' : '';
+      sourceStatus.title = loggedIn ? `${sourceName}已检测到登录` : '';
     }
 
     // 更新登录/登出按钮（确保互斥显示）
@@ -288,10 +288,10 @@ export class PlaybackBar {
       // 始终更新登录按钮文本，确保切换音乐源时文本正确
       loginBtn.textContent = '登录';
       loginBtn.title = `登录 ${sourceName}`;
-      loginBtn.setAttribute('aria-label', `登录 ${sourceName}`);
+      loginBtn.setAttribute('aria-label', loginBtn.title);
 
-      const canLogin = !isWeSing && !loggedIn;
-      const canLogout = !isWeSing && loggedIn;
+      const canLogin = hasAccountLibrary && !loggedIn;
+      const canLogout = loggedIn;
       loginBtn.style.display = canLogin ? '' : 'none';
       loginBtn.disabled = !canLogin;
       logoutBtn.style.display = canLogout ? '' : 'none';
@@ -299,12 +299,11 @@ export class PlaybackBar {
     }
 
     const clearCacheBtn = document.getElementById('playbackClearCacheBtn');
-    if (clearCacheBtn) clearCacheBtn.style.display = isWeSing ? 'none' : '';
+    if (clearCacheBtn) clearCacheBtn.style.display = hasAccountLibrary ? '' : 'none';
     const healthBtn = document.getElementById('playbackHealthBtn');
     if (healthBtn) {
-      // The 全民 K歌 panel carries its own 重新检测 button, so the header one is hidden there.
       healthBtn.textContent = '检查连接';
-      healthBtn.style.display = isWeSing ? 'none' : '';
+      healthBtn.style.display = hasAccountLibrary ? '' : 'none';
       const message = healthState?.message || '检查音乐服务连接';
       healthBtn.title = message + (healthState?.details ? ` (${healthState.details})` : '');
     }

@@ -241,13 +241,15 @@ function createHybridGiftSaleCatalogService(options = {}) {
       (remoteImageCache && imageRevision === undefined)) {
       const { gifts, byGiftId } = artworkCatalog;
       const paths = new Map();
-      artworkCache = { catalog: artworkCatalog, imageRevision, resolve(key) {
+      artworkCache = { catalog: artworkCatalog, imageRevision, resolve(key, { onDemand = false } = {}) {
+        const entry = gifts.get(key) || byGiftId.get(key);
+        if (!entry) return undefined;
         if (!paths.has(key)) {
-          const entry = gifts.get(key) || byGiftId.get(key);
-          if (!entry) return undefined;
           paths.set(key, remoteImageCache ? snapshotImagePath(entry.gift, imageRevision) : entry.imagePath);
         }
-        return paths.get(key);
+        const cached = paths.get(key);
+        if (!cached && onDemand && imageResources) return imageResources.resolveGift(entry.gift);
+        return cached;
       } };
     }
     return artworkCache.resolve;

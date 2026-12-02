@@ -86,26 +86,40 @@
   display: none;
 }
 .opening-style-options { display: flex; flex-wrap: wrap; gap: 8px; }
-.opening-style-options > button,
-.opening-style-options .component-style-select,
-.opening-style-options .component-style-add {
+.opening-style-options :is([data-opening-style], .component-style-select, .component-style-add) {
   width: auto;
   min-height: 40px;
   padding: 8px 16px;
-  border: 1px solid var(--opening-admin-border);
   border-radius: var(--radius-control);
-  background: var(--surface);
-  color: var(--text);
   font-size: var(--type-size-control);
 }
-.opening-style-options [aria-pressed='true'] {
+.opening-style-options :is([data-opening-style], .component-style-select) {
+  min-width: 0;
+  border: 1px solid var(--opening-admin-border);
+  background: var(--surface);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.opening-style-options button[aria-pressed='false']:hover:not(:disabled) { border-color: var(--color-button-border-hover); }
+.opening-style-options button[aria-pressed='true'] {
   color: var(--opening-admin-accent-strong);
   background: var(--opening-admin-accent-soft);
   border-color: var(--opening-admin-accent);
 }
 .opening-style-options button:focus-visible { outline: 2px solid var(--color-control-focus); outline-offset: 2px; }
-.opening-style-options .component-style-card:has(.component-style-delete) .component-style-select { padding-right: 36px; }
-.opening-style-options .component-style-select span { white-space: normal; }
+.opening-style-options .component-style-card { display: flex; max-width: 100%; gap: 2px; }
+.opening-style-options .component-style-card > button.component-style-delete {
+  position: static;
+  flex-shrink: 0;
+  align-self: center;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  line-height: 1;
+}
+.opening-style-options .component-style-card > .component-style-delete:hover { background: var(--color-danger-light); color: var(--danger); }
 #openingAnimationForm,
 #openingImportedSettings { display: grid; gap: 16px; min-width: 0; }
 #openingAnimationForm {
@@ -118,6 +132,20 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--surface-2) 45%, var(--surface));
+}
+#openingBunnySettings { grid-column: 1 / -1; min-width: 0; }
+#openingBunnySettings .opening-bunny-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  align-items: start;
+  gap: 8px 16px;
+}
+#openingBunnySettings .component-preview-display { grid-column: 2; grid-row: 1 / 5; padding: 0; }
+#openingBunnySettings .component-preview-stage { aspect-ratio: 16 / 9; }
+#openingBunnySettings .scene-extra-parameters { margin: 0; }
+@container opening-settings (max-width: 760px) {
+  #openingBunnySettings .opening-bunny-editor { grid-template-columns: minmax(0, 1fr); }
+  #openingBunnySettings .component-preview-display { grid-column: 1; grid-row: 1; }
 }
 #openingAnimationForm:has(#openingCopyFields[hidden]) .opening-editor-section {
   grid-column: 1 / -1;

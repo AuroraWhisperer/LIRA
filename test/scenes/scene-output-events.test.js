@@ -273,3 +273,11 @@ test('a stream uses the original authorization input throughout its lifetime', (
   assert.equal(state.reads, 2);
   assert.deepEqual(res.messages(), ['data: ready\n\n']);
 });
+
+test('account handoff explicitly revokes attached scene outputs before closing the streams', t => {
+  const { events, open } = fixture(t);
+  const res = open();
+  events.dispose({ revoke: true });
+  assert.deepEqual(res.messages(), ['data: ready\n\n', 'data: revoked\n\n']);
+  assert.equal(res.writableEnded, true);
+});

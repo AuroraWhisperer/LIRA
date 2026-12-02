@@ -1,8 +1,8 @@
 .license-account-modes {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 4px;
-  margin-bottom: clamp(22px, 2.4cqw, 28px);
+  margin-bottom: clamp(16px, 1.8cqw, 20px);
   padding: 4px;
   border: 1px solid var(--license-border);
   border-radius: 10px;
@@ -36,4 +36,154 @@
 .license-account-modes button:focus-visible {
   outline: 2px solid var(--license-primary);
   outline-offset: 2px;
+}
+
+.license-fields {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  min-inline-size: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.license-fields:has(#licenseAccountChoice:not([hidden]) + #licenseAccountField:not([hidden])) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+
+  #licensePasswordField,
+  .license-codes {
+    grid-column: 1 / -1;
+  }
+}
+
+.license-card:has(.license-account-modes:not([hidden])) {
+  display: flex;
+  flex-direction: column;
+  min-block-size: clamp(29rem, 45cqw, 32rem);
+
+  #licenseForm {
+    display: flex;
+    flex: auto;
+    flex-direction: column;
+  }
+
+  .license-fields {
+    flex: 1 0 auto;
+  }
+}
+
+.license-choice-heading,
+.license-code-heading,
+.license-code-meta,
+.license-remember {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.license-choice-heading,
+.license-code-heading,
+.license-code-meta {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.license-code-heading {
+  min-height: 26px;
+}
+
+.license-choice-heading,
+.license-field-label {
+  min-height: 22px;
+}
+
+.license-code-heading label {
+  color: inherit;
+}
+
+.license-remember {
+  width: fit-content;
+  color: var(--license-text);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.license-remember input {
+  flex-shrink: 0;
+  margin: 0;
+  accent-color: var(--license-primary);
+}
+
+.license-codes {
+  display: grid;
+  gap: 6px;
+}
+
+.license-text-action {
+  min-height: 26px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--license-muted);
+  font-size: 13px;
+  text-align: start;
+}
+
+.license-text-action:hover,
+.license-text-action:focus-visible {
+  color: var(--license-text);
+  text-decoration: underline;
+}
+
+.license-forget-account {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 3px 9px;
+  font-size: 13px;
+}
+
+.license-forget-account:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.license-update-link {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 12px;
+  min-height: 34px;
+  padding: 5px 12px;
+  border: 1px solid var(--license-primary);
+  border-radius: var(--radius-md);
+  color: var(--license-primary-strong);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.license-update-link:hover {
+  background: color-mix(in srgb, var(--license-primary) 9%, var(--license-surface));
+}
+.license-update-link:focus-visible {
+  outline: 2px solid var(--license-primary);
+  outline-offset: 2px;
+}
+
+#licenseForm:has(> #licenseFields[hidden]) .license-update-link {
+  justify-content: center;
+  width: 100%;
+  min-height: clamp(48px, 4.8cqw, 56px);
+  margin: 4px 0 0;
+  border-color: var(--license-action-border);
+  background: var(--license-action);
+  color: var(--license-action-text);
+  font-size: clamp(14px, 1.4cqw, 16px);
+}
+#licenseForm:has(> #licenseFields[hidden]) .license-update-link:hover {
+  background: var(--license-action-hover);
 }

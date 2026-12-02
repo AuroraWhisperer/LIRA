@@ -3,6 +3,10 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const crypto = require('node:crypto');
+const asar = require('@electron/asar');
+const yaml = require('js-yaml');
+const windowsTpm = require('./build-windows-tpm');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { pipeline } = require('node:stream/promises');
@@ -18,12 +22,18 @@ const {
 } = require('../src/electron/resource-integrity-files');
 const execFileAsync = promisify(execFile);
 
-function validateArchiveEntries(names, listing) {
+function validateArchiveEntries(names, listing, tpmRelease = false) {
   if (names.length !== listing.length) throw failure('INSTALLER_LAYOUT_INVALID');
   const selected = new Map();
   for (let index = 0; index < names.length; index += 1) {
     const name = names[index].replace(/[/]$/, '');
     const key = name.toLowerCase();
+    if (tpmRelease && (key === 'resources/app-update.yml' || key === 'lira.exe')) {
+      if (!['resources/app-update.yml', 'LIRA.exe'].includes(name) || listing[index][0] !== '-' || selected.has(key))
+        throw failure('INSTALLER_LAYOUT_INVALID');
+      selected.set(key, { name, type: '-' });
+      continue;
+    }
     if (key !== 'resources' && !key.startsWith('resources/')) continue;
     const relative = name.slice('resources/'.length);
     const relativeKey = relative.toLowerCase();
@@ -50,6 +60,8 @@ function validateArchiveEntries(names, listing) {
   }
   if (!selected.has(`resources/${MANIFEST_NAME}`) || !selected.has('resources/app.asar'))
     throw failure('MANIFEST_MISSING');
+  if (tpmRelease && (!selected.has('lira.exe') || !selected.has('resources/app-update.yml')))
+    throw failure('TPM_RELEASE_INCOMPLETE');
   return [...selected.values()];
 }
 
@@ -75,7 +87,30 @@ async function copyEmbeddedArchive(filename, directory, options) {
   return archive;
 }
 
-async function verifyInstaller(filename, metadata) {
+function verifyTpmRelease(directory, filename, signerPin) {
+  const resources = path.join(directory, 'resources');
+  const archive = path.join(resources, 'app.asar');
+  const manifestPath = path.normalize('src/electron/license/windows-tpm-release.json');
+  const helper = path.join(resources, 'app.asar.unpacked/windows-tpm/Lira.WindowsTpm.dll');
+  asar.uncache(archive);
+  let pins;
+  try {
+    if (JSON.parse(asar.extractFile(archive, 'package.json')).liraWindowsTpm !== true) throw failure('TPM_RELEASE_INCOMPLETE');
+    const entry = asar.statFile(archive, manifestPath, false);
+    if (entry.link || entry.unpacked || !entry.size || entry.size > 4096) throw failure('TPM_MANIFEST_INVALID');
+    pins = JSON.parse(asar.extractFile(archive, manifestPath).toString('utf8'));
+  } finally { asar.uncache(archive); }
+  if (pins.signerSha256 !== signerPin || fs.statSync(helper).size > 262144 ||
+    pins.helperSha256 !== crypto.hash('sha256', fs.readFileSync(helper))) throw failure('TPM_MANIFEST_INVALID');
+  const publisher = windowsTpm.pinnedPublisher(helper, signerPin);
+  const config = yaml.load(fs.readFileSync(path.join(resources, 'app-update.yml'), 'utf8'));
+  const names = Array.isArray(config?.publisherName) ? config.publisherName : [config?.publisherName];
+  if (names.length !== 1 || names[0] !== publisher) throw failure('UPDATE_PUBLISHER_MISMATCH');
+  windowsTpm.pinnedPublisher(path.join(directory, 'LIRA.exe'), signerPin);
+  windowsTpm.pinnedPublisher(filename, signerPin);
+}
+
+async function verifyInstaller(filename, metadata, signerPin) {
   // No installer, application executable or archived JavaScript is executed.
   const tar =
     process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:/Windows', 'System32/tar.exe') : 'bsdtar';
@@ -98,15 +133,16 @@ async function verifyInstaller(filename, metadata) {
       names = lines((await execFileAsync(tar, ['-tf', archive], options)).stdout);
     }
     const listing = lines((await execFileAsync(tar, ['-tvf', archive], options)).stdout);
-    const entries = validateArchiveEntries(names, listing);
+    const entries = validateArchiveEntries(names, listing, Boolean(signerPin));
     const selected = [`resources/${MANIFEST_NAME}`, 'resources/app.asar'];
+    if (signerPin) selected.push('resources/app-update.yml', 'LIRA.exe');
     if (entries.some((entry) => entry.name.startsWith('resources/app.asar.unpacked/')))
       selected.push('resources/app.asar.unpacked');
     await execFileAsync(tar, ['-xf', archive, '-C', directory, '--', ...selected], options);
     const resourcesDir = path.join(directory, 'resources');
     const manifest = await readManifest(fs, resourcesDir, metadata);
     const actual = entries
-      .filter((entry) => entry.type === '-' && entry.name !== `resources/${MANIFEST_NAME}`)
+      .filter((entry) => entry.type === '-' && !['resources/app-update.yml', 'LIRA.exe', `resources/${MANIFEST_NAME}`].includes(entry.name))
       .map((entry) => entry.name.slice('resources/'.length))
       .sort();
     const expected = manifest.files.map((file) => file.path).sort();
@@ -116,20 +152,21 @@ async function verifyInstaller(filename, metadata) {
       if (reasonCode) throw failure(reasonCode);
     }
     verifyPackagedDependencies(path.join(resourcesDir, 'app.asar'));
+    if (signerPin) verifyTpmRelease(directory, filename, signerPin);
     return { totalFiles: manifest.files.length };
   } finally {
     await fs.promises.rm(directory, { recursive: true, force: true });
   }
 }
 
-async function verifyInstallerArtifact(event) {
+async function verifyInstallerArtifact(event, signerPin) {
   if (event.target?.name !== 'nsis' || !event.file.endsWith('.exe')) return;
   const { Arch } = require('builder-util');
   await verifyInstaller(event.file, {
     appVersion: event.packager.appInfo.version,
     platform: 'win32',
     arch: typeof event.arch === 'string' ? event.arch : Arch[event.arch],
-  });
+  }, signerPin);
 }
 
 module.exports = verifyInstallerArtifact;

@@ -240,6 +240,7 @@ class BilibiliDanmakuClient {
     if (!this.isConnectionCurrent(generation)) return;
     this.handlers.onLiveStatus?.(false);
     const connectionAttempt = ++this.connectionAttempt;
+    this.wsConnection.close();
     this.messageHandlers.updateConnectionAttempt(connectionAttempt);
     this.report({
       connected: false,
@@ -274,7 +275,8 @@ class BilibiliDanmakuClient {
     this.historyPoller.updateRoomOwnerUid(roomInfo.uid);
 
     this.alwaysHistory = this.options.alwaysHistory || options.alwaysHistory;
-    if (!isLive || this.alwaysHistory) {
+    const historyContext = this.historyPoller.context;
+    if (!isLive || this.alwaysHistory || (historyContext && historyContext !== this.roomRunContext)) {
       this.historyPoller.start(this.roomRunContext);
     }
     this.onlineRankPoller.start(this.roomRunContext);
@@ -405,10 +407,11 @@ class BilibiliDanmakuClient {
           })}`,
         );
         const connectionTrace = this.wsConnection.connectionTrace;
+        // Before authentication, the rejected connect() owns fallback and retry.
+        if (connectionTrace?.authStatus !== 'accepted') return;
         if (
           openedAt !== null &&
           Date.now() - openedAt >= 60000 &&
-          connectionTrace?.authStatus === 'accepted' &&
           connectionTrace.heartbeatReplies > 0
         ) {
           this.reconnectFailureCount = 0;

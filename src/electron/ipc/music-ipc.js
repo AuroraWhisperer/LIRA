@@ -125,9 +125,8 @@ function registerMusicIpc({
   handle('playback:save-state', function (_event, data) {
     return writePlaybackSnapshot((data && data.payload) || {}, (data && data.clientId) || 'default');
   });
-  handle('playback:flush-ack', function () {
-    acknowledgePlaybackFlush();
-    return { ok: true };
+  handle('playback:flush-ack', function (_event, queryId) {
+    return { ok: acknowledgePlaybackFlush(queryId) };
   });
 }
 

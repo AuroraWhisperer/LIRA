@@ -2,7 +2,7 @@
 'use strict';
 
 import { LyricWordRenderer } from '../shared/lyric-word-renderer.js';
-import { LyricWordAnimator } from '../shared/lyric-word-animator.js';
+import { JOINED_TEXT, LyricWordAnimator } from '../shared/lyric-word-animator.js';
 import { createLyricPerformanceProfile } from '../shared/lyric-performance.js';
 import { getLyricDisplayCues, getLyricMotionBudget } from '../shared/lyric-line-index.js';
 import {
@@ -41,14 +41,13 @@ const EMPTY_TIMELINE = {
   lines: [],
 };
 const MANUAL_FOLLOW_PAUSE_MS = 6000;
-// Per-token inline blocks break joining scripts, combining marks and decomposed Hangul.
-const JOINED_TEXT = /\p{Mark}|[\u0590-\u11FF\u1780-\u17FF\uA960-\uA97F\uA9E0-\uA9FF\uAA60-\uAA7F\uD7B0-\uD7FF]/u;
 
 let initialized = false;
 let renderer = null;
 let advancedRenderer = null;
 let advancedStage = null;
 let previewStage = null;
+let playbackLabel = null;
 let layoutObserver = null;
 let outputLayer = 'both';
 let previewLayer = 'both';
@@ -75,6 +74,8 @@ let activeWordIndex = -1;
 let activeWordSignature = '';
 let activeWordAnimator = null;
 let latestWordSignature = '';
+let wordSamplePending = false;
+let fallbackStartMs = 0;
 let performanceProfile = null;
 let lastLyricGeneration = null;
 let lastLyricSequence = 0;
@@ -100,25 +101,22 @@ function init({ layer = 'both' } = {}) {
   if (!stage || !playback || !timelineElement || !viewport) return false;
   initialized = true;
   previewStage = stage;
+  playbackLabel = playback;
   outputLayer = normalizeLayer(layer);
   advancedStage = document.getElementById('advancedLyricPreviewStage');
   if (advancedStage) advancedRenderer = createAdvancedLyricRenderer(advancedStage);
   lineTransition = createLyricLineTransition(viewport, timelineElement);
 
   renderer = new LyricWordRenderer({
-    lineElement: playback,
     visibilityElement: stage,
-    renderWords: false,
-    wordClass: 'desktop-lyric-preview-live-word',
-    progressProperty: '--preview-word-progress',
-    fallbackText: previewFallback,
     onFrameBudget: (duration) => performanceProfile?.recordFrame(duration),
-    onFrame: (position) => renderTimelineFrame(position.currentMs),
+    onFrame: (position) => renderPreviewFrame(position.currentMs),
     onVisibilityChange: (visible) => {
       advancedRenderer?.setVisible(visible && advancedVisible);
       performanceProfile?.setVisible(visible);
       if (visible) followActiveLyric();
       else {
+        immediateLineChange = true;
         stopFollowAnimation();
         lineTransition?.clear();
         updateActiveWordProgress(resolveLyricTime(currentPreviewPosition(), currentDisplaySettings));
@@ -190,7 +188,7 @@ function syncLayerVisibility() {
   if (previewStage) previewStage.dataset.lyricLayers = basicVisible ? advancedVisible ? 'both' : 'basic' : advancedVisible ? 'advanced' : 'none';
   if (previousBasic !== basicVisible) renderTimeline();
   else if (advancedVisible && !previousAdvanced) renderAdvancedFrame(resolveLyricTime(currentPreviewPosition(), currentDisplaySettings));
-  const hasContent = (latestTimeline.lines.length > 0 || Boolean(fallbackLine))
+  const hasContent = (latestTimeline.lines.length > 0 || Boolean(latestState?.lineText))
     && !['loading', 'empty'].includes(latestTimeline.status)
     && !['idle', 'loading', 'empty'].includes(latestState?.status);
   renderer?.setEnabled((basicVisible || advancedVisible) && hasContent);
@@ -212,30 +210,45 @@ function suspend() {
 
 function applyLyricState(state) {
   const previousState = latestState;
-  const previousWords = latestWordSignature;
   latestState = { ...(latestState || {}), ...state };
-  latestWordSignature = JSON.stringify([latestState.lineText || '', latestState.words || []]);
-  immediateLineChange = state.discontinuity === true || latestState.generation !== previousState?.generation
-    || latestState.trackTitle !== previousState?.trackTitle;
-  if (latestWordSignature !== previousWords || immediateLineChange
-    || (latestState.translation || '') !== (previousState?.translation || '')) {
-    const words = Array.isArray(latestState.words) ? latestState.words : [];
-    fallbackLine = latestState.lineText ? {
-      text: latestState.lineText, translation: latestState.translation || '', words,
-      startMs: words[0]?.startMs ?? (fallbackLine?.text === latestState.lineText ? fallbackLine.startMs : latestState.currentMs),
-      endMs: words.at(-1)?.endMs,
-    } : null;
-    fallbackLines = fallbackLine ? [fallbackLine] : [];
+  const trackChanged = latestState.trackTitle !== previousState?.trackTitle;
+  if (trackChanged || latestState.lineText !== previousState?.lineText) fallbackStartMs = latestState.currentMs;
+  wordSamplePending = true;
+  if (trackChanged || state.discontinuity === true || latestState.generation !== previousState?.generation) {
+    immediateLineChange = true;
+    lineTransition?.clear();
   }
-  if (immediateLineChange) lineTransition?.clear();
+  const text = latestState.lineText || previewFallback(latestState);
+  if (playbackLabel && playbackLabel.textContent !== text) playbackLabel.textContent = text;
   renderer?.setState({ ...latestState, discontinuity: state.discontinuity === true });
-  immediateLineChange = false;
-  renderActiveWords();
-  if (state.discontinuity === true || latestState.generation !== previousState?.generation
-    || latestState.trackTitle !== previousState?.trackTitle) {
-    updateActiveWordProgress(resolveLyricTime(currentPreviewPosition(), currentDisplaySettings), true);
+  if (renderer?.isVisible()) renderPreviewFrame(currentPreviewPosition());
+  if (!previousState || latestState.playing !== previousState.playing || latestState.status !== previousState.status
+    || Boolean(latestState.lineText) !== Boolean(previousState.lineText)) {
+    applyPlaybackVisibility();
   }
-  applyPlaybackVisibility();
+}
+
+// The clock and live label accept every sample. Only a visible frame needs word timings.
+function renderPreviewFrame(currentMs) {
+  const newSample = wordSamplePending;
+  if (newSample) {
+    wordSamplePending = false;
+    const words = Array.isArray(latestState.words) ? latestState.words : [];
+    const signature = JSON.stringify([latestState.lineText || '', words]);
+    const startMs = words[0]?.startMs ?? fallbackStartMs;
+    if (signature !== latestWordSignature || (latestState.translation || '') !== (fallbackLine?.translation || '')
+      || (latestState.lineText && startMs !== fallbackLine?.startMs)) {
+      latestWordSignature = signature;
+      fallbackLine = latestState.lineText ? {
+        text: latestState.lineText, translation: latestState.translation || '', words, startMs, endMs: words.at(-1)?.endMs,
+      } : null;
+      fallbackLines = fallbackLine ? [fallbackLine] : [];
+    }
+  }
+  renderTimelineFrame(currentMs);
+  if (newSample) renderActiveWords();
+  if (immediateLineChange) updateActiveWordProgress(resolveLyricTime(currentMs, currentDisplaySettings), true);
+  immediateLineChange = false;
 }
 
 function updateLyricTimeline(timeline) {
@@ -420,6 +433,7 @@ function renderAdvancedFrame(currentMs) {
   }
   advancedRenderer?.renderFrame({
     currentMs, line, index: activeIndex,
+    lines: available ? renderedLines : null,
     displayMs: activeIndex > 0 ? getLyricDisplayCues(renderedLines)[activeIndex].displayMs : undefined,
     nextLine: available ? renderedLines[activeIndex + 1] : null,
     playing: latestState?.playing === true, playbackRate: latestState?.playbackRate,
@@ -748,7 +762,7 @@ function dispose() {
   activeWordAnimator?.dispose();
   performanceProfile?.dispose();
   renderer?.dispose();
-  renderer = advancedRenderer = advancedStage = previewStage = layoutObserver = null;
+  renderer = advancedRenderer = advancedStage = previewStage = playbackLabel = layoutObserver = null;
   timelineElement = viewport = lineTransition = activeWordAnimator = performanceProfile = null;
   latestState = fallbackLine = advancedLineCache = null;
   fallbackLines = renderedLines = [];
@@ -758,6 +772,8 @@ function dispose() {
   activeIndex = activeWordIndex = -1;
   visibleLineRange = null;
   countdownSignature = timelineSignature = settingsSignature = activeWordSignature = latestWordSignature = '';
+  wordSamplePending = immediateLineChange = false;
+  fallbackStartMs = 0;
   lastLyricGeneration = null;
   suspended = false;
   lastLyricSequence = manualFollowUntil = followResumeTimer = 0;

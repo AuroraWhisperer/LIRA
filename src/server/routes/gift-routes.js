@@ -26,7 +26,7 @@ const routes = {
     }
   },
   'GET /api/gifts/display-settings'(context, _request, res) {
-    sendJson(res, 200, { ok: true, data: readGiftDisplaySettings(context.settings.get()) });
+    sendJson(res, 200, { ok: true, data: readGiftDisplaySettings(context.settings.get([GIFT_DISPLAY_SETTING])) });
   },
   async 'POST /api/gifts/display-settings'(context, request, res) {
     let config;
@@ -34,7 +34,7 @@ const routes = {
       const body = await request.body();
       if (body && Object.hasOwn(body, 'patch')) {
         if (Object.keys(body).length !== 1) throw new Error('礼物显示设置补丁请求无效。');
-        config = patchGiftDisplaySettings(context.settings.get(), body.patch);
+        config = patchGiftDisplaySettings(context.settings.get([GIFT_DISPLAY_SETTING]), body.patch);
       } else config = validateGiftDisplaySettings(body);
     } catch (error) {
       if (error.code === 'REQUEST_BODY_TOO_LARGE' || error.code === 'REQUEST_AUTHORIZATION_CHANGED') throw error;

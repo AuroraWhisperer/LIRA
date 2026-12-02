@@ -3,6 +3,7 @@
 'use strict';
 
 import { createSelectionMotion } from './toolbox-selection-motion.js';
+import { observePanelVisibility } from './panel-visibility.js';
 
 export function createFeatureNavigation({ pageId, storagePrefix }) {
   const SIDEBAR_COLLAPSED_KEY = `${storagePrefix}SidebarCollapsed`;
@@ -12,8 +13,6 @@ export function createFeatureNavigation({ pageId, storagePrefix }) {
   const moduleState = {
     initialized: false,
     onFeatureSelected: null,
-    danmakuTool: null,
-    aiAssistantSettings: null,
     persistSidebarCollapsed: null,
     persistCollapsedFeatureGroups: null,
     sidebarPreferenceReconciled: false,
@@ -137,8 +136,9 @@ export function createFeatureNavigation({ pageId, storagePrefix }) {
   function applyCollapsedFeatureGroups(root, groupIds) {
     const collapsedIds = new Set(groupIds);
     getFeatureGroupElements(root).forEach((heading) => {
-      setFeatureGroupExpanded(root, heading, !collapsedIds.has(heading.dataset.otherFeatureGroup));
+      setFeatureGroupExpanded(heading, !collapsedIds.has(heading.dataset.otherFeatureGroup));
     });
+    syncFeatureTabStop(root);
   }
 
   function saveCollapsedFeatureGroups(root) {
@@ -207,7 +207,7 @@ export function createFeatureNavigation({ pageId, storagePrefix }) {
     return getFeatureGroupElements(root).find((heading) => getGroupButtons(heading).includes(targetButton));
   }
 
-  function setFeatureGroupExpanded(root, heading, expanded) {
+  function setFeatureGroupExpanded(heading, expanded) {
     const isExpanded = Boolean(expanded);
     const groupLabel = heading.querySelector?.('strong')?.textContent?.trim() || '功能分组';
     const actionLabel = `${isExpanded ? '收起' : '展开'}${groupLabel}`;
@@ -229,7 +229,6 @@ export function createFeatureNavigation({ pageId, storagePrefix }) {
         delete button.dataset.otherFeatureGroupHidden;
       }
     });
-    syncFeatureTabStop(root);
   }
 
   function syncFeatureTabStop(root) {
@@ -283,7 +282,7 @@ export function createFeatureNavigation({ pageId, storagePrefix }) {
     if (targetButton?.hidden) {
       const groupHeading = getFeatureGroupForButton(root, targetButton);
       if (groupHeading?.getAttribute('aria-expanded') === 'false') {
-        setFeatureGroupExpanded(root, groupHeading, true);
+        setFeatureGroupExpanded(groupHeading, true);
         saveCollapsedFeatureGroups(root);
       }
     }
@@ -316,11 +315,6 @@ export function createFeatureNavigation({ pageId, storagePrefix }) {
         panel.hidden = !isActive;
       });
       moduleState.onFeatureSelected?.(selectedId);
-
-      if (selectedId === 'otherDanmakuFeature') {
-        moduleState.danmakuTool?.refresh({ reconnectIfDisconnected: true });
-        if (moduleState.initialized) moduleState.aiAssistantSettings?.refresh();
-      }
     };
 
     // Let the compositor claim the spring indicator on frame 0 before heavy panels lay out on frame 1.
@@ -445,8 +439,6 @@ export function createFeatureNavigation({ pageId, storagePrefix }) {
     if (!root || moduleState.initialized) return;
 
     moduleState.onFeatureSelected = options.onFeatureSelected;
-    moduleState.danmakuTool = options.danmakuTool;
-    moduleState.aiAssistantSettings = options.aiAssistantSettings;
 
     moduleState.persistSidebarCollapsed =
       typeof options.persistSidebarCollapsed === 'function' ? options.persistSidebarCollapsed : null;
@@ -492,7 +484,8 @@ export function createFeatureNavigation({ pageId, storagePrefix }) {
 
     getFeatureGroupElements(root).forEach((heading) => {
       heading.addEventListener('click', () => {
-        setFeatureGroupExpanded(root, heading, heading.getAttribute('aria-expanded') !== 'true');
+        setFeatureGroupExpanded(heading, heading.getAttribute('aria-expanded') !== 'true');
+        syncFeatureTabStop(root);
         saveCollapsedFeatureGroups(root);
       });
     });
@@ -507,8 +500,8 @@ export function createFeatureNavigation({ pageId, storagePrefix }) {
     });
     window.addEventListener?.('pagehide', cancelPendingPanel, { once: true });
 
-    moduleState.danmakuTool?.init({ reconnectBilibili: options.reconnectBilibili });
-    moduleState.aiAssistantSettings?.init();
+    options.danmakuTool?.init({ reconnectBilibili: options.reconnectBilibili });
+    options.aiAssistantSettings?.init();
 
     const storedFeature = readSelectedFeature();
     const storedButton = buttons.find(
@@ -518,6 +511,13 @@ export function createFeatureNavigation({ pageId, storagePrefix }) {
       storedButton ||
       buttons.find((button) => button.getAttribute('aria-selected') === 'true' && isFeatureAvailable(button, panels));
     selectFeature(root, initialButton?.dataset.otherFeature);
+    const danmakuPanel = root.querySelector('#otherDanmakuFeature');
+    if (danmakuPanel && options.danmakuTool) {
+      const stop = observePanelVisibility(danmakuPanel, visible => {
+        if (visible) void options.danmakuTool.refresh({ reconnectIfDisconnected: true });
+      });
+      window.addEventListener('pagehide', stop, { once: true });
+    }
     moduleState.initialized = true;
   }
 

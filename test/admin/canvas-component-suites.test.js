@@ -348,40 +348,39 @@ test('adding a suite clock from the client synchronizes its instance before reus
   }, fs.readFileSync(path.resolve(__dirname, '../../public/pages/admin/toolbox/clock.html'), 'utf8'));
   await desktop.getByRole('button', { name: '调整样式：月渡花汀 · 时钟', exact: true }).click();
   await page.getByRole('button', { name: '添加组件', exact: true }).waitFor();
-  for (let count = 1; count <= 2; count += 1) {
-    let release;
-    const held = new Promise(resolve => { release = resolve; });
-    t.after(release);
-    let observed;
-    const inFlight = new Promise(resolve => { observed = resolve; });
-    let intercepted = false;
-    const intercept = async route => {
-      const body = route.request().postDataJSON();
-      if (body.action !== 'exchange' || body.id !== canvasSessionId
-        || body.state?.draft.document.items.length !== count || intercepted) return route.fallback();
-      intercepted = true;
-      const response = await route.fetch({ headers: { ...route.request().headers(), Authorization: `Bearer ${fixture.token}` } });
-      observed();
-      await held;
-      await route.fulfill({ response });
-    };
-    await desktop.route('**/api/component-preview', intercept);
-    const linked = desktop.waitForResponse(response => response.request().postDataJSON()?.action === 'link');
-    try {
-      await desktop.getByRole('button', { name: '在画布中使用', exact: true }).click();
-      await inFlight;
-    } finally { release(); }
-    const response = await linked;
-    assert.equal(response.status(), 200, JSON.stringify(await response.json()));
-    await desktop.waitForFunction(expected => window.controllers.canvas.getState().draft.document.items.length === expected, count);
-    const item = await desktop.evaluate(() => window.controllers.canvas.getState().draft.document.items.at(-1));
-    await page.locator(`.preview-canvas-layer-select[data-item-id="${item.id}"][aria-pressed="true"]`).waitFor();
-    await page.waitForFunction(expected => document.querySelectorAll('.scene-editor-item').length === expected, count);
-    assert.equal(await page.locator('.scene-editor-item').count(), count);
-    assert.equal(item.appearance.config.style, 'moonlit-fan');
-    assert.equal(fixture.service.list()[0].publishedVersion, 0);
-    await desktop.unroute('**/api/component-preview', intercept);
-  }
+  const held = Promise.withResolvers();
+  const inFlight = Promise.withResolvers();
+  t.after(held.resolve);
+  let intercepted = false;
+  const intercept = async route => {
+    const body = route.request().postDataJSON();
+    if (body.action !== 'exchange' || body.id !== canvasSessionId
+      || body.state?.draft.document.items.length !== 1 || intercepted) return route.fallback();
+    intercepted = true;
+    const response = await route.fetch({ headers: { ...route.request().headers(), Authorization: `Bearer ${fixture.token}` } });
+    inFlight.resolve();
+    await held.promise;
+    await route.fulfill({ response });
+  };
+  await desktop.route('**/api/component-preview', intercept);
+  const linked = desktop.waitForResponse(response => response.request().postDataJSON()?.action === 'link');
+  const useClock = desktop.getByRole('button', { name: '在画布中使用', exact: true });
+  try {
+    await useClock.click();
+    await inFlight.promise;
+  } finally { held.resolve(); }
+  const response = await linked;
+  assert.equal(response.status(), 200, JSON.stringify(await response.json()));
+  const item = await desktop.evaluate(() => window.controllers.canvas.getState().draft.document.items[0]);
+  assert.equal(item.appearance.config.style, 'moonlit-fan');
+  const selectedClock = page.locator(`.preview-canvas-layer-select[data-item-id="${item.id}"][aria-pressed="true"]`);
+  await selectedClock.waitFor();
+  await desktop.unroute('**/api/component-preview', intercept);
+  await page.getByRole('button', { name: '画布设置', exact: true }).click();
+  await useClock.click();
+  await selectedClock.waitFor();
+  assert.equal(await page.locator('.scene-editor-item').count(), 1);
+  assert.equal(fixture.service.list()[0].publishedVersion, 0);
 });
 
 test('moonlit suite adds each matching style once and keeps the opening style through publication', { timeout: 90000 }, async t => {

@@ -4,6 +4,7 @@ import { bindRangeNumber, formatRangeNumber, initParameterRanges, disposeParamet
 import { componentField, syncComponentFieldValue, subscribeComponentFields } from './component-preview-panel.js';
 import { renderComponentSaveStatus, saveComponentWithFeedback } from './component-save-feedback.js';
 import { setOverlayStyle } from './theme-style-view.js';
+import { renderPresetCards } from './theme-preset-cards.js';
 import { ensureSavedFontOption, registerFontSelect } from '../shared/font-library.js';
 import { collectQueueTheme, pickQueueSettings, queueThemeControlValues } from './queue-theme-config.js';
 
@@ -34,7 +35,11 @@ export function bindQueueTheme(root, controller) {
     controller.edit({ overlayQueueStyle: button.dataset.overlayStyle,
       ...(controller.getState().draft.resourceStyle ? { resourceStyle: null } : {}) });
   });
-  node('classicPresets').addEventListener('click', (event) => {
+  const presets = node('classicPresets');
+  if (!presets.firstElementChild) {
+    renderPresetCards('classicPresets', theme.classicThemePresets, theme.classicPresetLabels, theme.classicPresetSwatches, root);
+  }
+  presets.addEventListener('click', (event) => {
     const card = event.target.closest('[data-theme]');
     const preset = card && theme.classicThemePresets[card.dataset.theme];
     if (preset && controller.getState().draft.overlayQueueStyle === 'classic') controller.edit(pickQueueSettings(preset));

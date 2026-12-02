@@ -1,0 +1,28 @@
+@media (prefers-color-scheme: dark) {
+  html:not([data-client-theme]) .license-choice-heading label {
+    color: var(--license-text);
+  }
+
+  html:not([data-client-theme]) .lira-select {
+    --color-primary: var(--license-primary);
+    --select-accent: var(--license-primary);
+    --select-marker: var(--select-accent);
+    --select-surface: var(--license-surface);
+    --select-control-surface: var(--license-input-bg);
+    --select-border: var(--license-border);
+    --select-control-border: var(--license-input-border);
+    --select-control-border-hover: var(--license-muted);
+    --select-text: var(--license-text);
+    --select-muted: var(--license-muted);
+    --select-option-text: var(--license-muted);
+  }
+
+  html:not([data-client-theme]) .lira-select :focus-visible {
+    outline-color: var(--select-accent);
+  }
+
+  html:not([data-client-theme]) .license-forget-account {
+    --danger: #f0a39b;
+    --color-danger-light: color-mix(in srgb, var(--danger) 12%, var(--license-surface));
+  }
+}

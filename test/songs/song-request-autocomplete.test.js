@@ -21,6 +21,61 @@ function createTestSongStore(t) {
   return createSongStore(db);
 }
 
+test('number requests use the exact enabled song and regular request rules without a network lookup', (t) => {
+  const f = createTestDatabases('numbered-');
+  t.after(() => closeTestDatabases(f));
+  const settings = createSettingsStore(f.databases.songDb);
+  const { songs, messages, queue } = createDomainServices({ db: f.databases, settingsStore: settings });
+  const fetch = t.mock.method(globalThis, 'fetch', () => { throw new Error('unexpected network lookup'); });
+  const request = message => messages.handleDanmaku({ message, uid: '12', userName: '观众' });
+  songs.save({ name: '同名', artist: 'B' });
+  songs.save({ name: '同名', artist: 'A' });
+  const first = songs.save({ name: '123木头人' });
+  assert.equal(request('数字点歌 2').accepted, false);
+  settings.setSettings({ songRequestNumberEnabled: 'true', songRequestRequireSpace: 'true', allowDuplicate: 'false' });
+  assert.equal(request('數字點歌03').queueItem.artist, 'B');
+  assert.equal(request('数字点歌 2').code, 'SONG_ALREADY_QUEUED');
+  songs.toggle(first.id);
+  settings.setSettings({ allowDuplicate: 'true', songRequestBlacklist: '同名' });
+  assert.equal(songRequestReason(request('数字点歌 01').reason), 'song-request-blacklisted');
+  settings.setSetting('songRequestBlacklist', '');
+  assert.equal(request('数字点歌 01').queueItem.artist, 'A');
+  assert.equal(queue.getSnapshot().waiting.length, 2);
+  const numericTitle = songs.save({ name: '2002' });
+  assert.equal(request('点歌 2002').queueItem.song_id, numericTitle.id);
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('only plausible out-of-range numbers get a scoped mention once a minute, without spending a request', (t) => {
+  const f = createTestDatabases('number-hints-');
+  t.after(() => closeTestDatabases(f));
+  const settings = createSettingsStore(f.databases.songDb);
+  settings.setSettings({ songRequestNumberEnabled: 'true', enableRandomTagReply: 'true', userCooldownSeconds: '60' });
+  const { messages, songs, queue } = createDomainServices({ db: f.databases, settingsStore: settings });
+  const request = (message, uid = '12', extra) => messages.handleDanmaku({ message, uid, userName: '观众', fanScope: 'test', ...extra });
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  for (const input of ['0', '-1', '1.5', '2号', '5001', '999999']) {
+    assert.ok(!request(`数字点歌 ${input}`).autoReply);
+  }
+  assert.ok(!request('12').command);
+  assert.ok(!request('数字点歌 1', '123456789012345678901').autoReply);
+  assert.ok(!request('数字点歌 1', '12', { identityType: 'open_id' }).autoReply);
+  settings.setSetting('songRequestUserBlacklist', '[{"uid":"14","name":"观众","expiresAt":0}]');
+  assert.ok(!request('数字点歌 1', '14').autoReply);
+  assert.match(request('数字点歌 1').autoReply.message, /没有可点/);
+  const song = songs.save({ name: '唯一' });
+  assert.ok(!request('数字点歌 2').autoReply);
+  assert.equal(request('数字点歌 5000', '13').autoReply.target.uid, '13');
+  assert.equal(request('数字点歌 2', '12', { roomId: 'other' }).autoReply.target.uid, '12');
+  now += 60_000;
+  assert.match(request('数字点歌 2').autoReply.message, /1～1/);
+  assert.ok(!queue.getSnapshot().requestResult);
+  assert.equal(request('数字点歌 1').queueItem.song_id, song.id);
+  settings.setSetting('enableRandomTagReply', 'false');
+  assert.ok(!request('数字点歌 3', '15').autoReply);
+});
+
 function createTestDatabases(prefix) {
   const tempRoot = path.resolve(__dirname, '../../tmp/song-request-autocomplete');
   fs.mkdirSync(tempRoot, { recursive: true });

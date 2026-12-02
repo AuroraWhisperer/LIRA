@@ -4,6 +4,8 @@
 
 const { cleanText } = require('../../shared/utils');
 const { toSimplifiedChinese } = require('../../shared/chinese-text');
+const { NUMBERED_SONG_PREFIX, parseSongNumber } = require('../numbered-song-request');
+
 function dailyBotCommand(message, text = toSimplifiedChinese(cleanText(message))) {
   return text === '签到' ? 'checkin' : text === '抽签' ? 'fortune' : null;
 }
@@ -13,7 +15,8 @@ function isSongCancelCommand(commandText) {
 }
 
 function isSongRequestCommand(commandText) {
-  return commandText.startsWith('点歌') || commandText.startsWith('随机点歌');
+  return commandText.startsWith('点歌') || commandText.startsWith('随机点歌') ||
+    (commandText.startsWith(NUMBERED_SONG_PREFIX) && parseSongNumber(commandText) > 0);
 }
 
 function isBilibiliCommandText(message, customMatcher = null, simplified) {

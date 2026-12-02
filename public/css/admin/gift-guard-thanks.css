@@ -147,10 +147,7 @@
   display: none;
 }
 #guardThanksStyleLibrary .guard-thanks-preview-fields > .desktop-lyric-group-body {
-  display: grid;
   grid-template-columns: 180px minmax(180px, 240px) max-content;
-  align-items: center;
-  gap: 12px;
   padding: 0;
   border: 0;
 }
@@ -244,32 +241,25 @@
 #guardThanksStyleLibrary [data-parameter-group='appearance'] .scene-parameter-control[hidden] {
   display: none;
 }
-.guard-thanks-media-card {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+.guard-thanks-media-card .guard-thanks-preview-grid {
+  grid-template-columns: max-content max-content;
 }
-.guard-thanks-media-card .component-style-select {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex: 1;
-  width: auto;
-  min-width: 0;
-  min-height: 36px;
-  padding: 0;
-  border: 0;
-  text-align: start;
+.guard-thanks-media-sample {
+  display: block;
+  box-sizing: border-box;
+  height: var(--component-control-height);
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
 }
-.guard-thanks-media-card .component-style-select :is(img, video, .component-source-thumbnail) {
-  width: 56px;
-  height: 36px;
-  flex-shrink: 0;
-  margin: 0;
-}
-.guard-thanks-media-card .component-style-delete {
-  position: static;
-  flex-shrink: 0;
+.guard-thanks-media-sample.component-source-thumbnail {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: var(--type-size-caption);
+  font-weight: var(--type-weight-medium);
 }
 @container guard-thanks (max-width: 850px) {
   #guardThanksStyleLibrary [data-parameter-group='appearance'] > .desktop-lyric-group-body {

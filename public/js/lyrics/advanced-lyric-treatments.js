@@ -8,6 +8,14 @@ function span(document, className, text) {
   return node;
 }
 
+export function addLyricInkSweep(text, startMs, endMs, instant, add) {
+  const plate = span(text.ownerDocument, 'advanced-lyric-sweep');
+  text.append(plate);
+  add(plate, [{ clipPath: 'inset(0 100% 0 0)' }, { clipPath: 'inset(0 0% 0 0)' }],
+    instant ? { startMs: startMs - 1, endMs: startMs, easing: 'steps(1, end)' }
+      : { startMs, endMs: Math.max(startMs + 1, endMs), easing: 'linear' });
+}
+
 // Extra marks live inside the existing reveal layer. They share its visibility,
 // font metrics and playback clock, and disappear with the line's owned tracks.
 export function addAdvancedLyricTreatment({ layout, reveal, glyph, ink, unit, index, ordinal, count,

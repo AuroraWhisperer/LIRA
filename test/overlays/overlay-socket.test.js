@@ -55,14 +55,38 @@ function createTimers() {
   };
 }
 
-async function loadSocketModule() {
+async function loadSocketModule(overrides = {}) {
   FakeWebSocket.instances = [];
   return loadModuleExports(SOCKET_ENTRY, {
     WebSocket: FakeWebSocket,
     location: { protocol: 'https:', host: 'overlay.test' },
     window: { __API_TOKEN__: 'token value' },
+    ...overrides,
   });
 }
+
+test('a workspace shutdown clears the live source until its own authorized local origin returns', async () => {
+  const styles = [];
+  let reloads = 0;
+  const { createOverlaySocket } = await loadSocketModule({
+    document: { documentElement: { style: { setProperty: (...args) => styles.push(args) } } },
+    location: { protocol: 'http:', host: 'overlay.test', reload: () => { reloads++; } },
+  });
+  const timers = createTimers();
+  const output = [];
+  const socket = createOverlaySocket({ ...timers, onMessage: msg => output.push(msg.type) });
+  const connection = socket.connect();
+  connection.emit('open');
+  connection.emit('message', { data: '{"type":"shutdown","reason":"account_changed"}' });
+  connection.emit('message', { data: '{"type":"snapshot"}' });
+  assert.deepEqual(styles, [['display', 'none', 'important']]);
+  assert.deepEqual(output, []);
+  connection.close();
+  timers.runNext();
+  FakeWebSocket.instances.at(-1).emit('open');
+  assert.equal(reloads, 1);
+  socket.dispose();
+});
 
 test('overlay socket builds the tokenized URL and starts idempotently', async () => {
   const { buildOverlaySocketUrl, createOverlaySocket } = await loadSocketModule();
@@ -150,32 +174,51 @@ test('overlay socket leaves error handling to its caller unless closeOnError is 
   controller.dispose();
 });
 
-test('overlay socket retries with bounded exponential backoff and notifies recovery', async () => {
+test('short-lived overlay sockets and failed handshakes back off until a stable connection', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const { createOverlaySocket } = await loadSocketModule();
-  const timers = createTimers();
   let reconnects = 0;
   const controller = createOverlaySocket({
     WebSocketClass: FakeWebSocket,
-    setTimeoutFn: timers.setTimeoutFn,
-    clearTimeoutFn: timers.clearTimeoutFn,
+    setTimeoutFn: setTimeout,
+    clearTimeoutFn: clearTimeout,
     onReconnect: () => {
       reconnects += 1;
     },
   });
+  const event = () => ({ timeStamp: Date.now() });
+  function advanceToRetry(delay) {
+    const count = FakeWebSocket.instances.length;
+    t.mock.timers.tick(delay - 1);
+    assert.equal(FakeWebSocket.instances.length, count, `retry must wait ${delay}ms`);
+    t.mock.timers.tick(1);
+    assert.equal(FakeWebSocket.instances.length, count + 1);
+  }
 
   controller.start();
-  for (const expectedDelay of [800, 1600, 3200, 6400, 12800, 25600, 30000]) {
+  for (const delay of [800, 1600, 3200, 6400]) {
     const socket = FakeWebSocket.instances.at(-1);
-    socket.emit('close');
-    assert.equal(timers.timers.at(-1).delay, expectedDelay);
-    timers.runNext();
+    socket.emit('open', event());
+    socket.emit('close', event());
+    advanceToRetry(delay);
   }
-  assert.equal(FakeWebSocket.instances.length, 8);
+  for (const delay of [12800, 25600, 30000, 30000]) {
+    FakeWebSocket.instances.at(-1).emit('close', event());
+    advanceToRetry(delay);
+  }
 
-  FakeWebSocket.instances.at(-1).emit('open');
-  assert.equal(reconnects, 1);
-  FakeWebSocket.instances.at(-1).emit('close');
-  assert.equal(timers.timers.at(-1).delay, 800);
+  const stable = FakeWebSocket.instances.at(-1);
+  stable.emit('open', event());
+  assert.equal(reconnects, 4);
+  t.mock.timers.tick(30000);
+  stable.emit('close', event());
+  advanceToRetry(800);
+
+  FakeWebSocket.instances.at(-1).emit('close', event());
+  const count = FakeWebSocket.instances.length;
+  controller.dispose();
+  t.mock.timers.tick(60000);
+  assert.equal(FakeWebSocket.instances.length, count);
 });
 
 test('overlay socket isolates parse failures and stale socket callbacks', async () => {

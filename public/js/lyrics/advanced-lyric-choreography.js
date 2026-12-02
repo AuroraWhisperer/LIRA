@@ -9,6 +9,9 @@ export function advancedLyricComposition(layout, index, phase, count, profile = 
   const tilt = profile.compact ? 0.35 : 1;
   const active = index === phase;
   const mirror = state => ({ ...state, x: 50 + (state.x - 50) * direction, rotation: state.rotation * direction * tilt });
+  if (layout === 'word-rail') return { x: 50, y: 50, scale: 1, rotation: 0 };
+  if (layout === 'ink-sweep') return { x: count === 1 ? 50 : index % 2 ? 54 : 46,
+    y: count === 1 ? 50 : 50 + (index - (count - 1) / 2) * 27, scale: 1, rotation: 0 };
   if (layout === 'paper-fold') {
     if (count === 1) return { x: 50, y: 51, scale: 1, rotation: 0, tilt: 0 };
     return mirror(active ? { x: phase % 2 ? 53 : 47, y: phase > 1 ? 71 : 63, scale: 1, rotation: 0, tilt: 0 }
@@ -169,7 +172,7 @@ export function buildAdvancedLyricChoreography(layout, items, units, { startMs, 
     } else if (layout === 'type-impact') {
       enter.scale *= 1 + 0.12 * strength;
       enter.y += 3 * strength;
-    } else {
+    } else if (layout !== 'ink-sweep' && layout !== 'word-rail') {
       enter.y += 7 * strength;
       enter.scale *= 1 - 0.04 * strength;
     }

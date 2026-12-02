@@ -21,7 +21,7 @@ export function createImportHandler(deps) {
       if (!button) continue;
       if (importing) button.dataset.importing = 'true';
       else delete button.dataset.importing;
-      button.disabled = importing || playbackState.selectedSource === 'wesing';
+      button.disabled = importing || !PlaybackUtils.isAccountMusicSource(playbackState.selectedSource);
     }
   }
 
@@ -40,7 +40,7 @@ export function createImportHandler(deps) {
    * @param {Function} callbacks.renderPlayback - 重新渲染
    */
   async function importSongQueueToPlayback(callbacks) {
-    if (activeImport || playbackState.selectedSource === 'wesing') return;
+    if (activeImport || !PlaybackUtils.isAccountMusicSource(playbackState.selectedSource)) return;
     const controller = new AbortController();
     activeImport = controller;
     const isCurrent = () => activeImport === controller;

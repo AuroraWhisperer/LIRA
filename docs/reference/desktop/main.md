@@ -36,10 +36,10 @@
 
 ## 2. 启动序列 `startDesktopApp`
 
-模块初始化阶段先由 `desktop-user-data.js` 解析稳定数据目录。若需一次性迁移旧版 AppData 数据，先在来源业务数据根申请旧版单实例锁，确认来源实例已停止并完成复制发布后再释放来源锁；随后在安装目录业务数据根申请运行期单实例锁，迁移浏览器目录并设置 Electron `userData` 与 `sessionData`（迁移失败时保留源数据并停止启动，避免空配置运行）。`app.whenReady()` 之后按以下顺序启动：
+模块初始化阶段由 `desktop-user-data.js` 解析设备数据根。旧 AppData 的一次性复制在来源锁保护下完成。取得安装目录的单实例锁并确认旧进程停止后，主进程迁移公用缓存与浏览器目录，读取本机授权索引。索引中的活动主体决定本次打开的工作区。首次升级、主动退出或索引不可用时先打开账号选择工作区。工作区选择本身不能放行业务请求。`app.whenReady()` 之后按以下顺序启动。
 
 1. `configureDesktopEnvironment()` — 配置迁移后的数据/日志目录、环境变量、终端日志与 `local-media` 访问控制；创建播放输出、电音助手与外观适配器并注册对应 IPC（§3 / §5 / §8）。
-2. `migrateLegacyPartitions({ app, writeLog })` — 将旧 `%APPDATA%` 登录分区完整复制后原子发布（Windows 短暂占用返回 `EPERM` / `EBUSY` 时仅重试重命名，最多 5 次、间隔 50/100/150/200ms，不重复复制；目标已存在或重试耗尽时抛错并中止启动，详见 §3.2）。
+2. 平台登录窗口和主窗口选择当前工作区的 Chromium 分区。旧的共享平台 Cookie 留在原目录供核对，详见 §3.2。
 3. `configureMenu()` — 调用 `Menu.setApplicationMenu(null)`。
 4. `configureLocalMediaProtocol()` — 注册 `local-media` 协议处理器（§5）。
 5. `registerDesktopShellIpc()` / `registerMusicIpc()` / `registerBilibiliIpc()` — 注册桌面外壳（[desktop-shell-ipc.js](../../../src/electron/ipc/desktop-shell-ipc.js)）、音乐与 B 站 IPC 处理器（清单见 [preload.md](preload.md) §2）。
@@ -50,7 +50,7 @@
 10. `await runtime.start(serverOptions)` — 启动内嵌 HTTP 服务（注入契约见 [auth.md](auth.md) §11、[server-core.md](../backend/server-core.md) §6.1）。
 11. 创建 `licenseManager`、注册授权 IPC 并执行 `await licenseManager.bootstrap()`（此时本地服务通过动态 `licenseGate` 拦截未授权的 Admin、业务 API 与 WebSocket）。
 12. 创建 `cloudSyncController`（注入授权管理器、本地运行时与仅主进程可访问的 B 站 Cookie 适配器）和 `remoteGiftController`（注入 SQLite 礼物同步存储）；场景云订阅、粉丝档案等控制器在各自授权约束下完成接线。
-13. 通过 `license/license-resume.js` 的 `createLicenseResumeHandler` 注册 `powerMonitor` 的 `resume` 监听：系统唤醒时主进程立即调用 `licenseManager.resume()` 重新确认设备会话，成功后触发云端同步与远端礼物游标恢复。
+13. 通过 `license/license-resume.js` 的 `createLicenseResumeHandler` 注册 `powerMonitor` 的 `resume` 监听：每次唤醒先调用 `licenseManager.resume()` 重新确认设备会话。若期间恢复授权，云同步、粉丝档案和礼物控制器各自的授权监听负责对账。授权持续有效时，唤醒回调主动补查粉丝事实和云端状态，等待云端后再次确认会话，再恢复礼物游标。
 14. `registerLocalFontPermissionHandler(...)` — 将本机字体权限限制为内嵌服务的精确源，并经原生对话框征得用户同意（§4）。
 15. 创建 `desktop-readiness-controller.js` 实例，按其 `initialRoute` 创建主窗口并调用 `start()`：未授权或首次礼物目录未完成时加载 `/license`（通过受限 IPC 展示进度，完成后跳转 `/admin?desktop=1`）；已就绪的授权启动直接进入 Admin。每次启动发起一次带 ETag 的目录条件请求，运行中每 12 小时增量检查补图（无变化时静默）。
 16. 授权与目录就绪后的导航和恢复由 [desktop-readiness-controller.js](../../../src/electron/desktop-readiness-controller.js) 统筹：已授权启动先调用 `remoteGiftController.start()` 建立来源隔离，再调用 `cloudSyncController.start()`；云同步完成且授权与恢复代次仍有效时恢复本地 B 站工作。授权恢复绑定稳定的 `getAuthorizationGeneration()`，同主体正常令牌续期不取消等待中的恢复；撤销、切换授权或 `dispose` 后旧恢复与旧导航失效。离开 `AUTHORIZED` 时停止远端礼物流。`CHECKING` 和 `AUTHORIZING` 期间保留当前页面。确认失权后，主进程先向可能仍在运行的电音助手发出 `stop`，随即暂停授权业务并切回 `/license`。
@@ -60,6 +60,8 @@
 ### 2.1 设备授权生命周期
 
 三个硬件标识均读取成功后，主进程在本次运行内复用它们的 SHA-256。部分读取失败时下次重采。激活签名使用发送激活请求前计算的原始归档摘要。远端回执到达并写入设备身份后，认证重新并行采集指纹与完整归档 SHA-256，再用本次 challenge 签名。续期和 challenge 重试各自重新采集证明。
+
+设备 HTTP 接口将空的 `200` 和部分响应 `206` 作为协议错误，`204/205` 可无正文。设备 SSE 同样拒绝部分响应。错误正文传输中断时，已收到的 HTTP 状态和 `Retry-After` 继续用于授权和重试判断。
 
 - **远程传输与协议拆分**：[license/license-transport.js](../../../src/electron/license/license-transport.js) 负责远程 HTTP/SSE 通信，统一处理认证头、超时、取消、响应大小上限和错误转换；公共错误码定义在 `remote-license-error.js`。`gift-protocol.js`、`song-protocol.js`、`display-settings-protocol.js`、`cloud-account-protocol.js` 各自维护领域固定端点、专用容量上限/请求头、响应校验与授权操作；`remote-license-client.js` 与 `license-operations.js` 仅做工厂装配。HTTPS 根源校验复用 `shared/remote-url-policy.js`。
 - **设备认证与状态维护**：[license/device-authentication.js](../../../src/electron/license/device-authentication.js) 负责设备激活/认证端点、指纹与构建证明采集、签名及 challenge/verify（含一次 challenge 重试）。`license-manager.js` 维护设备身份、内存访问令牌、续期、心跳、生命周期代次与操作互斥；持久化文件仅保存公开设备资料，私钥由 `safeStorage` 加密，访问令牌不落盘也不进入 preload 或渲染进程。
@@ -83,13 +85,16 @@
   - 同步归属由 `licenseManager.getCloudSyncIdentity()` 返回的 `accountName`、`streamerId` 与认证服务器源共同构成（仅供主进程内部使用）。首轮同步及身份变化前，先通过 `prepareCloudRoomAccount` 完成 [房间归属事务](../backend/storage.md#8-云端-scope-的本地落盘)，无有效身份或事务失败不发请求；账号边界尚未建立前，本地设置修改不会记入待上传变更。
   - 磁盘歌库另以私有 `cloudSongAccountKey` 记录归属：切换账号后在待传恢复或云端拉取完成前返回 `CLOUD_SONGS_NOT_READY`；同账号同内容替换保留原歌曲 ID 与队列关联；仅在云端明确未初始化时才将本地库作为首次播种。
 - **协调架构与生命周期代次**：
-  - `cloud-sync-controller.js` 在主进程内统筹同步（不持久化云端修订号）：授权成功后立即同步并建立一条 DeviceBearer SSE（15 秒连接超时、60 秒空闲超时，服务端每 25 秒发注释心跳，断线按 1–60 秒退避重连，支持超长 `Retry-After` 分段等待）；SSE 通知合并各作用域的最高修订号，已覆盖的旧修订号不重复触发 GET；另设可 `unref()` 的 10 分钟兜底定时器，系统唤醒后主动调用 `syncNow()`。每轮同步捕获生命周期代次与取消信号，停止或 `dispose()` 后递增代次并中止在途 HTTP/SSE，与礼物控制器共用 [cancellable-delay.js](../../../src/shared/cancellable-delay.js)。
+  - `cloud-sync-controller.js` 在主进程内统筹同步（不持久化云端修订号）：授权成功后立即同步并建立一条 DeviceBearer SSE（15 秒连接超时、60 秒空闲超时，服务端每 25 秒发注释心跳，断线按 1–60 秒退避重连，支持超长 `Retry-After` 分段等待）；SSE 通知合并各作用域的最高修订号，已覆盖的旧修订号不重复触发 GET；另设可 `unref()` 的 10 分钟兜底定时器，系统唤醒且授权持续有效时主动调用 `syncNow()`。每轮同步捕获生命周期代次与取消信号，停止或 `dispose()` 后递增代次并中止在途 HTTP/SSE，与礼物控制器共用 [cancellable-delay.js](../../../src/shared/cancellable-delay.js)。
+  - 首次摘要读取先于 SSE 建立时，开流后再核对一次。单次 HTTP 中断保留健康的 SSE。连续开流后立即断开时继续指数退避，开流满 60 秒才恢复 1 秒起步。旧连接和已取消的定时器回调按原账号及生命周期校验。
   - [cloud-settings-sync-controller.js](../../../src/electron/cloud-settings-sync-controller.js) 负责设置快照的待传读取、当前菜单投影、上传确认、失效盲盒身份修复（遇到 `INVALID_GIFT_BLIND_BOX_CONFIG` 时按服务器有效列表移除失效 `customId` 并重试一次）以及拉取应用（菜单上传签名随父控制器停止而重置）。
   - [cloud-bilibili-sync-controller.js](../../../src/electron/cloud-bilibili-sync-controller.js) 负责凭据上传与拉取应用，复用本地认证模块的会话代次校验；具体凭据清洗、退出意图持久化与防反向同步规则见 [auth.md §13](auth.md#13-云端-bilibili-凭据同步边界)。
   - [cloud-song-sync-controller.js](../../../src/electron/cloud-song-sync-controller.js) 负责歌曲恢复、上传与拉取（摘要的 `revision` 或 `updatedAt` 任一变化即重新拉取完整快照，覆盖服务端回档；本机待传编辑优先于远端替换）。
   - [gift-interaction-controller.js](../../../src/electron/gift-interaction-controller.js) 维护自动感谢、数据查询开关与四组礼物答谢文案的提交状态，共用父控制器的账号代次与串行队列（文案字段与错误码见 [preload.md](preload.md) §2.4）。
 - **待传快照与歌库手动同步**：
   - 三个作用域各自跟踪修订号、待同步标记（dirty）与本地修改代次：本地修改先递增代次、持久化待传快照并立即串行上传，仅在完成时代次未变且匹配 `mutationId` 时清除待同步标记（存储格式见 [../backend/storage.md](../backend/storage.md#8-云端-scope-的本地落盘)）。
+  - 写入回执丢失后，当前进程按账号和本次修改核对云端内容。设置 PUT 遇到 HTTP 408、429、5xx 或回执字段缺失、值不匹配时，保留本机值与待传记录，在服务端指定的等待时间后逐项回读。核对接受协议规定的规范化结果和服务端分配的盲盒 ID。歌库核对完整快照，凭据核对登录或退出意图。匹配后确认待传修改。仍不匹配时，SSE 通知只触发核对，由该账号后续的定时或显式同步重传。歌库回执数量错误时仍需有效写入回执，限流期间再次手动同步沿用原截止时间。
+  - 首次上传设置及移除退役盲盒 ID 后重传时，按实际提交的草稿和当时的菜单核对回执。每个 V2 盲盒都须取得有效且唯一的 `customId`，回执缺少分配结果时保留待传状态，由权威摘要回读确认。若期间只有游戏菜单改变，先保存已分配的 ID，再携带同一 ID 提交最新菜单。若用户另外保存了设置，先确认原提交，再把 ID 补入同一账号内容仍相同的草稿行。本机设置和较新待传快照在同一事务中更新，沿用较新修改的 `mutationId`、字段值及排列顺序。已编辑或新增的草稿按其最新内容提交。
   - 手动歌库同步先核对归属并返回完整数量与确认代次，确认后进入同一串行队列并在执行时读取最新快照（界面筛选不参与上传；字段 UTF-16 上限与零基 `index` 错误见 [preload.md](preload.md) §2.4）。若旧版服务端曾截短上传字段，恢复时比对本机原稿与截短结果一致后会将其重新保留为待传快照。`song-protocol.js` 校验服务端回执 `ok === true` 且 `count` 与提交快照长度一致，不匹配返回 `INVALID_RESPONSE` 且不清除待同步标记。
 
 ### 2.3 服务端权威礼物接收生命周期
@@ -101,10 +106,11 @@
   - 礼物 SSE 原始 JSON 仅在 `license/gift-protocol.js` 中经 `normalizeProcessedGiftEvent` 做传输字段白名单校验并生成含整数分金额的标准事件对象；`remote-gift-controller.js` 调用 `canonicalizeProcessedGiftEvent` 处理内部对象，不能再套用原始接口白名单拦截派生字段。
   - 实时进度（`progress`）仅在 `LIVE` 状态直接投影；在干净 `LIVE`、历史初始化已完成、SSE 纪元已校验且游标连续时，最终记录（`final`）经 `commitGiftCatchUpPage` 原子提交记录与游标并执行下游调用方，无需逐条补拉；乱序、断线、初始化中或纪元未校验时统一以 HTTP 拉取为准。
   - 进入 `LIVE` 或 `LEGACY_PARTIAL` 后，控制器每 **10 秒**经串行队列补拉一次最终游标以覆盖 SSE 静默丢通知场景（结束后重新计时，不叠加慢请求；SSE 提交不刷新 `syncedAt` 或重置该 10 秒定时器）。SSE 断开按 1–60 秒退避重连，停止时取消 HTTP、SSE 与定时器。设备令牌、来源摘要输入、引导令牌和远端句柄仅留主进程，日志不输出分页令牌或完整礼物响应。
+  - 已校验的实时流仍连接时，增量补拉首次遇到传输中断或超时，控制器保持 `CATCHING_UP`，1 秒后从已提交游标再读一次。等待期间到达的通知合并进这次补拉，HTTP 终页追平后恢复 `LIVE`。再次读取失败按既有错误类型恢复。若实时流也断开，则按流的重连时间安排补拉。同一来源的 HTTP 与 SSE 先后失败时取两者较晚的重试截止时间。
 - **礼物特效帧**：礼物 SSE 声明 `X-Lira-Gift-Effects: 1`，接收独立 `gift-effect` 帧。`gift-protocol.js` 校验代码并移除传入媒体后交给 `remote-gift-controller.onEffect`，调用 `runtime.publishGiftEffect`（复用 `domainServices.gifts.resolveEffect`），异步解析前后均复核本地开关与防护校验；该临时展示事件不进入账本或游标恢复（见 [弹幕礼物特效规格](../../../specs/gift-effect-danmaku.md)）。
 - **礼物保留快照同步**：[remote-gift-retention.js](../../../src/electron/remote-gift-retention.js) 由 `remote-gift-controller` 调用，沿用主进程持有的 DeviceBearer、来源与授权代次。探测 `giftRetentionVersion=1` 后，首次或游标失效时拉取完整汇总与近期明细，正常运行每 10 分钟检查变化日，激活后交回增量补拉与 SSE 并唤醒本地清理模块。桌面启动传 `deferMaintenance: true`，主窗口就绪后调用 `startBackgroundMaintenance()`（合并启动、激活与每小时维护请求，批间让出 25ms，数据库关闭前先停止定时器）。授权切换、清库与停机沿用原有防护校验与 `AbortController`；远端同步纪元（`epoch`）变化走投影重建，同纪元过期游标保留已收到的年内明细（若跳过未处理游标，旧日期完整性证明失效并标为「部分明细」）。存储事务见 [storage.md](../backend/storage.md)。
 
-十分钟增量摘要查询沿用当前礼物流。需要恢复暂存或提交摘要时，控制器取消已排队的重连、关闭流并进入 `BOOTSTRAPPING`。激活后按原来源的重连截止时间恢复 SSE，并通过 HTTP 补拉其间的事件。首次对账及 UTC 日期变化时请求本地留存维护，清理截止仍以服务器水位为准。现代协议的 HTTP 终页即使为空也提交核对时间 `syncedAt`。
+十分钟增量摘要查询沿用当前礼物流。需要恢复暂存或提交摘要时，控制器取消已排队的重连、关闭流并进入 `BOOTSTRAPPING`。同一来源在等待重连时可以提交已在途的游标页。暂存激活后，新的游标读取和 SSE 同等等待原重连截止时间，再从已提交游标补拉。首次对账及 UTC 日期变化时请求本地留存维护，清理截止仍以服务器水位为准。现代协议的 HTTP 终页即使为空也提交核对时间 `syncedAt`。
 
 ### 2.4 云弹幕订阅与展示缓冲
 
@@ -112,7 +118,7 @@
 
 云弹幕订阅携带 `superchatDelete=1`，`scene-cloud-controller.js` 校验 `superchat-delete`（1–128 个唯一小写 64 位十六进制 ID，初始化前或格式错误关闭连接，他场撤回忽略），同场撤回作为增量事件进入 `cloud-display-buffer.js`，后续快照与样式重建不会复活已撤回 SC，且不进入本地结算或点歌。
 
-主进程将连接状态（`connecting` / `connected` / `stopped`，主动停止区分 `DISPLAY_IDLE`、`OWNER_CHANGED`、`AUTHORIZATION_UNAVAILABLE`、`APP_STOPPED`）记入 `desktop.log`，异常以 `scene-cloud-error` 记入 `errors/desktop.log`（仅含分类、数字 HTTP 状态与重试等待，不记 URL、正文或凭据）。首次状态超时 15 秒、已初始化流静默超时 45 秒、重连退避 1–30 秒。
+主进程将连接状态（`connecting` / `connected` / `stopped`，主动停止区分 `DISPLAY_IDLE`、`OWNER_CHANGED`、`AUTHORIZATION_UNAVAILABLE`、`APP_STOPPED`）记入 `desktop.log`，异常以 `scene-cloud-error` 记入 `errors/desktop.log`（仅含分类、数字 HTTP 状态与重试等待，不记 URL、正文或凭据）。首次状态超时 15 秒、已初始化流静默超时 45 秒。重连按 1–30 秒退避，收到初始状态后持续连接至少 30 秒才重置退避。设置或订阅返回 429、503 并指定 `Retry-After` 时，控制器取本地退避与服务端要求的较长时间。同一授权下关闭并重新打开场景时，仍等待剩余时间再请求。订阅拒绝 HTTP 206 部分响应。
 
 ## 3. 数据目录决策
 
@@ -120,10 +126,10 @@
 
 | 项目 | 路径与规则 | 出处 |
 | --- | --- | --- |
-| 打包版业务目录 | `<安装目录>/data`；首次安装有 D 盘默认 `D:\LIRA`，无 D 盘沿用 builder 默认；升级沿用原安装目录 | [desktop-user-data.js](../../../src/electron/desktop-user-data.js)、[installer.nsh](../../../build/installer.nsh) |
-| 开发版业务目录 | `ROOT_DIR/data`（仓库根目录） | [desktop-user-data.js](../../../src/electron/desktop-user-data.js) |
-| 日志目录 | `path.dirname(dataDir)/logs`（打包版为 `<安装目录>/logs`） | [main.js](../../../src/electron/main.js) |
-| 会话与崩溃记录 | `sessionData = userData = data/browser`；业务 `dataDir` 仍为 `data`，`crashDumps = data/browser/Crashpad` | [main.js](../../../src/electron/main.js) |
+| 设备数据根 | 打包版沿用 `<安装目录>/data`，开发版为 `ROOT_DIR/data`。安装包保留同目录升级前的数据 | [desktop-user-data.js](../../../src/electron/desktop-user-data.js)、[installer.nsh](../../../build/installer.nsh) |
+| 账号业务目录 | `data/account-workspaces/<摘要>/data`。摘要来自已验证的服务器源和 `streamerId`。登录页使用 `signed-out` 工作区 | [account-workspace.js](../../../src/electron/account-workspace.js) |
+| 日志与崩溃记录 | 工作区下的 `logs/` 和 `Crashpad/` | [main.js](../../../src/electron/main.js) |
+| Chromium 与加密凭据 | `sessionData` 和 `userData` 均指向原 `data/browser`，Windows `safeStorage` 沿用原 `Local State`。管理页及各平台登录使用带工作区摘要的独立持久分区 | [account-workspace.js](../../../src/electron/account-workspace.js)、[分区与凭据回归](../../../test/desktop/account-workspace-electron.test.js) |
 | 更新缓存 | `<安装目录>/updates/lira-updater`（不再使用系统默认 AppData 更新缓存） | [update-manager.js](../../../src/electron/update-manager.js) |
 | 环境变量 | `SONG_PLUGIN_DATA_DIR = dataDir`、`ELECTRON_DESKTOP = '1'`、`HOST` 缺省 `127.0.0.1` | [main.js](../../../src/electron/main.js) |
 
@@ -135,7 +141,11 @@
 - **Electron 启动期防空库与旧数据迁回**：
   - 若启动时检测到未完成恢复的同级备份目录，拒绝启动后端以避免生成空库。仅有备份时提示重跑安装包，同时发现原数据和备份时显示两处路径并请用户联系安装包提供者。
   - 仅在本地 `data/` 不存在时，`desktop-user-data.js` 才会以 `%APPDATA%/com.aurorawhisperer.lira/data` 为兼容来源迁移：复制前先持有来源目录旧版单实例锁并校验 `.server-runtime.json`，确认旧实例已退出后复制到暂存目录再原子发布（对 `EPERM` / `EBUSY` 最多重试 5 次、间隔 50/100/150/200ms，不重复复制；目标已存在或失败时停止并清理暂存目录，释放来源锁后再申请运行期锁）。授权私钥继续使用 `safeStorage`，目录变更不改变 DPAPI 加密边界（决策见 [ADR-0015](../../architecture/adr/0015-install-local-desktop-data.md)）。
-  - 更早期的 `%APPDATA%/LIRA/Partitions/` 仅在当前配置目录不存在 `Partitions/` 时兼容迁移（复制到同级 `.Partitions.migration-*` 后原子发布，失败清理暂存并中止启动，不覆盖已有目标）。测试见 [desktop-user-data.test.js](../../../test/desktop/desktop-user-data.test.js)、[electron-startup-data.test.js](../../../test/desktop/electron-startup-data.test.js) 与 [desktop-user-data-electron.test.js](../../../test/desktop/desktop-user-data-electron.test.js)。
+  - 原机联网后先验证原密钥，再按数据归属建立对应工作区。更早期的 `%APPDATA%/LIRA/Partitions/` 及原共享音乐登录分区留在原处。目标账号可通过已有云端 B 站凭据或重新登录恢复第三方会话。迁移判据见[存储契约](../backend/storage.md)。
+
+跨账号交接先验证目标身份，检查目标端口并准备目标工作区，再持久化活动账号。交接开始即关闭本进程的业务授权和本机媒体访问，排空旧服务后重新启动。这样切回同一账号可重用原有地址、队列和浏览器会话。主动退出同样经过排空，随后启动到账号选择页。设备授权和账号映射见[桌面授权契约](auth.md)。本机端口分配见[后端生命周期](../backend/server-core.md#2-端口与监听)。
+
+启动时由存储层核对完成标记与目标工作区归属。缺失或损坏时进入中性工作区，离线退出后可在本进程继续登录。只有已选账号的服务启动参数包含设备根 `deviceDataDir`，用于同机账号共享的抽奖预算。第一次分配普通账号端口时，主进程探测实际监听并跳过占用的候选，再保存分配。已有账号的端口及已验证旧账号的 3000 保持固定。[启动与交接](../../../src/electron/main.js) · [端口分配](../../../src/electron/account-workspace-ports.js)
 
 ## 4. 主窗口
 
@@ -144,12 +154,14 @@
 | 项目 | 规格 | 出处 |
 | --- | --- | --- |
 | 尺寸 | **1260×820**，`minWidth: 1024`，`minHeight: 680` | [desktop-main-window.js](../../../src/electron/desktop-main-window.js) |
-| 窗口形态 | `frame: false`（自绘标题栏）、`backgroundColor` 跟随本机客户端外观（登录页固定 `#f7f3ef`）、`show: false` 待 `ready-to-show` 显示 | [desktop-main-window.js](../../../src/electron/desktop-main-window.js) |
+| 窗口形态 | `frame: false`（自绘标题栏）、`backgroundColor` 跟随本机客户端外观（普通登录页使用 `#f7f3ef`，从设置打开的切换页沿用客户端底色）、`show: false` 待 `ready-to-show` 显示 | [desktop-main-window.js](../../../src/electron/desktop-main-window.js) |
 | 加载 URL | 已授权且礼物目录已初始化时 `{baseUrl}/admin?desktop=1`，否则 `{baseUrl}/license`。文档加载完毕后主窗口推送当前最大化状态 | [desktop-readiness-controller.js](../../../src/electron/desktop-readiness-controller.js) |
 | `webPreferences` | `preload: preload.js`、`contextIsolation: true`、`nodeIntegration: false`、`sandbox: true` | [desktop-main-window.js](../../../src/electron/desktop-main-window.js) |
 | 图标 | 附加与关于页共享的 `public/img/shared/lira-app-icon.png` | [desktop-main-window.js](../../../src/electron/desktop-main-window.js) |
 
 主窗口启用 `sandbox: true`，[preload.js](../../../src/electron/preload.js) 仅通过沙箱支持的 `require('electron')` 暴露固定方法，页面无 Node 集成（IPC 来源模型见 [preload.md](preload.md#1-安全模型)，Electron 版本与打包工具版本见 [build.md](../engineering/build.md) §2）。
+
+主进程在授权管理器创建后注册桌面悬浮歌词，按当前工作区、授权账号和授权代次绑定管理页主 frame。退出登录、切换工作区或关闭客户端会回收悬浮窗。歌词状态与时间轴沿用管理页已有的播放订阅。窗口规格和消息协议分别见[辅助窗口](windows.md#6-桌面悬浮歌词)和[悬浮歌词桥](preload.md#桌面悬浮歌词)。
 
 导航与管理认证由 [desktop-request-auth.js](../../../src/electron/desktop-request-auth.js) 在 `loadURL` 前绑定：`setWindowOpenHandler` 拒绝新建窗口，仅对白名单外链调用 `shell.openExternal`；`will-navigate` 与 `will-redirect` 仅放行精确服务源的管理页面别名、`/license` 和管理页发起的 `/api/*` 下载，拒绝跳入展示页或未授权外域（管理 Bearer 附头契约见 [auth.md](auth.md) §11.1）。
 
@@ -159,7 +171,7 @@
 
 ### 礼物 PNG 导出
 
-`gift-export-controller.js` 从运行时获取冻结记录、配置与目录。默认根目录为系统图片目录下的 `LIRA/礼物导出`，更改根目录仅走原生对话框。任务子目录按北京时间命名，如 `2026-11-26/1822`，同一分钟重名时依次使用 `1822-02`、`1822-03`。保存时独占创建预览中的任务目录，PNG 以 `wx` 防覆盖。隐藏沙箱窗口固定加载 `/gift-export`（无 Node/preload，拒绝导航与新窗口），保存时将当前预览生效的静态外观、冻结的礼物目录和预览中的舰队人数一次传给渲染窗口，建立图片索引，再按预览顺序输出 2× PNG。长图沿卡片边界分段截图，校验每段尺寸后拼成一张 PNG。`capturePage` 遇到 `UnknownVizError` 时在下一帧重试该段一次。导出规格为单行基础 `428×72` / 2× `856×144`，默认间隔 `16px`，相邻卡片间距可调至 `0–32px`，合图每张最多 50 条，支持透明/白色背景及合图/逐条。取消、来源失效、导航或关闭均销毁窗口并保留已落盘文件（IPC 与合并配置见 [preload.md](preload.md#6-礼物导出任务与取消)）。
+`gift-export-controller.js` 从运行时获取冻结记录、配置与目录。默认根目录为系统图片目录下的 `LIRA/礼物导出`，更改根目录仅走原生对话框。任务子目录按北京时间命名，如 `2026-11-26/1822`，同一分钟重名时依次使用 `1822-02`、`1822-03`。保存时独占创建预览中的任务目录，PNG 以 `wx` 防覆盖。隐藏沙箱窗口固定加载 `/gift-export`（无 Node/preload，拒绝导航与新窗口），保存时将当前预览生效的静态外观、冻结的礼物目录和预览中的舰队人数一次传给渲染窗口，建立图片索引，再按预览顺序输出 2× PNG。每个新窗口先设置第一张图的捕获视口，随后只在请求宽度或分片高度变化时调整窗口。长图沿卡片边界分段截图，校验每段尺寸后拼成一张 PNG。`capturePage` 遇到 `UnknownVizError` 时在下一帧重试该段一次。导出规格为单行基础 `428×72` / 2× `856×144`，默认间隔 `16px`，相邻卡片间距可调至 `0–32px`，合图每张最多 50 条，支持透明/白色背景及合图/逐条。取消、来源失效、导航或关闭均销毁窗口并保留已落盘文件（IPC 与合并配置见 [preload.md](preload.md#6-礼物导出任务与取消)）。
 
 ### 周表 PNG 导出
 
@@ -258,14 +270,16 @@ sequenceDiagram
 
 ```text
 Main: requestPlaybackFlush(mainWindow, 2000)
-  ├─ mainWindow.webContents.send('app:prepare-shutdown')                   [playback-flush.js:22]
-  ├─ Renderer: 并行保存播放状态和已打开周表的待写修改
+  ├─ mainWindow.webContents.send('app:prepare-shutdown')
+  ├─ Renderer: 并行保存播放状态和周表，周表等待读图及 IndexedDB 事务提交
   ├─ 两项均保存成功或无待存内容 → invoke('playback:flush-ack') 一次          [ipc/music-ipc.js]
   ├─ ack → finish('ack')
-  └─ 2s 内未获确认 → finish('timeout')，继续关闭                            [playback-flush.js:20]
+  └─ 2s 内未获确认 → finish('timeout')，继续关闭
 ```
 
-`requestPlaybackFlush`（[playback-flush.js:5-27](../../../src/electron/playback-flush.js#L5-L27)）采用并发复用机制：已有进行中的冲刷任务时，新请求直接返回；主窗口已销毁或当前已加载本机 `/license` 时返回 `{status:'skipped'}`；`acknowledgePlaybackFlush` 由 `playback:flush-ack` 处理器调用（渲染进程侧逻辑见 [preload.md](preload.md) §3）。
+主窗口已销毁或主 frame 已加载本机 `/license`、`/license?view=switch` 时返回 `{status:'skipped'}`。渲染端通过 `playback:flush-ack` 确认双项保存成功，主进程记录握手结果。见[预载契约](preload.md#3-消息订阅与播放持久化)。
+
+Windows 查询关机、重启或注销时，主窗口在 `query-session-end` 发起同一双项保存，保留运行时及队列自动保存和重试。在途的重复查询共用一个编号和一次保存。正式关闭时重新保存此后产生的修改，先前查询的迟到回执只匹配其自身编号。查询结果写入 `session-query-flush`，正式关闭结果写入 `playback-flush`。实际可用时间取决于 Windows，进程可能在结果返回前结束。见 [Electron 43.8.3 的 Windows 会话处理](https://github.com/electron/electron/blob/v43.8.3/shell/browser/native_window_views_win.cc#L397-L426)。
 
 **重启与更新安装交接**：`desktop:restart` 委托 `requestRestart()` 进入受控关闭。排空结束后若有可安装更新，交由 `update-manager.installUpdate()` 启动安装器并经一轮 `setImmediate` 后退出；若无可用安装包或启动失败，则释放单实例锁并调用 `app.relaunch()` 重启当前版本（显式「安装并重启」的排空与锁处理见 [update.md §4](update.md#4-ipc-与-ui-同步)）。验证见 [electron-shutdown.test.js](../../../test/desktop/electron-shutdown.test.js) 与 [resource-lifecycle-electron.test.js](../../../test/desktop/resource-lifecycle-electron.test.js)。
 
@@ -295,6 +309,8 @@ Main: requestPlaybackFlush(mainWindow, 2000)
 关闭每日自动同步或恢复设置时，使当前自动名单任务代次失效并中止其请求；旧任务不得导入名单或写入当日成功标记。重新开启后，尚未完成的当日同步等待取消任务排空，再读取新名单。手动同步仍独立于自动开关，并沿用并发互斥、账号/房间检查及退出排空规则；设置与返回字段见 [preload.md §5](preload.md#5-粉丝档案-action-与-dto)。
 
 ### 电音助手生命周期
+
+接管外部播放器前，原生助手先枚举所选原声端点上的活动会话。包括 LIRA 内置播放器的共享 WASAPI 输出在内，只要有目标 PID 以外的活动会话，就在写路由和静音前停止接管。
 
 授权后的组件准备在后台执行。先核对全目录的清单、类型与大小，再对每个清单文件复核真实路径并以最多 4 路、256 KiB 分块计算完整 SHA-256。同尺寸的损坏文件也会触发修复。已有安装、旧版迁移和下载后的发布共用完整性要求。
 
@@ -328,7 +344,7 @@ Main: requestPlaybackFlush(mainWindow, 2000)
 
 ### 本机客户端外观
 
-[client-appearance.js](../../../src/electron/client-appearance.js) 在创建运行时与主窗口前读取 `dataDir/client-appearance.json`。自选字体时保存 `fontId`。系统默认 `system` 省略此字段，沿用 `{ themeId }` 记录。旧字体组合取有效的 `fonts.han` 作为整个界面的字族，在下次成功保存外观时写入新格式。合法配色由 [shared/client-theme.js](../../../public/js/shared/client-theme.js) 唯一定义（[src/shared/client-theme.js](../../../src/shared/client-theme.js) 复导出），默认 `terracotta` 暖陶。两项分别校验，读取时遇到无效值就使用该项默认值。保存串行调用 [atomic-file.js](../../../src/electron/atomic-file.js) 的 `writeAtomicFileAsync`，以队列中已提交的另一项合成新记录，采用同目录独占临时文件、刷盘后原子替换（`EPERM` / `EBUSY` 按 50/100/150/200ms 最多重试 4 次），关停前移除写入 IPC 并等待已接受写入完成。外观独立于账号、云同步与浏览器缓存。运行时获得只读 `getClientTheme()` 和 `getClientFont()`。主窗口原生底色取统一配色目录对应页面底（与 `desktop/palettes.css` 一致，浅/深配对主题分别保存独立主题 ID，渐变主题原生底色取对应页面渐变起色），主 frame 导航时重新选择，登录页固定 `#f7f3ef`，不修改 `nativeTheme`。
+[client-appearance.js](../../../src/electron/client-appearance.js) 在创建运行时与主窗口前读取 `dataDir/client-appearance.json`。自选字体时保存 `fontId`。系统默认 `system` 省略此字段，沿用 `{ themeId }` 记录。旧字体组合取有效的 `fonts.han` 作为整个界面的字族，在下次成功保存外观时写入新格式。合法配色由 [shared/client-theme.js](../../../public/js/shared/client-theme.js) 唯一定义（[src/shared/client-theme.js](../../../src/shared/client-theme.js) 复导出），默认 `terracotta` 暖陶。两项分别校验，读取时遇到无效值就使用该项默认值。保存串行调用 [atomic-file.js](../../../src/electron/atomic-file.js) 的 `writeAtomicFileAsync`，以队列中已提交的另一项合成新记录，采用同目录独占临时文件、刷盘后原子替换（`EPERM` / `EBUSY` 按 50/100/150/200ms 最多重试 4 次），关停前移除写入 IPC 并等待已接受写入完成。桌面工作区的 `dataDir` 保存外观，切回此账号后可恢复。运行时获得只读 `getClientTheme()` 和 `getClientFont()`。主窗口原生底色取统一配色目录对应页面底（与 `desktop/palettes.css` 一致，浅/深配对主题分别保存独立主题 ID，渐变主题原生底色取对应页面渐变起色），主 frame 导航时重新选择，从设置打开的切换页取当前主题底色，普通登录页使用 `#f7f3ef`。窗口沿用系统 `nativeTheme`。
 
 ### 本机系统通知
 

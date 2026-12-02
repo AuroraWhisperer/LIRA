@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { sanitizeAuthState } = require('../../src/music/auth-state');
 const { createMusicProviderRegistry } = require('../../src/music/provider-registry');
+const { emptyMusicSearchResult } = require('../helpers/music-search-fixture');
 
 test('music auth projection retains status fields and excludes credentials', () => {
   assert.deepEqual(sanitizeAuthState(null), {
@@ -37,7 +38,7 @@ test('music auth projection retains status fields and excludes credentials', () 
 
 test('provider login checks read the session and health reports include sanitized backup metadata', async (t) => {
   let available = true;
-  t.mock.method(globalThis, 'fetch', async () => Response.json({ code: 200, result: { songCount: 0 } }, {
+  t.mock.method(globalThis, 'fetch', async url => Response.json(emptyMusicSearchResult(url), {
     status: available ? 200 : 503,
   }));
   for (const source of ['qq', 'netease']) {

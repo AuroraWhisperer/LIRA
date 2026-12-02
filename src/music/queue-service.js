@@ -85,17 +85,19 @@ function addQueueItem(context, input, resolvedSong) {
   });
 }
 
-function filterSongsByCooldown(context, songs, fanScope) {
+function getSongCooldownFilter(context, fanScope) {
   const settings = context.settings();
-  if (!settings.songCooldownMode || settings.songCooldownMode === 'off') return songs;
-  const previous = new Map();
-  for (const row of context.store.listSongCooldowns(fanScope)) {
-    const key = toSimplifiedChinese(row.song_key);
-    previous.set(key, Math.max(previous.get(key) || 0, row.accepted_at_ms));
-  }
-  const at = Date.now();
-  return songs.filter((song) => songCooldownUntil(settings,
-    previous.get(toSimplifiedChinese(songCooldownKey(song.name, song.artist)))) <= at);
+  if (!settings.songCooldownMode || settings.songCooldownMode === 'off') return null;
+  return songs => {
+    const previous = new Map();
+    for (const row of context.store.listSongCooldowns(fanScope)) {
+      const key = toSimplifiedChinese(row.song_key);
+      previous.set(key, Math.max(previous.get(key) || 0, row.accepted_at_ms));
+    }
+    const at = Date.now();
+    return songs.filter((song) => songCooldownUntil(settings,
+      previous.get(toSimplifiedChinese(songCooldownKey(song.name, song.artist)))) <= at);
+  };
 }
 
 function cancelQueueItem(context, input) {
@@ -104,8 +106,7 @@ function cancelQueueItem(context, input) {
 
   const songName = toSimplifiedChinese(cleanText(input.songName));
   const matchesTitle = row => !songName || toSimplifiedChinese(row.song_name) === songName;
-  const rows = context.store.listActive()
-    .filter((row) => row.requester_uid === identity.uid && row.requester_identity_type === identity.type)
+  const rows = context.store.listActiveByRequester(identity)
     .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.id - a.id);
   const timing = input.historyCancellation || (input.messageTimestamp != null && { timeline: input.messageTimestamp });
   const item = timing ? selectHistoricalCancellation(rows, timing, matchesTitle) : rows.find(matchesTitle);
@@ -128,11 +129,13 @@ function handleQueueAction(context, action, rawId) {
     return getQueueSnapshot(context);
   }
   if (action === 'live' || action === 'unlive') {
-    if (!['number', 'string'].includes(typeof rawId) || !Number.isSafeInteger(id) || id <= 0
-      || getQueueSnapshot(context).waiting[0]?.id !== id) {
+    const validId = ['number', 'string'].includes(typeof rawId) && Number.isSafeInteger(id) && id > 0;
+    const matched = validId && context.store.setLiveIfFirst(
+      id, action === 'live', updatedAt, context.settings().guardPriorityEnabled === 'true',
+    );
+    if (!matched) {
       throw Object.assign(new Error('队首已变化，请刷新后重新标记 LIVE。'), { code: 'QUEUE_LIVE_NOT_FIRST' });
     }
-    context.store.setLive(id, action === 'live', updatedAt);
     return getQueueSnapshot(context);
   }
   if (!Number.isFinite(id)) throw new Error('缺少队列 ID。');
@@ -182,7 +185,8 @@ function ensureUnifiedQueue(context) {
 module.exports = {
   isQueueRequestRejection,
   addQueueItem,
-  filterSongsByCooldown,
+  getSongCooldownFilter,
+  filterSongsByCooldown: (context, songs, fanScope) => getSongCooldownFilter(context, fanScope)?.(songs) ?? songs,
   cancelQueueItem,
   handleQueueAction,
   getQueueSnapshot,

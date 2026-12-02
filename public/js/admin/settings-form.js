@@ -120,6 +120,7 @@ export function createSettingsForm({
         paused: value('paused'),
         scSongRequestEnabled: value('scSongRequestEnabled'),
         songRequestCancelEnabled: value('songRequestCancelEnabled'),
+        songRequestNumberEnabled: value('songRequestNumberEnabled'),
         songRequestRequireSpace: value('songRequestRequireSpace'),
         songRequestMatchMode: value('songRequestMatchMode'),
         queueRequestRequesterColor: value('queueRequestRequesterColor'),

@@ -94,6 +94,42 @@ test('an upload SSE echo before its response does not cause a redundant trailing
   assert.equal(reads - before, 1, 'the original recovery deadline still reads the authoritative summary');
 });
 
+test('a dropped settings acknowledgement is confirmed from the summary without replaying its SSE echo', async (t) => {
+  let revision = 1, reads = 0, writes = 0, pending;
+  let values = { roomId: '1', giftBlindBoxConfig: [] };
+  const acknowledgements = [];
+  const f = createFixture({ licenseManager: {
+    async getCloudState() {
+      reads++;
+      return {
+        settings: { initialized: true, revision, values },
+        songs: { initialized: true, revision: 3 },
+        bilibili: { initialized: false, revision: 0 },
+      };
+    },
+    async updateCloudSettings(submitted) {
+      writes++;
+      const [draft] = submitted.giftBlindBoxCustomConfigV2;
+      values = { ...submitted, giftBlindBoxCustomConfigV2: [{ ...draft, customId: 'eeeeeeee-eeee-4eee-8eee-000000000001' }] };
+      f.emitCloud({ scopes: { settings: ++revision } });
+      if (writes === 1) throw Object.assign(new Error(), { code: 'NETWORK_UNAVAILABLE' });
+      return { revision, values };
+    },
+  }, runtime: {
+    getPendingCloudSettings: () => pending,
+    acknowledgePendingCloudSettings(_account, id) { acknowledgements.push(id); pending = null; },
+  } });
+  t.after(() => f.controller.dispose());
+  await f.controller.start();
+  const draft = { giftId: null, name: 'draft', price: 1, outputs: [{ giftId: '2', name: 'gift' }] };
+  pending = { mutationId: 7, values: { roomId: '2', giftBlindBoxConfig: [], giftBlindBoxCustomConfigV2: [draft] } };
+  f.emitLocal('settings');
+  await new Promise(setImmediate);
+  await f.controller.whenIdle();
+  assert.deepEqual({ reads, writes, revision, acknowledgements }, { reads: 2, writes: 1, revision: 2, acknowledgements: [7] });
+  assert.deepEqual(f.calls.filter(([op]) => op === 'apply-settings').at(-1)[1], values);
+});
+
 test('queued cloud events merge scopes and still fetch changes newer than the running read', async (t) => {
   let release;
   let reads = 0;
@@ -230,6 +266,36 @@ test('fallback polling reads cloud state, reschedules once and stops after shutd
   assert.equal(fixture.timers.size, 0);
 });
 
+test('a previous account stream and queued fallback cannot schedule work for the new account', async (t) => {
+  let account = 'first';
+  const streams = [], reads = [];
+  const f = createFixture({ licenseManager: {
+    getCloudSyncIdentity: () => ({ accountName: account, streamerId: account === 'first' ? 1 : 2 }),
+    async watchCloudStateChangesInternal(options) {
+      streams.push(options);
+      options.onOpen();
+      await new Promise(resolve => options.signal.addEventListener('abort', resolve, { once: true }));
+    },
+    async getCloudState() {
+      reads.push(account);
+      return { settings: { initialized: true, revision: 1, values: { giftBlindBoxConfig: [] } },
+        songs: { initialized: true, revision: 3 }, bilibili: { initialized: false, revision: 0 } };
+    },
+  } });
+  t.after(() => f.controller.dispose());
+  await f.controller.start();
+  const [oldFallback] = f.timers.values();
+  account = 'second';
+  f.emitState('authorized');
+  await f.controller.whenIdle();
+  streams[0].onChange({ scopes: { songs: 90 } });
+  oldFallback.callback();
+  await f.controller.whenIdle();
+  assert.deepEqual(streams.map(({ signal }) => signal.aborted), [true, false]);
+  assert.deepEqual(reads, ['first', 'second']);
+  assert.equal(f.timers.size, 1);
+});
+
 test('cloud SSE recovery honors the real Retry-After header beyond the backoff cap', async () => {
   const client = createRemoteLicenseClient({
     fetchImpl: async () => new Response('null', { status: 429, headers: { 'Retry-After': '120' } }),
@@ -299,6 +365,91 @@ test('a failed cloud poll still schedules the next retry', async () => {
   await assert.rejects(fixture.controller.start(), /NETWORK_UNAVAILABLE/);
   assert.equal(fixture.timers.size, 1);
   fixture.controller.dispose();
+});
+
+test('an interrupted metadata read keeps the open stream and the fallback recovers the missed revision', async (t) => {
+  let reads = 0, connections = 0, stream;
+  const f = createFixture({ licenseManager: {
+    async watchCloudStateChangesInternal(options) {
+      connections++;
+      stream = options;
+      options.onOpen();
+      await new Promise(resolve => options.signal.addEventListener('abort', resolve, { once: true }));
+    },
+    async getCloudState() {
+      if (++reads === 2) throw Object.assign(new Error(), { code: 'REQUEST_TIMEOUT' });
+      return {
+        settings: { initialized: true, revision: reads === 1 ? 1 : 2, values: { roomId: String(reads), giftBlindBoxConfig: [] } },
+        songs: { initialized: true, revision: 3 }, bilibili: { initialized: false, revision: 0 },
+      };
+    },
+  } });
+  t.after(() => f.controller.dispose());
+  await f.controller.start();
+  stream.onChange({ scopes: { settings: 2 } });
+  await f.controller.whenIdle();
+  const [fallback] = f.timers.values();
+  f.timers.delete(fallback.id);
+  fallback.callback();
+  await f.controller.whenIdle();
+  stream.onChange({ scopes: { settings: 2 } });
+  await f.controller.whenIdle();
+  assert.deepEqual({ reads, connections, aborted: stream.signal.aborted }, { reads: 3, connections: 1, aborted: false });
+  assert.deepEqual(f.calls.filter(([op]) => op === 'apply-settings').map(([, values]) => values.roomId), ['1', '3']);
+});
+
+test('the first slow SSE handshake reconciles changes missed after the initial read began', async (t) => {
+  let revision = 1, reads = 0, open;
+  const pending = Promise.withResolvers();
+  const f = createFixture({ licenseManager: {
+    async watchCloudStateChangesInternal({ onOpen, signal }) {
+      open = onOpen;
+      await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+    },
+    async getCloudState() {
+      const settings = { initialized: true, revision, values: { roomId: String(revision), giftBlindBoxConfig: [] } };
+      if (++reads === 1) await pending.promise;
+      return { settings, songs: { initialized: true, revision: 3 }, bilibili: { initialized: false, revision: 0 } };
+    },
+  } });
+  t.after(() => f.controller.dispose());
+  const starting = f.controller.start();
+  await new Promise(setImmediate);
+  revision = 2;
+  open();
+  pending.resolve();
+  await starting;
+  await f.controller.whenIdle();
+  assert.equal(reads, 2);
+  assert.equal(f.calls.filter(([op]) => op === 'apply-settings').at(-1)[1].roomId, '2');
+});
+
+test('streams that open and immediately end back off to the cap and a sustained stream restores the first delay', async (t) => {
+  let now = 0, connections = 0, disconnect;
+  const f = createFixture({ now: () => now, licenseManager: {
+    async watchCloudStateChangesInternal({ onOpen, signal }) {
+      connections++;
+      onOpen();
+      await new Promise(resolve => { disconnect = resolve; signal.addEventListener('abort', resolve, { once: true }); });
+    },
+  } });
+  t.after(() => f.controller.dispose());
+  await f.controller.start();
+  for (const delay of [1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000]) {
+    disconnect();
+    await new Promise(setImmediate);
+    const reconnect = [...f.timers.values()].find(timer => timer.delay < 600_000);
+    assert.equal(reconnect.delay, delay);
+    now += delay;
+    f.timers.delete(reconnect.id);
+    reconnect.callback();
+    await f.controller.whenIdle();
+  }
+  assert.equal(connections, 9);
+  now += 60_000;
+  disconnect();
+  await new Promise(setImmediate);
+  assert.ok([...f.timers.values()].some(timer => timer.delay === 1_000));
 });
 
 test('an online cloud revision event immediately reconciles without waiting for fallback polling', async () => {

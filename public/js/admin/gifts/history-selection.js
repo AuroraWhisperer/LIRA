@@ -34,7 +34,7 @@ export function createGiftHistorySelection({ state, update, onManualSelection })
   }
 
   function refresh() {
-    if (drag && drag.rows.some(({ node }) => !node.isConnected)) finish(true);
+    if (drag && (!drag.anchor.isConnected || drag.rows?.some(({ node }) => !node.isConnected))) finish(true);
     return drag?.changes ?? null;
   }
 
@@ -60,7 +60,7 @@ export function createGiftHistorySelection({ state, update, onManualSelection })
       const withinRange = row.right >= left && row.left <= right && row.bottom >= top && row.top <= bottom;
       const wasSelected = drag.original.has(row.id);
       // Always use the pointer-down state so moving within a row cannot toggle it repeatedly.
-      const selected = drag.toggle ? wasSelected !== withinRange : drag.base.has(row.id) || withinRange;
+      const selected = drag.toggle ? wasSelected !== withinRange : withinRange || (drag.additive && wasSelected);
       if (selected && !wasSelected) addedCount += 1;
       if (!selected && wasSelected) removedCount += 1;
       if (state.selected.has(row.id) === selected) continue;
@@ -130,21 +130,8 @@ export function createGiftHistorySelection({ state, update, onManualSelection })
     const rect = surface.getBoundingClientRect();
     // Scrollbar drags must keep their native behavior.
     if (event.clientX >= rect.left + surface.clientWidth || event.clientY >= rect.top + surface.clientHeight) return;
-    const rows = [...body.querySelectorAll('tr[data-event-id]')].map((node) => {
-      const bounds = node.getBoundingClientRect();
-      return {
-        node,
-        id: node.dataset.eventId,
-        left: bounds.left - rect.left + surface.scrollLeft,
-        right: bounds.right - rect.left + surface.scrollLeft,
-        top: bounds.top - rect.top + surface.scrollTop,
-        bottom: bounds.bottom - rect.top + surface.scrollTop,
-      };
-    });
-    if (!rows.length) return;
-    const original = new Set(state.selected);
-    const base = new Set(original);
-    if (!additive) rows.forEach(({ id }) => base.delete(id));
+    const anchor = event.target.closest('tr[data-event-id]') || body.querySelector('tr[data-event-id]');
+    if (!anchor) return;
     drag = {
       pointerId: event.pointerId,
       start: point(event.clientX, event.clientY),
@@ -152,9 +139,10 @@ export function createGiftHistorySelection({ state, update, onManualSelection })
       clientY: event.clientY,
       originX: event.clientX,
       originY: event.clientY,
-      rows,
-      original,
-      base,
+      anchor,
+      rows: null,
+      original: new Set(state.selected),
+      additive,
       toggle,
       active: false,
       changes: null,
@@ -169,6 +157,19 @@ export function createGiftHistorySelection({ state, update, onManualSelection })
     drag.clientY = event.clientY;
     if (!drag.active) {
       if (Math.hypot(event.clientX - drag.originX, event.clientY - drag.originY) < 5) return;
+      if (!drag.anchor.isConnected) return finish(true);
+      const rect = surface.getBoundingClientRect();
+      drag.rows = [...body.querySelectorAll('tr[data-event-id]')].map((node) => {
+        const bounds = node.getBoundingClientRect();
+        return {
+          node,
+          id: node.dataset.eventId,
+          left: bounds.left - rect.left + surface.scrollLeft,
+          right: bounds.right - rect.left + surface.scrollLeft,
+          top: bounds.top - rect.top + surface.scrollTop,
+          bottom: bounds.bottom - rect.top + surface.scrollTop,
+        };
+      });
       drag.active = true;
       onManualSelection();
       surface.setPointerCapture(event.pointerId);

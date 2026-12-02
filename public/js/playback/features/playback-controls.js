@@ -39,6 +39,7 @@ export function createPlaybackControls(deps) {
   let playRequestGeneration = 0;
   let lyricRequestGeneration = 0;
   let audioRequestGeneration = 0;
+  let resolvingTrack = null;
   let pendingQualityRequest = null;
   let playRequestSource = null;
   let playRequested = false;
@@ -48,6 +49,7 @@ export function createPlaybackControls(deps) {
   function invalidatePlaybackRequests(source, { keepLyrics = false } = {}) {
     if (source && source !== playRequestSource) return playRequestGeneration;
     playRequestGeneration += 1;
+    resolvingTrack = null;
     pendingQualityRequest = null;
     if (!keepLyrics) lyricRequestGeneration += 1;
     waitingForRadio = false;
@@ -95,11 +97,12 @@ export function createPlaybackControls(deps) {
     const isCurrent = () => isCurrentPlaybackRequest(requestGeneration, track);
     const source = audio.src;
     if (!isCurrent()) return;
+    if (resolvingTrack) resolvingTrack.onEnded = null;
     playRequested = true;
     try {
-      await preparePlaybackOutput(audio);
-      if (!isCurrent() || audio.src !== source || !audio.paused) return;
-      await audio.play();
+      await preparePlaybackOutput(audio, () => {
+        if (isCurrent() && audio.src === source && audio.paused) return audio.play();
+      });
     } catch (error) {
       if (isCurrent() && !isInterruptedMediaPlayError(error)) showError(error);
     }
@@ -109,9 +112,10 @@ export function createPlaybackControls(deps) {
     const audio = getPlaybackAudio();
     const track = playbackState.current;
     if (!audio?.src || !track || audio.dataset.trackId !== track.id || playbackState.selectedSource === 'wesing') return false;
+    if (time > PlaybackUtils.getPlaybackMediaLimit(track)) return false;
     audio.currentTime = time;
     renderPlaybackProgress();
-    syncPlaybackLyricWindow(true);
+    if (audio.readyState >= 1) syncPlaybackLyricWindow('seeking');
     savePlaybackState();
     if (audio.paused) await resumePlayback(audio, track);
     return true;
@@ -123,7 +127,8 @@ export function createPlaybackControls(deps) {
     if (!track || !audio.src || !playbackState.restoredTime ||
         !isCurrentPlaybackRequest(audioRequestGeneration, track) ||
         audio.readyState === 0 || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
-    audio.currentTime = Math.min(playbackState.restoredTime, Math.max(0, audio.duration - 1));
+    const duration = Math.min(audio.duration, PlaybackUtils.getPlaybackMediaLimit(track));
+    audio.currentTime = Math.min(playbackState.restoredTime, Math.max(0, duration - 1));
     if (audio.dataset.trackId === track.id) stateActions.setRestoredTime(0);
   }
 
@@ -134,7 +139,7 @@ export function createPlaybackControls(deps) {
     const position = hasCurrentAudio && audio.readyState !== 0 && Number.isFinite(audio.currentTime)
       ? audio.currentTime : playbackState.restoredTime;
     const offsetChange = PlaybackUtils.getPlaybackLyricOffsetMs(current) - PlaybackUtils.getPlaybackLyricOffsetMs(replacement);
-    return Math.max(0, position + offsetChange / 1000);
+    return Math.max(0, Math.min(position, PlaybackUtils.getPlaybackMediaLimit(current)) + offsetChange / 1000);
   }
 
   async function ensureLocalTrackPlayable(track) {
@@ -192,19 +197,26 @@ export function createPlaybackControls(deps) {
     // Queue insertions can move this entry while its stream resolves.
     const playlistEntry = Number.isInteger(options.playlistIndex)
       ? playbackState.normalQueueTracks[options.playlistIndex] : null;
+    const onEnded = resolvingTrack?.onEnded;
     const requestGeneration = invalidatePlaybackRequests(undefined, { keepLyrics: true });
+    resolvingTrack = { radioTrack: options.origin === 'radio' ? track : null, automatic: options.automatic, onEnded };
     playRequestSource = track.source;
     if (!options.isRetry) playRequested = true;
+
+    function unavailable() {
+      if (requestGeneration === playRequestGeneration) {
+        audioRequestGeneration = requestGeneration;
+        const continueAfterEnd = resolvingTrack.onEnded;
+        resolvingTrack = null;
+        if (playRequested) continueAfterEnd?.();
+      }
+      return false;
+    }
 
     // For local tracks, ensure the file is accessible before trying to play
     if (PlaybackUtils.isLocalTrack(track)) {
       const ok = await ensureLocalTrackPlayable(track);
-      if (!ok) {
-        if (requestGeneration === playRequestGeneration) {
-          audioRequestGeneration = requestGeneration;
-        }
-        return false;
-      }
+      if (!ok) return unavailable();
     }
 
     if (requestGeneration !== playRequestGeneration) return;
@@ -218,22 +230,22 @@ export function createPlaybackControls(deps) {
       });
     } catch (error) {
       if (requestGeneration !== playRequestGeneration) return;
-      audioRequestGeneration = requestGeneration;
       showError(error);
       renderPlayback();
-      return false;
+      return unavailable();
     }
     if (requestGeneration !== playRequestGeneration) return;
     if (!streamUrl) {
-      audioRequestGeneration = requestGeneration;
       renderPlayback();
-      return false;
+      return unavailable();
     }
     const resumeAt = options.resumeRestored || options.isRetry
       ? replacementStartTime(audio, playbackState.current, streamTrack) : 0;
     Object.assign(track, streamTrack);
-    if (options.commitQueueTrack && !options.commitQueueTrack()) return false;
-    if (options.commitCollection) track = options.commitCollection();
+    if (options.commitQueueTrack) {
+      track = options.commitQueueTrack();
+      if (!track) return unavailable();
+    }
 
     if (!options.isRetry) {
       streamService.resetRetryCount();
@@ -241,21 +253,22 @@ export function createPlaybackControls(deps) {
     }
     if (playlistEntry) {
       const playlistIndex = playbackState.normalQueueTracks.indexOf(playlistEntry);
-      if (!queueManager.jumpToPlaylistTrack(playlistIndex, options.dailySourceKey)) return false;
+      if (!queueManager.jumpToPlaylistTrack(playlistIndex, options.dailySourceKey)) return unavailable();
     }
     if (options.consumeHistory) stateActions.takePrevious();
     stateActions.setRestoredTime(resumeAt);
     lyricRequestGeneration += 1;
     stateActions.beginTrack(track, options);
+    resolvingTrack = null;
     audioRequestGeneration = requestGeneration;
     audio.dataset.trackId = track.id;
     audio.src = streamUrl;
     audio.load();
 
     try {
-      await preparePlaybackOutput(audio);
-      if (!isCurrentPlaybackRequest(requestGeneration, track)) return;
-      if (playRequested) await audio.play();
+      await preparePlaybackOutput(audio, () => {
+        if (isCurrentPlaybackRequest(requestGeneration, track) && playRequested) return audio.play();
+      });
       if (!isCurrentPlaybackRequest(requestGeneration, track)) return;
       applyRestoredTime();
     } catch (error) {
@@ -286,7 +299,7 @@ export function createPlaybackControls(deps) {
   async function changePlaybackQuality(quality) {
     const audio = getPlaybackAudio();
     const currentSource = playbackState.current?.source;
-    const source = currentSource === 'qq' || currentSource === 'netease' ? currentSource : playbackState.selectedSource;
+    const source = PlaybackUtils.isAccountMusicSource(currentSource) ? currentSource : playbackState.selectedSource;
     const normalizedQuality = PlaybackUtils.normalizeQuality(source, quality);
     if (!PlaybackUtils.getQualityOptions(source).some((item) => item.id === quality)) return;
 
@@ -328,9 +341,9 @@ export function createPlaybackControls(deps) {
       audio.src = streamUrl;
       audio.load();
       if (shouldResume) {
-        await preparePlaybackOutput(audio);
-        if (!isCurrentPlaybackRequest(requestGeneration, track)) return;
-        await audio.play();
+        await preparePlaybackOutput(audio, () => {
+          if (isCurrentPlaybackRequest(requestGeneration, track)) return audio.play();
+        });
       }
     } catch (error) {
       if (!isCurrentPlaybackRequest(requestGeneration, track)) return;
@@ -424,7 +437,7 @@ export function createPlaybackControls(deps) {
       stateActions.setRestoredTime(0);
       audio.currentTime = 0;
       renderPlaybackProgress();
-      syncPlaybackLyricWindow(true);
+        if (audio.readyState >= 1) syncPlaybackLyricWindow('seeking');
       savePlaybackState();
     }
   }
@@ -436,7 +449,13 @@ export function createPlaybackControls(deps) {
       const currentTrack = playbackState.current;
       const qualityPending = pendingQualityRequest && audio.dataset.trackId === pendingQualityRequest.track.id &&
         isCurrentPlaybackRequest(pendingQualityRequest.generation, pendingQualityRequest.track);
-      if (!currentTrack || (!qualityPending && !isCurrentPlaybackRequest(audioRequestGeneration, currentTrack))) return;
+      if (!currentTrack) return;
+      if (!qualityPending && !isCurrentPlaybackRequest(audioRequestGeneration, currentTrack)) {
+        if (resolvingTrack && !resolvingTrack.automatic && playRequested && audio.dataset.trackId === currentTrack.id) {
+          resolvingTrack.onEnded = () => playbackNext(true, takeNextPlaybackTrack, ensurePlaybackRadioQueueFilled);
+        }
+        return;
+      }
       // Natural completion wins over a same-track quality replacement, even with no next track.
       if (qualityPending) invalidatePlaybackRequests();
     }
@@ -491,6 +510,7 @@ export function createPlaybackControls(deps) {
 
         const playing = playPlaybackTrack(next.track, {
           origin: next.origin,
+          automatic,
           playlistAttempts: automatic && playlistCount ? attempted : null,
         });
         const requestGeneration = playRequestGeneration;
@@ -530,5 +550,6 @@ export function createPlaybackControls(deps) {
     invalidatePlaybackRequests,
     suspendPlaybackForExternalSource,
     createPlaybackRequestGuard,
+    getResolvingRadioTrack: () => resolvingTrack?.radioTrack,
   };
 }

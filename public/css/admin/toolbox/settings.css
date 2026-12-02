@@ -1,4 +1,5 @@
 @import url('../../shared/lira-wordmark.css');
+@import url('./account-avatar.css');
 
 #otherSettingsFeature {
   background: color-mix(in srgb, var(--color-bg-page) 72%, var(--surface));
@@ -534,30 +535,31 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: 14px;
   padding: 18px 20px;
 }
 
 .client-account-primary {
   display: flex;
+  flex: 1 1 12rem;
   align-items: center;
   gap: 14px;
   min-width: 0;
 }
 
 .client-account-avatar {
+  position: relative;
   display: grid;
   flex: 0 0 46px;
   place-items: center;
   width: 46px;
   height: 46px;
+  padding: 0;
+  overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--color-selection-marker) 22%, transparent);
   border-radius: 13px;
   background: var(--color-primary-light);
   color: var(--color-selection-text, var(--color-primary-text));
-  font-size: 18px;
-  font-weight: var(--type-weight-bold);
   user-select: none;
 }
 
@@ -612,6 +614,14 @@
   width: 14px;
   height: 14px;
   opacity: 0.78;
+}
+
+.client-account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-inline-start: auto;
 }
 
 .client-account-help-note {

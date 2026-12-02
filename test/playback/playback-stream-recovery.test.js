@@ -219,6 +219,29 @@ for (const event of ['error', 'ended']) {
   });
 }
 
+test('natural completion continues in playlist order when the pending manual selection fails', async () => {
+  const [a, c, b] = ['a', 'c', 'b'].map(id => track(id, id));
+  const manual = Promise.withResolvers();
+  const requests = [];
+  const { app, audio } = await createPlayingApp((_count, request) => {
+    requests.push(request.track.id);
+    return request.track.id === 'b' ? manual.promise : streamFor(request);
+  }, { queueType: 'playlist', playlistIndex: 0, current: a, normalQueue: [c, b], normalQueueTracks: [a, c, b] });
+  await app.emit('playbackQueueList', 'click', {
+    target: closestTarget({ playbackPlaylistJump: '2' }, 'data-playback-playlist-jump'),
+  });
+  audio.ended = true;
+  audio.paused = true;
+  await app.emit('music-player', 'ended');
+  await flushAsyncWork();
+  assert.deepEqual(requests, ['a', 'b']);
+  manual.resolve({});
+  await flushAsyncWork();
+  assert.deepEqual(requests, ['a', 'b', 'c']);
+  assert.equal(audio.dataset.trackId, 'c');
+  assert.equal(audio.paused, false);
+});
+
 for (const event of ['error', 'ended']) {
   test(`a pending quality replacement ${event === 'ended' ? 'allows natural advancement' : 'ignores old audio errors'}`, async () => {
     const qualityStream = Promise.withResolvers();
@@ -541,6 +564,26 @@ for (const stateOverrides of [
     assert.deepEqual(app.savedState().normalQueue, []);
   });
 }
+
+test('a refill arriving during a radio stream lookup does not queue the selected song again', async () => {
+  const resolving = Promise.withResolvers();
+  const { app, audio } = await createPlayingApp((_count, request) =>
+    request.track.id === 'b' ? resolving.promise : streamFor(request),
+  {
+    queueType: 'radio', queueSourceKey: 'qq:radio', currentOrigin: 'radio',
+    normalQueue: [], normalQueueTracks: [], radioQueue: [track('b', 'B')],
+  }, { loadHome: () => ({ tracks: [track('b', 'B'), track('c', 'C')] }) });
+  await app.emit('playbackNext', 'click');
+  await flushAsyncWork();
+  assert.equal(app.radioRefillRequests(), 1);
+  assert.equal(audio.dataset.trackId, 'a');
+  resolving.resolve({ url: 'https://example.test/b.mp3' });
+  await flushAsyncWork();
+  assert.equal(audio.dataset.trackId, 'b');
+  await app.emit('playbackNext', 'click');
+  await flushAsyncWork();
+  assert.equal(audio.dataset.trackId, 'c');
+});
 
 test('automatic radio advancement waits for the shared refill after the last candidate fails', async () => {
   const unavailable = Promise.withResolvers();

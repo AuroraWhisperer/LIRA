@@ -299,6 +299,38 @@ test('a committed edit without a dirty notification is recovered and cannot be o
   assert.equal(f.pending.readPending(f.key()), null);
 });
 
+test('a lost song PUT is confirmed only by its owner, even when authorization switches during readback', async (t) => {
+  const f = fixture(t);
+  await f.controller.start();
+  const first = f.key();
+  f.setUpload(async () => {
+    const { account, songs, revision } = f.uploads.at(-1);
+    f.cloud.set(account, { songs, revision });
+    throw Object.assign(new Error(), { code: 'NETWORK_UNAVAILABLE' });
+  });
+  const reads = [], entered = Promise.withResolvers(), release = Promise.withResolvers();
+  f.setPull(async () => {
+    reads.push(f.key());
+    if (reads.length === 1) { entered.resolve(); await release.promise; }
+  });
+  f.edit('Saved before disconnect');
+  await entered.promise;
+  f.setAccount('second', 2);
+  const second = f.key();
+  const switching = f.controller.start();
+  release.resolve();
+  await switching;
+  assert.ok(f.pending.readPending(first));
+  assert.deepEqual(f.names(), ['Cloud second']);
+  f.setAccount('first', 1);
+  await f.controller.start();
+  await f.controller.syncNow();
+  assert.deepEqual(reads, [first, second, first]);
+  assert.deepEqual(f.uploads.map(upload => upload.account), [first]);
+  assert.equal(f.pending.readPending(first), null);
+  assert.ok(f.names().includes('Saved before disconnect'));
+});
+
 test('an older successful upload cannot acknowledge newer edits without a dirty notification', async (t) => {
   const f = fixture(t);
   await f.controller.start();
