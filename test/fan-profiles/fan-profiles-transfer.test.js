@@ -636,6 +636,9 @@ test('restore rejects malformed song totals and dates before changing profiles o
   const before = f.store.exportScope(SCOPE);
   const snapshots = f.run('snapshots');
   const invalid = [
+    ['blank title', (data) => { data.songName = '  '; }],
+    ['non-text title', (data) => { data.songName = 42; }],
+    ['non-text category', (data) => { data.dailyCounts[0].category = 42; }],
     ['negative total', (data) => { data.count = -1; }],
     ['fractional total', (data) => { data.count = 1.5; }],
     ['text total', (data) => { data.count = '2'; }],

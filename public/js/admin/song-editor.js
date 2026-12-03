@@ -1,4 +1,5 @@
 import { showConfirmationDialog } from '../shared/confirmation-dialog.js';
+import { trackUnsavedItem } from '../shared/unsaved-changes.js';
 
 export function createSongEditor({ value, setValue, api, toast, onSaved }) {
   let savedForm = null;
@@ -17,8 +18,10 @@ export function createSongEditor({ value, setValue, api, toast, onSaved }) {
     return JSON.stringify(formFields.map((id) => document.getElementById(id)?.value || ''));
   }
 
+  const hasChanges = () => savedForm !== null && readSongForm() !== savedForm;
+
   async function confirmDiscard() {
-    if (savedForm === null || readSongForm() === savedForm) return true;
+    if (!hasChanges()) return true;
     return showConfirmationDialog({
       variant: 'caution',
       title: '放弃未保存的歌曲修改？',
@@ -31,6 +34,7 @@ export function createSongEditor({ value, setValue, api, toast, onSaved }) {
 
   function init() {
     savedForm = readSongForm();
+    trackUnsavedItem(document.getElementById('songForm'), '歌库歌曲', hasChanges);
     renderSongEditMode();
     document.getElementById('songRequestPrice').addEventListener('input', () => {
       setValue('songPricePreset', '');

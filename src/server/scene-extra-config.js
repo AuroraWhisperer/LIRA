@@ -4,6 +4,7 @@ const { SCENE_EXTRA_COMPONENTS, createSceneExtraDefaults } = require('../../publ
 const { getBackgroundAppearance } = require('../../public/js/shared/background-appearance.js');
 const { validateGiftDisplaySettings } = require('../bilibili/gift/display-settings');
 const { LYRIC_VISUAL_DEFAULTS, normalizeLyricVisualSetting } = require('../../public/js/shared/advanced-lyric-appearance.js');
+const { splitTextIntoCharacters } = require('../shared/utils');
 
 function normalizeSceneExtraConfig(type, config, { sharedSettings = false } = {}) {
   const fields = SCENE_EXTRA_COMPONENTS[type].fields;
@@ -40,7 +41,11 @@ function normalizeSceneExtraConfig(type, config, { sharedSettings = false } = {}
     if (field.type === 'select' && !Object.hasOwn(field.options, value)) throw invalid();
     if (['text', 'textarea'].includes(field.type)) {
       if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(value)) throw invalid();
-      if (!(sharedSettings && field.settingsText) && Array.from(value).length > field.maxLength) throw invalid();
+      if (!(sharedSettings && field.settingsText)) {
+        const byGrapheme = type === 'interactions' && (key === 'interactionOverlayTitle' || key === 'interactionOverlayHint');
+        const characters = byGrapheme ? splitTextIntoCharacters(value) : Array.from(value);
+        if (characters.length > field.maxLength) throw invalid();
+      }
     }
     result[key] = typeof field.default === 'string' ? String(value) : value;
   }

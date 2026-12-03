@@ -2,32 +2,25 @@
 
 import { showFieldError } from '../shared/field-feedback.js';
 import { renderSaveStatus } from '../shared/save-status.js';
+import { trackUnsavedItem } from '../shared/unsaved-changes.js';
 import { openComponentPreview } from './component-preview-dialog.js';
 import { SCENE_EXTRA_COMPONENTS } from '../shared/scene-extra-components.js';
 import { showConfirmationDialog } from '../shared/confirmation-dialog.js';
 import { bindCopyUrl } from '../shared/copy-url.js';
-import { eventBus, Events } from '../shared/event-bus.js';
-import { parseHexColor } from '../shared/color-value.js';
+import { readApiResponse } from '../shared/json-response.js';
+import { BLINDBOX_PREVIEW_SAMPLE, createBlindboxStatsReader } from './blindbox-preview-data.js';
+import { refreshBlindboxPreview, setBlindboxPreviewMode, subscribeBlindboxPreviewSource } from './blindbox-preview-source.js';
+import { applyOverlayTheme } from '../overlays/overlay-theme.js';
+import { hexToRgba } from '../overlays/overlay-utils.js';
 import { formatMoney } from '../shared/display-format.js';
 import { BLINDBOX_STYLES, DEFAULT_BLINDBOX_STYLE, normalizeBlindboxStyle } from '../shared/blindbox-styles.js';
 
 const OVERLAY_FIELDS = ['blindboxOverlayTitle', 'blindboxOverlayTop', 'blindboxWinnersOnly', 'blindboxHeartBoxOnly',
   'blindboxCastleMultiplier', 'blindboxCastlesRemaining', 'blindboxShowCastlesRemaining', 'blindboxShowOpenedSinceCastle'];
-// [row title, [component field key, settings key]]. Shared typography and colors are edited on the song queue page.
+// [row title, [component field key, settings key]]. Font family and colors follow the song queue.
 const APPEARANCE_ROWS = [
-  ['布局', [['compact', 'blindboxCompact'], ['noScroll', 'blindboxAutoPages']]],
+  ['布局', [['compact', 'blindboxCompact'], ['noScroll', 'blindboxAutoPages'], ['themeFontScale', 'themeFontScale']]],
 ];
-
-const SAMPLE_PREVIEW_STATS = Object.freeze({
-  summary: { boxCount: 22, totalCost: 320, totalValue: 2553.5, totalProfit: 2233.5 },
-  heartBoxProgress: { openedSinceCastle: 7 },
-  perUser: [
-    { userName: '心动测试', boxCount: 16, totalProfit: 2153 },
-    { userName: '雾岛听雨', boxCount: 4, totalProfit: 96.5 },
-    { userName: '星川折纸', boxCount: 1, totalProfit: 14 },
-    { userName: '晚风不归', boxCount: 1, totalProfit: -30 },
-  ],
-});
 
 function formatBlindboxAmount(value) {
   const number = Number(value);
@@ -38,14 +31,6 @@ function formatSignedProfit(value) {
   const number = Number(value);
   if (!Number.isFinite(number) || number === 0) return '¥0.00';
   return `${number > 0 ? '+' : '-'}¥${Math.abs(number).toFixed(2)}`;
-}
-
-function resolveBackgroundCss(hex, opacity) {
-  const parsed = parseHexColor(hex || '#181823');
-  const raw = opacity === '' || opacity === null || opacity === undefined ? 0.76 : Number(opacity);
-  const alpha = Number.isFinite(raw) ? Math.max(0, Math.min(1, raw)) : 0.76;
-  if (!parsed) return `rgba(24, 24, 35, ${alpha})`;
-  return `rgba(${parsed.r}, ${parsed.g}, ${parsed.b}, ${(parsed.alpha * alpha).toFixed(3)})`;
 }
 
 function buildBlindboxStyleThumb(createEl, styleId) {
@@ -177,7 +162,14 @@ export function createBlindboxSettings({
           const track = create('span', 'switch-track');
           track.setAttribute('aria-hidden', 'true');
           label.append(input, track, name);
-        } else label.append(name, input);
+        } else {
+          input.min = field.min;
+          input.max = field.max;
+          input.step = field.step;
+          input.value = field.default;
+          input.required = true;
+          label.append(name, input);
+        }
         grid.append(label);
         overlayFields.push([input.id, setting]);
       }
@@ -299,9 +291,9 @@ export function createBlindboxSettings({
     pendingConfigWrite = request;
     try {
       await request;
-      if (pendingConfigWrite === request && textarea.value === submitted) {
-        textarea.dataset.dirty = 'false';
+      if (pendingConfigWrite === request) {
         unsavedAddition = null;
+        if (textarea.value === submitted) textarea.dataset.dirty = 'false';
       }
     } finally {
       if (pendingConfigWrite === request) pendingConfigWrite = null;
@@ -323,6 +315,8 @@ export function createBlindboxSettings({
 
   function init() {
     mountAppearanceFields();
+    trackUnsavedItem(documentRef.getElementById('blindBoxComposer'), '自定义盲盒', () =>
+      ['blindBoxGiftId', 'blindBoxName', 'blindBoxPrice', 'blindBoxOutputs'].some(id => value(id).trim()));
     documentRef.getElementById('blindBoxComposerToggle')?.addEventListener('click', () => {
       const composer = documentRef.getElementById('blindBoxComposer');
       setComposerOpen(Boolean(composer?.hidden));
@@ -351,13 +345,14 @@ export function createBlindboxSettings({
       const textarea = documentRef.getElementById('giftBlindBoxCustomConfigV2');
       const config = readCustomConfig(textarea);
       if (!config) return;
-      // The form already appended this unsaved box to the JSON draft. A retry edits that row.
-      const retry = unsavedAddition?.raw === textarea.value &&
-        (giftId && unsavedAddition.giftId ? giftId === unsavedAddition.giftId : name === unsavedAddition.name);
-      if (retry) config.pop();
+      if (unsavedAddition?.raw === textarea.value) {
+        // A failed save leaves the form editing its last row. While saving, a new box can still be queued.
+        const sameBox = giftId && unsavedAddition.giftId ? giftId === unsavedAddition.giftId : name === unsavedAddition.name;
+        if (!pendingConfigWrite || sameBox) config.pop();
+      }
       config.push({ giftId: giftId || null, name, price, outputs });
       const newRaw = JSON.stringify(config, null, 2);
-      if (retry && newRaw === unsavedAddition.raw && pendingConfigWrite) return;
+      if (pendingConfigWrite && newRaw === textarea.value) return;
       unsavedAddition = { raw: newRaw, giftId, name };
       textarea.value = newRaw;
       await saveCustomConfig(textarea, newRaw);
@@ -422,16 +417,18 @@ export function createBlindboxSettings({
 
     let pendingAppearanceSaves = 0;
     const failedAppearanceFields = new Set();
+    trackUnsavedItem(documentRef.getElementById('blindboxSaveState'), '盲盒统计外观',
+      () => pendingAppearanceSaves || failedAppearanceFields.size);
     const deferredAppearance = new Map();
     let latestThemeSettings = getState()?.getAppState?.()?.settings || {};
     let currentBlindboxStyle = normalizeBlindboxStyle(latestThemeSettings.blindboxStyle);
     const styleButtons = [];
     let liveStats = null;
+    let statsFailed = false;
     let previewMode = 'live';
-    let statsController = null;
-    let statsDebounce = null;
-    let statsDirty = true;
     let statsHeartBoxFilter = null;
+    let stopStats;
+    let stopSource;
 
     const createEl = (tag, className, text) => {
       const node = documentRef.createElement(tag);
@@ -569,20 +566,20 @@ export function createBlindboxSettings({
       const heartBoxOnly = Boolean(heartInput?.checked);
       const compact = Boolean(compactInput?.checked);
 
-      const liveSummary = liveStats?.summary || { boxCount: 0, totalCost: 0, totalValue: 0, totalProfit: 0 };
+      const liveSummary = liveStats?.summary;
       const boxesLabel = documentRef.getElementById('blindboxMetricBoxesLabel');
       if (boxesLabel) boxesLabel.textContent = heartBoxOnly ? '今日心动' : '今日开盒';
       const metricBoxes = documentRef.getElementById('blindboxMetricBoxes');
-      if (metricBoxes) metricBoxes.textContent = `${liveSummary.boxCount || 0} 盒`;
+      if (metricBoxes) metricBoxes.textContent = liveSummary ? `${liveSummary.boxCount} 盒` : '—';
       const metricCost = documentRef.getElementById('blindboxMetricCost');
-      if (metricCost) metricCost.textContent = `¥${formatBlindboxAmount(liveSummary.totalCost)}`;
+      if (metricCost) metricCost.textContent = liveSummary ? `¥${formatBlindboxAmount(liveSummary.totalCost)}` : '—';
       const metricValue = documentRef.getElementById('blindboxMetricValue');
-      if (metricValue) metricValue.textContent = `¥${formatBlindboxAmount(liveSummary.totalValue)}`;
+      if (metricValue) metricValue.textContent = liveSummary ? `¥${formatBlindboxAmount(liveSummary.totalValue)}` : '—';
       const metricProfit = documentRef.getElementById('blindboxMetricProfit');
       if (metricProfit) {
-        metricProfit.textContent = formatSignedProfit(liveSummary.totalProfit);
+        metricProfit.textContent = liveSummary ? formatSignedProfit(liveSummary.totalProfit) : '—';
         if (metricProfit.dataset) {
-          metricProfit.dataset.tone = liveSummary.totalProfit > 0 ? 'up' : liveSummary.totalProfit < 0 ? 'down' : 'flat';
+          metricProfit.dataset.tone = liveSummary?.totalProfit > 0 ? 'up' : liveSummary?.totalProfit < 0 ? 'down' : 'flat';
         }
       }
 
@@ -599,22 +596,22 @@ export function createBlindboxSettings({
         const tags = [describeTopLimit(topN)];
         if (winnersOnly) tags.push('仅盈利');
         if (heartBoxOnly) tags.push('心动盲盒');
+        if (statsFailed && previewMode === 'sample') tags.push(liveStats ? '今日统计刷新失败' : '今日统计暂时不可用');
         previewMeta.textContent = tags.join(' · ');
       }
       const liveDot = documentRef.getElementById('blindboxLiveDot');
       if (liveDot?.dataset) {
-        liveDot.dataset.state = previewMode === 'sample' ? 'sample' : (liveSummary.boxCount > 0 ? 'live' : 'idle');
+        liveDot.dataset.state = previewMode === 'sample' ? 'sample' : (liveSummary?.boxCount > 0 ? 'live' : 'idle');
       }
 
       const canvas = documentRef.getElementById('blindboxPreviewCanvas');
       if (!canvas || typeof canvas.replaceChildren !== 'function') return;
 
-      const source = previewMode === 'sample' ? SAMPLE_PREVIEW_STATS : (liveStats || { summary: liveSummary, perUser: [], heartBoxProgress: null });
-      const summary = source.summary || { boxCount: 0, totalCost: 0, totalValue: 0, totalProfit: 0 };
-      let users = !summaryOnly && Array.isArray(source.perUser) ? [...source.perUser] : [];
-      if (winnersOnly) users = users.filter(user => user.totalProfit > 0);
-      if (topN > 0) users = users.slice(0, topN);
-      const visibleUsers = summaryOnly ? [] : users.slice(0, 5);
+      const source = previewMode === 'sample' ? BLINDBOX_PREVIEW_SAMPLE : liveStats;
+      const summary = source?.summary || {};
+      let visibleUsers = !summaryOnly && Array.isArray(source?.perUser) ? source.perUser : [];
+      if (winnersOnly) visibleUsers = visibleUsers.filter(user => user.totalProfit > 0);
+      if (topN > 0) visibleUsers = visibleUsers.slice(0, topN);
 
       const heartParts = [];
       if (heartBoxOnly) {
@@ -630,7 +627,7 @@ export function createBlindboxSettings({
           span.append(createText('还有 '), createEl('strong', '', String(remaining)), createText(' 个堡'));
           heartParts.push(span);
         }
-        const opened = source.heartBoxProgress?.openedSinceCastle;
+        const opened = source?.heartBoxProgress?.openedSinceCastle;
         if (showOpenedInput?.checked && Number.isSafeInteger(opened) && opened >= 0) {
           const span = createEl('span');
           span.append(createText('已开 '), createEl('strong', '', String(opened)), createText(' 个盲盒'));
@@ -649,27 +646,20 @@ export function createBlindboxSettings({
         panel.dataset.hasHeart = String(heartParts.length > 0);
       }
       if (panel.style?.setProperty) {
-        const rawOpacity = latestThemeSettings.themeOpacity;
-        const opacityNum = rawOpacity === '' || rawOpacity === null || rawOpacity === undefined ? 0.76 : Number(rawOpacity);
-        const clampedOpacity = Number.isFinite(opacityNum) ? Math.max(0, Math.min(1, opacityNum)) : 0.76;
-        panel.style.setProperty('--overlay-opacity', String(clampedOpacity));
-        panel.style.setProperty('--overlay-text', latestThemeSettings.themeText || '#fff7fb');
-        panel.style.setProperty('--overlay-primary', latestThemeSettings.themePrimary || '#ff6f91');
-        panel.style.setProperty('--overlay-accent', latestThemeSettings.themeAccent || '#21b6a8');
-        panel.style.setProperty('--overlay-radius', `${Math.min(20, Math.max(0, Number(latestThemeSettings.themeRadius ?? 8)))}px`);
-        panel.style.setProperty('--overlay-font-weight', String(latestThemeSettings.overlayFontWeight || '800'));
-        if (latestThemeSettings.overlayFontFamily) {
-          panel.style.setProperty('--overlay-font-family', `${latestThemeSettings.overlayFontFamily}, var(--font-ui)`);
-        }
+        const scale = documentRef.getElementById('blindboxAppearance-themeFontScale');
+        applyOverlayTheme(panel, panel, latestThemeSettings, {
+          fontScale: () => scale?.value && scale.checkValidity() ? scale.value : latestThemeSettings.themeFontScale || '1',
+        });
         if (currentBlindboxStyle === DEFAULT_BLINDBOX_STYLE) {
-          panel.style.backgroundColor = resolveBackgroundCss(latestThemeSettings.themeBackground, latestThemeSettings.themeOpacity);
+          panel.style.backgroundColor = hexToRgba(latestThemeSettings.themeBackground, latestThemeSettings.themeOpacity ?? 0.76);
+          if (panel.classList.contains('has-backdrop-blur')) panel.style.backdropFilter = 'blur(var(--overlay-blur))';
         }
       }
 
       const header = createEl('header', 'overlay-header blindbox-header');
       header.append(createEl('div', 'overlay-title', title));
       const summaryEl = createEl('div', 'blindbox-summary');
-      if (summaryOnly || summary.boxCount > 0) {
+      if (source?.summary && (summaryOnly || summary.boxCount > 0)) {
         const metaEl = createEl('div', 'blindbox-summary-meta');
         const boxesSpan = createEl('span', 'summary-boxes');
         boxesSpan.append(createEl('span', 'stat-value', String(summary.boxCount)), createText(' 盒'));
@@ -686,6 +676,13 @@ export function createBlindboxSettings({
           `${summary.totalProfit >= 0 ? '+' : '-'}¥${formatBlindboxAmount(Math.abs(summary.totalProfit))}`));
         summaryEl.append(metaEl, totalEl);
       }
+      if (!source?.summary || previewMode === 'live' && statsFailed) {
+        const status = createEl('div', 'blindbox-empty');
+        status.append(createEl('span', 'empty-text', !source?.summary
+          ? (statsFailed ? '统计暂时不可用' : '等待统计同步') : '刷新失败，显示上次统计'));
+        status.setAttribute?.('role', 'status');
+        summaryEl.append(status);
+      }
       header.append(summaryEl);
       panel.append(header);
 
@@ -699,7 +696,7 @@ export function createBlindboxSettings({
 
       const content = createEl('div', 'overlay-content blindbox-content');
       const leaderboard = createEl('div', 'blindbox-leaderboard');
-      if (!summaryOnly) {
+      if (!summaryOnly && source?.summary) {
         if (visibleUsers.length === 0) {
           const emptyText = summary.boxCount > 0
             ? (winnersOnly ? '暂无盈利观众' : '暂无上榜观众')
@@ -744,38 +741,26 @@ export function createBlindboxSettings({
       return !documentRef.hidden && Boolean(page?.classList?.contains('active')) && Boolean(panel) && !panel.hidden;
     };
 
-    const refreshLiveStats = async ({ force = false } = {}) => {
-      if (typeof fetch !== 'function') return;
-      if (!force && !isPanelVisible()) { statsDirty = true; return; }
+    const statsReader = createBlindboxStatsReader(async (heartOnly, signal) => {
+      const query = new URLSearchParams({ top: '-1', includeRecords: '0' });
+      if (heartOnly) query.set('boxName', '心动盲盒');
+      const response = await fetch(`/api/gifts/blind-box-stats?${query}`, { signal });
+      return (await readApiResponse(response, '盲盒统计暂时不可用')).data;
+    });
+    const refreshBtn = documentRef.getElementById('blindboxStatsRefresh');
+    const syncStatsFilter = () => {
+      if (!stopSource) return;
       const heartOnly = Boolean(documentRef.getElementById('blindboxHeartBoxOnly')?.checked);
-      if (!force && !statsDirty && statsHeartBoxFilter === heartOnly) return;
-      statsDirty = false;
+      if (statsHeartBoxFilter === heartOnly) return;
+      stopStats?.();
       statsHeartBoxFilter = heartOnly;
-      statsController?.abort();
-      const controller = typeof AbortController === 'function' ? new AbortController() : null;
-      statsController = controller;
-      const refreshBtn = documentRef.getElementById('blindboxStatsRefresh');
-      refreshBtn?.classList?.add('is-loading');
-      try {
-        const query = new URLSearchParams({ top: '-1', includeRecords: '0' });
-        if (heartOnly) query.set('boxName', '心动盲盒');
-        const response = await fetch(`/api/gifts/blind-box-stats?${query}`, controller ? { signal: controller.signal } : undefined);
-        const payload = await response.json();
-        if (statsController !== controller) return;
-        if (payload?.ok && payload.data) {
-          liveStats = payload.data;
-          renderPreviewAndMetrics();
-        }
-      } catch (error) {
-        if (error?.name !== 'AbortError') {
-          statsDirty = true;
-        }
-      } finally {
-        if (statsController === controller) {
-          statsController = null;
-          refreshBtn?.classList?.remove('is-loading');
-        }
-      }
+      stopStats = statsReader.subscribe(heartOnly, (value, loading, failed) => {
+        refreshBtn?.classList?.toggle('is-loading', loading);
+        if (liveStats === value && statsFailed === failed) return;
+        liveStats = value;
+        statsFailed = failed;
+        renderPreviewAndMetrics();
+      });
     };
 
     const commitField = (element, setting) => {
@@ -784,7 +769,7 @@ export function createBlindboxSettings({
       updateHeartBoxSettings();
       syncPresetStates();
       renderPreviewAndMetrics();
-      if (setting === 'blindboxHeartBoxOnly') void refreshLiveStats({ force: isPanelVisible() });
+      if (setting === 'blindboxHeartBoxOnly') syncStatsFilter();
       if (!element.checkValidity()) { element.reportValidity(); return; }
       trackAppearanceSave(setting, { [setting]: element.type === 'checkbox' ? String(element.checked) : element.value.trim() });
     };
@@ -805,6 +790,7 @@ export function createBlindboxSettings({
         if (!deferredAppearance.has(setting)) return;
         setAppearanceValue(element, deferredAppearance.get(setting));
         deferredAppearance.delete(setting);
+        if (setting === 'blindboxHeartBoxOnly') syncStatsFilter();
         updateHeartBoxSettings();
         syncPresetStates();
         renderPreviewAndMetrics();
@@ -846,16 +832,9 @@ export function createBlindboxSettings({
     documentRef.getElementById('blindboxCastlesDec')?.addEventListener('click', () => stepCastles(-1));
     documentRef.getElementById('blindboxCastlesInc')?.addEventListener('click', () => stepCastles(1));
 
-    for (const button of documentRef.querySelectorAll?.('[data-blindbox-preview-mode]') || []) {
-      button.addEventListener('click', () => {
-        previewMode = button.dataset?.blindboxPreviewMode === 'sample' ? 'sample' : 'live';
-        for (const peer of documentRef.querySelectorAll?.('[data-blindbox-preview-mode]') || []) {
-          const active = peer === button;
-          peer.classList?.toggle('is-active', active);
-          peer.setAttribute?.('aria-pressed', String(active));
-        }
-        renderPreviewAndMetrics();
-      });
+    const modeButtons = documentRef.querySelectorAll?.('[data-blindbox-preview-mode]') || [];
+    for (const button of modeButtons) {
+      button.addEventListener('click', () => setBlindboxPreviewMode(button.dataset.blindboxPreviewMode));
     }
 
     for (const button of documentRef.querySelectorAll?.('[data-blindbox-backdrop]') || []) {
@@ -871,9 +850,7 @@ export function createBlindboxSettings({
       });
     }
 
-    documentRef.getElementById('blindboxStatsRefresh')?.addEventListener('click', () => {
-      void refreshLiveStats({ force: true });
-    });
+    refreshBtn?.addEventListener('click', refreshBlindboxPreview);
 
     bindCopyUrl(documentRef.getElementById('blindboxOverlayUrl'), { onCopied: () => toast('盲盒浏览器源地址已复制') });
 
@@ -902,54 +879,61 @@ export function createBlindboxSettings({
       syncPresetStates();
       syncThemeSummary(settings);
       renderPreviewAndMetrics();
-      const heartOnly = Boolean(documentRef.getElementById('blindboxHeartBoxOnly')?.checked);
-      if (statsHeartBoxFilter !== null && statsHeartBoxFilter !== heartOnly) {
-        void refreshLiveStats();
-      }
+      syncStatsFilter();
     };
     receiveAppearance(getState()?.getAppState?.()?.settings);
     documentRef.defaultView?.addEventListener('app:settings-state', event => receiveAppearance(event.detail));
 
     if (typeof MutationObserver === 'function' && typeof fetch === 'function') {
+      const stopReading = () => {
+        stopStats?.(); stopStats = null;
+        stopSource?.(); stopSource = null;
+        statsHeartBoxFilter = null;
+        liveStats = null;
+        statsFailed = false;
+        refreshBtn?.classList?.remove('is-loading');
+        renderPreviewAndMetrics();
+      };
       const syncVisibility = () => {
         if (!isPanelVisible()) {
-          clearTimeout(statsDebounce);
-          statsDebounce = null;
-          statsController?.abort();
-          statsController = null;
-          statsDirty = true;
-          return;
+          if (stopSource) stopReading();
+        } else if (!stopSource) {
+          stopSource = subscribeBlindboxPreviewSource(source => {
+            if (previewMode !== source.mode) {
+              previewMode = source.mode;
+              for (const button of modeButtons) {
+                const active = button.dataset.blindboxPreviewMode === previewMode;
+                button.classList.toggle('is-active', active);
+                button.setAttribute('aria-pressed', String(active));
+              }
+              renderPreviewAndMetrics();
+            }
+            statsReader.update(source);
+          }, { metrics: true });
+          syncStatsFilter();
         }
-        void refreshLiveStats();
       };
       const observer = new MutationObserver(syncVisibility);
       const panel = documentRef.getElementById('giftBlindboxFeature');
       const page = documentRef.getElementById('liveComponentsPage');
       if (panel) observer.observe(panel, { attributes: true, attributeFilter: ['hidden'] });
       if (page) observer.observe(page, { attributes: true, attributeFilter: ['class'] });
-      const unsubscribeGift = eventBus.on(Events.GIFT_RECEIVED, () => {
-        statsDirty = true;
-        if (!isPanelVisible()) return;
-        if (statsDebounce === null) {
-          statsDebounce = setTimeout(() => {
-            statsDebounce = null;
-            void refreshLiveStats();
-          }, 500);
-        }
-      });
       documentRef.addEventListener?.('visibilitychange', syncVisibility);
       documentRef.defaultView?.addEventListener('pagehide', () => {
-        clearTimeout(statsDebounce);
-        statsDebounce = null;
-        statsController?.abort();
+        stopReading();
         observer.disconnect();
-        unsubscribeGift();
         documentRef.removeEventListener?.('visibilitychange', syncVisibility);
       }, { once: true });
       syncVisibility();
     }
 
     const customConfig = documentRef.getElementById('giftBlindBoxCustomConfigV2');
+    trackUnsavedItem(customConfig, '自定义盲盒 JSON', () => {
+      if (customConfig.dataset.dirty !== 'true') return false;
+      const saved = getState()?.getAppState?.()?.settings?.giftBlindBoxCustomConfigV2;
+      try { return JSON.stringify(JSON.parse(customConfig.value || '[]')) !== JSON.stringify(JSON.parse(saved || '[]')); }
+      catch { return customConfig.value !== saved; }
+    });
     customConfig.dataset.preserveDirty = 'true';
     customConfig.addEventListener('input', () => {
       customConfig.dataset.dirty = 'true';

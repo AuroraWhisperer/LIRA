@@ -4,6 +4,7 @@ const crypto = require('node:crypto');
 const { MAX_SCENE_BYTES, normalizeSceneId } = require('../scenes/scene-contract');
 const { SCENE_TYPES, SHARED_SCENE_TYPES } = require('../shared/scene-component-types');
 const { normalizeStyleParameters } = require('../shared/component-style-parameters');
+const { normalizeClockPreviewParameters } = require('../../public/js/shared/clock-settings.js');
 const { DANMAKU_STYLE_OPTIONS } = require('../shared/danmaku-style-options');
 
 const PREVIEW_SESSION_TYPES = Object.freeze([...SHARED_SCENE_TYPES, 'canvas']);
@@ -41,6 +42,7 @@ function createComponentPreviewSessions({ now = Date.now, getOwner = () => null 
   const owner = () => JSON.stringify(getOwner());
 
   const isAttached = session => Boolean(session.attachmentId && !session.detached && now() - session.browserTouched < 30000);
+  const attachmentChanged = (session, known) => session.component === 'canvas' && typeof known === 'boolean' && known !== isAttached(session);
   const desktopState = session => ({ commands: session.commands, closed: session.closed === true,
     ...(session.component === 'canvas' ? { attached: isAttached(session) } : {}) });
 
@@ -82,7 +84,7 @@ function createComponentPreviewSessions({ now = Date.now, getOwner = () => null 
     const action = side === 'browser' ? 'read' : 'exchange';
     const keys = side === 'browser'
       ? ['action', 'id', 'token', 'attachmentId', 'focusId', 'stateRevision', 'displayRevision', 'ack']
-      : ['action', 'id', 'ack', 'incremental'];
+      : ['action', 'id', 'ack', 'incremental', 'knownAttached'];
     if (!Array.isArray(entries) || !entries.length || entries.length > PREVIEW_SESSION_TYPES.length
       || entries.some(entry => !record(entry) || entry.action !== action || Object.keys(entry).some(key => !keys.includes(key)))
       || new Set(entries.map(entry => entry.id)).size !== entries.length) fail(400, '预览批量等待参数无效。');
@@ -114,7 +116,7 @@ function createComponentPreviewSessions({ now = Date.now, getOwner = () => null 
     const initial = read();
     const idle = initial.updates.every((update, index) => side === 'browser'
       ? !Object.hasOwn(update, 'state') && !Object.hasOwn(update, 'display') && update.ack === entries[index].ack && !update.focus
-      : !update.commands.length && !update.closed);
+      : !update.commands.length && !update.closed && !attachmentChanged(targets[index], entries[index].knownAttached));
     return waitMs && idle ? waitFor(targets, side, waitMs, signal, read) : initial;
   }
 
@@ -268,7 +270,7 @@ function createComponentPreviewSessions({ now = Date.now, getOwner = () => null 
     return { id, token, draftKey };
   }
 
-  function exchange({ id, state, display, ack, incremental = false, waitMs = 0 }, { signal } = {}) {
+  function exchange({ id, state, display, ack, knownAttached, incremental = false, waitMs = 0 }, { signal } = {}) {
     checkWait(waitMs);
     const session = get(id);
     const hasState = state !== undefined || incremental !== true;
@@ -294,7 +296,7 @@ function createComponentPreviewSessions({ now = Date.now, getOwner = () => null 
       const current = get(id);
       return copy({ ...desktopState(current), ...(waitMs ? { waitMs } : {}) });
     };
-    return waitMs && !session.commands.length && !session.closed
+    return waitMs && !session.commands.length && !session.closed && !attachmentChanged(session, knownAttached)
       ? waitFor([session], 'desktop', waitMs, signal, read) : read();
   }
 
@@ -363,7 +365,7 @@ function createComponentPreviewSessions({ now = Date.now, getOwner = () => null 
       return { ...publicState(session, { stateRevision, displayRevision }), ...(waitMs ? { waitMs } : {}) };
     }
     if (!['edit', 'save', 'discard'].includes(action)
-      && !(session.component === 'canvas' && ['publish', 'source', 'preset', 'favorite'].includes(action))
+      && !(session.component === 'canvas' && ['publish', 'source', 'preset', 'favorite', 'blindbox-mode', 'now-playing-mode'].includes(action))
       && !(session.component === 'overtime' && action === 'control')) fail(400, '不支持的预览操作。');
     if (commandId !== undefined) {
       if (!Number.isSafeInteger(commandId) || commandId < 1) fail(400, '预览操作编号无效。');
@@ -381,6 +383,10 @@ function createComponentPreviewSessions({ now = Date.now, getOwner = () => null 
       fail(400, '预览参数无效。');
     }
     if (action === 'edit') checkConfig(change, session.component);
+    if (action === 'blindbox-mode' || action === 'now-playing-mode') {
+      if (!attachmentId) fail(409, '请先连接画布编辑器。');
+      if (!['live', 'sample'].includes(change)) fail(400, action === 'blindbox-mode' ? '盲盒预览模式无效。' : '歌曲信息预览模式无效。');
+    }
     if (action === 'favorite' && (!record(change) || Object.keys(change).some(key => !['style', 'favorite'].includes(key))
       || typeof change.style !== 'string' || !Object.hasOwn(DANMAKU_STYLE_OPTIONS, change.style) || typeof change.favorite !== 'boolean')) {
       fail(400, '收藏样式无效。');
@@ -405,7 +411,8 @@ function createComponentPreviewSessions({ now = Date.now, getOwner = () => null 
       }
     }
     if (action === 'edit' && Object.hasOwn(change, 'styleParameters')) {
-      change = { ...change, styleParameters: normalizeStyleParameters(session.component, change.styleParameters) };
+      change = { ...change, styleParameters: session.component === 'clock'
+        ? normalizeClockPreviewParameters(change.styleParameters) : normalizeStyleParameters(session.component, change.styleParameters) };
     }
     if (action === 'preset' && (!Array.isArray(session.state.presets) || !record(change)
       || (['select', 'delete'].includes(change.action) ? Object.keys(change).some(key => !['action', 'id'].includes(key))
@@ -420,7 +427,7 @@ function createComponentPreviewSessions({ now = Date.now, getOwner = () => null 
       change = { itemId: normalizeSceneId(change.itemId) };
     }
     const sequence = ++session.sequence;
-    session.commands.push({ sequence, action, ...(['edit', 'preset', 'control', 'favorite'].includes(action) ? { change: copy(change) } : {}),
+    session.commands.push({ sequence, action, ...(['edit', 'preset', 'control', 'favorite', 'blindbox-mode', 'now-playing-mode'].includes(action) ? { change: copy(change) } : {}),
       ...(action === 'source' && change ? { change } : {}),
       ...(baseDocument === undefined ? {} : { baseDocument: copy(baseDocument) }),
       ...(baseItemIds === undefined ? {} : { baseItemIds: [...baseItemIds] }) });
@@ -440,7 +447,17 @@ function createComponentPreviewSessions({ now = Date.now, getOwner = () => null 
     if (!session.state.loaded) fail(409, '配置尚未读取，请稍后重试。');
   }
 
-  return { open, exchange, browser, link, resolveLink, focus, authorizeCanvasMedia,
+  function authorizeBlindboxStats(body, token) {
+    authorizeCanvasMedia(body, token);
+    const session = get(body.id);
+    const source = session.display?.previewData?.blindbox;
+    if (source?.mode !== 'live' || !Number.isSafeInteger(body.epoch) || source.epoch !== body.epoch
+      || !session.state.draft.document?.items?.some(item => item.type === 'blindbox' && item.visible)) {
+      fail(409, '盲盒预览来源已变化。');
+    }
+  }
+
+  return { open, exchange, browser, link, resolveLink, focus, authorizeCanvasMedia, authorizeBlindboxStats,
     readBatch: (input, options) => batch(input, 'browser', options),
     exchangeBatch: (input, options) => batch(input, 'desktop', options),
     visitAssetReferences(visit) {

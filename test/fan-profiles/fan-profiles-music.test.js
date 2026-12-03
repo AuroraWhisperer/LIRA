@@ -78,30 +78,45 @@ test('ordinary danmaku requests archive library and non-library songs through th
   assert.equal(f.detail(profile.id).songs.length, 2, 'accepted requests are durably grouped without reopening the profile page');
 });
 
-test('full fan backup restores library credits on either side of the manual 300-unit limit', t => {
-  const f = fanFixture(t, { allDatabases: true });
-  const profile = f.create();
-  const settingsStore = createSettingsStore(f.db.songDb);
-  settingsStore.setSetting('userCooldownSeconds', '0');
-  const services = createDomainServices({ db: f.db, settingsStore, getFanScope: () => SCOPE });
-  const credits = ['🎵'.repeat(150), '🎵'.repeat(150) + '甲'];
-  for (const artist of credits) {
-    const name = `合唱${artist.length}`;
-    services.songs.save({ name, artist, categoryName: '合唱' });
-    const result = services.messages.handleDanmaku({ message: `点歌 ${name}`, userName: '听众',
-      uid: IDENTITY.value, identityType: 'uid', fanScope: SCOPE, messageTimestamp: NOW });
-    assert.equal(result.accepted, true);
-  }
-  const backup = JSON.parse(JSON.stringify(f.run('backup')));
-  f.run('delete', { id: profile.id, confirm: true, suppress: false });
-  f.run('restore', { backup, ...f.run('preview-restore', { backup }), conflicts: 'replace' });
-  const songs = f.detail(profile.id).songs;
-  assert.equal(songs.length, 2);
-  for (const artist of credits)
-    assert.equal(songs.find(record => record.data.artist === artist)?.data.count, 1);
-  assert.equal(f.record(profile.id, 'song', { songName: '手动补记', artist: credits[0] }).data.artist, credits[0]);
-  assert.throws(() => f.record(profile.id, 'song', { songName: '手动补记', artist: credits[1] }));
-});
+for (const [field, manualField] of [['name', 'songName'], ['artist', 'artist'], ['categoryName', 'category']]) {
+  test(`full fan backup restores library ${field} on either side of the manual 300-unit limit`, t => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse(NOW) });
+    const f = fanFixture(t, { allDatabases: true });
+    const profile = f.create();
+    const settingsStore = createSettingsStore(f.db.songDb);
+    settingsStore.setSetting('userCooldownSeconds', '0');
+    const services = createDomainServices({ db: f.db, settingsStore, getFanScope: () => SCOPE });
+    const library = [300, 301].map(length => {
+      const query = `合唱${length}`;
+      const value = (query + '🎵'.repeat(147)).padEnd(length, '甲');
+      const song = { name: query, artist: '歌手', categoryName: '合唱', [field]: value };
+      services.songs.save(song);
+      const result = services.messages.handleDanmaku({ message: `点歌 ${query}`, userName: '听众',
+        uid: IDENTITY.value, identityType: 'uid', fanScope: SCOPE, messageTimestamp: NOW });
+      assert.equal(result.accepted, true);
+      return song;
+    });
+    const backup = JSON.parse(JSON.stringify(f.run('backup')));
+    const target = fanFixture(t);
+    target.run('restore', { backup, ...target.run('preview-restore', { backup }), conflicts: 'replace' });
+    const snapshotId = f.store.snapshot(SCOPE, backup, NOW);
+    f.run('delete', { id: profile.id, confirm: true, suppress: false });
+    f.run('restore-snapshot', { snapshotId, ...f.run('preview-snapshot', { snapshotId }), confirm: true });
+    for (const restored of [target, f]) {
+      const songs = restored.detail(profile.id).songs;
+      assert.equal(songs.length, 2);
+      for (const song of library) {
+        const data = songs.find(record => record.data.songName === song.name && record.data.artist === song.artist)?.data;
+        assert.equal(data?.count, 1);
+        assert.equal(data.dailyCounts[0].category, song.categoryName);
+      }
+    }
+    const manual = song => f.record(profile.id, 'song', { songName: '手动补记', [manualField]: song[field] });
+    const accepted = manual(library[0]).data;
+    assert.equal(field === 'categoryName' ? accepted.dailyCounts[0].category : accepted[manualField], library[0][field]);
+    assert.throws(() => manual(library[1]));
+  });
+}
 
 test('song category statistics count arbitrary valid names as ordinary keys', (t) => {
   const f = fanFixture(t);

@@ -58,7 +58,7 @@
 
 外观桥不接受路径、CSS 或 URL，外部工具页面无写入权限（新打开工具通过 HTML 获取只读主题）。资源快照的 `revision`、状态及错误语义见 [更新文档](update.md)「客户端资源检查」。
 
-取色专用预加载脚本不向页面暴露主桌面桥。内部 `screen-color-picker:image`（主进程 → 临时窗口）仅发送本屏内存 PNG data URL；`screen-color-picker:reply`（临时窗口 → 主进程）发送 `{type:'ready'}`、`{type:'cancel'}` 或 `{type:'pick',x,y}`（归一化坐标，有限数且 `0 ≤ x,y < 1`）。主进程仅接受当前操作已登记窗口的 `mainFrame` 与精确本地页面 URL，依据内存图像计算 HEX，主桌面页面无法获取截图。临时窗口生命周期见 [windows.md](windows.md#5-全屏取色窗口)。
+取色专用预加载脚本不向页面暴露主桌面桥。内部 `screen-color-picker:image`（主进程 → 临时窗口）仅发送本屏内存 PNG data URL；`screen-color-picker:reply`（临时窗口 → 主进程）发送 `{type:'ready'}`、`{type:'cancel'}` 或 `{type:'pick',x,y}`（预览所选截图像素的中心归一化坐标，有限数且 `0 ≤ x,y < 1`）。主进程仅接受当前操作已登记窗口的 `mainFrame` 与精确本地页面 URL，依据内存图像计算 HEX，主桌面页面无法获取截图。临时窗口生命周期见 [windows.md](windows.md#5-全屏取色窗口)。
 
 ### 2.2 musicAPI 与 bilibiliAuth
 

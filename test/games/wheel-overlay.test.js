@@ -49,7 +49,9 @@ test('wheel module entry binds its controls without relying on classic-script gl
       constructor() {
         sockets.push(this);
       }
-      addEventListener() {}
+      addEventListener(type, handler) {
+        if (type === 'open') queueMicrotask(() => handler({ timeStamp: 0 }));
+      }
     },
     fetch: async (url) => {
       requests.push(url);
@@ -89,7 +91,7 @@ test('wheel retains unchanged segments while refreshing appearance, spins and cl
     querySelectorAll(selector) {
       return byId('wheelSegments').children.filter(element => selector !== '.wheel-label' || element.tag === 'text');
     } };
-  const context = vm.createContext({ document, URLSearchParams,
+  const context = vm.createContext({ document, URLSearchParams, location: new URL('http://localhost/wheel'),
     window: { matchMedia: () => ({ matches: false }), setTimeout(callback) { timers.push(callback); } },
     state: { entries: [{ label: 'A', weight: 1 }, { label: 'B', weight: 2 }], spin: null, lastResult: null } });
   const evaluate = await loadModuleScope(path.join(PUBLIC_DIR, 'js/overlays/wheel.js'), context);

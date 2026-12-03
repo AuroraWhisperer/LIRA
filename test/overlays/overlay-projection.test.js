@@ -89,6 +89,9 @@ const state = {
     giftDisplayConfig: secret,
     heartBoxCollectionShowRewards: 'false',
     heartBoxCollectionBackgroundStyle: 'lavender',
+    giftWishRibbonDecorationStyle: 'sakura',
+    wheelTextColor: '#ffebae',
+    gameOpacity: '0.75',
     unknown: secret,
   },
   queue: {
@@ -146,7 +149,9 @@ test('every scope receives only its own snapshot fields and unknown principals f
     overtime: ['overtime'],
     'gift-effects': ['settings'],
     'gift-feed': ['gifts'],
-    'gift-wishes': ['gifts'],
+    'gift-wishes': ['gifts', 'settings'],
+    games: ['settings'],
+    wheel: ['settings'],
     'heart-box-collection': ['gifts', 'settings'],
     'gift-sprint': ['giftSprint'],
     lyrics: ['settings', 'lyricState', 'lyricTimeline'],
@@ -166,6 +171,9 @@ test('every scope receives only its own snapshot fields and unknown principals f
     assert.deepEqual(projectOverlayResponse(scope, '/api/state', state), result.state);
     assert.equal(result.state.settings?.heartBoxCollectionShowRewards, scope === 'heart-box-collection' ? 'false' : undefined);
     assert.equal(result.state.settings?.heartBoxCollectionBackgroundStyle, scope === 'heart-box-collection' ? 'lavender' : undefined);
+    assert.equal(result.state.settings?.giftWishRibbonDecorationStyle, scope === 'gift-wishes' ? 'sakura' : undefined);
+    assert.equal(result.state.settings?.wheelTextColor, scope === 'wheel' ? '#ffebae' : undefined);
+    assert.equal(result.state.settings?.gameOpacity, scope === 'games' ? '0.75' : undefined);
     if (scope === 'queue') {
       assert.equal(result.state.queue.current.is_live, true);
       assert.equal(result.state.queue.requestResult.id, 'request');
@@ -365,7 +373,7 @@ test('game HTTP and WS projections hide unrevealed answers independently of the 
     projectWebSocketPayload({ type: 'overlay', scope: 'games' }, { type: 'game:update', session }).session,
     result,
   );
-  assert.deepEqual(projectOverlayState('games', { games: session }), { games: result });
+  assert.deepEqual(projectOverlayState('games', { games: session }), { games: result, settings: {} });
   session.state.answerRevealed = true;
   session.state.revealedAnswer = '向日葵';
   assert.equal(projectOverlayResponse('games', '/api/games/session', session).state.revealedAnswer, '向日葵');

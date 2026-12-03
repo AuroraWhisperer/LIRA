@@ -48,15 +48,24 @@ export async function readComponentPreviewLink(location, signal) {
       throw error;
     }
     const { links } = entry;
-    try {
-      // Only recovery identifiers are retained, never preview credentials.
-      window.sessionStorage.setItem(cacheKey, JSON.stringify(links.map(({ component, draftKey }) => ({ component, draftKey }))));
-    } catch {
-      console.warn('无法缓存画布恢复标识；请在关闭客户端前保存修改。');
+    const recoveryLinks = links.map(({ component, draftKey }) => ({ component, draftKey }));
+    const canvas = recoveryLinks.find(link => link.component === 'canvas');
+    function cacheRecoveryLinks() {
+      try {
+        window.sessionStorage.setItem(cacheKey, JSON.stringify(recoveryLinks));
+      } catch {
+        console.warn('无法缓存画布恢复标识；请在关闭客户端前保存修改。');
+      }
+    }
+    cacheRecoveryLinks();
+    function rememberCanvasDraftKey(draftKey) {
+      if (!canvas || canvas.draftKey === draftKey || !/^[a-f0-9]{64}$/.test(draftKey)) return;
+      canvas.draftKey = draftKey;
+      cacheRecoveryLinks();
     }
     const size = query.get('size');
     const [width, height] = (size || '').split('x').map(Number);
-    return { links, selectedId: selectedId || entry.selectedId || null,
+    return { links, rememberCanvasDraftKey, selectedId: selectedId || entry.selectedId || null,
       selectedSize: size ? { width, height } : entry.selectedSize || null,
       ...(entry.selectedItemId === undefined ? {} : { selectedItemId: entry.selectedItemId }) };
   }

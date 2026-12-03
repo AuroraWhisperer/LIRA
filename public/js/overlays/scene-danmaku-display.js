@@ -1,5 +1,15 @@
 import { supportsDanmakuSuperchat } from '../shared/danmaku-style-options.js';
 import { applyRoomGuardState } from '../shared/bilibili-guard-icons.js';
+import { GUARD_LABELS } from '../shared/bilibili-guard-labels.js';
+
+function giftMessage({ giftName, giftCount, giftGuardLevel, guardAction }) {
+  if ([1, 2, 3].includes(giftGuardLevel) && (guardAction === 'open' || guardAction === 'renew')) {
+    const action = guardAction === 'open' ? '开通' : '续费';
+    const quantity = giftCount > 1 ? ` × ${giftCount}` : '';
+    return `${action}了${GUARD_LABELS[giftGuardLevel]}${quantity}`;
+  }
+  return `送出 ${giftName} × ${giftCount}`;
+}
 
 export function createSceneDanmakuDisplay({ clear, append, remove = () => {}, status, getStyle, room = () => {}, showWelcomeMessages = () => true }) {
   let epoch = null;
@@ -37,7 +47,7 @@ export function createSceneDanmakuDisplay({ clear, append, remove = () => {}, st
       const sentAt = typeof event.timestamp === 'string' || typeof event.timestamp === 'number'
         ? new Date(event.timestamp).getTime() : NaN;
       append({ ...event, id: `scene-event-${++sequence}`, kind: event.type, timestamp: sentAt > 0 ? sentAt : Date.now(),
-        message: event.type === 'gift' ? `送出 ${event.giftName} × ${event.giftCount}` : event.message });
+        message: event.type === 'gift' ? giftMessage(event) : event.message });
     }
   }
   return { update };

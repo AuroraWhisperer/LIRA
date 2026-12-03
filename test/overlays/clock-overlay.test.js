@@ -244,6 +244,14 @@ test('clock card keeps custom text that matches another style default', async ()
   assert.equal(module.usesDefaultClockLabel('timeline-horizontal', ''), true);
 });
 
+test('choosing the native clock underlying imported CSS removes the CSS and keeps the label', async () => {
+  const { clockStyleChange } = await loadModuleExports(CLOCK_PREVIEW_ENTRY);
+  const draft = { style: 'peach', label: '自定义文案', cssStyle: { id: 'imported', engine: 'native' } };
+  const selected = { ...draft, ...clockStyleChange(draft, 'peach') };
+  assert.equal(selected.cssStyle, null);
+  assert.equal(selected.label, draft.label);
+});
+
 test('flip colors are validated, persisted and exposed only through the clock projection', async () => {
   const admin = await loadModuleExports(CLOCK_PREVIEW_ENTRY, { URL });
   const overlay = await loadModuleExports(CLOCK_ENTRY, { URLSearchParams });

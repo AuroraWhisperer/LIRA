@@ -19,8 +19,8 @@ async function openPage(t, html) {
   return page;
 }
 
-async function setup(t) {
-  const page = await openPage(t, `<section id="otherUsageGuideFeature">
+async function setup(t, html) {
+  const page = await openPage(t, html ?? `<section id="otherUsageGuideFeature">
     <input id="usageGuideSearchInput"><button class="usage-guide-search-clear" hidden>Clear</button>
     <div class="usage-guide-search-results" hidden>
       <p class="usage-guide-search-status"></p><ul class="usage-guide-search-list"></ul>
@@ -71,6 +71,24 @@ test('search opens a collapsed FAQ and clears highlights without changing the or
   }
 });
 
+test('search navigates to each standalone introduction in the composed guide', async t => {
+  const page = await setup(t, readAdminFragmentHtml('pages/admin/toolbox/usage-guide.html'));
+  await page.locator('#otherUsageGuideFeature').evaluate(panel => { panel.hidden = false; });
+  for (const [query, sectionId] of [
+    ['试播全屏礼物感谢', 'ug-scene-guide'],
+    ['独立网站上的模拟游戏', 'ug-interactions'],
+  ]) {
+    await page.locator('#usageGuideSearchInput').fill(query);
+    const result = page.locator('.usage-guide-search-result');
+    assert.equal(await result.count(), 1);
+    await result.click();
+    assert.equal(await page.evaluate(id => {
+      const target = window.guideSearchTarget;
+      return target.matches(`#${id} .usage-guide-feature-list > p mark`) ? target.textContent : null;
+    }, sectionId), query);
+  }
+});
+
 test('every internal guide link has exactly one target', async (t) => {
   const page = await openPage(t, readAdminFragmentHtml('pages/admin/toolbox/usage-guide.html'));
   assert.deepEqual(await page.evaluate(() => Array.from(document.querySelectorAll('a[href^="#ug-"]'))
@@ -87,7 +105,7 @@ test('nested steps produce one search result and open their containing details',
 });
 
 test('functional page guide links open the guide and reveal folded destinations', async t => {
-  const fragments = ['dynamic-lottery', 'danmaku', 'usage-guide']
+  const fragments = ['dynamic-lottery', 'danmaku', 'games', 'usage-guide']
     .map(name => readAdminFragmentHtml(`pages/admin/toolbox/${name}.html`)).join('\n');
   const fixture = await startComponentPreviewServer({ parentHtml: `<!doctype html><html><head>
     <link rel="stylesheet" href="/css/styles-base.css"><link rel="stylesheet" href="/css/styles-admin.css">
@@ -119,10 +137,13 @@ test('functional page guide links open the guide and reveal folded destinations'
   async function checkLanding(hash) {
     await page.waitForFunction(hash => {
       const section = document.querySelector(hash);
+      const panel = section.closest('#otherUsageGuideFeature');
+      if (panel.hidden || panel.classList.contains('usage-guide-render-all')) return false;
       const node = section.querySelector('.usage-guide-section-title, .usage-guide-feature-head strong') || section;
       const target = node.getBoundingClientRect();
       const scroller = node.closest('.other-feature-panel-body').getBoundingClientRect();
-      return target.height > 0 && target.top >= scroller.top && target.top < scroller.bottom;
+      const tocBottom = panel.querySelector('.usage-guide-toc').getBoundingClientRect().bottom;
+      return target.height > 0 && target.top >= Math.max(scroller.top, tocBottom) && target.top < scroller.bottom;
     }, hash);
     landings.push(await page.evaluate(hash => {
       const section = document.querySelector(hash);
@@ -131,7 +152,7 @@ test('functional page guide links open the guide and reveal folded destinations'
       return { hash, targetTop: Math.round(node.getBoundingClientRect().top), viewportTop: Math.round(scroller.top), viewportBottom: Math.round(scroller.bottom) };
     }, hash));
   }
-  for (const hash of ['#ug-dynamic-lottery', '#ug-doubao-recovery', '#ug-cloud-runtime']) {
+  for (const hash of ['#ug-dynamic-lottery', '#ug-doubao-recovery', '#ug-cloud-runtime', '#ug-game-audience']) {
     const link = page.locator(`[data-other-feature-panel]:not(#otherUsageGuideFeature) [data-usage-guide-link][href="${hash}"]`);
     await page.evaluate(hash => {
       const link = [...document.querySelectorAll(`[data-usage-guide-link][href="${hash}"]`)]
@@ -143,10 +164,23 @@ test('functional page guide links open the guide and reveal folded destinations'
       }
     }, hash);
     await link.click();
-    await page.waitForFunction(() => !document.getElementById('otherUsageGuideFeature').hidden
-      && !document.getElementById('otherUsageGuideFeature').classList.contains('usage-guide-render-all'));
     await checkLanding(hash);
   }
+  const shortcuts = page.locator('#ug-cheatsheet');
+  for (const [name, title] of [
+    ['小游戏与转盘', /小游戏、转盘与投票$/],
+    ['主播工作台', /主播工作台$/],
+  ]) {
+    const heading = page.getByRole('heading', { name: title, level: 4 });
+    await shortcuts.getByRole('link', { name, exact: true }).click();
+    await checkLanding(`#${await heading.getAttribute('id')}`);
+  }
+  const toc = page.locator('.usage-guide-toc');
+  const toggle = toc.locator('.usage-guide-toc-toggle');
+  if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+  await toc.locator('.usage-guide-toc-group > a[href="#ug-work"]').click();
+  await checkLanding('#ug-work');
+
   const font = page.locator('#ug-font-library');
   await font.evaluate(node => { node.closest('details').open = false; });
   const fontLink = page.locator('#otherUsageGuideFeature a[href="#ug-font-library"]').first();
@@ -154,9 +188,8 @@ test('functional page guide links open the guide and reveal folded destinations'
     for (let details = node.closest('details'); details; details = details.parentElement.closest('details')) details.open = true;
   });
   await fontLink.click();
-  await page.waitForFunction(() => !document.getElementById('otherUsageGuideFeature').classList.contains('usage-guide-render-all'));
-  assert.equal(await font.evaluate(node => node.closest('details').open), true);
   await checkLanding('#ug-font-library');
+  assert.equal(await font.evaluate(node => node.closest('details').open), true);
   t.diagnostic(`Guide navigation landings: ${JSON.stringify(landings)}`);
   assert.deepEqual(errors, []);
 });

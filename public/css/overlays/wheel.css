@@ -27,6 +27,9 @@ body {
   padding: clamp(10px, 2vw, 24px);
   background: transparent;
 }
+.wheel-stage[hidden] {
+  display: none;
+}
 .wheel-wrap {
   position: relative;
   width: min(82vmin, 760px);

@@ -105,6 +105,23 @@ test('blindbox summary-only changes repaint a stable ranking', async () => {
   }
 });
 
+test('blindbox canvas distinguishes unavailable statistics, stale success and a real zero', async () => {
+  const { api, elements } = await createOverlay('?componentPreview=1&top=0');
+  api.render(null);
+  assert.doesNotMatch(elements.blindboxSummary.innerHTML, /stat-value/);
+  assert.match(elements.blindboxSummary.innerHTML, /role="status"/);
+  const summary = { boxCount: 8, totalCost: 24, totalValue: 32, totalProfit: 8 };
+  api.render({ summary, perUser: [], previewError: true });
+  assert.match(elements.blindboxSummary.innerHTML, /class="stat-value">8</);
+  assert.match(elements.blindboxSummary.innerHTML, /role="status"/);
+  api.render({ summary: { boxCount: 0, totalCost: 0, totalValue: 0, totalProfit: 0 }, perUser: [] });
+  assert.match(elements.blindboxSummary.innerHTML, /class="stat-value">0</);
+  assert.doesNotMatch(elements.blindboxSummary.innerHTML, /role="status"/);
+  api.render({ previewError: true });
+  assert.doesNotMatch(elements.blindboxSummary.innerHTML, /stat-value/);
+  assert.match(elements.blindboxSummary.innerHTML, /role="status"/);
+});
+
 test('blindbox filtering requests the selected box and hides losses only in winner mode', async () => {
   const perUser = [
     { userName: 'Winner', boxCount: 1, totalProfit: 8 },

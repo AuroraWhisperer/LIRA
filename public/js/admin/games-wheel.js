@@ -3,34 +3,81 @@
 import { api, localOverlayOrigin, readJsonResponse, showError, toast } from '../shared/utils.js';
 import { bindCopyUrl } from '../shared/copy-url.js';
 import { eventBus } from '../shared/event-bus.js';
+import { trackUnsavedItem } from '../shared/unsaved-changes.js';
 
 let wheelState = null;
 let wheelLimits = null;
 let savedEntries = '';
 let pending = false;
 let wheelRequest = 0;
+const subscribers = new Set();
+let stopUpdates;
+let wheelRead;
+let ready;
+
+function publishWheelState(state, options) {
+  wheelState = state;
+  for (const subscriber of subscribers) subscriber.receive(state, options);
+}
+
+function subscribeWheelState(receive, onError) {
+  const subscriber = { receive, onError };
+  subscribers.add(subscriber);
+  if (subscribers.size === 1) {
+    const update = event => {
+      if (canApplyResponse(++wheelRequest, event.detail)) publishWheelState(event.detail);
+    };
+    const read = () => { ready = refreshWheel(); };
+    window.addEventListener('app:wheel-update', update);
+    const offReconnect = eventBus.on('ws:connected', read);
+    const offDisconnect = eventBus.on('ws:disconnected', () => {
+      wheelRead?.abort();
+      wheelRequest++;
+      publishWheelState(null);
+    });
+    stopUpdates = () => {
+      offReconnect();
+      offDisconnect();
+      window.removeEventListener('app:wheel-update', update);
+    };
+    read();
+  } else if (wheelState) receive(wheelState);
+  else if (!wheelRead) ready = refreshWheel();
+  return () => {
+    subscribers.delete(subscriber);
+    if (!subscribers.size) {
+      stopUpdates();
+      wheelRead?.abort();
+      wheelRequest++;
+      wheelState = null;
+    }
+  };
+}
+
+export function subscribeWheelPreview(emit) {
+  return subscribeWheelState(state => {
+    if (!state) return emit(null);
+    const { entries, spin, lastResult } = state;
+    emit({ entries: entries.map(({ label, weight }) => ({ label, weight })),
+      spin: spin && { id: spin.id, index: spin.index, startedAt: spin.startedAt, durationMs: spin.durationMs, turns: spin.turns },
+      lastResult: lastResult && { index: lastResult.index } });
+  });
+}
 
 export function initWheelAdmin() {
+  trackUnsavedItem(byId('wheelEntries'), '转盘选项', hasWheelDraft);
   byId('wheelCardTrigger').addEventListener('click', toggleWheelDetails);
   bindCopyUrl(byId('wheelOverlayUrl'), { onCopied: () => toast('转盘浏览器源地址已复制'), onError: showError });
   byId('wheelOpenUrlBtn').addEventListener('click', () => window.open(wheelOverlayUrl(), '_blank', 'noopener'));
   byId('wheelAddEntryBtn').addEventListener('click', addWheelEntry);
   byId('wheelSaveBtn').addEventListener('click', () => saveWheel().catch(showError));
   byId('wheelSpinBtn').addEventListener('click', () => spinWheel().catch(showError));
-  const update = event => {
-    const request = ++wheelRequest;
-    if (canApplyResponse(request, event.detail)) renderWheelState(event.detail);
-  };
-  window.addEventListener('app:wheel-update', update);
-  const offReconnect = eventBus.on('ws:connected', () => refreshWheel().catch(showError));
-  eventBus.once('app:shutdown', () => {
-    wheelRequest += 1;
-    wheelState = null;
-    offReconnect();
-    window.removeEventListener('app:wheel-update', update);
-  });
+  const stop = subscribeWheelState((state, options) => {
+    if (state) renderWheelState(state, options);
+  }, showError);
+  eventBus.once('app:shutdown', stop);
   byId('wheelOverlayUrl').textContent = wheelOverlayUrl();
-  return refreshWheel();
+  return ready;
 }
 
 function canApplyResponse(request, data) {
@@ -43,11 +90,22 @@ function canApplyResponse(request, data) {
 
 async function refreshWheel() {
   const request = ++wheelRequest;
-  const response = await fetch('/api/wheel', { cache: 'no-store' });
-  const payload = await readJsonResponse(response, '读取转盘设置失败');
-  if (!canApplyResponse(request, payload.data)) return;
-  if (!payload.ok) throw new Error(payload.error || '读取转盘设置失败');
-  renderWheelState(payload.data);
+  wheelRead?.abort();
+  const controller = new AbortController();
+  wheelRead = controller;
+  try {
+    const response = await fetch('/api/wheel', { cache: 'no-store', signal: controller.signal });
+    const payload = await readJsonResponse(response, '读取转盘设置失败');
+    if (controller.signal.aborted || !canApplyResponse(request, payload.data)) return;
+    if (!payload.ok) throw new Error(payload.error || '读取转盘设置失败');
+    publishWheelState(payload.data);
+  } catch (error) {
+    if (controller.signal.aborted || request !== wheelRequest) return;
+    publishWheelState(null);
+    for (const listener of subscribers) listener.onError?.(error);
+  } finally {
+    if (wheelRead === controller) wheelRead = null;
+  }
 }
 
 export function renderWheelState(state, options = {}) {
@@ -205,7 +263,7 @@ async function saveWheel() {
   updateWheelControls();
   try {
     const result = await api('/api/wheel/config', { entries: readWheelEntries() });
-    if (canApplyResponse(request, result.data)) renderWheelState(result.data, { syncEntries: true });
+    if (canApplyResponse(request, result.data)) publishWheelState(result.data, { syncEntries: true });
     toast('转盘设置已保存');
   } finally {
     pending = false;
@@ -220,7 +278,7 @@ async function spinWheel() {
   updateWheelControls();
   try {
     const result = await api('/api/wheel/spin');
-    if (canApplyResponse(request, result.data)) renderWheelState(result.data);
+    if (canApplyResponse(request, result.data)) publishWheelState(result.data);
   } finally {
     pending = false;
     updateWheelControls();

@@ -14,10 +14,11 @@ const openBrowserSession = useSharedBrowser();
 
 test('heart-box collection opens in the canvas and publishes either style with live source-scoped progress', { timeout: 40000 }, async t => {
   let unavailable = false;
-  const progress = { count: 37, target: 40, remaining: 3, completed: false, status: 'collecting',
+  const progress = { viewRevision: 'collection-source', count: 53, target: 80, remaining: 27, completed: false, status: 'collecting',
+    startsAt: '2026-11-28T00:00:00+08:00', endsAt: '2026-12-04T00:00:00+08:00',
     stages: [
       { target: 20, multiplier: 4, castles: 1, unlocked: true },
-      { target: 40, multiplier: 4, castles: 2, unlocked: false },
+      { target: 40, multiplier: 4, castles: 2, unlocked: true },
       { target: 80, multiplier: 5, castles: 1, unlocked: false },
       { target: 120, multiplier: 5, castles: 2, unlocked: false },
     ] };
@@ -45,8 +46,10 @@ test('heart-box collection opens in the canvas and publishes either style with l
   const url = await desktop.evaluate(() => window.externalPreviewUrl);
   assert.equal((await fetch(url)).status, 200);
   await canvas.goto(url);
-  const preview = canvas.frameLocator('.scene-editor-item[data-component="heart-box-collection"] iframe');
-  await preview.locator('.heart-collection-count').filter({ hasText: '37' }).waitFor();
+  const layers = canvas.locator('.scene-editor-item[data-component="heart-box-collection"]');
+  const preview = layers.first().frameLocator('iframe');
+  await preview.getByText('53', { exact: true }).waitFor();
+  assert.equal(await preview.locator('.heart-collection-stage.is-unlocked').count(), 2);
   await preview.locator('.heart-collection-image').evaluate(image => image.decode());
   const castles = await preview.locator('.heart-collection-castle').evaluateAll(async images => {
     await Promise.all(images.map(image => image.decode()));
@@ -101,22 +104,45 @@ test('heart-box collection opens in the canvas and publishes either style with l
   const output = await context.newPage();
   await output.goto(outputUrl);
   const live = output.frameLocator('.scene-version:not(.is-staging) iframe');
-  await live.locator('.heart-collection.is-compact .heart-collection-count').filter({ hasText: '37' }).waitFor();
+  await live.locator('.heart-collection.is-compact .heart-collection-count').filter({ hasText: '53' }).waitFor();
   assert.equal(await live.locator('.heart-collection-reward:visible').count(), 0);
   const standaloneUrl = `${fixture.origin}/heart-box-collection?showRewards=false`;
   assert.equal((await fetch(standaloneUrl)).status, 200);
   const standalone = await context.newPage();
   await standalone.goto(standaloneUrl);
-  await standalone.locator('.heart-collection-count').filter({ hasText: '37' }).waitFor();
+  await standalone.getByText('53', { exact: true }).waitFor();
   await standalone.locator('.heart-collection[data-background="midnight"]').waitFor();
   assert.equal(await standalone.locator('.heart-collection-reward:visible').count(), 0);
+  await desktop.evaluate(async html => {
+    document.body.innerHTML = html;
+    document.getElementById('heartBoxCollectionFeature').hidden = false;
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async url => { window.copiedUrl = url; } } });
+    const { createHeartBoxCollection } = await import('/js/admin/gifts/heart-box-collection.js');
+    await createHeartBoxCollection().open();
+  }, fs.readFileSync('public/pages/admin/live-components/heart-box-collection.html', 'utf8'));
+  const picker = desktop.locator('#heartBoxCollectionDisplayStyle');
+  await desktop.locator('#heartBoxCollectionPreviewCard').getByText('53', { exact: true }).waitFor();
+  const selected = canvas.frameLocator('.scene-editor-item.is-selected iframe');
+  for (const variant of ['task', 'compact']) {
+    await picker.selectOption(variant);
+    await desktop.locator('#heartBoxCollectionUrl').click();
+    assert.equal(await desktop.evaluate(() => new URL(window.copiedUrl).search), variant === 'task' ? '' : '?displayStyle=compact');
+    await desktop.locator('#heartBoxCollectionPreview').click();
+    await selected.locator(variant === 'task' ? '.heart-collection:not(.is-compact)' : '.heart-collection.is-compact').waitFor();
+    assert.equal(await layers.count(), 2);
+  }
+  assert.deepEqual(await desktop.evaluate(() => window.controllers.canvas.getState().draft.document.items
+    .map(item => item.appearance.config.displayStyle)), ['compact', 'task']);
   progress.status = 'ended';
-  progress.count = 39;
+  progress.count = 56;
   fixture.notify({ types: ['heart-box-collection'], invalidateTypes: ['heart-box-collection'] });
-  await live.locator('.heart-collection.is-ended .heart-collection-count').filter({ hasText: '39' }).waitFor();
+  for (const frame of [preview, live]) {
+    await frame.locator('.heart-collection.is-ended .heart-collection-count').filter({ hasText: '56' }).waitFor();
+  }
   unavailable = true;
   fixture.notify({ types: ['heart-box-collection'], invalidateTypes: ['heart-box-collection'] });
   await live.locator('#heartBoxCollectionStage').waitFor({ state: 'hidden' });
+  await preview.locator('#heartBoxCollectionStage').waitFor({ state: 'hidden' });
 });
 
 test('sprint opens from its component tab, saves a canvas layer and follows live goals without child requests', { timeout: 40000 }, async t => {
@@ -147,10 +173,15 @@ test('sprint opens from its component tab, saves a canvas layer and follows live
     initGiftSprintOverlay();
     window.externalPreviewUrl = '';
   }, fs.readFileSync('public/pages/admin/live-components/gift-sprint.html', 'utf8'));
-  await desktop.evaluate(async () => {
-    const { renderGiftSprintOverlay } = await import('/js/admin/gifts/sprint.js');
-    renderGiftSprintOverlay({ targetRmb: 1000, remainingCrystalBalls: 7 });
-  });
+  async function applyDashboard(sprint) {
+    await desktop.evaluate(async giftSprint => {
+      const { stateService } = await import('/js/admin/state.js');
+      stateService.applySnapshot({ giftSprint, gifts: { viewRevision: null } });
+      const { renderGiftSprintOverlay } = await import('/js/admin/gifts/sprint.js');
+      renderGiftSprintOverlay(stateService.getAppState().giftSprint);
+    }, sprint);
+  }
+  await applyDashboard(fixture.runtime.giftSprint);
   await desktop.locator('#giftSprintPreview').click();
   await desktop.waitForFunction(() => window.externalPreviewUrl);
   const url = await desktop.evaluate(() => window.externalPreviewUrl);
@@ -158,7 +189,7 @@ test('sprint opens from its component tab, saves a canvas layer and follows live
   assert.equal((await fetch(url)).status, 200);
   await page.goto(url);
   const preview = page.frameLocator('.scene-editor-item[data-component="gift-sprint"] iframe');
-  await preview.getByText('还差 100 个水晶球', { exact: true }).waitFor();
+  await preview.getByText('还差 7 个水晶球', { exact: true }).waitFor();
   assert.equal(await page.locator('.scene-editor-item[data-component="gift-sprint"]').count(), 1);
   await page.getByRole('button', { name: '保存并应用', exact: true }).click();
   await page.locator('.preview-canvas-status').filter({ hasText: '已保存并应用' }).waitFor();
@@ -172,13 +203,18 @@ test('sprint opens from its component tab, saves a canvas layer and follows live
   const live = output.frameLocator('.scene-version:not(.is-staging) iframe');
   for (const remainingCrystalBalls of [7, 0]) {
     fixture.runtime.giftSprint.remainingCrystalBalls = remainingCrystalBalls;
+    await applyDashboard(fixture.runtime.giftSprint);
     fixture.notify({ types: ['gift-sprint'] });
     await live.getByText(`还差 ${remainingCrystalBalls} 个水晶球`, { exact: true }).waitFor();
+    await preview.getByText(`还差 ${remainingCrystalBalls} 个水晶球`, { exact: true }).waitFor();
   }
   fixture.runtime.giftSprint = { targetRmb: 0, remainingCrystalBalls: 0 };
+  await applyDashboard(fixture.runtime.giftSprint);
   fixture.notify({ types: ['gift-sprint'] });
   await live.locator('#giftSprintText').waitFor({ state: 'hidden' });
+  await preview.locator('#giftSprintText').waitFor({ state: 'hidden' });
   fixture.runtime.giftSprint = { targetRmb: 1000, remainingCrystalBalls: 2 };
+  await applyDashboard(fixture.runtime.giftSprint);
   fixture.notify({ types: ['gift-sprint'] });
   await live.getByText('还差 2 个水晶球', { exact: true }).waitFor();
   await output.route('**/api/scene/output*', route => route.fulfill({ status: 503, json: { ok: false } }));
@@ -194,7 +230,7 @@ test('sprint opens from its component tab, saves a canvas layer and follows live
   assert.equal(await desktop.evaluate(() => window.externalPreviewUrl), '');
   assert.equal(page.url(), url);
   await page.reload();
-  await preview.getByText('还差 100 个水晶球', { exact: true }).waitFor();
+  await preview.getByText('还差 2 个水晶球', { exact: true }).waitFor();
   assert.equal(await page.locator('.scene-editor-item[data-component="gift-sprint"]').count(), 1);
 });
 
@@ -295,6 +331,7 @@ test('gift settings open separate canvas layers that save, preview and receive o
   await desktop.locator('#guardThanksAuroraPreviewMonths').fill('9');
   await open('#guardThanksAuroraPlayBtn');
   await guardPreview.locator('.gta-card[data-tier="governor"][data-lang="en"]').waitFor();
+  assert.equal(await page.getByRole('textbox', { name: '预览观众', exact: true }).isVisible(), false);
   assert.equal(await followTextMode.evaluate(option => option.disabled), true, 'aurora must not submit scene inheritance to desktop settings');
   const auroraTextModeSaved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/component-preview/appearance'
     && response.request().postDataJSON()?.patch?.textMode === 'bilingual' && response.status() === 200);

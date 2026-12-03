@@ -44,6 +44,35 @@ function fixture(t, options) {
   return { db, store, context, dirtyScopes, post };
 }
 
+test('desktop settings reject stale shared fields atomically and keep legacy patches compatible', async t => {
+  const { post, store } = fixture(t);
+  const base = store.getSettings();
+  await post({ giftWishRibbonHeight: 81 });
+  const conflict = await post({ giftWishRibbonHeight: 92, giftWishGap: 8,
+    base: { giftWishRibbonHeight: base.giftWishRibbonHeight, giftWishGap: base.giftWishGap } });
+  assert.equal(conflict.status, 409);
+  assert.equal(conflict.payload.code, 'SETTINGS_CONFLICT');
+  assert.equal(conflict.payload.data.settings.giftWishRibbonHeight, '81');
+  assert.equal(store.getSettings().giftWishGap, base.giftWishGap, 'a rejected batch writes nothing');
+
+  const merged = await post({ giftWishGap: 8, base: { giftWishGap: base.giftWishGap } });
+  assert.equal(merged.status, 200);
+  assert.equal(store.getSettings().giftWishRibbonHeight, '81');
+  assert.equal(store.getSettings().giftWishGap, '8');
+  assert.equal((await post({ giftWishRibbonHeight: 81,
+    base: { giftWishRibbonHeight: base.giftWishRibbonHeight } })).status, 200, 'same target is already applied');
+  assert.equal((await post({ giftWishRibbonHeight: 92, base: { giftWishRibbonHeight: '81' } })).status, 200);
+  assert.equal(store.getSettings().giftWishRibbonHeight, '92');
+  await post({ giftWishRibbonHeight: 83, inventedSetting: 'ignored' });
+  assert.equal(store.getSettings().giftWishRibbonHeight, '83', 'old flat requests still save');
+  assert.equal(Object.hasOwn(store.getSettings(), 'inventedSetting'), false);
+
+  assert.equal((await post({ giftWishRibbonHeight: 90, base: {} })).status, 400);
+  assert.equal((await post({ giftWishRibbonHeight: 90, base: { giftWishRibbonHeight: '83', inventedSetting: 'x' } })).status, 400);
+  assert.equal((await post({ giftWishRibbonHeight: 'invalid', base: { giftWishRibbonHeight: '83' } })).status, 400);
+  assert.equal(store.getSettings().giftWishRibbonHeight, '83');
+});
+
 test('the saved avatar belongs to one local settings store and stays out of cloud and overlay projections', async t => {
   const { serializeCloudSettings } = require('../../src/server/settings-contract');
   const { projectOverlayState } = require('../../src/server/overlay-projection');

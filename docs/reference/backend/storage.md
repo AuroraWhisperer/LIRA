@@ -443,6 +443,7 @@ Phase 1 失败且全部事务回滚成功时，仅解除本次请求取得的暂
 
 ### 7.1 关键设置的归属与约束
 
+- **两端共用的显示参数**：本机 `giftWish*` 保存许愿列表和流光彩带外观，`gameShowTitle`、`gameShowDanmaku`、`gameOpacity` 与 `wheel*` 保存游戏和转盘显示设置。榜单的 `liveRankingsColumns/Theme/FontSize/ShowAvatar/Accent` 保存布局与配色。上述新增字段以字符串 `null` 表示从未设置，旧图层继续使用自己的值。展示板的 `songBoardCategory` 用一个空格标记从未设置，用户明确清空后存为 `''` 并显示所有曲风。
 - **心动收集与榜单**：`heartBoxCollectionShowRewards='true'`、`heartBoxCollectionBackgroundStyle='white'` 与 `liveRankingsRange='all'`（`all` 完整榜手动滚动 / `nearby` 附近名次，旧 `nearby/pageSize/pageSeconds` 兼容保留）均为本机显示设置，不同步云端，由 [scene-shared-appearance.js](../../../public/js/shared/scene-shared-appearance.js) 映射并复用场景校验（详见 [心动盲盒收集组件](../frontend/overlays.md#心动盲盒收集组件)）。
 - **歌曲信息外观**：`nowPlayingAppearance`（默认 `'{}'`，不同步云端）为本机外观 JSON，定义见 [now-playing-appearance.js](../../../public/js/shared/now-playing-appearance.js)，缺失或非法值回退默认黑胶横排；画布共享外观写回同一配置，保存逻辑见 [now-playing-settings.js](../../../src/server/now-playing-settings.js)。
 - **开播样式**：经典舞台沿用原键，像素卡带使用独立 `openingPixel*` 键（`openingPixelQuality='high'`、`openingPixelShowNotes='true'`、`openingPixelShowEq='true'`、`openingPixelAudioVolume='0.35'` 等），不覆盖经典配置；导入资源样式的公共参数由组件样式库维护。

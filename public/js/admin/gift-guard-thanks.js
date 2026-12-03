@@ -51,7 +51,7 @@ export function initGuardThanks() {
     field(effect, 'PlayBtn').addEventListener('click', () => playPreview(effect));
     subscriptions.push(controller.subscribe(state => renderEffect(effect, state)));
     const autosave = bindComponentAutosave(controller, { root: field(effect, 'SaveBtn').closest('.guard-thanks-heading') || panel,
-      saveButton: field(effect, 'SaveBtn'), status: field(effect, 'SaveState') });
+      draftLabel: `大航海感谢 · ${effect.label}`, saveButton: field(effect, 'SaveBtn'), status: field(effect, 'SaveState') });
     subscriptions.push(() => autosave.dispose());
   }
   const receiveSettings = event => renderGuardThanks(event.detail || {});

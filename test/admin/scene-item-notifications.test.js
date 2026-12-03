@@ -16,6 +16,25 @@ function item(type = 'clock', mode = 'independent', config = clockConfig) {
 }
 const documentOf = (items = [item()]) => ({ schemaVersion: 1, id: randomUUID(), title: 'Audit', canvas: { width: 1920, height: 1080 }, items });
 
+test('selecting per-wish styles gives the layer the follow limit without saving a shared limit', async () => {
+  const { COMPONENT_PREVIEW_DEFINITIONS } = await load('admin/component-preview-definitions.js');
+  const { createSceneItemController } = await load('admin/scene-item-controller.js');
+  const wishes = COMPONENT_PREVIEW_DEFINITIONS['gift-wishes'];
+  const { createSceneExtraDefaults } = await load('shared/scene-extra-components.js');
+  const fixed = createSceneExtraDefaults('gift-wishes');
+  const follow = wishes.variants.find(({ value }) => value === 'original');
+  const direct = { ...fixed, ...wishes.styleChange(fixed, follow.value) };
+  const layers = [1, 3, 1].map(limit => item('gift-wishes', 'independent', { ...fixed, limit }));
+  const document = documentOf(layers);
+  const model = { getSnapshot: () => document, edit: change => change(document) };
+  const owned = { getState: () => ({ draft: {}, saved: {} }), edit() { assert.fail('a style switch only changes this layer'); } };
+  for (const layer of layers) {
+    createSceneItemController(model, layer.id, null, owned, id => id !== layers[2].id).edit({ displayStyle: 'original' });
+  }
+  assert.equal(direct.limit, 30);
+  assert.deepEqual(layers.map(layer => layer.appearance.config.limit), [direct.limit, 3, 1]);
+});
+
 test('replacing an installed style edits only the scene and never patches the previous resource', async () => {
   const { createSceneItemController } = await load('admin/scene-item-controller.js');
   const layer = item('queue', 'independent', { overlayQueueStyle: 'identity', resourceStyle: { id: 'installed' } });

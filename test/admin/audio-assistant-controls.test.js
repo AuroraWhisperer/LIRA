@@ -6,7 +6,7 @@ const test = require('node:test');
 const { loadModuleExports } = require('../helpers/frontend-modules');
 const entry = path.resolve('public/js/admin/audio-assistant-controls.js');
 
-async function createControlsFixture({ enabled = false, selected = false, visible = false, outputSwitch = null, configure } = {}) {
+async function createControlsFixture({ enabled = false, selected = false, visible = false, outputSwitch = null, configure, get } = {}) {
   const nodes = new Map();
   function getElementById(id) {
     if (!nodes.has(id)) nodes.set(id, Object.assign(new EventTarget(), {
@@ -24,11 +24,14 @@ async function createControlsFixture({ enabled = false, selected = false, visibl
   mainPage.classList = { contains: (name) => name === 'active' && visible };
   page.closest = (selector) => selector === '.main-page' ? mainPage : null;
   page.querySelector = () => ({ setAttribute() {}, firstElementChild: { style: {} } });
+  const activeToggle = { setAttribute() {} };
+  page.querySelectorAll = selector => selector === '[data-audio-active]' ? [activeToggle] : [];
   panel.matches = () => false;
   const observed = new Map();
   let notify;
   let subscriptions = 0;
   let receiveState;
+  let receiveComponent;
   const calls = [];
   const { initAudioAssistantControls } = await loadModuleExports(entry, {
     document: Object.assign(new EventTarget(), { getElementById }),
@@ -44,8 +47,10 @@ async function createControlsFixture({ enabled = false, selected = false, visibl
   const controls = initAudioAssistantControls({ enabled: () => enabled, signal: new AbortController().signal,
     bridge: {
       onState(listener) { receiveState = listener; subscriptions++; return () => subscriptions--; },
+      onComponentState(listener) { receiveComponent = listener; return () => { receiveComponent = null; }; },
       async invoke({ op, value }) {
         calls.push(op);
+        if (op === 'get' && get) return get();
         if (op === 'configure' && configure) return { ok: await configure(value) };
         return { ok: true, state: { ready: true, status: '音乐来源和设备已刷新。' } };
       },
@@ -55,9 +60,10 @@ async function createControlsFixture({ enabled = false, selected = false, visibl
     if (observed.get(target)?.includes(attribute)) notify();
   }
   return {
-    controls, calls,
+    controls, calls, activeToggle,
     node: getElementById,
     receive(state) { receiveState(state); },
+    component(status) { receiveComponent?.({ status }); },
     get subscriptions() { return subscriptions; },
     select(value) { page.hidden = !value; mutate(page, 'hidden'); },
     show(value) { visible = value; mutate(mainPage, 'class'); },
@@ -69,6 +75,27 @@ async function createControlsFixture({ enabled = false, selected = false, visibl
     },
   };
 }
+
+test('component retry makes processing available on the current assistant page without starting it', async t => {
+  let installed = false;
+  const assistant = Promise.withResolvers();
+  const fixture = await createControlsFixture({ enabled: true, selected: true, visible: true,
+    get: () => installed ? assistant.promise : { ok: false, error: 'HTTP 503', state: { ready: false } },
+  });
+  t.after(() => fixture.controls.dispose());
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(fixture.activeToggle.disabled, true);
+
+  installed = true;
+  fixture.component('ready');
+  fixture.component('ready');
+  assert.equal(fixture.activeToggle.disabled, true);
+  assistant.resolve({ ok: true, state: { ready: true } });
+  await new Promise(resolve => setImmediate(resolve));
+  fixture.component('ready');
+  assert.deepEqual({ calls: fixture.calls, disabled: fixture.activeToggle.disabled, checked: fixture.activeToggle.checked },
+    { calls: ['get', 'get'], disabled: false, checked: false });
+});
 
 test('stopping while the player output is switching cancels the waiting assistant start', async (t) => {
   for (const cancel of ['toggle', 'disable', 'dispose']) {
@@ -122,10 +149,12 @@ test('disabled audio assistant stays idle when login restores its selection insi
   const fixture = await createControlsFixture();
   t.after(() => fixture.controls.dispose());
   fixture.select(true);
+  fixture.component('ready');
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(fixture.calls, [], 'Restoring a selected panel is not opening the toolbox');
   fixture.show(true);
   fixture.select(true);
+  fixture.component('ready');
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(fixture.calls, ['get'], 'Opening the selected settings must initialize only once');
   fixture.show(false);

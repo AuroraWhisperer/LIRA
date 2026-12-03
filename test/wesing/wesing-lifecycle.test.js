@@ -9,7 +9,10 @@ const vm = require('node:vm');
 const { createRequire } = require('node:module');
 const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
+const { createScratchDirectory } = require('../helpers/scratch-directory');
+const { ensureWeSingCacheDirectory } = require('../../src/music/wesing-cache');
 const { createPowerShellWeSingMonitor } = require('../../src/music/wesing-monitor');
+const { createWeSingOnlineLyricResolver } = require('../../src/music/wesing-online-lyrics');
 
 function deferred() {
   let resolve;
@@ -248,6 +251,123 @@ test('WeSing automatically retries a failed cache save on a later monitor sample
   assert.equal(attempts, 2);
 });
 
+for (const interruptedAt of ['queue', 'validation', 'save']) {
+  test(`WeSing resumes a discovered cache after window loss during ${interruptedAt}`, async (t) => {
+    const entered = deferred();
+    const release = deferred();
+    const discovered = deferred();
+    const automaticPath = path.join(path.dirname(cachePath), 'automatic', 'WeSingCache');
+    let invalidManualPath;
+    let timestamp = 0;
+    let persistedPath = cachePath;
+    let block = true;
+    let driveScans = 0;
+    let songMid = 'before-close';
+    const f = captureFixture(t, {
+      './wesing-cache': {
+        ...cache,
+        async ensureWeSingCacheDirectory(value) {
+          if (block && (interruptedAt === 'validation' && value === automaticPath || value === invalidManualPath)) {
+            block = false; entered.resolve(); await release.promise;
+          }
+          if (value === invalidManualPath) return ensureWeSingCacheDirectory(value);
+          return value;
+        },
+        createWeSingCacheReader: () => ({
+          read: async value => ({ cacheReady: value === automaticPath, logEntry: { mid: songMid } }),
+          loadLyrics: async ({ logEntry }) => ({ songMid: logEntry.mid, artists: [], durationMs: 60000,
+            lines: [{ startMs: 0, endMs: 60000, text: logEntry.mid }] }),
+          clear() {},
+        }),
+      },
+    }, {
+      now: () => timestamp,
+      setTimer: () => ({ unref() {} }), clearTimer() {},
+      async discoverCachePath({ includeDriveRoots, hintedPaths }) {
+        if (!includeDriveRoots) return hintedPaths.includes(automaticPath) ? automaticPath : '';
+        driveScans += 1;
+        discovered.resolve();
+        return automaticPath;
+      },
+      async saveCachePath(value) {
+        if (block && interruptedAt === 'save' && value === automaticPath) {
+          block = false; entered.resolve(); await release.promise;
+        }
+        persistedPath = value;
+      },
+    });
+    await f.capture.setActive(true);
+    const song = { detected: true, title: '同名歌曲', currentSec: 1, totalSec: 60 };
+    let queued;
+    if (interruptedAt === 'queue') {
+      invalidManualPath = path.join(createScratchDirectory('wesing-invalid-manual-', t), 'WeSingCache');
+      fs.mkdirSync(invalidManualPath);
+      queued = assert.rejects(f.capture.setCachePath(invalidManualPath));
+      await entered.promise;
+    }
+    f.samples[0](song);
+    const oldRefresh = f.capture.waitForRefresh();
+    await discovered.promise;
+    if (interruptedAt === 'queue') await new Promise(setImmediate);
+    else await entered.promise;
+    f.samples[0]({ detected: false });
+    songMid = 'reopened';
+    timestamp = 1000;
+    f.samples[0](song);
+    release.resolve();
+    await Promise.all([oldRefresh, queued]);
+    await f.capture.waitForRefresh();
+    timestamp = 4000;
+    f.samples[0](song);
+    await f.capture.waitForRefresh();
+    assert.equal(f.capture.getStatus().cachePath, automaticPath);
+    assert.equal(persistedPath, automaticPath, 'runtime and persisted directory agree after resumption');
+    assert.equal(f.capture.getStatus().lyricState.lineText, 'reopened');
+    assert.ok(!f.timelines.some(timeline => timeline.lines.some(line => line.text === 'before-close')));
+    assert.equal(driveScans, 1, 'the already discovered path does not require another fixed-disk scan');
+  });
+}
+
+test('WeSing manual configuration supersedes a discovered path whose save was interrupted by window loss', async (t) => {
+  const entered = deferred();
+  const release = deferred();
+  const automaticPath = path.join(path.dirname(cachePath), 'automatic', 'WeSingCache');
+  const manualPath = path.join(path.dirname(cachePath), 'manual', 'WeSingCache');
+  let timestamp = 0;
+  let persistedPath = cachePath;
+  let driveScans = 0;
+  const f = captureFixture(t, {}, {
+    now: () => timestamp,
+    setTimer: () => ({ unref() {} }), clearTimer() {},
+    discoverCachePath({ includeDriveRoots, hintedPaths }) {
+      if (!includeDriveRoots) return hintedPaths.includes(automaticPath) ? automaticPath : '';
+      driveScans += 1;
+      return automaticPath;
+    },
+    async saveCachePath(value) {
+      if (value === automaticPath) { entered.resolve(); await release.promise; }
+      persistedPath = value;
+    },
+  });
+  await f.capture.setActive(true);
+  const song = { detected: true, title: '同名歌曲', currentSec: 1, totalSec: 60 };
+  f.samples[0](song);
+  const oldRefresh = f.capture.waitForRefresh();
+  await entered.promise;
+  f.samples[0]({ detected: false });
+  const manual = f.capture.setCachePath(manualPath);
+  timestamp = 1000;
+  f.samples[0](song);
+  release.resolve();
+  await Promise.all([oldRefresh, manual]);
+  timestamp = 4000;
+  f.samples[0](song);
+  await f.capture.waitForRefresh();
+  assert.equal(persistedPath, manualPath);
+  assert.equal(f.capture.getStatus().cachePath, manualPath);
+  assert.equal(driveScans, 1);
+});
+
 for (const change of ['title', 'stop', 'manual']) {
   test(`WeSing ignores an automatic directory result after ${change} changes`, async (t) => {
     const pending = deferred();
@@ -309,6 +429,110 @@ for (const stop of ['disable', 'stop']) {
     assert.deepEqual([f.states.length, f.timelines.length], events);
   });
 }
+
+for (const reopenFirst of [false, true]) {
+  test(`WeSing drops a late lyric when the same song reopens ${reopenFirst ? 'before' : 'after'} its reply`, async (t) => {
+    const oldLyrics = deferred();
+    const started = deferred();
+    const song = { detected: true, title: '测试歌曲', currentSec: 1, totalSec: 60 };
+    const lines = text => ({ source: 'qq', lines: [{ startMs: 0, endMs: 60000, text }] });
+    let requests = 0;
+    const f = captureFixture(t, {}, {
+      resolveFallbackLyrics: createWeSingOnlineLyricResolver({
+        registry: {}, platforms: ['qq'],
+        catalogService: { searchMusicTracks: async () => ({ tracks: [
+          { source: 'qq', sourceTrackId: 'test', title: song.title, artists: [], durationMs: 60000 },
+        ] }) },
+        lyricsService: { getMusicTrackLyrics() {
+          if (++requests > 1) return lines('重开的歌词');
+          started.resolve();
+          return oldLyrics.promise;
+        } },
+      }),
+    });
+    await f.capture.setActive(true);
+    const sample = f.samples[0];
+    sample(song);
+    const oldRefresh = f.capture.waitForRefresh();
+    await started.promise;
+    sample({ detected: false });
+    const events = [f.states.length, f.timelines.length];
+    if (reopenFirst) {
+      sample(song);
+      await new Promise(setImmediate);
+    }
+    oldLyrics.resolve(lines('旧歌第一行'));
+    await oldRefresh;
+    if (!reopenFirst) {
+      assert.equal(f.capture.getStatus().status, 'waiting');
+      assert.deepEqual([f.states.length, f.timelines.length], events);
+      await f.capture.refresh();
+      assert.equal(requests, 1, 'manual cache detection while the window is absent');
+      sample(song);
+    }
+    await f.capture.waitForRefresh();
+    assert.equal(f.capture.getStatus().lyricState.lineText, '重开的歌词');
+    assert.ok(!f.timelines.some(timeline => timeline.lines.some(line => line.text === '旧歌第一行')));
+    assert.ok(!f.states.some(state => state.lyricState.lineText === '旧歌第一行'));
+
+    sample({ detected: false });
+    sample(song);
+    await f.capture.waitForRefresh();
+    assert.equal(f.capture.getStatus().status, 'ready');
+    assert.equal(f.capture.getStatus().lyricState.lineText, '重开的歌词');
+    assert.equal(requests, 2, 'a completed same-song match can be reused');
+  });
+}
+
+test('WeSing keeps the reopened rendition when an earlier same-title cache scan finishes', async (t) => {
+  let mid = 'first';
+  let delayNextRead = false;
+  let watcher;
+  const reading = deferred();
+  const release = deferred();
+  const f = captureFixture(t, {
+    './wesing-cache': { ...cache, createWeSingCacheReader: () => ({
+      async read() {
+        const logEntry = { mid };
+        if (delayNextRead) {
+          delayNextRead = false;
+          reading.resolve();
+          await release.promise;
+        }
+        return { cacheReady: true, logEntry };
+      },
+      loadLyrics: async ({ logEntry }) => ({ songMid: logEntry.mid, artists: [], durationMs: 60000,
+        lines: [{ startMs: 0, endMs: 60000, text: logEntry.mid }] }),
+      clear() {},
+    }) },
+    './wesing-qrc-watcher': { createWeSingQrcWatcher(options) {
+      watcher = options;
+      return { sync: async () => {}, stop() {} };
+    } },
+  }, { discoverCachePath: async () => '' });
+  await f.capture.setActive(true);
+  const song = { detected: true, title: '同名歌曲', currentSec: 1, totalSec: 60 };
+  f.samples[0](song);
+  await f.capture.waitForRefresh();
+  assert.equal(f.capture.getStatus().songMid, 'first');
+  delayNextRead = true;
+  const oldScan = f.capture.refresh();
+  await reading.promise;
+  f.samples[0]({ detected: false });
+  delayNextRead = true;
+  const scanWhileClosed = f.capture.refresh();
+  mid = 'second';
+  watcher.onRefresh();
+  watcher.onSongChange();
+  await f.capture.waitForRefresh();
+  assert.equal(f.capture.getStatus().status, 'waiting');
+  f.samples[0](song);
+  await f.capture.waitForRefresh();
+  assert.equal(f.capture.getStatus().songMid, 'second');
+  release.resolve();
+  await Promise.all([oldScan, scanWhileClosed]);
+  assert.equal(f.capture.getStatus().lyricState.lineText, 'second');
+});
 
 test('WeSing same-title rendition change invalidates an older lyric request', async (t) => {
   const pending = deferred();

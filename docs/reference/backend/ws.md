@@ -85,14 +85,14 @@ HTTP upgrade 的 `head` 在鉴权及握手成功后进入同一帧解析器，�
 | `overtime` | 倒计时、背景与展示规则 | `overtime:update` |
 | `gift-effects` | 礼物特效/边框展示设置、`giftSourceEpoch` | `gift:frame`、`gift:effect`、`gift:guard-thanks` |
 | `gift-feed` | `gifts.viewRevision` | `gift-catalog:update` 仅保留 `type`，作为刷新通知 |
-| `gift-wishes` | `gifts.viewRevision` | 无专用事件；`gift:wishes` 快照 reason 通知重新读取整数进度 |
+| `gift-wishes` | `gifts.viewRevision`、许愿列表和流光彩带的本机显示设置 | `settings` 更新外观，`gift:wishes` 通知重新读取整数进度 |
 | `heart-box-collection` | `gifts.viewRevision` | 无专用事件；快照中的来源版本变化时重新读取每周收集投影，字段与周期见 [礼物 API](api.md#10-礼物域gifts) |
 | `gift-sprint` | `giftSprint.targetRmb/remainingCrystalBalls`；复用来源隔离的冲刺统计 | 无专用事件；初始及后续快照更新文字倒计数，不开放修改目标、重置或礼物明细 |
 | `lyrics` | 歌词展示设置、`lyricState`、`lyricTimeline` | `lyric-state`、`lyric-timeline` |
 | `now-playing` | `nowPlaying` 曲目展示字段及 `nowPlayingConfig` 外观字段白名单 | `now-playing`；不接收歌词、采集诊断或其他设置 |
 | `danmaku` | 弹幕展示设置、公开直播连接状态、`danmakuFeed` | `danmaku:message`、`danmaku:superchat-delete`（另需 `topic=danmaku`） |
-| `games` | 按需读取可选的 `games` 字段，提供该字段的上下文会投影公开会话 | `game:update`、`game:patch`、`game:draw`；不含未公布答案 |
-| `wheel` | 空 `state` | `wheel:update` |
+| `games` | 标题、作画弹幕和整体不透明度设置。提供 `games` 的上下文还投影公开会话 | `game:update`、`game:patch`、`game:draw`；不含未公布答案 |
+| `wheel` | 抽取结果显隐、文字颜色、选项字号和整体不透明度设置 | `wheel:update` |
 | `interactions` | 本页互动外观设置；全局 snapshot 不含互动 session | `interaction:update`；公开状态与恢复规则见下方“类别 3 互动结果” |
 | `clock` | `overlay-projection.js` 的 clock 设置白名单，含 `clockMoonMode`、`clockMoonIntervalSeconds` 和 JSON 字符串 `clockStyleParameters`；不按前缀放行其他设置 | 无；通过 `settings` 快照更新 |
 | `gift-export`、`opening` | 空 `state` | 无 |

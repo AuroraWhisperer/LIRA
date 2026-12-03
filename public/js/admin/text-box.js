@@ -10,6 +10,7 @@ import { copyText, toast } from '../shared/utils.js';
 import { eventBus } from '../shared/event-bus.js';
 import { sceneSourceUrl } from './scene-source-url.js';
 import { showConfirmationDialog } from '../shared/confirmation-dialog.js';
+import { trackUnsavedItem } from '../shared/unsaved-changes.js';
 import { getCanvasPublicationEntries } from './component-preview-publication.js';
 
 const BACKDROP_MODES = [
@@ -44,6 +45,7 @@ export function initTextBoxes() {
   let copyTimer = 0;
   const definition = createTextBoxPreview();
   const rejectedEdits = createRejectedTextBoxEdits();
+  trackUnsavedItem(root, '文本框参数', () => canvas && rejectedEdits.messageFor(canvas.controller.getState().draft.document));
 
   function clearCopyFeedback() {
     window.clearTimeout(copyTimer);

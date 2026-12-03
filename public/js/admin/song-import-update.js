@@ -1,6 +1,7 @@
 'use strict';
 
 import { api } from '../shared/utils.js';
+import { trackUnsavedItem } from '../shared/unsaved-changes.js';
 import { parseTable } from './song-import-parser.js';
 
 const PAGE_SIZE = 25;
@@ -53,6 +54,12 @@ export function initSongImportUpdate({ imports, reloadSongs, request = api, docu
   let busy = false;
   let preview = null;
   let page = 0;
+  let appliedSource = '';
+  const readSource = () => fileInput.files[0] || textInput.value.trim();
+  trackUnsavedItem(textInput, '待导入的歌单', () => {
+    const source = readSource();
+    return Boolean(source && source !== appliedSource);
+  });
 
   function refreshButtons() {
     previewButton.disabled = busy;
@@ -191,6 +198,7 @@ export function initSongImportUpdate({ imports, reloadSongs, request = api, docu
   applyButton.addEventListener('click', async () => {
     if (busy || !preview?.data.canApply) return;
     const submitted = preview;
+    const source = readSource();
     const current = generation;
     preview = null;
     busy = true;
@@ -201,6 +209,7 @@ export function initSongImportUpdate({ imports, reloadSongs, request = api, docu
         ...submitted.payload,
         previewToken: submitted.data.previewToken,
       }, { notifyError: false });
+      appliedSource = source;
       if (current === generation) {
         panel.hidden = true;
         table.replaceChildren();

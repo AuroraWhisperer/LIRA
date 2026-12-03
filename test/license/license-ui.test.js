@@ -665,25 +665,32 @@ test('account renderer and preload expose no device-management API', () => {
   assert.doesNotMatch(preload, /createPairingCode|listPairingCodes|revokePairingCode/);
 });
 
-test('settings switch and logout require separate confirmations before invoking either bridge action', async () => {
+test('settings confirms every account switch and only lists edits that would be discarded', async () => {
   const elements = new Map();
   function getElementById(id) {
     if (!elements.has(id)) elements.set(id, controlElement());
     return elements.get(id);
   }
   let decision = Promise.withResolvers();
+  const drafts = ['直播间号', '歌库歌曲'];
+  const sources = drafts.map(() => ({ dataset: {}, value: '' }));
+  const documentRef = { getElementById, querySelectorAll: () => sources };
   const prompts = [];
   const actions = [];
-  const { initLicenseAccountDevice } = await loadModuleExports(
-    path.join(ROOT, 'public/js/admin/settings-license.js'), {}, { moduleFixtures: new Map([
-      [path.join(ROOT, 'public/js/admin/settings-account-avatar.js'), { initSettingsAccountAvatar() {} }],
-      [path.join(ROOT, 'public/js/shared/confirmation-dialog.js'), {
-        showConfirmationDialog(prompt) { prompts.push(prompt); return decision.promise; },
-      }],
-    ]) },
+  const [{ initLicenseAccountDevice }, { trackUnsavedItem }, { createAutosave }] = await loadModuleExports(
+    ['admin/settings-license.js', 'shared/unsaved-changes.js', 'admin/settings-autosave.js'].map(file => path.join(ROOT, 'public/js', file)), {}, {
+      entrySuffix: "\nimport './settings-autosave.js';",
+      moduleFixtures: new Map([
+        [path.join(ROOT, 'public/js/admin/settings-account-avatar.js'), { initSettingsAccountAvatar() {} }],
+        [path.join(ROOT, 'public/js/shared/confirmation-dialog.js'), {
+          showConfirmationDialog(prompt) { prompts.push(prompt); return decision.promise; },
+        }],
+      ]),
+    },
   );
+  sources.forEach((source, index) => trackUnsavedItem(source, drafts[index], () => source.value !== ''));
   await initLicenseAccountDevice({
-    documentRef: { getElementById }, licenseBridge: {
+    documentRef, licenseBridge: {
       getProfile: () => authorized,
       openAccountSwitcher: () => actions.push('switch'),
       logout() { actions.push('logout'); return { ok: false }; },
@@ -691,20 +698,54 @@ test('settings switch and logout require separate confirmations before invoking 
   });
   const switchButton = getElementById('licenseOpenSwitcher');
   const logoutButton = getElementById('licenseLogout');
-  const cancel = switchButton.events.click();
-  await logoutButton.events.click();
+  let writes = 0;
+  const autosave = createAutosave({ root: Object.assign(new EventTarget(), { ownerDocument: documentRef }),
+    windowRef: { setTimeout: () => 1, clearTimeout() {} }, save: () => ++writes });
+  const flushDraft = () => { autosave.schedule(); return autosave.flush(); };
+  const cleanSwitch = switchButton.events.click();
   assert.equal(prompts.length, 1);
+  assert.equal(prompts[0].deletes.length, 0);
+  assert.deepEqual(actions, [], 'the chooser waits for confirmation even with a clean workspace');
   decision.resolve(false);
-  await cancel;
+  await cleanSwitch;
   assert.deepEqual(actions, []);
   decision = Promise.withResolvers();
+  const confirmedSwitch = switchButton.events.click();
+  decision.resolve(true);
+  await confirmedSwitch;
+  assert.deepEqual(actions, ['switch']);
+  sources[0].value = '12345';
+  sources[1].value = '草稿';
+  decision = Promise.withResolvers();
+  const cancel = switchButton.events.click();
+  await logoutButton.events.click();
+  assert.equal(prompts.length, 3);
+  assert.deepEqual([...prompts.at(-1).deletes], drafts);
+  const waitingToSave = flushDraft();
+  assert.equal(writes, 0);
+  decision.resolve(false);
+  await cancel;
+  await waitingToSave;
+  assert.deepEqual(actions, ['switch']);
+  assert.equal(writes, 1, 'continuing editing resumes the queued save');
+  sources[0].value = '';
+  decision = Promise.withResolvers();
   const open = switchButton.events.click();
+  assert.deepEqual([...prompts.at(-1).deletes], ['歌库歌曲']);
+  const discarded = flushDraft();
   decision.resolve(true);
   await open;
+  await discarded;
+  assert.equal(writes, 1, 'discarding must not write the pending edit');
   const logout = logoutButton.events.click();
   assert.ok(prompts.at(-1).title.includes(original.accountName));
+  assert.deepEqual([...prompts.at(-1).deletes], ['歌库歌曲']);
+  const retry = flushDraft();
   await logout;
-  assert.deepEqual(actions, ['switch', 'logout']);
+  await retry;
+  assert.deepEqual(actions, ['switch', 'switch', 'logout']);
   assert.equal(getElementById('licenseAccountActionStatus').hidden, false);
   assert.equal(logoutButton.disabled, false);
+  assert.equal(writes, 2, 'an unsuccessful departure resumes saving in the original editor');
+  autosave.dispose();
 });

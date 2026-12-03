@@ -1,5 +1,6 @@
 import { GUARD_LABELS } from '../shared/bilibili-guard-labels.js';
 import { bilibiliAvatarSource } from '../shared/bilibili-avatar.js';
+import { readSceneAppearanceSettings } from '../shared/scene-appearance-settings-reader.js';
 import { createGameSessionStream, mergeGameSession } from './games-session.js';
 import { createDanmakuFeed } from './danmaku-feed.js';
 import { createDrawController } from './games-drawing.js';
@@ -82,10 +83,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (isComponentPreview()) {
     mountSceneExtraClient('games', {
       onConfig(config) {
-        componentConfig = config;
-        document.body.style.opacity = String(config.opacity);
-        document.body.dataset.hideGameTitle = String(!config.showTitle);
-        document.body.dataset.hideGameDanmaku = String(!config.showDanmaku);
+        applyAppearance(config);
         renderComponent();
       },
       onData(data) {
@@ -99,6 +97,15 @@ document.addEventListener('DOMContentLoaded', () => {
   connectSocket();
   gameResult.bind();
 });
+
+function applyAppearance(config) {
+  const chatWasHidden = componentConfig?.showDanmaku === false;
+  componentConfig = config;
+  document.body.style.opacity = config.opacity ?? '';
+  document.body.dataset.hideGameTitle = String(config.showTitle !== true);
+  document.body.dataset.hideGameDanmaku = String(config.showDanmaku === false);
+  if (session?.game === 'draw-guess' && chatWasHidden !== (config.showDanmaku === false)) syncDrawChat();
+}
 
 function renderComponent() {
   const next = componentData?.sessions?.[componentConfig?.game] || componentData?.session;
@@ -154,6 +161,10 @@ function connectSocket() {
       clearTimeout(snapshotRetryTimer);
     },
     onMessage: (payload) => {
+      if (payload.type === 'snapshot' && payload.state?.settings) {
+        const appearance = readSceneAppearanceSettings('games', payload.state.settings);
+        if (!sameDisplayValue(appearance, componentConfig)) applyAppearance(appearance);
+      }
       if (
         payload.type === 'snapshot' && payload.state &&
         Object.prototype.hasOwnProperty.call(payload.state, 'games')
@@ -224,8 +235,8 @@ function renderGame(nextSession, redraw = true) {
     return;
   }
   byId('gameTurn').textContent = state.winner ? winnerLabel(state.winner) : `${turnLabel(state.turn)}的回合`;
-  if (game === 'number-bomb') renderBomb(state);
-  else renderGomoku(state);
+  if (game === 'number-bomb') renderBomb(state, session.sessionId);
+  else renderGomoku(state, session.sessionId);
   if (state.winner) gameResult.show({
     winner: state.winner,
     identity: session.winner,
@@ -236,10 +247,10 @@ function renderGame(nextSession, redraw = true) {
   else gameResult.hide(session.restartBlocked);
 }
 
-function renderBomb(state) {
+function renderBomb(state, sessionId) {
   byId('bombHint').textContent = state.winner ? winnerLabel(state.winner) : `${turnLabel(state.turn)}先选一个数字`;
   byId('bombHistory').textContent = state.lastGuess ? `上次：${state.lastGuess}` : '尚未选数';
-  const key = JSON.stringify([state.min, state.max, state.lastGuess, Boolean(state.winner), state.turn]);
+  const key = JSON.stringify([sessionId, state.min, state.max, state.lastGuess, Boolean(state.winner), state.turn]);
   if (key === bombBoardKey) return;
   bombBoardKey = key;
   const root = byId('bombNumbers');
@@ -253,13 +264,13 @@ function renderBomb(state) {
     button.textContent = String(value);
     button.disabled = value < state.min || value > state.max || Boolean(state.winner) || state.turn !== 'host';
     if (isPicked) button.classList.add('last');
-    button.addEventListener('click', () => submitMove(value));
+    button.addEventListener('click', () => submitMove(value, sessionId));
     root.append(button);
   }
 }
 
-function renderGomoku(state) {
-  const key = JSON.stringify([state.size, state.board, Boolean(state.winner), state.turn]);
+function renderGomoku(state, sessionId) {
+  const key = JSON.stringify([sessionId, state.size, state.board, Boolean(state.winner), state.turn]);
   if (key === gomokuBoardKey) return;
   gomokuBoardKey = key;
   renderGomokuCoordinates(state.size);
@@ -272,7 +283,7 @@ function renderGomoku(state) {
       button.className = `gomoku-cell${state.board[row][column] ? ` has-${state.board[row][column]}` : ''}`;
       button.setAttribute('aria-label', coordinateLabel({ row, column }));
       button.disabled = Boolean(state.board[row][column]) || Boolean(state.winner) || state.turn !== 'host';
-      button.addEventListener('click', () => submitMove(coordinateLabel({ row, column })));
+      button.addEventListener('click', () => submitMove(coordinateLabel({ row, column }), sessionId));
       root.append(button);
     }
   }
@@ -312,8 +323,10 @@ function renderDrawGuess(state, redraw = true) {
   byId('drawClueHint').textContent = state.phase === 'choosing' ? '主播选定后开始计时'
     : state.phase === 'drawing' ? '输入答案即可抢答' : '本局抢答已结束';
   byId('drawCorrectCount').textContent = `${state.correct.length} 人答对`;
-  renderDrawScoreboard(state.scores || []);
-  renderDrawCorrectFeed(state.correct || []);
+  displayedScores = renderDrawList('drawScoreboard', state.scores || [], displayedScores, '还没有观众得分',
+    (player, index) => [`#${index + 1}`, player.name, `${player.score} 分`]);
+  displayedCorrect = renderDrawList('drawCorrectFeed', state.correct || [], displayedCorrect, '等待第一条正确弹幕',
+    item => [`#${item.rank}`, item.name, `+${item.points}`]);
   if (redraw) drawController?.redrawCanvas(state.canvas);
   const result = byId('drawRoundResult');
   result.hidden = state.phase === 'drawing' || !state.answerRevealed;
@@ -327,7 +340,7 @@ function renderDrawGuess(state, redraw = true) {
 }
 
 function syncDrawChat(patched = false) {
-  if (componentConfig && !componentConfig.showDanmaku) {
+  if (componentConfig?.showDanmaku === false) {
     if (scheduledDrawChat) drawController?.resetDanmakuRenderScheduler();
     scheduledDrawChat = null;
     return;
@@ -348,47 +361,36 @@ function guardLabel(level) {
   return GUARD_LABELS[Number(level)] || '';
 }
 
-function renderDrawScoreboard(scores) {
-  const rows = scores.slice(0, 6);
-  if (sameDisplayValue(displayedScores, rows)) return;
-  displayedScores = rows;
-  const root = byId('drawScoreboard');
-  root.replaceChildren();
-  if (!scores.length) {
-    root.append(createEmptyDrawItem('还没有观众得分'));
-    return;
+function renderDrawList(id, entries, previous, emptyText, cellsFor) {
+  if (entries === previous) return entries;
+  const root = byId(id);
+  if (!entries.length) {
+    if (!previous || previous.length) root.replaceChildren(createEmptyDrawItem(emptyText));
+    return entries;
   }
-  rows.forEach((player, index) => {
-    root.append(createDrawListItem(index + 1, player.name, `${player.score} 分`));
+  if (!previous?.length) root.replaceChildren();
+  entries.forEach((entry, index) => {
+    if (sameDisplayValue(entry, previous?.[index])) return;
+    const existing = root.children[index];
+    const row = existing || createDrawListItem();
+    cellsFor(entry, index).forEach((text, column) => {
+      const cell = row.children[column];
+      if (cell.textContent !== text) cell.textContent = text;
+    });
+    if (!existing) root.append(row);
   });
+  while (root.children.length > entries.length) root.removeChild(root.lastElementChild);
+  return entries;
 }
 
-function renderDrawCorrectFeed(correct) {
-  const rows = correct.slice(0, 6);
-  if (sameDisplayValue(displayedCorrect, rows)) return;
-  displayedCorrect = rows;
-  const root = byId('drawCorrectFeed');
-  root.replaceChildren();
-  if (!correct.length) {
-    root.append(createEmptyDrawItem('等待第一条正确弹幕'));
-    return;
-  }
-  rows.forEach((item) => {
-    root.append(createDrawListItem(item.rank, item.name, `+${item.points}`));
-  });
-}
-
-function createDrawListItem(rank, name, score) {
+function createDrawListItem() {
   const item = document.createElement('li');
   const rankEl = document.createElement('span');
   rankEl.className = 'draw-rank';
-  rankEl.textContent = `#${rank}`;
   const nameEl = document.createElement('span');
   nameEl.className = 'draw-player-name';
-  nameEl.textContent = name;
   const scoreEl = document.createElement('strong');
   scoreEl.className = 'draw-player-score';
-  scoreEl.textContent = score;
   item.append(rankEl, nameEl, scoreEl);
   return item;
 }
@@ -406,7 +408,7 @@ function canDraw() {
   return session?.game === 'draw-guess' && session.state?.phase === 'drawing';
 }
 
-async function submitMove(value) {
+async function submitMove(value, sessionId) {
   if (isComponentPreview()) return;
   const revision = gameStream.beginSnapshot();
   clearTimeout(snapshotRetryTimer);
@@ -414,7 +416,7 @@ async function submitMove(value) {
     const response = await fetch('/api/games/session/move', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ value }),
+      body: JSON.stringify({ value, sessionId }),
     });
     const payload = await response.json();
     if (!payload.ok) throw new Error(payload.error);

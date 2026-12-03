@@ -1,5 +1,5 @@
 import { mountStyleParameters } from '../shared/component-style-parameter-view.js';
-import { CLOCK_STYLE_LABELS, FLIP_PALETTES, clockAppearanceChange } from '../shared/clock-settings.js';
+import { CLOCK_STYLE_LABELS, FLIP_PALETTES, clockAppearanceChange, clockGroupRemoval } from '../shared/clock-settings.js';
 import { cloneComponentPanel, componentField, syncComponentFieldValue, subscribeComponentFields } from './component-preview-panel.js';
 import { enhanceColorControls } from '../shared/color-control.js';
 
@@ -36,11 +36,12 @@ export function clockStyleChange(draft, style) {
   if (draft.styleOptions?.[style] && !draft.mediaStyle && !draft.resourceStyle && !draft.cssStyle) {
     return { style, ...draft.styleOptions[style] };
   }
-  return { style, ...(draft.mediaStyle ? { mediaStyle: null } : {}), ...(draft.resourceStyle ? { resourceStyle: null } : {}), ...(!isTransparentClockStyle(style) && usesDefaultClockLabel(draft.style, draft.label)
-    ? { label: CLOCK_STYLE_LABELS[style] } : {}) };
+  return { style, ...(draft.cssStyle ? { cssStyle: null } : {}), ...(draft.mediaStyle ? { mediaStyle: null } : {}),
+    ...(draft.resourceStyle ? { resourceStyle: null } : {}),
+    ...(!isTransparentClockStyle(style) && usesDefaultClockLabel(draft.style, draft.label) ? { label: CLOCK_STYLE_LABELS[style] } : {}) };
 }
 
-export function bindClockParameters(root, controller) {
+export function bindClockParameters(root, controller, effectOptions) {
   enhanceColorControls(root);
   const node = (id) => componentField(root, id);
   const fields = { showDate: 'clockShowDate', showSeconds: 'clockShowSeconds', hourFormat: 'clockHourFormat',
@@ -71,7 +72,7 @@ export function bindClockParameters(root, controller) {
     const [flipFrameColor, flipFaceColor, flipTextColor] = FLIP_PALETTES[button.dataset.clockPalette];
     controller.edit(clockAppearanceChange(controller.getState().draft, { flipFrameColor, flipFaceColor, flipTextColor }));
   });
-  const effects = mountStyleParameters(node('clockShowDate').closest('.clock-parameter-section'), controller, 'clock');
+  const effects = mountStyleParameters(node('clockShowDate').closest('.clock-parameter-section'), controller, 'clock', effectOptions);
   const stop = subscribeComponentFields(root, controller, ({ draft, loaded }) => {
     const transparent = isTransparentClockStyle(draft.style);
     for (const [key, id] of Object.entries(fields)) {
@@ -113,7 +114,7 @@ export function bindClockParameters(root, controller) {
   return { dispose() { stop(); effects.dispose(); } };
 }
 
-export function createClockPreview({ controller, source = document, onOpen, onClose, panelPrefix = 'preview-clock' }) {
+export function createClockPreview({ controller, source = document, onOpen, onClose, panelPrefix = 'preview-clock', restrictResourceStyle = false }) {
   return { id: 'clock', title: '时钟', controller,
     url: new URL('/clock?componentPreview=1', location.href).href, dataLabel: '设备当前时间',
     size: (draft) => draft.style === 'timeline-vertical' ? [48, 80]
@@ -122,17 +123,20 @@ export function createClockPreview({ controller, source = document, onOpen, onCl
       const panel = cloneComponentPanel(source.querySelector('.clock-parameter-section'), panelPrefix);
       panel.querySelector('[data-local-styles]')?.remove();
       const styles = panel.querySelector('.clock-style-options');
-      const styleField = document.createElement('label'); styleField.className = 'clock-form-field';
-      const label = document.createElement('span'); label.textContent = '当前样式';
-      const select = document.createElement('select'); select.id = `${panelPrefix}-clockCurrentStyle`;
-      select.dataset.previewField = 'clockCurrentStyle'; styleField.htmlFor = select.id;
-      for (const button of styles.querySelectorAll('[data-clock-style-option]')) {
-        const option = document.createElement('option'); option.value = button.dataset.clockStyleOption;
-        option.textContent = button.querySelector('strong').textContent; select.append(option);
+      if (restrictResourceStyle) styles.remove();
+      else {
+        const styleField = document.createElement('label'); styleField.className = 'clock-form-field';
+        const label = document.createElement('span'); label.textContent = '当前样式';
+        const select = document.createElement('select'); select.id = `${panelPrefix}-clockCurrentStyle`;
+        select.dataset.previewField = 'clockCurrentStyle'; styleField.htmlFor = select.id;
+        for (const button of styles.querySelectorAll('[data-clock-style-option]')) {
+          const option = document.createElement('option'); option.value = button.dataset.clockStyleOption;
+          option.textContent = button.querySelector('strong').textContent; select.append(option);
+        }
+        styleField.append(label, select); styles.replaceWith(styleField);
       }
-      styleField.append(label, select); styles.replaceWith(styleField);
       host.append(panel);
-      return bindClockParameters(panel, targetController);
+      return bindClockParameters(panel, targetController, { groupRemoval: clockGroupRemoval });
     },
     onOpen, onClose,
   };

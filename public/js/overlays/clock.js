@@ -126,6 +126,9 @@ function mergeClockConfig(savedConfig, queryConfig, params) {
   const profile = params.has('style') ? savedConfig?.styleOptions?.[queryConfig.style] : null;
   const saved = normalizeSavedClockConfig({ ...savedConfig, ...profile, ...(profile ? { style: queryConfig.style } : {}) });
   const style = params.has('style') ? queryConfig.style : saved.style;
+  const defaultLabel = DEFAULT_LABELS[style];
+  // Flat legacy settings carry one badge, belonging to the active style.
+  const hasMatchingBadge = style === saved.style && defaultLabel !== '';
   return {
     style,
     ...(saved.styleParameters ? { styleParameters: saved.styleParameters } : {}),
@@ -136,10 +139,10 @@ function mergeClockConfig(savedConfig, queryConfig, params) {
     moonIntervalSeconds: params.has('moonIntervalSeconds') ? queryConfig.moonIntervalSeconds : saved.moonIntervalSeconds,
     ...Object.fromEntries(Object.keys(FLIP_COLORS).map((key) => [key, params.has(key) ? queryConfig[key] : saved[key]])),
     label: params.has('label')
-      ? cleanLabel(params.get('label'), DEFAULT_LABELS[style])
-      : params.has('style') && !profile
-        ? DEFAULT_LABELS[style]
-        : saved.label,
+      ? cleanLabel(params.get('label'), defaultLabel)
+      : !params.has('style') || profile || hasMatchingBadge
+        ? saved.label
+        : defaultLabel,
   };
 }
 
@@ -186,12 +189,12 @@ function createClockFormatters(config) {
 async function initClock() {
   const params = new URLSearchParams(location.search);
   const queryConfig = readClockConfig(params);
-  const completeQuery = ['style', 'date', 'seconds', 'format'].every((key) => params.has(key));
   const componentPreview = isComponentPreview();
   const effects = componentPreview ? null : createComponentStyleEffects(document);
   const containedPreview = componentPreview && params.get('previewFit') === 'contain';
   const editingPreview = componentPreview && !isSceneComponent() && !containedPreview;
-  const legacyPreview = window.parent !== window && completeQuery;
+  const legacyPreview = window.parent !== window &&
+    ['style', 'date', 'seconds', 'format'].every((key) => params.has(key));
   let config = mergeClockConfig(null, queryConfig, params);
   let stateRevision = 0;
   let disposed = false;
@@ -432,7 +435,8 @@ async function initClock() {
   }
   socketController = createOverlaySocket({
     onReconnect: loadCurrent,
-    onClose: () => { stateRevision += 1; },
+    // Until the first frame, a successful settings read can still start the clock.
+    onClose: () => { if (clockStarted) stateRevision += 1; },
     onMessage: (payload) => {
       if (payload.type !== 'snapshot' || !payload.state?.settings) return;
       stateRevision += 1;
@@ -440,8 +444,7 @@ async function initClock() {
     },
   });
   socketController.start();
-  if (completeQuery) showConfig(config);
-  else await loadCurrent();
+  await loadCurrent();
 }
 
 if (typeof document !== 'undefined') initClock();

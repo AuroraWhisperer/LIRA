@@ -49,6 +49,15 @@ async function sendSnapshot(page, overtime) {
   await page.evaluate((overtime) => window.socketOptions.onMessage({ type: 'snapshot', state: { overtime } }), overtime);
 }
 
+test('switching the overtime background from contain to stretch fills both dimensions', async t => {
+  const page = await fixture(t, 'overlay');
+  const background = page.locator('#overtimeBackground');
+  for (const [revision, fit, size] of [[11, 'contain', 'contain'], [12, 'fill', '100% 100%']]) {
+    await sendSnapshot(page, { revision, status: 'paused', background: { path: '/img/overtime-machine/midnight-grid.svg', fit } });
+    assert.equal(await background.evaluate(node => getComputedStyle(node).backgroundSize), size);
+  }
+});
+
 test('overtime overlay tickets describe every enabled rule effect and status labels follow the state', async (t) => {
   const page = await fixture(t, 'overlay');
   const rules = [

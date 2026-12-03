@@ -120,12 +120,6 @@ function readObjectValue(value, keys) {
   return '';
 }
 
-function parseBooleanLike(value) {
-  if (value === true || value === 1) return true;
-  const text = cleanText(value).toLowerCase();
-  return text === 'true' || text === '1' || text === 'yes';
-}
-
 // ── 拼音首字母 ──
 
 const pinyin = new Intl.Collator('zh-Hans-CN-u-co-pinyin');
@@ -179,7 +173,6 @@ module.exports = {
   sleep,
   safeParseJson,
   readObjectValue,
-  parseBooleanLike,
   getInitial,
   csvCell,
 };

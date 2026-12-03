@@ -3,6 +3,7 @@
 import { showFieldError } from '../shared/field-feedback.js';
 import { revealEditorItem } from './danmaku-editor-pagination.js';
 import { createAutosave } from './settings-autosave.js';
+import { trackUnsavedItem } from '../shared/unsaved-changes.js';
 
 const MAX_KEYWORD_RULES = 30;
 const DELETE_ICON =
@@ -30,6 +31,9 @@ export function createCustomReplyEditor({ document, saveSetting, toast, kind = '
   let saving = false;
   let generation = 0;
   let loadedValue;
+  let confirmedItems = '[]';
+  trackUnsavedItem(elements.list, name, () => elements.keywordInput.value || elements.replyInput.value ||
+    (dirty && JSON.stringify(items) !== confirmedItems));
   const autosave = createAutosave({ root: elements.list.closest('[data-fixed-editor]') || elements.list,
     windowRef: document.defaultView || globalThis, canSave: () => dirty && !saving,
     save: () => saveRules(true) });
@@ -133,6 +137,7 @@ export function createCustomReplyEditor({ document, saveSetting, toast, kind = '
     try {
       await saveSetting(exact ? 'customExactReplies' : 'customReplyRules', JSON.stringify(cleaned));
       if (generation !== requested) return;
+      confirmedItems = JSON.stringify(cleaned);
       if (editRevision === submittedRevision) {
         items = cleaned;
         dirty = false;
@@ -176,6 +181,7 @@ export function createCustomReplyEditor({ document, saveSetting, toast, kind = '
         .map(exact ? (item) => ({ keyword: item.keyword, reply: item.reply }) : normalizeCustomReply)
         .filter((item) => item.keyword && item.reply);
       loadedValue = value;
+      confirmedItems = JSON.stringify(items);
       render();
       elements.saveButton.disabled = true;
       setStatus(`已读取 ${items.length} 条`, 'good');

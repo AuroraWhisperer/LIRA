@@ -7,6 +7,7 @@ const path = require('node:path');
 const test = require('node:test');
 const pkg = require('../../package.json');
 const lock = require('../../package-lock.json');
+const { readAdminFragment } = require('../../src/server/admin-page');
 const { createPackagedApp } = require('../helpers/packaged-app');
 
 test('packaging includes the shared window icon and excludes its build source', async () => {
@@ -112,6 +113,17 @@ test('packaging omits workspace data, external media and maintenance metadata wh
   for (const relative of ['data/song-request-data.db', 'tmp/diagnostics.json', 'output/suite.zip']) {
     assert.equal(filter(path.join(projectDir, relative), regularFile), false, relative);
   }
+  const publicDir = path.join(projectDir, 'public');
+  const guide = readAdminFragment(publicDir, 'pages/admin/toolbox/usage-guide.html');
+  const guideImages = new Set(guide.match(/\/img\/usage-guide\/[^"'?#,\s<>]+/g));
+  const unusedScreenshots = [];
+  for (const entry of await fs.readdir(path.join(publicDir, 'img/usage-guide'), { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const file = path.join(entry.parentPath, entry.name);
+    const url = '/' + path.relative(publicDir, file).replaceAll('\\', '/');
+    if (filter(file, regularFile) && !guideImages.has(url)) unusedScreenshots.push(url);
+  }
+  assert.deepEqual(unusedScreenshots, [], 'packaged guide screenshots must have a consumer in the current manual');
   const artwork = 'public/img/overlays/gift-frame/woodland-bloom';
   const excluded = (await fs.readdir(path.join(projectDir, artwork))).map(name => `${artwork}/${name}`);
   excluded.push('public/img/component-previews/gift-frame-default.webp', 'src/electron/AGENTS.md',
@@ -151,7 +163,7 @@ test('production dependencies omit development files and browser bundles but ret
   for (const [included, relatives] of [
     [false, ['@clamber_l/crypto/Readme.MD', '@jixun/qmweb-sign/src/node.ts',
       '@clamber_l/crypto/dist/loader-inline.js', '@jixun/qmweb-sign/tsconfig.json',
-      '@jixun/qmweb-sign/dist/web.cjs', '@jixun/qmweb-sign/dist/web.mjs', 'pend/test.js',
+      '@jixun/qmweb-sign/dist/web.cjs', '@jixun/qmweb-sign/dist/web.mjs', 'debug/src/browser.js', 'pend/test.js',
       '@jixun/qmweb-sign/src/ag1_cipher.test.ts', 'qrc-decoder/dist/qrc_codec.d.cts',
       'qrc-decoder/dist/qrc_codec.d.mts', 'semver/range.bnf', 'semver/bin/semver.js',
       'js-yaml/bin/js-yaml.js', 'js-yaml/lib/index_vite_proxy.tmp.mjs',
@@ -159,7 +171,7 @@ test('production dependencies omit development files and browser bundles but ret
     [true, ['@clamber_l/crypto/LICENSE_APACHE', '@clamber_l/crypto/LICENSE_MIT',
       '@clamber_l/crypto/dist/loader.js', '@clamber_l/crypto/dist/um_wasm_bg.wasm',
       '@clamber_l/crypto/dist/loader.mjs', '@jixun/qmweb-sign/dist/node.mjs',
-      'pend/index.js', 'pend/LICENSE',
+      'debug/src/index.js', 'debug/src/node.js', 'pend/index.js', 'pend/LICENSE',
       '@jixun/qmweb-sign/dist/node.cjs', '@jixun/qmweb-sign/LICENSE',
       'qrc-decoder/dist/qrc_codec.cjs', 'qrc-decoder/dist/qrc_codec.mjs', 'qrc-decoder/LICENSE',
       'pako/index.js', 'pako/lib/inflate.js', 'pako/dist/pako.esm.mjs', 'pako/lib/zlib/README',

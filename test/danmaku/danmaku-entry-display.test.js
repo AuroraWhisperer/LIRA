@@ -135,51 +135,98 @@ test('switching to a style that hides SC still forwards retractions from the cur
   assert.equal(clears, 1);
 });
 
+async function openImportedChat(engine, enabled) {
+  const createNode = (tag) => {
+    const node = new FakeNode(tag);
+    Object.defineProperty(node, 'parentElement', { get: () => node.parent });
+    node.classList = { add() {}, remove() {}, toggle() {} };
+    return node;
+  };
+  const host = createNode('div');
+  const listeners = new Map();
+  const window = { parent: { postMessage() {} }, addEventListener: (name, fn) => listeners.set(name, fn),
+    removeEventListener: name => listeners.delete(name), dispatchEvent() {}, Event: class {} };
+  await loadModuleExports(path.resolve(__dirname, '../../public/js/overlays/imported-danmaku.js'), {
+    document: { defaultView: window, getElementById: () => host, createElement: createNode,
+      createTextNode: text => Object.assign(createNode('text'), { textContent: text }),
+      body: createNode('body'), documentElement: createNode('html'), head: createNode('head'), querySelectorAll: () => [],
+      addEventListener() {}, removeEventListener() {} },
+    window, URL, URLSearchParams,
+    location: { search: '?componentPreview=1&sceneComponent=1', pathname: '/imported-danmaku', href: 'http://127.0.0.1:3000/imported-danmaku' },
+    clearTimeout() {},
+  });
+  const send = data => listeners.get('message')({ source: window.parent, origin: 'http://127.0.0.1:3000', data });
+  const id = '12345678-1234-1234-1234-123456789abc';
+  await send({ type: 'component-preview:init', config: { cssStyle: { engine, id },
+    ...(enabled === undefined ? {} : { styleParameters: { [`css:${id}`]: { showEntryMessages: enabled } } }) } });
+  const items = allNodes(host).find(node => node.className === 'danmaku-list' || node.id === 'items');
+  const snapshot = { status: 'connected', epoch: 'one', state: { liveStatus: 1, liveSessionId: 'live', confirmationMessage: '开播' } };
+  return { items, deliver: events => send({ type: 'component-preview:data', data: { ...snapshot,
+    events: events.map(event => ({ liveSessionId: 'live', ...event })) } }),
+    dispose: () => send({ type: 'component-preview:dispose' }) };
+}
+
 test('both imported CSS chat engines apply welcome visibility and remove only matching SC DOM nodes', async () => {
   for (const [engine, enabled] of [['blc', undefined], ['blc', false], ['blc', true],
     ['blivechat', undefined], ['blivechat', false], ['blivechat', true]]) {
-    const createNode = (tag) => {
-      const node = new FakeNode(tag);
-      Object.defineProperty(node, 'parentElement', { get: () => node.parent });
-      node.classList = { add() {}, remove() {}, toggle() {} };
-      return node;
-    };
-    const host = createNode('div');
-    const listeners = new Map();
-    const window = { parent: { postMessage() {} }, addEventListener: (name, fn) => listeners.set(name, fn),
-      removeEventListener: name => listeners.delete(name), dispatchEvent() {}, Event: class {} };
-    await loadModuleExports(path.resolve(__dirname, '../../public/js/overlays/imported-danmaku.js'), {
-      document: { defaultView: window, getElementById: () => host, createElement: createNode,
-        createTextNode: text => Object.assign(createNode('text'), { textContent: text }),
-        body: createNode('body'), documentElement: createNode('html'), head: createNode('head'), querySelectorAll: () => [],
-        addEventListener() {}, removeEventListener() {} },
-      window, URL, URLSearchParams,
-      location: { search: '?componentPreview=1&sceneComponent=1', pathname: '/imported-danmaku', href: 'http://127.0.0.1:3000/imported-danmaku' },
-      clearTimeout() {},
-    });
-    const send = data => listeners.get('message')({ source: window.parent, origin: 'http://127.0.0.1:3000', data });
-    const id = '12345678-1234-1234-1234-123456789abc';
-    await send({ type: 'component-preview:init', config: { cssStyle: { engine, id },
-      ...(enabled === undefined ? {} : { styleParameters: { [`css:${id}`]: { showEntryMessages: enabled } } }) } });
+    const { items, deliver, dispose } = await openImportedChat(engine, enabled);
     const messageId = 'a'.repeat(64);
-    const snapshot = { status: 'connected', epoch: 'one', state: { liveStatus: 1, liveSessionId: 'live', confirmationMessage: '开播' } };
-    const items = allNodes(host).find(node => node.className === 'danmaku-list' || node.id === 'items');
     let scrolls = 0;
     Object.defineProperty(items.parentElement, 'scrollTop', { set() { scrolls++; } });
-    await send({ type: 'component-preview:data', data: { ...snapshot, events: [
-      { type: 'danmaku', liveSessionId: 'live', message: '聊天' },
-      { type: 'danmaku', liveSessionId: 'live', name: '机器人', message: '欢迎新观众', isWelcome: true },
-      { type: 'entry', liveSessionId: 'live', name: '原始进房提示' },
-      { type: 'superchat', liveSessionId: 'live', message: '撤下', messageId, price: 30 },
-      { type: 'superchat', liveSessionId: 'live', message: '旧服务器 SC', price: 30 },
-    ] } });
+    await deliver([
+      { type: 'danmaku', message: '聊天' },
+      { type: 'danmaku', name: '机器人', message: '欢迎新观众', isWelcome: true },
+      { type: 'entry', name: '原始进房提示' },
+      { type: 'superchat', message: '撤下', messageId, price: 30 },
+      { type: 'superchat', message: '旧服务器 SC', price: 30 },
+    ]);
     assert.equal(items.children.length, 4 + Number(enabled !== false), engine);
     assert.equal(scrolls, 1, 'one bottom alignment includes the confirmation and the batch of live events');
     const retained = items.children.filter(node => node.dataset.superchatMessageId !== messageId);
-    const deletion = { type: 'superchat-delete', liveSessionId: 'live', messageIds: [messageId] };
-    await send({ type: 'component-preview:data', data: { ...snapshot, events: [deletion, deletion] } });
+    const deletion = { type: 'superchat-delete', messageIds: [messageId] };
+    await deliver([deletion, deletion]);
     assert.deepEqual(items.children, retained, engine);
     assert.equal(scrolls, 1, 'a deletion without appends does not scroll');
-    await send({ type: 'component-preview:dispose' });
+    await dispose();
   }
 });
+
+test('blivechat uses verified room rank for the row and author name while preserving role precedence', async t => {
+  const { items, deliver, dispose } = await openImportedChat('blivechat');
+  t.after(dispose);
+  const cases = [
+    ['外房舰长', { guardLevel: 3, roomGuardLevel: 0 }, '', '0'],
+    ['本房舰长', { guardLevel: 3, roomGuardLevel: 3 }, 'member', '3'],
+    ['未佩戴的舰长', { guardLevel: 0, roomGuardLevel: 3 }, 'member', '3'],
+    ['旧版提督', { guardLevel: 2 }, 'member', '2'],
+    ['无等级字段', {}, '', '0'],
+    ['房管', { guardLevel: 3, roomGuardLevel: 3, isAdmin: true }, 'moderator', '3'],
+    ['主播', { guardLevel: 3, roomGuardLevel: 3, isAdmin: true, isStreamer: true }, 'owner', '3'],
+  ];
+  await deliver(cases.map(([name, identity]) => ({ type: 'danmaku', name, message: '聊天', ...identity })));
+  const roles = items.children.slice(1).map(row => {
+    const author = allNodes(row).find(node => node.id === 'author-name');
+    return [author.textContent, row.getAttribute('author-type'), author.getAttribute('type'), row.getAttribute('blc-guard-level')];
+  });
+  assert.deepEqual(roles, cases.map(([name, , role, rank]) => [name, role, role, rank]));
+});
+
+for (const engine of ['blc', 'blivechat']) {
+  test(`${engine} distinguishes live guard purchases from ordinary and legacy gifts`, async t => {
+    const { items, deliver, dispose } = await openImportedChat(engine);
+    t.after(dispose);
+    const purchase = { type: 'gift', name: '合成观众', giftName: '舰长', giftCount: 1, giftTotalPrice: 138, giftGuardLevel: 3 };
+    await deliver([
+      { type: 'gift', name: '合成观众', giftName: '花', giftCount: 2, giftTotalPrice: 10 },
+      { ...purchase, guardAccompanyDays: 360 },
+      { ...purchase, guardAction: 'open' },
+      { ...purchase, guardAction: 'renew', guardAccompanyDays: 360 },
+      { ...purchase, giftName: '提督', giftGuardLevel: 2, guardAction: 'renew', giftCount: 3, giftTotalPrice: 5994 },
+    ]);
+    const messages = items.children.slice(1).map(row => {
+      const body = allNodes(row).find(node => node.id === 'message' || node.className === 'danmaku-message');
+      return body.children.map(child => child.textContent).join('');
+    });
+    assert.deepEqual(messages, ['送出 花 × 2', '送出 舰长 × 1', '开通了舰长', '续费了舰长', '续费了提督 × 3']);
+  });
+}

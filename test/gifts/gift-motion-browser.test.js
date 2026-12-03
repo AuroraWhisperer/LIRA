@@ -102,6 +102,53 @@ test('a hidden standalone swing source reclaims expired stands before admitting 
   assert.equal(await page.locator('.gift-swing-item').count(), 1);
 });
 
+test('published native gifts keep active and queued settlement snapshots when desktop settings change', { timeout: 30000 }, async t => {
+  const { buildGiftMotionEvents } = require('../../src/bilibili/gift/motion-config');
+  const { buildGuardThanksEvents } = require('../../src/bilibili/gift/guard-thanks-config');
+  const fixture = await startCanvasOutputFixture({ notifications: true });
+  const browser = openBrowserSession();
+  t.after(async () => { await browser.close(); await fixture.close(); });
+  const settings = fixture.runtime.settings;
+  Object.assign(settings, { giftSwingEnabled: 'true', giftSwingSize: '120',
+    guardThanksClassicEnabled: 'true', guardThanksClassicTextMode: 'zh' });
+  const created = fixture.service.create({ title: '入场快照', canvas: { width: 1920, height: 1080 } });
+  const items = [['gift-frame', 'gift-swing'], ['guard-thanks', 'classic']].map(([type, style]) => ({
+    id: randomUUID(), type, name: style, x: 0, y: 0, width: 1920, height: 1080, visible: true, locked: false,
+    appearance: { mode: 'independent', config: { style } },
+  }));
+  const saved = fixture.service.save({ id: created.document.id, expectedRevision: created.revision,
+    document: { ...created.document, items } });
+  fixture.service.publish({ id: saved.document.id, expectedRevision: saved.revision });
+  const source = fixture.service.getSource(saved.document.id);
+  const url = `${fixture.origin}/scene?id=${source.id}#token=${source.token}`;
+  assert.equal((await fetch(url)).status, 200);
+  const page = await browser.newPage({ reducedMotion: 'reduce' });
+  await page.goto(url);
+  const swing = page.frameLocator('.scene-version:not(.is-staging) [data-component="gift-frame"]');
+  const guard = page.frameLocator('.scene-version:not(.is-staging) [data-component="guard-thanks"]');
+  await swing.locator('#giftMotionRoot').waitFor({ state: 'attached' });
+  function settle(id, userName) {
+    const row = { id, user_name: userName, gift_name: '舰长', total_price: 1, num: 1, detection_status: 'final' };
+    for (const event of [...buildGiftMotionEvents(row, settings), ...buildGuardThanksEvents(row, settings)]) fixture.receiveGift(event);
+  }
+  settle(1, '正在播放');
+  settle(2, '已在排队');
+  await guard.getByText('正在播放', { exact: true }).waitFor();
+  const response = await fetch(`${fixture.origin}/api/settings`, { method: 'POST',
+    headers: { Authorization: `Bearer ${fixture.token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ giftSwingSize: '200', guardThanksClassicTextMode: 'en' }) });
+  assert.equal(response.status, 200);
+  settle(3, '保存之后');
+  await swing.locator('[data-motion-id="gift-motion:gift-swing:3"]').waitFor();
+  assert.deepEqual(await swing.locator('.gift-swing-item').evaluateAll(nodes => nodes.map(node => node.style.width)),
+    ['120px', '120px', '200px']);
+  for (const [name, language] of [['已在排队', 'zh'], ['保存之后', 'en']]) {
+    const card = guard.locator('.gt-card').filter({ hasText: name });
+    await card.waitFor({ timeout: 14000 });
+    assert.equal(await card.getAttribute('data-lang'), language);
+  }
+});
+
 test('published motion layers isolate styles, retain settlement expiry through delayed images and never replay history', { timeout: 30000 }, async t => {
   const fixture = await startCanvasOutputFixture({ notifications: true });
   const browser = openBrowserSession();

@@ -10,6 +10,11 @@ window.addEventListener('DOMContentLoaded', () => {
   let ready = false;
   let releasedPointer;
   const reply = value => ipcRenderer.send('screen-color-picker:reply', value);
+  function screenshotPixel(point) {
+    const x = Math.floor(point.clientX * canvas.width / innerWidth);
+    const y = Math.floor(point.clientY * canvas.height / innerHeight);
+    return x >= 0 && x < canvas.width && y >= 0 && y < canvas.height ? { x, y } : null;
+  }
   ipcRenderer.once('screen-color-picker:image', async (_event, data) => {
     try {
       const image = new Image();
@@ -24,8 +29,9 @@ window.addEventListener('DOMContentLoaded', () => {
   });
   document.addEventListener('pointermove', event => {
     if (!ready) return;
-    const x = Math.min(canvas.width - 1, Math.floor(event.clientX / innerWidth * canvas.width));
-    const y = Math.min(canvas.height - 1, Math.floor(event.clientY / innerHeight * canvas.height));
+    const point = screenshotPixel(event);
+    if (!point) return;
+    const { x, y } = point;
     const pixel = context.getImageData(x, y, 1, 1).data;
     document.getElementById('hex').textContent = `#${[...pixel].slice(0, 3).map(value => value.toString(16).padStart(2, '0')).join('').toUpperCase()}`;
     zoom.imageSmoothingEnabled = false;
@@ -45,7 +51,10 @@ window.addEventListener('DOMContentLoaded', () => {
     const point = releasedPointer?.pointerId === event.pointerId && releasedPointer?.button === event.button
       ? releasedPointer : event;
     releasedPointer = null;
-    if (ready && event.button === 0) reply({ type: 'pick', x: point.clientX / innerWidth, y: point.clientY / innerHeight });
+    if (!ready || event.button !== 0) return;
+    const pixel = screenshotPixel(point);
+    // The main process samples a normalized point. Send the center, away from rounding boundaries.
+    if (pixel) reply({ type: 'pick', x: (pixel.x + 0.5) / canvas.width, y: (pixel.y + 0.5) / canvas.height });
   });
   document.addEventListener('keydown', event => { if (event.key === 'Escape') reply({ type: 'cancel' }); });
   document.addEventListener('contextmenu', event => { event.preventDefault(); reply({ type: 'cancel' }); });

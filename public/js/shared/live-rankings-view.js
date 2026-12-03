@@ -1,4 +1,4 @@
-import { RANKING_FLAGS, rankingDefaults, selectRankingRows, rankingCountdown, rankingCurrentNote } from './live-rankings.js';
+import { RANKING_FLAGS, rankingDefaults, selectRankingRows, rankingCountdown, rankingCurrentNote, singleRankingId } from './live-rankings.js';
 import { normalizeBilibiliAvatarUrl as avatarSource } from './bilibili-avatar.js';
 
 const scoreFormatter = new Intl.NumberFormat('zh-CN');
@@ -126,11 +126,14 @@ export function createRankingsView(host, { scrollable = false, statusExternallyR
     setHidden(card.mineList, !board.current || config.range === 'nearby' && rows.some(row => row.roomId === board.current.roomId));
     const globalStatus = statusExternallyRendered && (!snapshot?.status || snapshot.status === 'loading'
       || ['unavailable', 'stale'].includes(snapshot.status) && !board.rows.length && board.message === snapshot.message);
+    const connectionFailed = board.status === 'stale' && (config.range === 'all'
+      || !board.current && !board.rows.length && !Number.isFinite(board.updatedAt));
     setHidden(card.empty, rows.length > 0 || capacity === 0 || globalStatus);
     write(card.empty, board.status === 'loading' ? '正在读取榜单…' : board.status === 'unavailable' ? board.message
+      : connectionFailed ? '榜单连接暂不可用，正在重试'
       : config.range === 'nearby' ? board.eligible === false ? '本房间暂不参与此榜' : board.current?.rank
         ? 'B 站暂未返回附近名次' : `本房间未进入前 ${board.limit} 名，暂无附近排名`
-        : board.status === 'stale' ? '榜单连接暂不可用，正在重试' : '本轮暂时无人上榜');
+        : '本轮暂时无人上榜');
     const hideNote = globalStatus || !board.current && !card.empty.hidden && ['loading', 'unavailable', 'stale'].includes(board.status);
     write(card.note, hideNote ? '' : rankingCurrentNote(board));
     setHidden(card.note, !card.note.textContent);
@@ -173,7 +176,7 @@ export function createRankingsView(host, { scrollable = false, statusExternallyR
     if (key !== configKey) {
       configKey = key; pageStarted = now();
       host.dataset.theme = config.theme;
-      host.style.setProperty('--ranking-columns', config.columns);
+      host.style.setProperty('--ranking-columns', singleRankingId(config) ? '1' : config.columns);
       host.style.setProperty('--ranking-font-size', `${config.fontSize}px`);
       host.style.setProperty('--ranking-accent', config.accent);
     }

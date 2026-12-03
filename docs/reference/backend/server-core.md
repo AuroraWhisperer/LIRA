@@ -112,7 +112,7 @@ Windows 兼容旧版本的进程归属校验由 [local-process-owner.js](../../.
 - **专用访问凭证路由**：组件预览中继、预览素材接口以及场景输出/通知先交由各自 handler 校验管理身份、绑定预览会话或场景访问凭证。这类凭证不进入通用 principal，也不能调用任意领域接口，详见 [API 契约](api.md)。
 - **常规领域身份与权限**：[access-policy.js](../../../src/server/access-policy.js) 从 Bearer 或 query 凭据解析冻结的 `admin` 或 `overlay(scope)`（凭据规则见 §7）。显式 `Authorization` 优先，无效头不回退 query；空运行密钥默认拒绝。除 `GET /api/health` 匿名可用外，overlay 先校验精确 method/path，再进入 [overlay-http.js](../../../src/server/overlay-http.js) 的受限参数适配与字段投影；无效凭据返回 401，跨 scope 或调用管理接口返回 403。时钟与开播配置由各自页面访问凭证读取。
 - **405 与 404 区分**：`findRoute` 在模块前缀命中但方法不匹配时标记 `pathExists` → 405，否则返回 404。
-- **请求体惰性读取**：`createBodyReader` 仅在 handler 实际调用时读取一次 JSON（[api-routes.js:42-47](../../../src/server/api-routes.js#L42-L47)），上限 `MAX_BODY_BYTES = 16 MB`（[server.js:35](../../../src/server.js#L35)），超限或非法 JSON 在 `readJsonBody` 中拒绝。
+- **请求体惰性读取**。路由第一次调用 `request.body()` 时读取 JSON，默认上限 16 MiB。歌曲导入预览与确认共用 65 MiB 预算，互动路由限 16 KiB。`readJsonBody` 拒绝超限或非法 JSON。[路由读取器](../../../src/server/api-routes.js) · [歌曲导入](../../../src/server/routes/song-routes.js)
 - **顶层异常兜底**：500 + `{ok:false, error}`。
 
 ### 4.2 API Context 注入

@@ -432,11 +432,33 @@ test('rules accept only bounded winners and boolean requirements', () => {
   }
 });
 
+test('the comment pool and winners include the entire submitted second and exclude the next one', async t => {
+  const f = createFixture(t);
+  const submittedAtMs = 2_200;
+  f.service.createTask({ ...RULES, url: URL, requestId: 'cutoff-second-0001', winnerCount: 4, submittedAtMs });
+  (await f.nextRequest()).resolve(verifiedAccountResponse());
+  (await f.nextRequest()).resolve(Response.json({ code: 0, data: { item: {
+    id_str: '888', type: 'DYNAMIC_TYPE_DRAW', basic: { comment_id_str: '888', comment_type: 11 },
+    modules: { module_author: { mid: '999', pub_ts: 1 } },
+  } } }));
+  const replies = [-1100, -100, 600, 1100].map((offset, index) => ({
+    rpid_str: String(10 + index), member: { mid: String(101 + index) }, content: { message: '参加' },
+    ctime: Math.floor((submittedAtMs + offset) / 1000),
+  }));
+  (await f.nextRequest()).resolve(Response.json({ code: 0, data: { replies, cursor: { is_end: true } } }));
+  await f.settle();
+  const { task } = f.service.getState();
+  assert.equal(task.candidateCount, 3);
+  f.service.actOnTask({ taskId: task.id, revision: task.revision, action: 'draw' });
+  await f.settle();
+  assert.deepEqual(f.service.getState().result.winners.map(winner => winner.uid).sort(), ['101', '102', '103']);
+});
+
 test('the candidate pool requires every selected reaction and excludes the owner and late comments', () => {
   const comment = (uid, occurredAtMs = 900) => ({ source: 'comment', uid, recordId: `c-${uid}`, occurredAtMs });
   const reaction = (source, uid) => ({ source, uid, recordId: `${source}-${uid}`, occurredAtMs: null });
   const sources = { comment: { coverage: 'exhausted' }, like: { coverage: 'exhausted' }, repost: { coverage: 'exhausted' } };
-  const evidence = [comment('1'), comment('22'), comment('3'), comment('4', 1_001), comment('999'), comment('1'),
+  const evidence = [comment('1'), comment('22', 1_000), comment('3'), comment('4', 1_001), comment('999'), comment('1'),
     reaction('like', '1'), reaction('like', '22'), reaction('like', '4'), reaction('like', '999'),
     reaction('repost', '1'), reaction('repost', '3'), reaction('repost', '4'), reaction('repost', '999')];
   const pool = (requiredActions, scanSources = sources) => buildCandidatePool({

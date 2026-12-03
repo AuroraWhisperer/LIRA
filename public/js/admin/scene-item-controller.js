@@ -1,7 +1,8 @@
 import { sharedControllerAppearance, mergeSharedAppearancePatch, sceneAppearanceKey,
-  SHARED_CONTROLLER_TYPES, hasInstalledAppearance } from '../shared/scene-shared-appearance.js';
+  SHARED_CONTROLLER_TYPES, SHARED_SCENE_SETTING_FIELDS, hasInstalledAppearance } from '../shared/scene-shared-appearance.js';
+import { SCENE_EXTRA_COMPONENTS } from '../shared/scene-extra-components.js';
 
-export function createSceneItemController(model, itemId, defaultController, sharedAppearance) {
+export function createSceneItemController(model, itemId, defaultController, sharedAppearance, isNewItem) {
   const getItem = () => model.getItemSnapshot ? model.getItemSnapshot(itemId) : model.getSnapshot().items.find(entry => entry.id === itemId);
   function readState() {
     const item = getItem();
@@ -30,7 +31,10 @@ export function createSceneItemController(model, itemId, defaultController, shar
       const changingStyle = ['resourceStyle', 'mediaStyle', 'cssStyle'].some(key => Object.hasOwn(change, key))
         || !owned && ['style', 'displayStyle', 'overlayQueueStyle'].some(key => Object.hasOwn(change, key)
           && change[key] !== current.appearance.config[key]);
-      const patch = changingStyle ? {} : Object.fromEntries(Object.entries(change).filter(([key]) => Object.hasOwn(shared, key)));
+      const mapped = owned && !hasInstalledAppearance(current.appearance.config) && (current.type === 'songlist'
+        ? { category: 'songBoardCategory' } : SHARED_SCENE_SETTING_FIELDS[current.type]) || {};
+      const patch = changingStyle ? {} : Object.fromEntries(Object.entries(change).filter(([key]) =>
+        Object.hasOwn(shared, key) || Object.hasOwn(mapped, key)));
       if (Object.keys(patch).length) {
         if (owned) sharedAppearance.edit(current, patch);
         else defaultController.edit(mergeSharedAppearancePatch(defaults.draft, patch, current.appearance.config, current.type));
@@ -41,6 +45,13 @@ export function createSceneItemController(model, itemId, defaultController, shar
         const item = document.items.find((entry) => entry.id === itemId);
         if (item && !item.locked && item.appearance.mode === 'independent') {
           const styleChanged = ['style', 'displayStyle', 'overlayQueueStyle'].some(key => Object.hasOwn(change, key) && change[key] !== item.appearance.config[key]);
+          if (styleChanged && item.type === 'gift-wishes' && change.displayStyle && !hasInstalledAppearance(item.appearance.config) && isNewItem?.(item.id)) {
+            const { limit } = SCENE_EXTRA_COMPONENTS['gift-wishes'].fields;
+            const previousDefault = item.appearance.config.displayStyle === 'original' ? limit.max : limit.default;
+            if ((item.appearance.config.limit ?? previousDefault) === previousDefault) {
+              item.appearance.config.limit = change.displayStyle === 'original' ? limit.max : limit.default;
+            }
+          }
           if (styleChanged || change.mediaStyle === null || change.resourceStyle === null) delete item.appearance.config.cssStyle;
           Object.assign(item.appearance.config, change);
           if (change.cssStyle === null) delete item.appearance.config.cssStyle;

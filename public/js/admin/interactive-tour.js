@@ -100,6 +100,7 @@ export function createInteractiveTourController(deps = {}) {
   let currentStepIndex = 0;
   let isOpen = false;
   let checkTimeout = null;
+  let roomCompletionEvents = null;
   let completionCheckId = 0;
   let cancelScheduledRefresh = null;
   let tooltipSize = null;
@@ -349,32 +350,38 @@ export function createInteractiveTourController(deps = {}) {
   function startCheckingCompletion(step) {
     stopCheckingCompletion();
     const checkId = completionCheckId;
+    const status = elements.body.querySelector('.lira-tour-status');
+    const waitingMessage = status.textContent;
+    const roomStep = step.id === 'room-id';
 
     const checkCompletion = async () => {
       const completed = await step.checkCompleted();
       if (!isOpen || checkId !== completionCheckId) return;
 
-      if (completed) {
-        const statusEl = elements.body.querySelector('.lira-tour-status');
-        if (statusEl) {
-          statusEl.className = 'lira-tour-status completed';
-          statusEl.textContent = '这一步已完成，可以点击「下一步」';
-          tooltipSize = null;
-          lastLayoutKey = '';
-          scheduleRefresh();
-        }
-        stopCheckingCompletion();
-        return;
+      if (status.classList.contains('completed') !== completed) {
+        status.className = completed ? 'lira-tour-status completed' : 'lira-tour-status waiting';
+        status.textContent = completed ? '这一步已完成，可以点击「下一步」' : waitingMessage;
+        tooltipSize = null;
+        lastLayoutKey = '';
+        scheduleRefresh();
       }
-
-      checkTimeout = setTimeout(checkCompletion, TOUR_COMPLETION_CHECK_INTERVAL_MS);
+      if (!completed && !roomStep) checkTimeout = setTimeout(checkCompletion, TOUR_COMPLETION_CHECK_INTERVAL_MS);
     };
 
+    if (roomStep) {
+      roomCompletionEvents = new AbortController();
+      const options = { signal: roomCompletionEvents.signal };
+      document.querySelector(step.targetSelector)?.addEventListener('input', checkCompletion, options);
+      // The settings event precedes the form renderer's write of the saved room.
+      window.addEventListener('app:settings-state', () => queueMicrotask(checkCompletion), options);
+    }
     void checkCompletion();
   }
 
   function stopCheckingCompletion() {
     completionCheckId += 1;
+    roomCompletionEvents?.abort();
+    roomCompletionEvents = null;
     if (checkTimeout !== null) {
       clearTimeout(checkTimeout);
       checkTimeout = null;

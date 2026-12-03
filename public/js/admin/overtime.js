@@ -10,6 +10,7 @@ import { createOvertimeStatusView } from './overtime-status-view.js';
 import { createOvertimeAppearance } from './overtime-preview.js';
 import { readComponentOutputSize } from './scene-api.js';
 import { observePanelVisibility } from './panel-visibility.js';
+import { trackUnsavedItem } from '../shared/unsaved-changes.js';
 
 let initialized = false;
 let serverLimits = null;
@@ -89,6 +90,13 @@ export function initOvertime(currentState = {}) {
   appearance = createOvertimeAppearance({ initial: currentState?.overtime || {}, onSavedState: renderState });
   ruleEditor = createOvertimeRuleEditor(byId('overtimeRules'), markRulesDirty, {
     onReselect: (row) => giftPicker.open(row),
+  });
+  trackUnsavedItem(byId('overtimeRules'), '加班机礼物规则', () => rulesDirty && ruleEditor.hasChanges());
+  trackUnsavedItem(byId('overtimeApplyTimeBtn'), '加班机初始时长', () => {
+    const state = overtimeStatusView.getState();
+    if (!state) return false;
+    try { return readInitialDuration() !== Number(state.initialSeconds ?? 0); }
+    catch { return true; }
   });
   bindControls();
   const stopVisibility = observePanelVisibility(panel, overtimeStatusView.setClockVisible);

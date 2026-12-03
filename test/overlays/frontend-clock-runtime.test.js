@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const test = require('node:test');
-const { CLOCK_STYLE_VALUES } = require('../../src/server/clock-contract');
+const { CLOCK_STYLE_VALUES, getClockConfig } = require('../../src/server/clock-contract');
 const { loadModuleExports } = require('../helpers/frontend-modules');
 
 const entry = (area, name) => path.join(__dirname, '../..', 'public', 'js', area, name);
@@ -65,6 +65,21 @@ test('shared clock preview uses only parent messages and disposes its timer', as
   assert.equal(dom.timers.size, 0);
   assert.equal(dom.window.listeners.has('resize'), false);
   assert.equal(dom.document.listeners.has('visibilitychange'), false);
+});
+
+test('a standalone clock can show its saved profile when the first socket closes during the HTTP read', async () => {
+  const dom = createClockDom();
+  dom.window.parent = dom.window;
+  const read = Promise.withResolvers();
+  await loadModuleExports(entry('overlays', 'clock.js'), {
+    ...dom, URL, URLSearchParams, location: new URL('http://localhost/clock?style=soda&date=1&seconds=1&format=24'),
+    fetch: url => url === '/api/clock/config' ? read.promise : new Promise(() => {}),
+  });
+  dom.sockets[0].listeners.get('close')({ timeStamp: 1 });
+  read.resolve(Response.json({ ok: true, data: { style: 'soda', label: '已保存的标题' } }));
+  await flush();
+  assert.equal(dom.document.getElementById('clockCard').hidden, false);
+  assert.equal(dom.document.getElementById('clockLabel').textContent, '已保存的标题');
 });
 
 function createClockDom() {
@@ -249,18 +264,20 @@ test('clock preview loads once, shares drafts and automatically persists changes
   assert.equal(writes[0].clockLabel, '预览文字');
 });
 
-test('clock applies only same-origin parent previews without restarting its timer', async () => {
+test('clock applies only same-origin parent previews without restarting its timer', async (t) => {
   const dom = createClockDom();
+  const fetch = t.mock.fn();
   await loadModuleExports(entry('overlays', 'clock.js'), {
     ...dom,
     URL,
     URLSearchParams,
     location: new URL('http://127.0.0.1:3000/clock?style=peach&date=1&seconds=1&format=24'),
-    fetch: () => {
-      assert.fail('complete preview parameters need no fetch');
-    },
+    fetch,
   });
   const card = dom.document.getElementById('clockCard');
+  assert.equal(card.hidden, false);
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.equal(dom.sockets.length, 0);
   const timer = [...dom.timers.keys()][0];
   const receive = dom.window.listeners.get('message');
   const message = {
@@ -362,6 +379,7 @@ test('moon palettes alternate on clock boundaries and keep fixed choices with on
 
 test('browser source reveals saved settings and current time together, retaining query overrides', async () => {
   const dom = createClockDom();
+  dom.window.parent = dom.window;
   let resolveConfig;
   await loadModuleExports(entry('overlays', 'clock.js'), {
     ...dom,
@@ -396,6 +414,55 @@ test('browser source reveals saved settings and current time together, retaining
   assert.match(dom.document.getElementById('clockTime').dateTime, /^\d{4}-/);
   assert.match(dom.document.getElementById('clockDate').textContent, /^\d{4}-\d{2}-\d{2}$/);
 });
+
+for (const [style, overrides, hasProfile = true] of [
+  ['peach', {}],
+  ['peach', {}, false],
+  ['peach', { label: 'URL' }],
+  ['flip', { label: 'URL', flipTextColor: '#123456' }],
+]) {
+  const query = new URLSearchParams({ style, date: '1', seconds: '1', format: '24', ...overrides });
+  const source = hasProfile ? 'a saved style profile' : 'settings without a style profile';
+  test(`standalone clock merges ${source} and ${query} on its first visible frame`, async () => {
+    const dom = createClockDom();
+    dom.window.parent = dom.window;
+    const read = Promise.withResolvers();
+    let configReads = 0;
+    await loadModuleExports(entry('overlays', 'clock.js'), {
+      ...dom, URL, URLSearchParams, location: new URL(`http://127.0.0.1:3000/clock?${query}`),
+      fetch: (url) => {
+        if (url.startsWith('/api/component/size?')) return new Promise(() => {});
+        assert.equal(url, '/api/clock/config');
+        configReads++;
+        return read.promise;
+      },
+    });
+    const card = dom.document.getElementById('clockCard');
+    const badge = dom.document.getElementById('clockLabel');
+    const visibleLabel = () => card.hidden ? null : badge.textContent;
+    assert.equal(card.hidden, true);
+    assert.equal(configReads, 1);
+    const settings = (label) => {
+      const values = { clockStyle: 'peach', clockLabel: label, clockShowSeconds: 'false' };
+      if (hasProfile) values.clockStyleOptions = JSON.stringify({ [style]: { label, flipFaceColor: '#334455' } });
+      return values;
+    };
+    const saved = settings('甲的直播时钟');
+    read.resolve({ ok: true, json: async () => ({ ok: true, data: getClockConfig(saved) }) });
+    await flush();
+    assert.equal(visibleLabel(), overrides.label ?? saved.clockLabel);
+    assert.equal(card.dataset.clockStyle, style);
+    assert.equal(dom.document.getElementById('clockSeconds').hidden, false);
+    if (style === 'flip') {
+      assert.equal(card.style.getPropertyValue('--flip-face'), '#334455');
+      assert.equal(card.style.getPropertyValue('--flip-ink'), overrides.flipTextColor);
+    }
+    dom.sockets[0].listeners.get('message')({ data: JSON.stringify({
+      type: 'snapshot', state: { settings: settings('快照时钟') },
+    }) });
+    assert.equal(visibleLabel(), overrides.label ?? '快照时钟');
+  });
+}
 
 test('flip custom colors update and save without reloading the preview', async () => {
   const dom = createClockDom();

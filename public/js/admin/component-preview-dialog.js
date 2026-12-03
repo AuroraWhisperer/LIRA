@@ -2,6 +2,7 @@ import { api, localOverlayOrigin, toast } from '../shared/utils.js';
 import { getActiveComponentPreview, closeComponentPreview, setActiveComponentPreview, releaseComponentPreview } from './component-preview-session.js';
 import { prepareComponentPreviews } from './component-preview-registry.js';
 import { mergeSceneEdit } from './scene-document-model.js';
+import { clockProfileEditor } from '../shared/clock-settings.js';
 import { createPreviewPollBatch } from './component-preview-poll-batch.js';
 import { SCENE_COMPONENTS } from '../shared/scene-components.js';
 import { getRoomGuardState, subscribeRoomGuardState } from '../shared/bilibili-guard-icons.js';
@@ -153,6 +154,7 @@ export function openComponentPreview(selected = null) {
       if (waitMs) connection.waitAbort = waiting = new AbortController();
       const { data } = await post({ action: 'exchange', id: connection.session.id,
         ack: connection.ack, incremental: true, waitMs,
+        ...(connection.options.id === 'canvas' ? { knownAttached: connection.attached === true } : {}),
         ...(stateKey === connection.sentStateKey ? {} : { state }),
         ...(displayKey === connection.sentDisplayKey ? {} : { display }) }, waiting?.signal);
       connection.waitAbort = null;
@@ -162,7 +164,8 @@ export function openComponentPreview(selected = null) {
       connection.sentAck = connection.ack;
       received = true;
       connection.retryDelay = 1000;
-      connection.stopData?.setActive?.(data.attached !== false);
+      connection.attached = data.attached !== false;
+      connection.stopData?.setActive?.(connection.attached);
       for (const command of data.commands) {
         if (command.sequence <= connection.ack) continue;
         if (command.action === 'edit') {
@@ -174,7 +177,8 @@ export function openComponentPreview(selected = null) {
             change = { ...change, document: { ...change.document,
               items: [...change.document.items, ...current.items.filter(item => !known.has(item.id))] } };
           }
-          controller.edit(change, { source: 'preview' });
+          if (connection.options.id === 'clock') clockProfileEditor(controller)(change, { source: 'preview' });
+          else controller.edit(change, { source: 'preview' });
         }
         else if (command.action === 'discard') controller.discard();
         else if (command.action === 'save') void controller.save().finally(() => syncResult(connection));
@@ -186,6 +190,8 @@ export function openComponentPreview(selected = null) {
             connection.operation = { sequence: command.sequence, error: error.message };
           }
         }
+        else if (connection.options.id === 'canvas' && command.action === 'blindbox-mode') connection.options.setBlindboxPreviewMode(command.change);
+        else if (connection.options.id === 'canvas' && command.action === 'now-playing-mode') connection.options.setNowPlayingPreviewMode(command.change);
         else if (connection.options.id === 'canvas' && ['publish', 'source', 'preset', 'favorite'].includes(command.action)) {
           connection.display = { sequence: command.sequence, busy: true };
           void (async () => {

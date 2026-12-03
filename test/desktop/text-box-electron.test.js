@@ -49,6 +49,104 @@ async function openTextBoxDesktop(t) {
   return { app, desktop, openTextBoxes, errors };
 }
 
+async function openTextBoxCanvas(t, app, desktop, errors) {
+  await desktop.locator('[data-text-box="canvas"]').click();
+  const url = await app.evaluate(async () => {
+    for (let i = 0; i < 100 && !global.canvasTest.externalUrls.length; i++) await new Promise(resolve => setTimeout(resolve, 25));
+    return global.canvasTest.externalUrls.at(-1);
+  });
+  assert.equal((await fetch(url)).status, 200);
+  const browser = openBrowserSession();
+  t.after(() => browser.close());
+  const canvas = await browser.newPage({ viewport: { width: 1440, height: 960 } });
+  canvas.on('pageerror', error => errors.push(error.message));
+  canvas.setDefaultTimeout(5000);
+  await canvas.goto(url);
+  return canvas;
+}
+
+test('ordinary English text-box titles publish and read back from the selected source', { timeout: 30000 }, async t => {
+  const { app, desktop } = await openTextBoxDesktop(t);
+  const editor = desktop.getByRole('textbox', { name: '文本框内容', exact: true });
+  const control = 'Bringer of Light';
+  const title = 'Bearer of Light';
+  await desktop.locator('[data-text-box="add"]').click();
+  await editor.fill(control);
+  await desktop.locator('[data-text-box="source-publish"]').click();
+  await desktop.locator('[data-text-box="source-bar"][data-source-state="ready"]').waitFor();
+  const source = new URL(await desktop.locator('[data-text-box="source-url"]').textContent());
+  const headers = { Authorization: `Bearer ${new URLSearchParams(source.hash.slice(1)).get('token')}` };
+  const readTitle = async () => {
+    const output = new URL('/api/scene/output', source);
+    output.search = source.search;
+    const response = await fetch(output, { headers });
+    assert.equal(response.status, 200);
+    const { data } = await response.json();
+    return data.document.items.find(item => item.id === source.searchParams.get('item')).appearance.config.nodes[0].text;
+  };
+  assert.equal(await readTitle(), control);
+  const document = await app.evaluate(() => global.canvasTest.scene().document);
+  document.items[0].appearance.config.nodes[0].text = title;
+  assert.equal(await desktop.evaluate(async document => {
+    const { requestScene } = await import('/js/admin/scene-api.js');
+    const checked = await requestScene('validate', { document });
+    return checked.items[0].appearance.config.nodes[0].text;
+  }, document), title);
+  const save = desktop.locator('[data-text-box="save"]');
+  const short = new URLSearchParams(source.hash.slice(1)).get('token').slice(-3);
+  for (const privateText of [`Authorization: Bearer ${short}`, headers.Authorization, `${title}\n说明：Authorization: ${headers.Authorization}。`, `${title}\n${source.href}`]) {
+    await editor.fill(privateText);
+    assert.ok(await save.isDisabled());
+    await editor.fill(control);
+    assert.ok(await save.isEnabled());
+  }
+  await editor.fill(title);
+  assert.equal(await readTitle(), control);
+  assert.equal(await save.isEnabled(), true, 'the ordinary title should be publishable');
+  await save.click();
+  await desktop.locator('[data-text-box="status"][data-state="saved"]').waitFor();
+  assert.equal(await readTitle(), title);
+});
+
+test('canvas height-only edits resize the open desktop text preview and preserve its scrolling content', { timeout: 30000 }, async t => {
+  const { app, desktop, openTextBoxes, errors } = await openTextBoxDesktop(t);
+  await desktop.locator('[data-text-box="add"]').click();
+  const editor = desktop.getByRole('textbox', { name: '文本框内容', exact: true });
+  const text = '滚动公告'.repeat(80);
+  await editor.fill(text);
+  await desktop.getByRole('radio', { name: '横向', exact: true }).click();
+  await desktop.locator('[data-text-box="source-publish"]').click();
+  await desktop.locator('[data-text-box="source-bar"][data-source-state="ready"]').waitFor();
+  await desktop.reload({ waitUntil: 'domcontentloaded' });
+  await openTextBoxes();
+  const iframe = await desktop.locator('.component-preview-frame').elementHandle();
+  const preview = await iframe.contentFrame();
+  const content = await preview.locator('#textBox .text-box-content').elementHandle();
+  const query = new URL(preview.url()).searchParams;
+  assert.ok(query.get('componentPreview') === '1' && !query.has('sceneComponent'), 'desktop uses the ordinary preview protocol');
+  assert.equal(await iframe.evaluate(node => node.style.height), '180px');
+  await preview.waitForFunction(() => document.querySelector('#textBox').scrollLeft > 640, null, { polling: 50 });
+  const canvas = await openTextBoxCanvas(t, app, desktop, errors);
+  const height = canvas.getByRole('spinbutton', { name: '高度', exact: true });
+  await height.fill('360');
+  await height.press('Tab');
+  const position = await preview.locator('#textBox').evaluate(host => host.scrollLeft);
+  await canvas.getByRole('button', { name: '保存并应用', exact: true }).click();
+  await desktop.waitForFunction(() => document.querySelector('.text-box-size-badge')?.textContent === '640 × 360');
+  const resizedHeight = await iframe.evaluate(async node => {
+    await new Promise(requestAnimationFrame);
+    return node.clientHeight;
+  });
+  assert.ok(await iframe.evaluate(node => node.isConnected));
+  assert.equal(await content.evaluate(node => node.isConnected && node.textContent), text);
+  assert.ok(await preview.locator('#textBox').evaluate(host => host.scrollLeft) >= position);
+  await editor.fill('新公告');
+  await preview.getByText('新公告', { exact: true }).waitFor({ state: 'attached' });
+  assert.equal(await iframe.evaluate(node => node.style.height), '360px', 'a content edit fits the current layer size');
+  assert.deepEqual(errors, []);
+  assert.equal(resizedHeight, 360, 'a geometry-only save should already fit the viewport');
+});
+
 test('desktop text formatting survives undo, publication and reopening', { timeout: 60000 }, async t => {
   const { app, desktop, openTextBoxes, errors } = await openTextBoxDesktop(t);
   await desktop.evaluate(async () => {
@@ -289,18 +387,7 @@ test('desktop and canvas retain rejected text across layer selection until corre
   assert.equal(await body(desktop).textContent(), corrected.text);
   assert.ok(await action('save').isEnabled());
 
-  await action('canvas').click();
-  const url = await app.evaluate(async () => {
-    for (let i = 0; i < 100 && !global.canvasTest.externalUrls.length; i++) await new Promise(resolve => setTimeout(resolve, 25));
-    return global.canvasTest.externalUrls.at(-1);
-  });
-  assert.equal((await fetch(url)).status, 200);
-  const browser = openBrowserSession();
-  t.after(() => browser.close());
-  const canvas = await browser.newPage({ viewport: { width: 1440, height: 960 } });
-  canvas.on('pageerror', error => errors.push(error.message));
-  canvas.setDefaultTimeout(5000);
-  await canvas.goto(url);
+  const canvas = await openTextBoxCanvas(t, app, desktop, errors);
   const apply = canvas.getByRole('button', { name: '保存并应用', exact: true });
   const discard = canvas.getByRole('button', { name: '放弃修改', exact: true });
   const layer = itemId => canvas.locator(`.preview-canvas-layer-select[data-item-id="${itemId}"]`);

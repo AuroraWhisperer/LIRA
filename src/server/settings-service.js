@@ -31,9 +31,15 @@ function updateWriteOrder(settings, values, edit) {
   return { writers, writer: match[1], revision: Number(match[2]) };
 }
 
-async function applySettingsPatch({ settings, weSing, bilibili, broadcastSnapshot, cloudSync, authorize = () => {}, updateEdit }, patch) {
+async function applySettingsPatch({ settings, weSing, bilibili, broadcastSnapshot, cloudSync, authorize = () => {}, updateEdit }, patch, base) {
   const result = normalizeSettingsPatch(patch, settings.defaults);
   if (result.error) return result;
+  if (base !== undefined && (!base || typeof base !== 'object' || Array.isArray(base)
+    || Object.keys(result.values).some(key => !Object.hasOwn(base, key))
+    || Object.keys(base).some(key => !Object.hasOwn(result.values, key)
+      || (base[key] !== null && typeof base[key] !== 'string')))) {
+    return { error: '设置原值格式无效。' };
+  }
 
   const weSingSettings = {};
   if (Object.hasOwn(result.values, 'weSingCachePath')) weSingSettings.cachePath = result.values.weSingCachePath;
@@ -50,6 +56,16 @@ async function applySettingsPatch({ settings, weSing, bilibili, broadcastSnapsho
   }
 
   authorize();
+  // Compare after asynchronous preparation, immediately before the synchronous commit.
+  if (base !== undefined) {
+    const current = settings.get();
+    const stale = Object.entries(result.values).some(([key, value]) => {
+      const saved = current[key] ?? settings.defaults[key];
+      return saved !== base[key] && saved !== value;
+    });
+    if (stale) return { statusCode: 409, code: 'SETTINGS_CONFLICT',
+      error: '同一参数已在其他入口保存，请选择保存本机修改或放弃修改。' };
+  }
   const values = needsClockStyleOptionsUpdate(result.values)
     ? mergeClockStyleOptions(settings.get(), result.values) : result.values;
   const avatarOnly = Object.hasOwn(values, 'accountAvatar') && Object.keys(values).length === 1;

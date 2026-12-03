@@ -277,6 +277,7 @@ export function mountComponentPreviewCanvas(host, { components, canvasController
       inspectorHost.append(parameters);
       inspector = mountSceneEditorInspector(parameters, { model, components,
         getSelection: () => new Set([selected]), report, requestStyles: canvasConnection?.requestComponentStyles, sharedAppearance,
+        isNewItem: id => !(canvasController?.getState().saved.document || initial).items.some(item => item.id === id),
         onImportTarget: picker.openImportTarget, rejectedTextEdits, onValidityChange: renderStatus });
       const actions = previewElement('div', 'preview-canvas-item-actions');
       const center = button(actions, '居中', () => edit((document) => {

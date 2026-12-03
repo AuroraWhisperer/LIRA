@@ -260,7 +260,7 @@ export const giftAnalysis = (() => {
     renderFilters(data.filters || {});
     renderSummary(data.summary || {});
     renderViewControls();
-    renderTable(data.items || [], data.hasArchivedDetails === true, Number(data.pagination?.total || 0));
+    renderTable(data.items || [], data.summary?.boxCount > 0, Number(data.pagination?.total || 0));
     renderPagination(data.pagination || {});
     renderContext(data.hasArchivedDetails === true, data.archiveTimeZones, data.hasArchivedTimezoneMismatch);
     const results = document.querySelector('.blind-analysis-results');
@@ -325,7 +325,7 @@ export const giftAnalysis = (() => {
     });
   }
 
-  function renderTable(items, hasArchivedDetails, total) {
+  function renderTable(items, hasOpenings, total) {
     const head = get('blindBoxAnalysisHead');
     const body = get('blindBoxAnalysisBody');
     if (!head || !body) return;
@@ -344,7 +344,7 @@ export const giftAnalysis = (() => {
       if (focusedSort) head.querySelector(`[data-blind-sort="${focusedSort}"]`)?.focus({ preventScroll: true });
     }
     if (items.length === 0) {
-      body.innerHTML = `<tr><td colspan="${columns.length}" class="blind-analysis-empty">${hasArchivedDetails && state.view === 'records' ? '该范围的逐笔开盒记录已过保留期，汇总仍可查' : '当前选择下还没有盲盒数据'}</td></tr>`;
+      body.innerHTML = `<tr><td colspan="${columns.length}" class="blind-analysis-empty">${hasOpenings && state.view === 'records' ? '该范围的逐笔开盒记录已过保留期，汇总仍可查' : '当前选择下还没有盲盒数据'}</td></tr>`;
       return;
     }
     body.innerHTML = items

@@ -39,11 +39,14 @@ export function createRichTextSelection(editor, atomSelector) {
     const span = documentRef.createElement('span');
     const marker = String(++selectionId);
     span.dataset.richTextSelection = marker;
+    // Insert the formatted runs as one unit so Chromium preserves the next paragraph boundary.
+    span.contentEditable = 'false';
     span.append(...content.childNodes);
     select(range);
     documentRef.execCommand('insertHTML', false, span.outerHTML);
     const inserted = editor.querySelector(`[data-rich-text-selection="${marker}"]`);
     if (inserted) {
+      inserted.removeAttribute('contenteditable');
       delete inserted.dataset.richTextSelection;
       range.selectNodeContents(inserted);
       select(range);

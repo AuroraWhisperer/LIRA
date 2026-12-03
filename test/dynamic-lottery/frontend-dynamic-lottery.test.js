@@ -31,6 +31,13 @@ async function fixture(api) {
       return elements.get(selector);
     },
   };
+  root.querySelector('[data-lottery-form]').elements = {
+    url: { value: '' },
+    winnerCount: { value: '10' },
+    requireLike: { type: 'checkbox', checked: false },
+    requireRepost: { type: 'checkbox', checked: false },
+    requireFollow: { type: 'checkbox', checked: true },
+  };
   let licenseListener = null;
   const license = {
     onStateChanged: (listener) => {

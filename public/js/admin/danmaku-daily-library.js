@@ -1,5 +1,6 @@
 import { revealEditorItem } from './danmaku-editor-pagination.js';
 import { createAutosave } from './settings-autosave.js';
+import { trackUnsavedChanges } from '../shared/unsaved-changes.js';
 
 const NAMES = { checkin: '签到词库', fortune: '抽签词库' };
 const FIELDS = { level: '签级', name: '签名', text: '签文', advice: '建议' };
@@ -34,6 +35,9 @@ export function createDailyLibraryEditor({ documentRef, windowRef, request }) {
   if (!panel) return null;
   const root = panel.closest('#otherDanmakuFeature');
   let states = { checkin: fresh(), fortune: fresh() };
+  trackUnsavedChanges(panel, () => Object.entries(states)
+    .filter(([, data]) => data.dirty && (!data.confirmed || !matchesConfirmed(data.items, data.confirmed.library)))
+    .map(([key]) => NAMES[key]));
   let kind = 'checkin', enabled = false, busy = false, generation = 0;
   let recheckingSettings = false, readAfterRefresh = false;
   const state = () => states[kind];

@@ -31,8 +31,8 @@ async function openDisplay(t, style, options = {}, parameters = {}) {
   return { page, configure, send };
 }
 
-test('Harbor retracts a visible SC after 50 filtered gifts evict its event from recent history', async t => {
-  const { page, send } = await openDisplay(t, 'harbor', { minGiftAmount: 10 });
+test('Harbor keeps a visible SC retractable across threshold edits after it leaves recent history', async t => {
+  const { page, send, configure } = await openDisplay(t, 'harbor', { minGiftAmount: 10 });
   send({ type: 'danmaku', message: '保留这条弹幕' });
   send({ type: 'superchat', messageId: SC_ID, price: 30, message: '待撤回的原文' });
   const card = page.locator('.is-superchat').filter({ hasText: '待撤回的原文' });
@@ -41,6 +41,14 @@ test('Harbor retracts a visible SC after 50 filtered gifts evict its event from 
     send({ type: 'gift', giftName: `低价礼物${index}`, giftCount: 1, giftTotalPrice: 1 });
   await page.waitForFunction(() => document.querySelector('#danmakuMessageCount').textContent === '50');
   assert.equal(await page.locator('#danmakuFeed .is-gift').count(), 0);
+  assert.equal(await card.count(), 1);
+  await configure({ minGiftAmount: 0 });
+  send({ type: 'gift', giftName: '调低后送出的礼物', giftCount: 1, giftTotalPrice: 1 });
+  const newGift = page.getByText('调低后送出的礼物', { exact: true });
+  await newGift.waitFor();
+  assert.equal(await page.locator('#danmakuFeed .is-gift').count(), 1, 'filtered history stays off screen');
+  await configure({ minGiftAmount: 10 });
+  await newGift.waitFor({ state: 'detached' });
   assert.equal(await card.count(), 1);
   send({ type: 'superchat-delete', messageIds: [SC_ID] });
   await card.waitFor({ state: 'detached' });

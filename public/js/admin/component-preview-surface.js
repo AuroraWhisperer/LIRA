@@ -34,6 +34,8 @@ export function mountComponentPreview(host, { title, controller, url, projectCon
   let closed = false;
   let ready = false;
   let previousConfig;
+  let fittedWidth;
+  let fittedHeight;
   let focusTimer = 0;
   let dataGeneration = 0;
   let stopData = null;
@@ -44,6 +46,8 @@ export function mountComponentPreview(host, { title, controller, url, projectCon
   function fit() {
     const state = controller.getState();
     const [width, height] = size(state.draft);
+    fittedWidth = width;
+    fittedHeight = height;
     const inset = framed ? 20 : 0;
     const scale = Math.max(0, Math.min((stage.clientWidth - inset * 2) / width, (stage.clientHeight - inset * 2) / height, 1));
     frame.style.width = `${width}px`;
@@ -75,7 +79,11 @@ export function mountComponentPreview(host, { title, controller, url, projectCon
   function update(state) {
     const values = { config: projectConfig(state.draft), editable: state.loaded };
     const serialized = JSON.stringify(values);
-    if (serialized === previousConfig) return;
+    if (serialized === previousConfig) {
+      const [width, height] = size(state.draft);
+      if (width !== fittedWidth || height !== fittedHeight) fit();
+      return;
+    }
     if (ready) { send('config', values); previousConfig = serialized; }
     fit();
   }

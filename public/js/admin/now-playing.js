@@ -3,7 +3,10 @@ import { readApiResponse } from '../shared/json-response.js';
 import { NOW_PLAYING_DEFAULTS, NOW_PLAYING_PART_FIELDS, nowPlayingSize } from '../shared/now-playing-appearance.js';
 import { parseHexColor } from '../shared/color-value.js';
 import { createNowPlayingRenderer } from '../shared/now-playing-renderer.js';
+import { eventBus, Events } from '../shared/event-bus.js';
 import { stateService } from './state.js';
+import { NOW_PLAYING_PREVIEW_SAMPLE, nowPlayingPreviewMode, setNowPlayingPreviewMode, subscribeNowPlayingPreview } from './now-playing-canvas-data.js';
+import { isPanelVisible, observePanelVisibility } from './panel-visibility.js';
 import { observeAuthorizedAccount } from './authorized-account.js';
 import { createComponentConfigController, componentSaveMessage } from './component-config-controller.js';
 import { createSceneExtraPreview } from './scene-extra-preview.js';
@@ -14,7 +17,6 @@ import { bindComponentAutosave } from './settings-autosave.js';
 const SOURCE_LABELS = {
   internal: '内置播放器', 'qq-client': 'QQ 音乐', 'netease-client': '网易云音乐', 'kugou-client': '酷狗音乐', wesing: '全民 K 歌',
 };
-const SAMPLE = { source: 'internal', trackTitle: '把此刻唱成一首歌', artists: ['示例歌手'], coverUrl: '', playing: true };
 let initialized = false;
 
 export function initNowPlaying() {
@@ -28,8 +30,10 @@ export function initNowPlaying() {
     .map(name => [name, document.getElementById(`nowPlaying${name}`)]));
   let account = '';
   let canvasEditor;
-  let current = stateService.getAppState()?.nowPlaying || null;
-  let source = stateService.getAppState()?.lyricSource?.source || current?.source;
+  let track = null;
+  let connected = !stateService.hasConnected || stateService.ws?.readyState === 1;
+  elements.PreviewMode.value = nowPlayingPreviewMode;
+  let source = stateService.getAppState()?.lyricSource?.source;
   const widgets = [
     { part: 'record', title: '唱片', preview: elements.Preview, parameters: elements.RecordParameters, empty: elements.RecordEmpty },
     { part: 'text', title: '歌名 / 歌手', preview: elements.TextPreview, parameters: elements.TextParameters, empty: elements.TextEmpty },
@@ -59,14 +63,12 @@ export function initNowPlaying() {
     const thumbnail = createNowPlayingRenderer(button.querySelector('.now-playing-style-art'), { part: 'record' });
     thumbnail.updateConfig({ ...NOW_PLAYING_DEFAULTS, style: button.dataset.nowPlayingStyle,
       nowPlayingRecordSize: 80, nowPlayingShowTitle: false, nowPlayingShowArtist: false, nowPlayingRotation: false });
-    thumbnail.updateState(SAMPLE);
+    thumbnail.updateState(NOW_PLAYING_PREVIEW_SAMPLE);
     button.addEventListener('click', () => controller.edit({ style: button.dataset.nowPlayingStyle }), { signal });
     return thumbnail;
   });
 
   function renderPreview() {
-    const sample = elements.PreviewMode.value === 'sample';
-    const track = sample ? SAMPLE : current;
     const config = controller.getState().draft;
     const previewColor = parseHexColor(config.nowPlayingShowTitle ? config.nowPlayingTitleColor : config.nowPlayingArtistColor);
     const channels = previewColor ? [previewColor.r, previewColor.g, previewColor.b].map(value => {
@@ -91,7 +93,8 @@ export function initNowPlaying() {
         ? '暂无歌曲'
         : track?.trackTitle && !track.playing && config.nowPlayingHideOnPause ? '暂停时隐藏' : '显示内容已关闭。';
     }
-    elements.PreviewStatus.textContent = sample ? '示例歌曲，仅用于调试样式。'
+    elements.PreviewStatus.textContent = !connected ? '连接已中断，正在等待重新连接。'
+      : track === NOW_PLAYING_PREVIEW_SAMPLE ? '示例歌曲，仅用于调试样式。'
       : !track?.trackTitle ? '尚未捕捉到歌曲，可切换到示例歌曲调试样式。' : track.playing ? '正在播放 · 已跟随当前歌曲' : '歌曲已暂停，可切换到示例歌曲调试样式。';
     elements.SourceStatus.textContent = `当前跟随：${SOURCE_LABELS[source] || '正在检测'}`;
   }
@@ -109,7 +112,7 @@ export function initNowPlaying() {
     elements.SaveState.textContent = account ? componentSaveMessage(state) : '请先连接已授权的 LIRA 账号。';
     renderPreview();
   });
-  elements.PreviewMode.addEventListener('change', renderPreview, { signal });
+  elements.PreviewMode.addEventListener('change', () => setNowPlayingPreviewMode(elements.PreviewMode.value), { signal });
   elements.SourceSettings.addEventListener('click', () => {
     document.getElementById('desktopLyricFeatureTab')?.click();
     const sourceControls = document.getElementById('desktopLyricSourceControls');
@@ -145,11 +148,27 @@ export function initNowPlaying() {
       } catch (error) { toast(error.message || '复制失败，请重试。'); }
     }, { signal });
   }
-  window.addEventListener('app:now-playing', event => {
-    current = event.detail;
-    source = current?.source || source;
+  let stopTrack;
+  function showTrack(data) {
+    if (elements.PreviewMode.value !== nowPlayingPreviewMode) elements.PreviewMode.value = nowPlayingPreviewMode;
+    track = data?.nowPlaying;
+    source = stateService.getAppState()?.nowPlaying?.source || source;
     renderPreview();
-  }, { signal });
+  }
+  function syncTrack() {
+    if (connected && isPanelVisible(root)) {
+      stopTrack ??= subscribeNowPlayingPreview(showTrack);
+    } else {
+      stopTrack?.();
+      stopTrack = null;
+      showTrack(null);
+    }
+  }
+  const stopVisibility = observePanelVisibility(root, syncTrack);
+  const stopDisconnect = eventBus.on('ws:disconnected', () => { connected = false; syncTrack(); });
+  const stopConnect = eventBus.on(Events.STATE_LOADED, ({ isConnectionSnapshot }) => {
+    if (isConnectionSnapshot) { connected = true; syncTrack(); }
+  });
   window.addEventListener('app:lyric-source', event => {
     source = event.detail?.source;
     renderPreview();
@@ -165,12 +184,16 @@ export function initNowPlaying() {
     controller.reset();
     if (account) void controller.reload();
   });
-  const autosave = bindComponentAutosave(controller, { root,
+  const autosave = bindComponentAutosave(controller, { root, draftLabel: '歌曲信息组件',
     saveButton: elements.Save, discardButton: elements.Discard, status: elements.SaveState,
     actions: root.querySelector('.now-playing-savebar') });
   window.addEventListener('pagehide', () => {
     autosave.dispose();
     requests.abort();
+    stopVisibility();
+    stopTrack?.();
+    stopDisconnect();
+    stopConnect();
     stopAccount();
     stopController();
     panels.forEach(panel => panel.dispose());

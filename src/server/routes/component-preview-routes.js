@@ -1,7 +1,17 @@
 'use strict';
 
-const { readJsonBody, sendJson, verifyToken } = require('../http-utils');
+const { readJsonBody, sendJson, validateOrigin, verifyToken } = require('../http-utils');
 const { MAX_PREVIEW_REQUEST_BYTES } = require('../component-preview-sessions');
+const { projectOverlayResponse } = require('../overlay-projection');
+
+function readPreviewData(read) {
+  try {
+    return read();
+  } catch (error) {
+    if (error.statusCode || error.code === 'REQUEST_AUTHORIZATION_CHANGED') throw error;
+    throw Object.assign(new Error('预览数据暂时无法读取，请稍后重试。'), { statusCode: 503 });
+  }
+}
 
 async function handleComponentPreview(context, req, res, url) {
   const sessions = context.componentPreviews;
@@ -43,7 +53,19 @@ async function handleComponentPreview(context, req, res, url) {
       data = sessions.resolveLink(/^Bearer ([A-Za-z0-9_-]{22}|[A-Za-z0-9_-]{43})$/.exec(req.headers.authorization || '')?.[1]);
     } else {
       const token = /^Bearer ([a-f0-9]{64})$/.exec(req.headers.authorization || '')?.[1];
-      data = sessions.browser(body, token, { signal: pending.signal });
+      if (body.action === 'songlist') {
+        if (!validateOrigin(req, [url.origin])) return failed(Object.assign(new Error('Origin not allowed.'), { statusCode: 403 }));
+        sessions.authorizeCanvasMedia(body, token);
+        data = projectOverlayResponse('songlist', '/api/songs', readPreviewData(() => context.songs.list({ enabledOnly: true })));
+      } else if (body.action === 'blindbox-stats') {
+        if (!validateOrigin(req, [url.origin])) return failed(Object.assign(new Error('Origin not allowed.'), { statusCode: 403 }));
+        sessions.authorizeBlindboxStats(body, token);
+        if (typeof body.heartOnly !== 'boolean') return failed(Object.assign(new Error('盲盒筛选无效。'), { statusCode: 400 }));
+        data = projectOverlayResponse('blindbox', '/api/gifts/blind-box-stats',
+          readPreviewData(() => context.gifts.getBlindBoxStats({ boxName: body.heartOnly ? '心动盲盒' : '', includeRecords: false })));
+      } else {
+        data = sessions.browser(body, token, { signal: pending.signal });
+      }
     }
     // Only passive waits outlive the handler, so server quiescing never waits for a polling deadline.
     if (data?.then) void data.then(complete, failed);

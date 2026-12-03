@@ -202,7 +202,7 @@ function renderBackground() {
     ? config.fit
     : 'cover';
   background.style.backgroundImage = imagePath ? `url(${JSON.stringify(imagePath)})` : '';
-  background.style.backgroundSize = fit;
+  background.style.backgroundSize = fit === 'fill' ? '100% 100%' : fit;
   machine.classList.toggle('has-background', Boolean(imagePath));
 }
 

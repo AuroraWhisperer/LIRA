@@ -4,12 +4,15 @@
 
 const { sendJson, sendCsv, sendBuffer } = require('../http-utils');
 const { buildSongsCsv, buildSongsWorkbook, parseSongsFromXlsx } = require('../../music/song-file-codec');
+const { XLSX_LIMITS } = require('../../shared/xlsx-codec');
 
 const XLSX_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+// Budget for base64 plus the exported ZIP headers, JSON envelope and preview token.
+const SONG_UPDATE_BODY_BYTES = 4 * Math.ceil(XLSX_LIMITS.totalBytes / 3) + 1024 * 1024;
 const prefixes = ['/api/songs', '/api/categories'];
 
 async function readUpdateInput(request) {
-  const body = await request.body();
+  const body = await request.body(SONG_UPDATE_BODY_BYTES);
   if (
     !body ||
     typeof body !== 'object' ||

@@ -1,5 +1,6 @@
 import { createScheduledLibraryEditor } from './danmaku-scheduled-library.js';
 import { createAutosave } from './settings-autosave.js';
+import { trackUnsavedItem } from '../shared/unsaved-changes.js';
 
 const KINDS = { like: '点赞感谢', share: '分享感谢', follow: '关注感谢' };
 
@@ -19,8 +20,10 @@ export function initDanmakuInteractionThanks({ documentRef, windowRef, saveSetti
         controls();
         group.autosave.schedule();
       } });
+    trackUnsavedItem(get('Panel'), `${label}词库`, () => group.dirty &&
+      JSON.stringify(group.library.read({ reportValidity: false })) !== JSON.stringify(group.saved));
     group.autosave = createAutosave({ root: get('Panel'), windowRef,
-      canSave: () => Boolean(owner && group.saved && !group.writing),
+      canSave: () => Boolean(owner && group.saved && group.dirty && !group.writing),
       save: () => {
         const messages = group.library.read({ reportValidity: false });
         if (messages) return write(kind, { [`${kind}ThanksMessages`]: messages });
@@ -82,7 +85,11 @@ export function initDanmakuInteractionThanks({ documentRef, windowRef, saveSetti
       if (libraryWrite) group.notice = `保存失败，草稿已保留。${error.message}`;
       else group.stateNotice = '开关更改尚未确认，请刷新云端状态核对。';
     } finally {
-      if (!disposed && requested === generation) { group.writing = false; controls(); }
+      if (!disposed && requested === generation) {
+        group.writing = false;
+        controls();
+        group.autosave.resume();
+      }
     }
   }
 

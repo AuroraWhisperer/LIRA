@@ -52,6 +52,7 @@ import { createAdminStateRenderer, renderConnectionStatus } from './state-render
 import { setComponentPreviewPreparation, getComponentPreviews } from './component-preview-registry.js';
 import { waitForAuthorizedAccountInitialization } from './authorized-account.js';
 import { prepareComponentPreviewCanvas } from './component-preview-canvas-controller.js';
+import { trackUnsavedChanges } from '../shared/unsaved-changes.js';
 
 const desktop = createDesktopShell({
   toast: Utils.toast,
@@ -199,7 +200,10 @@ async function initializeApp() {
     clock.initClockCard();
     overtime.initOvertime(stateService.getAppState());
     await waitForAuthorizedAccountInitialization();
-    return prepareComponentPreviewCanvas(getComponentPreviews());
+    const canvas = await prepareComponentPreviewCanvas(getComponentPreviews());
+    trackUnsavedChanges(document.getElementById('liveComponentsPage'), () => canvas.controller.getState().presets
+      .filter(preset => preset.dirty).map(preset => `直播场景 · ${preset.title}`));
+    return canvas;
   });
   initComponentStyleLibraries();
   display.initDisplayForm();

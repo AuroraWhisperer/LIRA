@@ -53,6 +53,13 @@ function row(count = 2) {
   Object.assign(metrics, { eventCount: count, itemCount: count, totalPriceCents: count * 100 });
   return { dayStart: DAY, groupKey: groupKey(dimensions), dimensions, metrics };
 }
+function blindBoxDay(dayStart, count) {
+  const { dimensions, metrics } = row(count);
+  Object.assign(dimensions, { isBlindBox: true, blindBoxName: '测试盒', blindBoxUnitPriceCents: 50 });
+  Object.assign(metrics, { blindBoxEventCount: count, blindItemCount: count, blindBoxPriceCents: 50 * count,
+    blindBoxValueCents: 100 * count, knownCostValueCents: 100 * count, blindProfitCents: 50 * count });
+  return { dayStart, groupKey: groupKey(dimensions), dimensions, metrics };
+}
 function summary(overrides = {}) {
   return { ok: true, giftRetentionVersion: 1, syncEpoch: 'epoch-1', revision: 1, baseRevision: 0,
     summarizedBefore: BEFORE, coveredThroughCursor: 2, detailStart: DETAIL, rows: [row()],
@@ -225,6 +232,43 @@ test('local deletion uses the trusted 365-day boundary, commits checkpoints atom
   assert.equal(f.context.queryStore.getRetention(f.source.id, { rangeStart: dates[0], rangeEnd: cutoff }).availability, 'expired');
 });
 
+test('blind-box record pages follow the active detail cutoff before compaction and keep full-range totals', t => {
+  const f = fixture(t);
+  f.setActiveSource(f.source.id);
+  const cutoff = new Date(Date.parse(BEFORE) - 365 * DAY_MS).toISOString();
+  const beforeCutoff = new Date(Date.parse(cutoff) - 1).toISOString();
+  const oldBefore = new Date(dayStart(beforeCutoff)).toISOString();
+  const detailStart = new Date(Date.parse(oldBefore) - 90 * DAY_MS).toISOString();
+  const events = [beforeCutoff, beforeCutoff, cutoff].map((date, index) => {
+    const event = record(`box-${index}`, index + 1, date);
+    Object.assign(event.gift, { isBlindBox: true, blindBoxName: '测试盒', blindBoxPrice: 0.5, blindProfit: 0.5 });
+    return event;
+  });
+  const live = f.projection.importProcessedEvent({ ...events[0], phase: 'final', cursor: 1 }, f.source.id);
+  f.context.statisticsStore.deliverOnce(live.id);
+  f.retention.summaryPage({ ...f.scope(), full: true, page: summary({
+    summarizedBefore: oldBefore, detailStart, coveredThroughCursor: 0, rows: [],
+  }) });
+  f.retention.historyPage({ ...f.scope(), pageToken: 'history-1', page: history(events, { detailStart }) });
+  f.retention.activate(f.scope());
+  const read = () => getBlindBoxAnalysis(f.context, {
+    startDate: '2025-10-10', endDate: '2025-10-13', view: 'records', viewer: 'name:观众', box: '测试盒',
+  });
+  f.retention.summaryPage({ ...f.scope(), page: summary({ revision: 2, baseRevision: 1, coveredThroughCursor: 3,
+    rows: [blindBoxDay(oldBefore, 2), blindBoxDay(cutoff, 1)] }) });
+  assert.equal(read().pagination.total, 3, 'a staged cutoff does not hide active details');
+  f.retention.activate(f.scope());
+  const pending = read();
+  assert.deepEqual(pending.items.map(item => item.createdAt), [cutoff]);
+  assert.equal(pending.pagination.total, 1);
+  assert.equal(pending.summary.boxCount, 3);
+  assert.equal(pruneLocalGiftBatch(f.giftDb, f.source.id).deleted, 2);
+  const compacted = read();
+  assert.deepEqual(compacted.items.map(item => item.createdAt), [cutoff]);
+  assert.equal(compacted.summary.boxCount, 2, 'only the eligible live opening is carried into the local daily archive');
+  assert.equal(f.statistics().summaryRow.blindBoxEventCount, 3);
+});
+
 test('year-old blind-box records compact into daily groups with explicit timezone precision', (t) => {
   const originalTimezone = process.env.TZ;
   const resolvedTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -244,11 +288,7 @@ test('year-old blind-box records compact into daily groups with explicit timezon
   const readDays = () => ['2025-01-01', '2025-01-02'].map((date) =>
     getBlindBoxAnalysis(f.context, { startDate: date, endDate: date }).summary);
   const before = readDays();
-  const archivedDay = { ...row(), dayStart: '2025-01-01T16:00:00.000Z' };
-  Object.assign(archivedDay.dimensions, { isBlindBox: true, blindBoxName: '测试盒', blindBoxUnitPriceCents: 50 });
-  archivedDay.groupKey = groupKey(archivedDay.dimensions);
-  Object.assign(archivedDay.metrics, { blindBoxEventCount: 2, blindBoxPriceCents: 100, blindBoxValueCents: 200,
-    blindProfitCents: 100, blindItemCount: 2, knownCostValueCents: 200 });
+  const archivedDay = blindBoxDay('2025-01-01T16:00:00.000Z', 2);
   publishExisting(f);
   stage(f, summary({ rows: [archivedDay] }));
   f.retention.activate(f.scope());

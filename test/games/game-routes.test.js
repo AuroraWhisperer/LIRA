@@ -329,7 +329,7 @@ test('gomoku draw stays consistent across move, snapshot and broadcast projectio
   const service = createGameSessionService({
     broadcast: (message) => published.push(message),
   });
-  service.start({ game: 'gomoku', mode: 'multi' });
+  const { sessionId } = service.start({ game: 'gomoku', mode: 'multi' });
   const moves = { host: [], viewer: [] };
   // Shift BBWW by two columns each row: no line can contain five equal stones.
   for (let row = 0; row < 15; row += 1) {
@@ -356,7 +356,7 @@ test('gomoku draw stays consistent across move, snapshot and broadcast projectio
   };
   await routes['POST /api/games/session/move'](
     { games: service },
-    { body: async () => ({ value: moves.host.at(-1) }) },
+    { body: async () => ({ sessionId, value: moves.host.at(-1) }) },
     response,
   );
 

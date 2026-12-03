@@ -29,15 +29,19 @@ export function showConfirmationDialog(options = {}) {
   const icon = options.icon
     ? `<span class="lira-confirm-indicator" aria-hidden="true">${escapeHtml(options.icon)}</span>`
     : '';
+  const portrait = options.portraitSrc
+    ? `<img class="lira-confirm-portrait" src="${escapeHtml(options.portraitSrc)}" width="44" height="44" alt="">`
+    : '';
   const kicker =
     variant === 'destructive'
       ? '<span class="lira-confirm-kicker">这项操作无法撤销</span>'
       : variant === 'caution'
         ? '<span class="lira-confirm-kicker">请确认这一步</span>'
         : '';
-  const deletes = renderList('将移除', options.deletes, 'is-destructive');
+  const deletes = renderList(options.deletesLabel ?? '将移除', options.deletes, 'is-destructive');
   const keeps = renderList('会保留', options.keeps, 'is-kept');
-  const platform = options.platform ? `<p class="lira-confirm-context">${escapeHtml(options.platform)}</p>` : '';
+  const context = options.context ?? options.platform;
+  const contextLine = context ? `<p class="lira-confirm-context">${escapeHtml(context)}</p>` : '';
 
   return new Promise((resolve) => {
     const previousFocus =
@@ -48,11 +52,11 @@ export function showConfirmationDialog(options = {}) {
     backdrop.innerHTML = `
       <section class="lira-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="${titleId}" aria-describedby="${descriptionId}" tabindex="-1">
         <header class="lira-confirm-header">
-          ${icon}
+          ${portrait || icon}
           <div class="lira-confirm-heading">
             ${kicker}
             <h2 id="${titleId}">${escapeHtml(title)}</h2>
-            ${platform}
+            ${contextLine}
           </div>
         </header>
         <div class="lira-confirm-content">

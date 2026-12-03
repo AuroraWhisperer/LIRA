@@ -11,8 +11,8 @@ const { TOUR_CONFIG_FIRST_RUN_SHOWN_KEY } = require('../../public/js/admin/inter
 
 const openBrowserSession = useSharedBrowser();
 
-async function openTour(t) {
-  const server = await startComponentPreviewServer({ parentHtml: '<!doctype html><link rel="stylesheet" href="/css/styles-base.css"><link rel="stylesheet" href="/css/admin/toolbox/interactive-tour.css"><body></body>' });
+async function openTour(t, content = '') {
+  const server = await startComponentPreviewServer({ parentHtml: `<!doctype html><link rel="stylesheet" href="/css/styles-base.css"><link rel="stylesheet" href="/css/admin/toolbox/interactive-tour.css"><body>${content}</body>` });
   const browser = openBrowserSession();
   t.after(async () => { await browser.close(); await server.close(); });
   const page = await browser.newPage();
@@ -76,6 +76,36 @@ test('manual tour reset reopens the guide without clearing display or completion
   assert.equal(await page.locator('.lira-tour').isVisible(), true);
   assert.equal(await page.evaluate(() => window.tour.claimAutoOpen()), false);
   assert.deepEqual(await page.evaluate(() => Object.fromEntries(Object.entries(localStorage))), stored);
+});
+
+test('room step reflects an unsaved edit after showing the saved room as completed', async t => {
+  const page = await openTour(t, '<input id="roomId" value="101">');
+  let savedRoomId = '101';
+  await page.route('**/api/state', route => route.fulfill({ json: { ok: true, data: { settings: { roomId: savedRoomId } } } }));
+  await page.clock.install();
+  await page.evaluate(async roomStep => {
+    const { stateService } = await import('/js/admin/state.js');
+    await stateService.reloadState();
+    window.tour.open();
+    for (let i = 0; i < roomStep; i++) window.tour.next();
+  }, tour.TOUR_STEPS.findIndex(step => step.id === 'room-id'));
+  await page.locator('.lira-tour-status.completed').waitFor();
+  const states = [];
+  for (const value of ['202', '101']) {
+    await page.locator('#roomId').fill(value);
+    await page.clock.fastForward(tour.TOUR_COMPLETION_CHECK_INTERVAL_MS + 1);
+    states.push(await page.locator('.lira-tour-status').evaluate(status => status.classList.contains('completed')));
+  }
+  assert.deepEqual(states, [false, true], 'completion for the unsaved edit and for the restored saved value');
+
+  await page.locator('#roomId').fill('202');
+  await page.locator('.lira-tour-status.waiting').waitFor();
+  savedRoomId = '202';
+  await page.evaluate(async () => (await import('/js/admin/state.js')).stateService.reloadState());
+  await page.locator('.lira-tour-status.completed').waitFor();
+  await page.locator('#roomId').fill('303');
+  await page.locator('.lira-tour-next').click();
+  await page.getByRole('heading', { name: tour.TOUR_STEPS.find(step => step.id === 'refresh-live').title }).waitFor();
 });
 
 test('tour waits for the saved room and an actually connected live status', async () => {

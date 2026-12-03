@@ -28,11 +28,14 @@ async function handleCanvasAppearance(context, req, res, url) {
       }));
     } else if (body?.action === 'patch') {
       const config = normalizeSceneConfig(body.type, body.config);
-      data = owner.patch(body.type, config, body.patch);
+      data = owner.patch(body.type, config, body.patch, body.base);
       context.broadcastSnapshot(config.resourceStyle ? 'component:styles' : 'settings');
     } else return sendJson(res, 400, { ok: false, error: '显示参数请求无效。' });
     return sendJson(res, 200, { ok: true, data });
   } catch (error) {
+    if (error.code === 'SCENE_APPEARANCE_CONFLICT') {
+      return sendJson(res, 409, { ok: false, code: error.code, error: error.message, data: error.current });
+    }
     const status = [400, 403, 404, 409, 410, 413, 503].includes(error.statusCode) ? error.statusCode : 500;
     return sendJson(res, status, { ok: false, error: status === 500 ? '显示参数暂时不可用，请重试。' : error.message });
   }

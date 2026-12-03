@@ -1,9 +1,9 @@
 'use strict';
 
 const { readJsonBody, sendJson, validateOrigin } = require('../http-utils');
-const { getOpeningConfig, resolveOpeningMediaSlot, saveOpeningMedia,
+const { getOpeningConfig, resolveOpeningMediaSlot,
   clearOpeningMedia, updateOpeningStyleSettings } = require('../opening-service');
-const { readOpeningUpload, OPENING_UPLOAD_ERRORS } = require('../opening-upload');
+const { handleOpeningUpload } = require('../opening-upload');
 
 async function handleCanvasOpening(context, req, res, url) {
   const authorize = () => {
@@ -36,10 +36,7 @@ async function handleCanvasOpening(context, req, res, url) {
     if (req.method === 'DELETE') {
       return sendJson(res, 200, { ok: true, data: clearOpeningMedia(context, slot) });
     }
-    const upload = await readOpeningUpload(req, slot.kind);
-    authorize();
-    if (!upload) return sendJson(res, 400, { ok: false, error: OPENING_UPLOAD_ERRORS[slot.kind] });
-    return sendJson(res, 200, { ok: true, data: saveOpeningMedia(context, slot, upload) });
+    return await handleOpeningUpload(context, req, res, slot, authorize);
   } catch (error) {
     if (error.code === 'REQUEST_AUTHORIZATION_CHANGED' || error.code === 'REQUEST_BODY_TOO_LARGE') throw error;
     const status = [400, 403, 409, 410, 413, 503].includes(error.statusCode) ? error.statusCode : 500;

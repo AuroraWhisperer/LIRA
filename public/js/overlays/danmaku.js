@@ -1,6 +1,7 @@
 import { GUARD_LABELS } from '../shared/bilibili-guard-labels.js';
 import { normalizeBilibiliAvatarUrl, bilibiliAvatarSource as proxyBilibiliAvatar } from '../shared/bilibili-avatar.js';
 import { createDanmakuFeed } from './danmaku-feed.js';
+import { isHarborGiftVisible } from './danmaku-harbor.js';
 import { initDanmakuPreview } from './danmaku-preview.js';
 import { createDanmakuPreviewItems, DANMAKU_PREVIEW_AVATARS, DANMAKU_PREVIEW_WELCOME, DANMAKU_PREVIEW_GIFT_IMAGES } from './danmaku-preview-samples.js';
 import { createComponentStyleEffects } from './component-style-effects.js';
@@ -320,7 +321,7 @@ function createOverlayFeed(style, durationSeconds) {
   const options = {
     style,
     maxItems: MAX_ITEMS,
-    minGiftAmount: currentMinGiftAmount,
+    get minGiftAmount() { return currentMinGiftAmount; },
     sinkingOptions: currentSinkingOptions,
     offscreenViewports: 0,
     autoScroll: false,
@@ -379,17 +380,23 @@ function applyConfiguration(styleValue, durationValue, styleOptions = {}, refres
   }
   const appearance = applyStyleOptions(document, style, styleOptions, legacyDuration);
   const duration = appearance.durationSeconds ?? legacyDuration;
+  const minGiftAmount = appearance.minGiftAmount || 0;
   const changed =
     style !== currentOverlayStyle ||
     (style === 'glowy' && appearance.glowyLayout !== currentGlowyLayout) ||
     (style === 'stargazer' && ['stargazerLayout', 'stargazerMaxMessages', 'stargazerHideSeconds']
       .some(key => appearance[key] !== currentStargazerOptions[key])) ||
-    appearance.giftImage !== currentGiftImage ||
-    (appearance.minGiftAmount || 0) !== currentMinGiftAmount;
+    appearance.giftImage !== currentGiftImage;
+  if (style === 'harbor' && !changed && !refreshPreview && minGiftAmount !== currentMinGiftAmount) {
+    // Recent history includes evicted cards. Refilter only what's on screen or waiting for its frame.
+    const visible = item => isHarborGiftVisible(item, minGiftAmount);
+    pendingItems = pendingItems.filter(visible);
+    feed.remove(feed.getRenderedItems().filter(item => !visible(item)).map(item => item.id));
+  }
   currentOverlayStyle = style;
   currentFullscreenDurationSeconds = duration;
   currentGiftImage = appearance.giftImage;
-  currentMinGiftAmount = appearance.minGiftAmount || 0;
+  currentMinGiftAmount = minGiftAmount;
   currentRandomPlacement = { centerBias: appearance.centerBias, dispersion: appearance.dispersion,
     clearCenter: style === 'stardust' && appearance.stardustKeepCenter === 'on' };
   feed?.setRandomPlacement?.(currentRandomPlacement);

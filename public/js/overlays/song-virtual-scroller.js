@@ -1,6 +1,7 @@
 'use strict';
 
-const MAX_FRAME_GAP_MS = 64;
+// Browser sources can suspend frame delivery without firing visibilitychange.
+const SUSPENSION_GAP_MS = 2000;
 
 export function wrapIndex(index, length) {
   if (length <= 0) return 0;
@@ -109,12 +110,11 @@ export class SongVirtualScroller {
     this.frameId = null;
     if (!this.running || !this.isScrollable) return;
 
-    if (this.lastFrameTime !== null) {
-      const elapsed = Math.min(MAX_FRAME_GAP_MS, Math.max(0, timestamp - this.lastFrameTime));
-      const distance = (this.pixelsPerSecond * elapsed) / 1000;
-      this.advanceBy(distance);
-    }
+    const elapsed = this.lastFrameTime === null ? 0 : timestamp - this.lastFrameTime;
     this.lastFrameTime = timestamp;
+    if (elapsed > 0 && elapsed < SUSPENSION_GAP_MS) {
+      this.advanceBy((this.pixelsPerSecond * elapsed) / 1000);
+    }
     this.frameId = this.requestFrame(this.tick);
   }
 

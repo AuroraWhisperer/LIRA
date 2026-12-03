@@ -1,5 +1,6 @@
 import { observeServerOverlayUrl } from './server-overlay-url.js';
 import { showConfirmationDialog } from '../shared/confirmation-dialog.js';
+import { trackUnsavedItem } from '../shared/unsaved-changes.js';
 
 const ERRORS = {
   OVERLAY_FILTERS_UNSUPPORTED: '当前服务暂不支持弹幕屏蔽，请联系管理员。',
@@ -31,6 +32,8 @@ export function initDanmakuOverlayFilters() {
   let readingViewers = false,
     viewers = [],
     selected = new Set();
+  trackUnsavedItem(uidInput, '弹幕屏蔽用户', () => uidInput.value.trim() || (!picker.hidden && selected.size));
+  trackUnsavedItem(wordInput, '弹幕屏蔽词', () => wordInput.value.trim());
 
   function checked(response) {
     if (!response?.ok) throw new Error(ERRORS[response?.error] || '操作未完成，请重新读取后重试。');

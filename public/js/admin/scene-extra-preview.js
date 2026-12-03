@@ -10,6 +10,7 @@ import { mountBackgroundParameters } from './background-parameter-view.js';
 import { BUNNY_OPENING_FIELDS, openingAppearanceFields } from '../shared/opening-appearance.js';
 import { mountOpeningCanvasSettings } from './opening-canvas-settings.js';
 import { SONG_BOARD_THEME_FIELDS } from '../shared/song-board-theme-fields.js';
+import { mountSongBoardCanvasPresets } from './song-board-settings.js';
 import { enhanceColorControls } from '../shared/color-control.js';
 import { initParameterRanges, refreshParameterRange, disposeParameterRanges } from '../shared/parameter-range.js';
 import { appendSceneParameterControl, groupSceneExtraParameters } from './scene-extra-parameter-layout.js';
@@ -19,10 +20,14 @@ import { mountGiftMotionCanvasSettings } from './gift-motion-canvas-settings.js'
 import { mountMedallionCanvasTrigger } from './gift-medallion-settings.js';
 import { mountAdvancedLyricCanvasSettings } from './advanced-lyric-canvas-settings.js';
 import { NOW_PLAYING_PART_FIELDS, nowPlayingSize } from '../shared/now-playing-appearance.js';
+import { createNowPlayingPreviewControl } from './now-playing-preview-control.js';
 import { hasInstalledAppearance } from '../shared/scene-shared-appearance.js';
 import { BLINDBOX_STYLES, normalizeBlindboxStyle } from '../shared/blindbox-styles.js';
+import { createSongBoardCanvasData } from './song-board-canvas-data.js';
+import { createBlindboxCanvasData } from './blindbox-preview-data.js';
 
-const BLINDBOX_CLASSIC_COLOR_FIELDS = ['themeBackground', 'themeOpacity', 'themeText', 'themePrimary', 'themeAccent'];
+const BLINDBOX_CLASSIC_THEME_FIELDS = ['themeBackground', 'themeOpacity', 'themeText', 'themePrimary', 'themeAccent',
+  'themeRadius', 'backdropBlur', 'glowIntensity', 'enableGradient', 'gradientEnd'];
 
 function buildBlindboxCanvasThumb(styleId) {
   const thumb = previewElement('span', 'blindbox-style-thumb');
@@ -77,13 +82,15 @@ function buildBlindboxCanvasThumb(styleId) {
   return thumb;
 }
 
-export function createSceneExtraPreview(type, { controller, startPreviewData, openingSettings, embedded = false, hideStyleControl = false, fieldKeys, previewHint, restrictResourceStyle = false } = {}) {
+export function createSceneExtraPreview(type, { controller, startPreviewData, readSongLibrary, readBlindboxStats, setBlindboxMode, setNowPlayingMode, openingSettings, embedded = false, hideStyleControl = false, fieldKeys, fieldDefaults, previewHint, restrictResourceStyle = false } = {}) {
   const definition = SCENE_EXTRA_COMPONENTS[type];
+  const startSongBoard = type === 'songlist' && readSongLibrary && createSongBoardCanvasData(startPreviewData, readSongLibrary);
+  const blindbox = type === 'blindbox' && startPreviewData ? createBlindboxCanvasData(startPreviewData, readBlindboxStats, setBlindboxMode) : null;
   const previewFields = type === 'guard-thanks' ? {
     tier: { label: '预览等级', type: 'select', default: 'captain', options: { captain: '舰长', admiral: '提督', governor: '总督' } },
     userName: { label: '预览观众', type: 'text', default: '观众A', maxLength: 100 },
     months: { label: '预览月数', type: 'number', default: 1, min: 1, max: 999, step: 1 },
-  } : {};
+  } : blindbox ? { previewMode: { label: '预览数据', type: 'select', default: 'live', options: { live: '今日数据', sample: '示例预览' } } } : {};
   const previewValues = Object.fromEntries(Object.entries(previewFields).map(([key, field]) => [key, field.default]));
   const previewListeners = new Set();
   const previewPanels = new Set();
@@ -118,6 +125,8 @@ export function createSceneExtraPreview(type, { controller, startPreviewData, op
           : config.lyricLayer === 'basic' ? { desktopLyricEnabled: 'true' } : {}) };
     },
     startData({ emit, controller: target = controller }) {
+      if (startSongBoard) return startSongBoard({ emit });
+      if (blindbox) return blindbox.startData({ emit, controller: target });
       const sample = type === 'games' ? { preview: true, session: null } : sceneExtraPreviewData(type);
       let display;
       let previous;
@@ -126,10 +135,6 @@ export function createSceneExtraPreview(type, { controller, startPreviewData, op
         let source = display?.previewData?.[type] || sample;
         if (type === 'opening') source = { ...source, enabled: true, preview: true, previewMuted: !display?.previewData?.opening?.enabled,
           ...(bunnyPreview ? { styles: { ...source.styles, 'bunny-loading': bunnyPreview } } : {}) };
-        if (type === 'songlist' && source.preview) {
-          const category = target.getState().draft.category;
-          if (category) source = { ...source, songs: source.songs.map(song => ({ ...song, category_name: category })) };
-        }
         const input = type === 'guard-thanks' ? display?.previewData?.[type]?.events?.[0] : null;
         const inputKey = JSON.stringify(input);
         // 客户端样例改变时才回填，避免轮询覆盖画布中的预览输入。
@@ -147,7 +152,7 @@ export function createSceneExtraPreview(type, { controller, startPreviewData, op
       };
       const refresh = () => receive(display);
       previewListeners.add(refresh);
-      const stopConfig = ['gift-wishes', 'songlist'].includes(type) ? target.subscribe(refresh) : null;
+      const stopConfig = type === 'gift-wishes' ? target.subscribe(refresh) : null;
       const stop = startPreviewData?.(receive);
       if (!startPreviewData) receive(null);
       return () => { previewListeners.delete(refresh); stopConfig?.(); stop?.(); };
@@ -161,7 +166,7 @@ export function createSceneExtraPreview(type, { controller, startPreviewData, op
       const nativeSettings = !hasInstalledAppearance(initialConfig);
       let rankingInput; let rankingLabel; let legacyRanking;
       let blindboxStyleButtons = null; let blindboxStyleDesc = null;
-      if (type === 'live-rankings') {
+      if (type === 'live-rankings' && !fieldKeys) {
         rankingLabel = previewElement('label');
         rankingLabel.append(previewElement('span', 'desktop-lyric-control-copy', '榜单'));
         rankingInput = previewElement('select');
@@ -206,7 +211,7 @@ export function createSceneExtraPreview(type, { controller, startPreviewData, op
         const cents = type === 'gift-feed' && (key.startsWith('threshold') || key === 'minGiftAmountCents');
         const scale = field.displayScale || 1;
         if (fontFamily) {
-          disposeFontPickers.push(registerFontSelect(input, { maxLength: field.maxLength }));
+          disposeFontPickers.push(registerFontSelect(input, { maxLength: nativeSettings && field.settingsText ? undefined : field.maxLength }));
         } else if (field.type === 'select') {
           for (const [value, title] of Object.entries(field.options)) {
             const option = previewElement('option', '', title); option.value = value; input.append(option);
@@ -233,6 +238,7 @@ export function createSceneExtraPreview(type, { controller, startPreviewData, op
           let value = field.type === 'checkbox' ? input.checked : input.value;
           if (field.type === 'number' && !(field.optional && value === '')) value = cents ? Math.round(Number(value) * 100) : Number(value) / scale;
           if (previewOnly) {
+            if (blindbox) { blindbox.setMode(value); return; }
             previewValues[key] = key === 'userName' ? value.trim() || field.default : value;
             for (const listener of previewListeners) listener();
           } else {
@@ -287,9 +293,13 @@ export function createSceneExtraPreview(type, { controller, startPreviewData, op
         }
         grid.append(label); fields.set(key, { input, slider, cents, scale, inherit, label });
       }
+      const songMode = type === 'now-playing' && setNowPlayingMode ? createNowPlayingPreviewControl(startPreviewData, setNowPlayingMode) : null;
+      const fieldsWithPreview = songMode ? new Map([...fields, ['previewMode', songMode]]) : fields;
       const syncGroups = embedded && type === 'now-playing' ? () => {}
         : groupSceneExtraParameters(grid, type, rankingLabel
-          ? new Map([...fields, ['rankingBoard', { label: rankingLabel }]]) : fields);
+          ? new Map([...fields, ['rankingBoard', { label: rankingLabel }]]) : fieldsWithPreview);
+      const syncBoardPresets = type === 'songlist' && nativeSettings
+        ? mountSongBoardCanvasPresets(fields.get('songBoardSyncTheme').label, target) : null;
       host.append(grid);
       enhanceColorControls(grid);
       initParameterRanges(grid);
@@ -300,16 +310,19 @@ export function createSceneExtraPreview(type, { controller, startPreviewData, op
       const giftMotionPanel = type === 'gift-frame' ? mountGiftMotionCanvasSettings(host, target) : null;
       const advancedLyricPanel = type === 'lyrics' ? mountAdvancedLyricCanvasSettings(host, target) : null;
       if (type === 'opening' && !embedded) host.append(previewElement('p', 'hint', '画布始终预览动画；直播显示由开播总开关控制。'));
+      if (type === 'songlist') host.append(previewElement('p', 'hint', '按所选曲风显示歌库中已启用的歌曲。'));
       if (type === 'lyrics') host.append(previewElement('p', 'hint',
         '画布展示静态示例歌词；单层示例始终可见，直播输出遵循显示开关。高级歌词的排版、字效、动作和搭配与客户端同步。'));
-      if (definition.category === '直播小游戏') host.append(previewElement('p', 'hint', '在客户端“直播小游戏”中开始和管理游戏，这里调整展示画面。'));
-      if (type === 'gift-sprint') host.append(previewElement('p', 'hint', '这里显示示例进度。直播画面跟随“组件 → 礼物姬 → 月底冲刺”的目标与进度，未设目标时隐藏。'));
-      if (type === 'heart-box-collection') host.append(previewElement('p', 'hint', '画布展示示例进度；直播自动统计北京时间每周六 00:00 至周五 00:00 收到的心动盲盒，包含开启前本期已收到的数量，出城堡不清零。'));
+      if (definition.category === '直播小游戏' && (!embedded || previewHint)) host.append(previewElement('p', 'hint', previewHint
+        || '在客户端“直播小游戏”中开始和管理游戏，这里调整展示画面。'));
+      if (type === 'gift-sprint') host.append(previewElement('p', 'hint', '画布和直播显示当前冲刺进度。可在“组件 → 礼物姬 → 月底冲刺”设置目标，未设目标时隐藏。'));
+      if (type === 'heart-box-collection') host.append(previewElement('p', 'hint', '画布和直播显示本期实际进度。收集期为北京时间每周六 00:00 至周五 00:00，包含开启前本期已收到的心动盲盒，出城堡不清零。'));
       if (type === 'gift-wishes') host.append(previewElement('p', 'hint', previewHint || '画布读取已保存的礼物许愿，礼物、目标、进度、文字和颜色与客户端同步。高度随条数和间距自动调整，最多显示设定条数；许愿内容在客户端编辑。'));
       if (['gift-frame', 'guard-thanks'].includes(type)) host.append(previewElement('p', 'hint', type === 'gift-frame'
         ? '画布循环展示示例；直播仅在触发时播放。礼物掉落和摇摇乐可在这里启用并设置参数，其他样式在“礼物姬”中启用。'
         : '画布循环展示示例；直播仅在触发时播放。请在“礼物姬”中启用对应效果。'));
       const render = ({ draft, loaded }) => {
+        syncBoardPresets?.({ draft, loaded });
         const nautical = draft.resourceStyle?.preset === 'nautical-guard-thanks';
         const ranking = type === 'live-rankings' ? singleRankingId(draft) : null;
         const activeBlindboxStyle = type === 'blindbox' ? normalizeBlindboxStyle(draft.blindboxStyle) : null;
@@ -331,7 +344,7 @@ export function createSceneExtraPreview(type, { controller, startPreviewData, op
           }
         }
         for (const [key, { input, slider, cents, scale, inherit, label }] of fields) {
-          const playingPart = type === 'now-playing' ? draft.nowPlayingPart : null;
+          const playingPart = type === 'now-playing' && !embedded ? draft.nowPlayingPart : null;
           label.hidden = type === 'opening' && (key === 'style' ? Boolean(draft.resourceStyle)
             : !draft.resourceStyle || !Object.hasOwn(openingFields, key))
             || type === 'live-rankings' && key === 'columns' && Boolean(ranking)
@@ -341,20 +354,19 @@ export function createSceneExtraPreview(type, { controller, startPreviewData, op
             || type === 'background' && ['sceneMode', 'windowScene', 'sceneIntervalSeconds'].includes(key)
               && (draft.style !== 'windowlight' || Boolean(draft.mediaStyle) || key === 'sceneIntervalSeconds' && draft.sceneMode !== 'auto')
             || type === 'interactions' && key === 'interactionRatingRules' && draft.kind !== 'rating'
-            || type === 'interactions' && ['interactionBarColor', 'interactionTrackColor'].includes(key) && draft.kind !== 'poll'
-            || type === 'gift-wishes' && key.startsWith('ribbon') && draft.displayStyle !== 'ribbon'
+            || type === 'gift-wishes' && key.startsWith('ribbon') && !['ribbon', 'original'].includes(draft.displayStyle)
             || type === 'heart-box-collection' && key === 'backgroundStyle' && draft.displayStyle === 'compact'
             || type === 'blindbox' && key.startsWith('blindbox') && !['blindboxOverlayTitle', 'blindboxStyle'].includes(key) && (!draft.heartBoxOnly
               || key === 'blindboxCastlesRemaining' && ![true, 'true'].includes(draft.blindboxShowCastlesRemaining))
-            || type === 'blindbox' && activeBlindboxStyle !== 'classic' && BLINDBOX_CLASSIC_COLOR_FIELDS.includes(key)
+            || type === 'blindbox' && activeBlindboxStyle !== 'classic' && BLINDBOX_CLASSIC_THEME_FIELDS.includes(key)
             || type === 'guard-thanks' && (nautical ? ['style', 'textMode', 'months'].includes(key)
-              : ['showAvatar', 'showUserName', 'nameFontSize'].includes(key))
+              : ['showAvatar', 'showUserName', 'nameFontSize'].includes(key) || nativeSettings && draft.style === 'aurora' && key === 'userName')
             || Boolean(NOW_PLAYING_PART_FIELDS[playingPart]) && (['nowPlayingLayout', 'nowPlayingGap'].includes(key)
               || NOW_PLAYING_PART_FIELDS[playingPart === 'record' ? 'text' : 'record'].includes(key)
-              || !embedded && playingPart === 'record' && key === 'nowPlayingRecordSize');
+              || playingPart === 'record' && key === 'nowPlayingRecordSize');
           const value = type === 'gift-wishes' && key === 'ribbonDecorationStyle' ? getRibbonDecorationStyle(draft)
             : Object.hasOwn(previewFields, key) ? previewValues[key]
-            : draft[key] ?? openingFields[key]?.default ?? definition.fields[key].default;
+            : draft[key] ?? fieldDefaults?.[key] ?? openingFields[key]?.default ?? definition.fields[key].default;
           const inheritedColor = type === 'lyrics'
             ? draft.style === 'moonlit' ? '#93682f' : '#ffcf4a'
             : draft.songBoardThemeText;
@@ -378,21 +390,22 @@ export function createSceneExtraPreview(type, { controller, startPreviewData, op
           else syncComponentFieldValue(input, cents ? Number(value) / 100 : scale !== 1 ? Number((Number(value) * scale).toFixed(6))
             : inherit && !value ? inheritedColor : value);
           if (inherit) { inherit.checked = !value; inherit.disabled = !loaded; }
-          input.disabled = !loaded || Boolean(inherit && !value);
+          input.disabled = !loaded && !(blindbox && key === 'previewMode') || Boolean(inherit && !value);
           if (slider) {
             syncComponentFieldValue(slider, input.value);
             slider.disabled = input.disabled;
             refreshParameterRange(slider);
           }
           if (type === 'songlist' && draft.songBoardSyncTheme === 'true'
-            && Object.hasOwn(SONG_BOARD_THEME_FIELDS, key)) label.hidden = true;
+            && (Object.hasOwn(SONG_BOARD_THEME_FIELDS, key) || ['songBoardTitleFontSize', 'songBoardSongFontSize'].includes(key))) label.hidden = true;
         }
         syncGroups();
       };
       const stop = subscribeComponentFields(grid, target, render);
       const syncPreview = () => render(target.getState());
       previewPanels.add(syncPreview);
-      return { dispose() { stop(); disposeFontPickers.forEach(dispose => dispose?.()); disposeParameterRanges(grid); backgroundPanel?.dispose(); openingPanel?.dispose(); giftMotionPanel?.dispose(); advancedLyricPanel?.dispose(); previewPanels.delete(syncPreview); } };
+      const stopMode = blindbox?.subscribeMode(value => { previewValues.previewMode = value; syncPreview(); });
+      return { dispose() { stop(); stopMode?.(); songMode?.dispose(); disposeFontPickers.forEach(dispose => dispose?.()); disposeParameterRanges(grid); backgroundPanel?.dispose(); openingPanel?.dispose(); giftMotionPanel?.dispose(); advancedLyricPanel?.dispose(); previewPanels.delete(syncPreview); } };
     },
   };
 }

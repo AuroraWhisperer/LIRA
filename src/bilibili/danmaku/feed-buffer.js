@@ -177,4 +177,4 @@ function cloneItem(item) {
   };
 }
 
-module.exports = { createDanmakuFeedBuffer };
+module.exports = { createDanmakuFeedBuffer, normalizeEmotes };

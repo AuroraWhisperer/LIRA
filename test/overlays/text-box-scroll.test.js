@@ -13,22 +13,32 @@ test.before(async () => {
 });
 test.after(async () => { await browser?.close(); await fixture?.close(); });
 
+function installFrameClock(sceneChild) {
+  if (sceneChild && location.pathname !== '/text-box') return;
+  window.pendingFrames = new Map();
+  let nextFrame = 0;
+  window.requestAnimationFrame = callback => { pendingFrames.set(++nextFrame, callback); return nextFrame; };
+  window.cancelAnimationFrame = id => pendingFrames.delete(id);
+  window.advance = time => {
+    const callbacks = [...pendingFrames.values()];
+    pendingFrames.clear();
+    callbacks.forEach(callback => callback(time));
+  };
+  if (sceneChild) window.addEventListener('message', event => {
+    if (event.source !== parent) return;
+    if (event.data?.type === 'component-preview:init') window.deferred = event.data.deferPlayback;
+    if (event.data?.type === 'component-preview:activate') window.activated = true;
+  });
+}
+
 async function mount(t) {
   const page = await browser.newPage({ viewport: { width: 640, height: 180 } });
   t.after(() => page.close());
   const url = `${fixture.origin}/preview-test-host`;
   assert.equal((await fetch(url)).status, 200);
   await page.goto(url);
+  await page.evaluate(installFrameClock);
   await page.evaluate(async () => {
-    window.pendingFrames = new Map();
-    let nextFrame = 0;
-    window.requestAnimationFrame = callback => { pendingFrames.set(++nextFrame, callback); return nextFrame; };
-    window.cancelAnimationFrame = id => pendingFrames.delete(id);
-    window.advance = time => {
-      const callbacks = [...pendingFrames.values()];
-      pendingFrames.clear();
-      callbacks.forEach(callback => callback(time));
-    };
     const { createTextBoxDefaults } = await import('/js/shared/text-box-config.js');
     const { createTextBoxPlayback } = await import('/js/overlays/text-box-scroll.js');
     window.host = document.getElementById('textBox');
@@ -37,6 +47,63 @@ async function mount(t) {
     window.playback.update(config);
   });
   return page;
+}
+
+for (const waitMs of [0, 1000]) {
+  test(`scene activation starts scrolling text at its first position after ${waitMs} ms of staging`, { timeout: 20000 }, async t => {
+    const page = await browser.newPage({ viewport: { width: 640, height: 360 } });
+    const clock = Promise.withResolvers();
+    t.after(async () => { clock.resolve(); await page.close(); });
+    page.setDefaultTimeout(5000);
+    await page.addInitScript(installFrameClock, true);
+    const url = `${fixture.origin}/preview-test-host`;
+    for (const route of [url, `${fixture.origin}/text-box?componentPreview=1&sceneComponent=1`, `${fixture.origin}/clock?componentPreview=1&sceneComponent=1`]) {
+      assert.equal((await fetch(route)).status, 200);
+    }
+    await page.route('**/clock?*', async route => { await clock.promise; await route.continue(); });
+    await page.goto(url);
+    await page.addStyleTag({ url: `${fixture.origin}/css/overlays/scene.css` });
+    await page.evaluate(async () => {
+      const { createSceneRenderer } = await import('/js/overlays/scene-renderer.js');
+      const { createTextBoxDefaults } = await import('/js/shared/text-box-config.js');
+      const host = document.createElement('main');
+      host.id = 'sceneOutput';
+      document.body.replaceChildren(host);
+      window.prepared = new Set();
+      window.addEventListener('message', event => {
+        if (event.data?.type === 'component-preview:prepared') window.prepared.add(event.source);
+      });
+      const item = (name, type, config) => ({ id: crypto.randomUUID(), type, name, x: 0, y: 0, width: 640, height: 180,
+        visible: true, locked: false, appearance: { mode: 'independent', config } });
+      const scrolling = { ...createTextBoxDefaults(), scrollMode: 'horizontal', scrollSpeed: 200 };
+      const items = [item('公告', 'text-box', { ...scrolling, nodes: [{ type: 'text', text: 'A' }] }),
+        item('空', 'text-box', { ...scrolling, nodes: [] }), item('时钟', 'clock', {})];
+      createSceneRenderer(host).update({ version: 1, document: { canvas: { width: 640, height: 360 }, items } });
+    });
+    await page.waitForFunction(() => [...document.querySelectorAll('.is-staging iframe[data-component="text-box"]')]
+      .filter(frame => window.prepared.has(frame.contentWindow)).length === 2);
+    const frameFor = async title => (await page.locator(`iframe[title="${title}"]`).elementHandle()).contentFrame();
+    const announcement = await frameFor('公告');
+    const empty = await frameFor('空');
+    assert.equal(await announcement.evaluate(() => window.deferred), true);
+    const sample = time => announcement.evaluate(time => {
+      window.advance(time);
+      const host = document.getElementById('textBox');
+      return { position: host.scrollLeft, right: host.querySelector('span').getBoundingClientRect().right };
+    }, time);
+    const start = await sample(0);
+    assert.equal(start.position, 640);
+    assert.ok(start.right > 0);
+    const staged = await sample(waitMs);
+    clock.resolve();
+    for (const child of [announcement, empty]) await child.waitForFunction(() => window.activated, null, { polling: 20 });
+    const first = await sample(waitMs);
+    const moving = await sample(waitMs + 100);
+    assert.equal(await empty.evaluate(() => window.pendingFrames.size), 0, 'an activated empty layer stays idle');
+    assert.equal(moving.position - first.position, 20, 'scrolling starts after activation');
+    assert.deepEqual(staged, start, 'waiting for another layer preserves the prepared first frame');
+    assert.deepEqual(first, start, 'the first visible frame retains the initial announcement');
+  });
 }
 
 test('horizontal scrolling keeps one copy of long rich text and loops offscreen without per-frame layout reads', async t => {

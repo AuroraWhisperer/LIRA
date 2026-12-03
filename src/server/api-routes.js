@@ -59,8 +59,8 @@ function findRoute(pathName, method) {
 // body 只在路由真正需要时读取一次，避免 GET 请求也等待请求体
 function createBodyReader(req, maxBodyBytes, authorize) {
   let pending = null;
-  return () => {
-    if (!pending) pending = readJsonBody(req, maxBodyBytes).then((body) => {
+  return (routeLimit = 16 * 1024 * 1024) => {
+    if (!pending) pending = readJsonBody(req, Math.min(maxBodyBytes ?? routeLimit, routeLimit)).then((body) => {
       authorize();
       return body || {};
     });

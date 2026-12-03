@@ -26,7 +26,7 @@ test('native transport reopens after pause/seek, ignores old packets and disconn
     close = async () => { calls.push(['close']); };
   }
   class Worklet {
-    constructor() { node = this; }
+    constructor(_context, _name, options) { node = this; this.options = options; }
     port = { onmessage: null, postMessage: value => calls.push(['route', value]), close() {} };
     connect() {}
     disconnect() {}
@@ -43,6 +43,9 @@ test('native transport reopens after pause/seek, ignores old packets and disconn
   });
   await output.select('directsound:port');
   assert.equal(calls.find(call => call[0] === 'context')[1].sampleRate, 48000);
+  assert.equal(node.options.channelCountMode, 'explicit', 'Web Audio must mix the input before the stereo worklet');
+  assert.equal(node.options.channelCount, 2);
+  assert.equal(node.options.channelInterpretation ?? 'speakers', 'speakers');
   assert.ok(calls.findIndex(call => call[0] === 'sink' && call[1] === '') <
     calls.findIndex(call => call[0] === 'open'));
   node.port.onmessage({ data: { stream: 1, pcm: new ArrayBuffer(8192) } });
@@ -80,7 +83,7 @@ test('native transport reopens after pause/seek, ignores old packets and disconn
   assert.equal(calls.at(-1)[0], 'close');
 });
 
-test('audio worklet sends interleaved stereo while native output is active and never also renders it locally', () => {
+test('audio worklet duplicates mono and preserves stereo without rendering native output locally', () => {
   let Processor;
   const messages = [];
   vm.runInNewContext(fs.readFileSync(path.resolve('public/js/playback/features/output-worklet.js'), 'utf8'), {
@@ -88,18 +91,24 @@ test('audio worklet sends interleaved stereo while native output is active and n
     registerProcessor: (_name, type) => { Processor = type; },
   });
   const processor = new Processor();
-  const mono = new Float32Array(1024).fill(.25);
-  const rendered = [new Float32Array(1024), new Float32Array(1024)];
-  processor.port.onmessage({ data: { native: true, stream: 12 } });
-  processor.process([[mono]], [rendered]);
-  assert.equal(messages.length, 1);
-  assert.equal(messages[0].stream, 12);
-  assert.ok(new Float32Array(messages[0].pcm).every(sample => sample === .25));
-  assert.ok(rendered.every(channel => channel.every(sample => sample === 0)));
-  processor.port.onmessage({ data: { native: false, stream: 0 } });
-  processor.process([[mono]], [rendered]);
-  assert.ok(rendered.every(channel => channel.every(sample => sample === .25)));
-  assert.equal(messages.length, 1);
+  const left = new Float32Array(1024).fill(.25);
+  const right = new Float32Array(1024).fill(-.5);
+  for (const input of [[left], [left, right]]) {
+    const rendered = [new Float32Array(1024), new Float32Array(1024)];
+    const expectedRight = input[1] || left;
+    processor.port.onmessage({ data: { native: true, stream: 12 } });
+    processor.process([input], [rendered]);
+    assert.equal(messages.length, 1);
+    const packet = messages.pop();
+    assert.equal(packet.stream, 12);
+    assert.ok(new Float32Array(packet.pcm).every((sample, i) => sample === (i % 2 ? expectedRight[0] : left[0])));
+    assert.ok(rendered.every(channel => channel.every(sample => sample === 0)));
+    processor.port.onmessage({ data: { native: false, stream: 0 } });
+    processor.process([input], [rendered]);
+    assert.deepEqual(rendered[0], left);
+    assert.deepEqual(rendered[1], expectedRight);
+    assert.equal(messages.length, 0);
+  }
 });
 
 test('pause and disposal during AudioContext resume cancel the pending native open', async () => {

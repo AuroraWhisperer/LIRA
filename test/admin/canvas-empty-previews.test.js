@@ -38,7 +38,7 @@ test('canvas keeps opening styles visible when disabled or configuration is unav
   assert.equal(fixture.runtime.settings.openingEnabled, 'false');
 });
 
-test('saved wishes retain live filtering while song and lyric samples stay visible', { timeout: 40000 }, async t => {
+test('saved wishes and enabled songs follow shared filters while the lyric style sample stays visible', { timeout: 40000 }, async t => {
   const wishes = { items: [{ id: 'real-day-wish', period: 'day',
     giftName: '小花花', target: 100, count: 36, todayCount: 36, remaining: 64, progress: 36,
     completed: false, displayStyle: 'card' }] };
@@ -85,17 +85,17 @@ test('saved wishes retain live filtering while song and lyric samples stay visib
   const rockSongs = await add('songlist', 'default');
   await page.locator('[data-component-parameter="category"]').fill('摇滚');
   await rockSongs.waitForFunction(() => window.previewConfig?.category === '摇滚');
-  await rockSongs.locator('.song-card').first().waitFor();
+  await rockSongs.getByText('歌库还没有可展示歌曲', { exact: true }).waitFor();
   const popSongs = await add('songlist', 'default');
   await page.locator('[data-component-parameter="category"]').fill('流行');
   await popSongs.waitForFunction(() => window.previewConfig?.category === '流行');
-  await popSongs.locator('.song-card').first().waitFor();
-  await rockSongs.locator('.song-card').first().waitFor();
+  await popSongs.getByText('实际流行歌曲', { exact: true }).first().waitFor();
+  await rockSongs.getByText('实际流行歌曲', { exact: true }).first().waitFor();
   await page.getByRole('button', { name: '保存并应用', exact: true }).click();
   await page.locator('.preview-canvas-status').filter({ hasText: '已保存并应用' }).waitFor();
   const saved = fixture.service.list()[0];
   assert.equal(fixture.runtime.settings.desktopLyricHideOnPause, 'true');
-  assert.equal(saved.document.items.find(item => item.type === 'gift-wishes').appearance.config.period, 'long');
+  assert.equal(fixture.runtime.settings.giftWishPeriod, 'long');
   const source = fixture.service.getSource(saved.document.id);
   const outputUrl = `${fixture.origin}/scene?id=${source.id}#token=${source.token}`;
   assert.equal((await fetch(outputUrl)).status, 200);
@@ -106,8 +106,9 @@ test('saved wishes retain live filtering while song and lyric samples stay visib
   await published.waitFor();
   await published.frameLocator('iframe[src^="/lyrics"]').locator('.is-paused-hidden').waitFor({ state: 'attached' });
   assert.equal(await published.frameLocator('iframe[src^="/gift-wishes"]').locator('.wish-card').count(), 0);
-  await published.frameLocator('iframe[src^="/songlist"]').nth(0).getByText('歌库还没有可展示歌曲', { exact: true }).waitFor();
-  await published.frameLocator('iframe[src^="/songlist"]').nth(1).getByText('实际流行歌曲', { exact: true }).first().waitFor();
+  for (const index of [0, 1]) {
+    await published.frameLocator('iframe[src^="/songlist"]').nth(index).getByText('实际流行歌曲', { exact: true }).first().waitFor();
+  }
   assert.deepEqual(errors, []);
 });
 

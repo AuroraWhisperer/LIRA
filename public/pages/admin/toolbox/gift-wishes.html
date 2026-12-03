@@ -58,6 +58,7 @@
             <label><input type="radio" name="displayStyle" value="card" checked /><span>礼物卡片</span></label>
             <label><input type="radio" name="displayStyle" value="text" /><span>文字版</span></label>
             <label><input type="radio" name="displayStyle" value="circle" /><span>圆形徽章</span></label>
+            <label><input type="radio" name="displayStyle" value="ribbon" /><span>流光彩带</span></label>
           </div>
         </fieldset>
         <div id="giftWishEditorGrid" class="gift-wish-editor-grid">
@@ -130,6 +131,10 @@
       <div id="giftWishCards" class="gift-wish-cards"></div>
       <p id="giftWishEmpty" class="gift-wish-empty hint" hidden>暂无许愿</p>
     </div>
+    <details class="desktop-lyric-settings-group">
+      <summary><strong>浏览器源与画布显示设置</strong></summary>
+      <div id="giftWishSharedSettings" class="desktop-lyric-group-body"></div>
+    </details>
   </div>
 
   <dialog id="giftWishPicker" class="lira-gift-picker" aria-labelledby="giftWishPickerTitle"></dialog>

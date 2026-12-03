@@ -262,6 +262,86 @@ test('danmaku field commits keep the pending local value while their acknowledge
   await desktop.waitForFunction(() => window.controllers.danmaku.getState().draft.styleOptions.signal?.fontSize === 40);
 });
 
+test('a delayed clock edit keeps later desktop fields and stays with the canvas item’s style', { timeout: 30000 }, async t => {
+  const { page, desktop, fixture } = await editor(t, 'clock');
+  await page.getByRole('button', { name: '添加组件', exact: true }).click();
+  await page.locator('[data-category="clock"]').click();
+  await page.locator('[data-picker-style="peach"]').click();
+  const held = Promise.withResolvers();
+  const sent = Promise.withResolvers();
+  t.after(() => held.resolve());
+  await page.route('**/api/component-preview', async route => {
+    const command = route.request().postDataJSON();
+    if (command.action === 'edit' && command.change.styleOptions) {
+      sent.resolve();
+      await held.promise;
+    }
+    await route.continue();
+  });
+  const seconds = page.locator('[data-preview-field="clockShowSeconds"]');
+  await seconds.uncheck();
+  await sent.promise;
+  await desktop.evaluate(async () => {
+    const clock = window.controllers.clock;
+    const { clockAppearanceChange } = await import('/js/shared/clock-settings.js');
+    const { clockStyleChange } = await import('/js/admin/clock-preview.js');
+    clock.edit(clockAppearanceChange(clock.getState().draft, { label: '新的桃色文案' }));
+    clock.edit(clockStyleChange(clock.getState().draft, 'starlight'));
+    clock.edit(clockAppearanceChange(clock.getState().draft, { label: '新的星光文案' }));
+    clock.edit({ styleParameters: { starlight: { shadow: { blur: 41 } } } });
+    await clock.save();
+  });
+  await page.waitForFunction(() => document.querySelector('[data-preview-field="clockCustomLabel"]').value === '新的桃色文案');
+  assert.equal(await seconds.isChecked(), false);
+  held.resolve();
+  await desktop.waitForFunction(() => window.controllers.clock.getState().draft.styleOptions.peach.showSeconds === false);
+  assert.equal(await desktop.evaluate(() => window.controllers.clock.save()), true);
+  const saved = JSON.parse(fixture.runtime.settings.clockStyleOptions);
+  assert.equal(saved.peach.label, '新的桃色文案');
+  assert.equal(saved.peach.showSeconds, false);
+  assert.equal(fixture.runtime.settings.clockStyle, 'starlight');
+  assert.equal(fixture.runtime.settings.clockLabel, '新的星光文案');
+  assert.equal(fixture.runtime.settings.clockShowSeconds, 'true');
+  assert.equal(JSON.parse(fixture.runtime.settings.clockStyleParameters).starlight.shadow.blur, 41);
+});
+
+for (const resetStyle of [false, true]) {
+  test(`a delayed clock ${resetStyle ? 'style reset clears' : 'last group toggle preserves'} a newer glow`, { timeout: 20000 }, async t => {
+    const { page, desktop, fixture } = await editor(t, 'clock');
+    await desktop.evaluate(() => window.controllers.clock.edit({ styleParameters: { peach: { shadow: { blur: 8 } } } }));
+    await page.getByRole('button', { name: '添加组件', exact: true }).click();
+    await page.locator('[data-category="clock"]').click();
+    await page.locator('[data-picker-style="peach"]').click();
+    const shadow = page.locator('[data-effect-group="shadow"]');
+    await shadow.locator('summary').click();
+    const toggle = shadow.locator('[data-effect-enabled="shadow"]');
+    await page.waitForFunction(() => document.querySelector('[data-effect-enabled="shadow"]')?.checked);
+    const held = Promise.withResolvers();
+    const isEffectEdit = request => request.url().endsWith('/api/component-preview') && request.postDataJSON()?.change?.styleParameters;
+    await page.route('**/api/component-preview', async route => {
+      if (isEffectEdit(route.request())) await held.promise;
+      await route.continue();
+    });
+    try {
+      const sent = page.waitForRequest(isEffectEdit);
+      if (resetStyle) await page.getByRole('button', { name: '恢复当前样式效果', exact: true }).click();
+      else await toggle.uncheck();
+      await sent;
+      assert.equal(await desktop.evaluate(() => {
+        const clock = window.controllers.clock;
+        clock.edit({ styleParameters: { peach: { ...clock.getState().draft.styleParameters.peach, outerGlow: { blur: 31 } } } });
+        return clock.save();
+      }), true);
+    } finally { held.resolve(); }
+    await desktop.waitForFunction(() => !window.controllers.clock.getState().draft.styleParameters.peach.shadow);
+    assert.equal(await desktop.evaluate(() => window.controllers.clock.save()), true);
+    const { peach } = JSON.parse(fixture.runtime.settings.clockStyleParameters);
+    assert.equal(peach.shadow, undefined);
+    if (resetStyle) assert.deepEqual(peach, {});
+    else assert.equal(peach.outerGlow?.blur, 31);
+  });
+}
+
 test('canvas layer hiding, deletion and locking are undoable and locked layers resist moves and deletion', { timeout: 30000 }, async (t) => {
   const { page, desktop } = await editor(t);
   await page.getByRole('button', { name: '添加组件', exact: true }).click();

@@ -104,6 +104,7 @@ function createFanUi() {
     openForm,
     beginIntent: formEditor.beginIntent,
     onProfile: receiveProfile,
+    onUnsuppressed: load,
     onReset: async () => {
       state.profile = null;
       updateMarkup(detailNode, '<p class="fan-empty lira-content-state">恢复完成，请重新选择档案。</p>');

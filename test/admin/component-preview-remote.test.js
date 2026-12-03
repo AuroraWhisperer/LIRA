@@ -46,6 +46,68 @@ test('acknowledging an unchanged edit notifies and completes flush without a sta
   assert.equal(notifications, 3);
 });
 
+test('clearing one clock style’s effects preserves another style’s newer effects during relay', async () => {
+  const { createRemotePreviewController } = await loadModuleExports(entry, { structuredClone });
+  const { clockConfigFromSettings, mergeClockPreviewPatch } = require('../../public/js/shared/clock-settings.js');
+  const initial = clockConfigFromSettings({ clockStyleOptions: '{}',
+    clockStyleParameters: JSON.stringify({ peach: { shadow: { blur: 8 } }, soda: { shadow: { blur: 12 } } }) });
+  let change;
+  const remote = createRemotePreviewController({ loaded: true, draft: initial, saved: initial }, async command => {
+    change = command.change;
+    return { sequence: 1 };
+  }, 'clock');
+  await remote.edit({ styleParameters: { ...initial.styleParameters, peach: {} } });
+  const latest = structuredClone(initial);
+  latest.resourceStyle = { id: require('node:crypto').randomUUID() };
+  const resourceKey = `resource:${latest.resourceStyle.id}`;
+  latest.styleParameters[resourceKey] = { shadow: { x: 11 } };
+  latest.styleParameters.peach.outline = { width: 4 };
+  latest.styleParameters.soda.shadow.blur = 27;
+  remote.receive({ state: { loaded: true, draft: latest, saved: latest }, ack: 0 });
+  const optimistic = remote.getState().draft.styleParameters;
+  assert.equal(Object.keys(optimistic.peach).length, 0);
+  assert.equal(optimistic.soda.shadow.blur, 27);
+  const applied = mergeClockPreviewPatch(latest, change).styleParameters;
+  assert.equal(Object.keys(applied.peach).length, 0);
+  assert.equal(applied.soda.shadow.blur, 27);
+  assert.equal(applied[resourceKey].shadow.x, 11);
+});
+
+test('native clock effect edits merge individual fields and group removals through the relay', async t => {
+  const { createRemotePreviewController } = await loadModuleExports(entry, { structuredClone });
+  const { createComponentPreviewSessions } = require('../../src/server/component-preview-sessions');
+  const { clockConfigFromSettings, mergeClockPreviewPatch } = require('../../public/js/shared/clock-settings.js');
+  const initial = clockConfigFromSettings({ clockStyleOptions: '{}', clockStyleParameters: JSON.stringify({
+    peach: { shadow: { blur: 8, x: 0 }, outline: { width: 2 } }, soda: { shadow: { blur: 27 } },
+  }) });
+  const snapshot = draft => ({ loaded: true, generation: 0, saved: draft, draft });
+  const sessions = createComponentPreviewSessions();
+  t.after(() => sessions.clear());
+  const { id, token } = sessions.open({ component: 'clock', state: snapshot(initial) });
+  const remote = createRemotePreviewController(snapshot(initial), async command =>
+    sessions.browser({ id, ...command }, token), 'clock');
+  const updated = structuredClone(initial.styleParameters);
+  updated.peach.shadow.blur = 23;
+  await remote.edit({ styleParameters: updated });
+  delete updated.peach.outline;
+  await remote.edit({ styleParameters: updated });
+  const desktop = structuredClone(initial);
+  desktop.styleParameters.peach.shadow.x = 17;
+  desktop.styleParameters.peach.outerGlow = { blur: 31 };
+  remote.receive({ state: snapshot(desktop), ack: 0 });
+  const commands = sessions.exchange({ id, ack: 0, incremental: true }).commands;
+  assert.equal(commands.length, 2);
+  const applied = commands.reduce((draft, command) => ({ ...draft, ...mergeClockPreviewPatch(draft, command.change) }), desktop);
+  for (const draft of [applied, remote.getState().draft]) {
+    const { shadow, outline, outerGlow } = draft.styleParameters.peach;
+    assert.equal(shadow.blur, 23);
+    assert.equal(shadow.x, 17);
+    assert.equal(outline, undefined);
+    assert.equal(outerGlow.blur, 31);
+    assert.equal(draft.styleParameters.soda.shadow.blur, 27);
+  }
+});
+
 test('legacy relays keep prompt pending reads without overlap and return to idle frequency', async () => {
   const timers = new Map();
   let timerId = 0;

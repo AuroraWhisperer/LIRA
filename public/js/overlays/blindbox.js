@@ -63,16 +63,16 @@ document.addEventListener('DOMContentLoaded', () => {
       onConfig(config) {
         state = { settings: config };
         TOP_N = config.top; SUMMARY_ONLY = TOP_N === 0; COMPACT = config.compact;
-        WINNERS_ONLY = config.winnersOnly; HIDE_LOSS = config.hideLoss; NO_SCROLL = config.noScroll;
+        WINNERS_ONLY = HIDE_LOSS = config.winnersOnly || config.hideLoss; NO_SCROLL = config.noScroll;
         HEART_BOX_ONLY = config.heartBoxOnly;
         STYLE = normalizeBlindboxStyle(config.blindboxStyle);
         for (const [name, active] of [['compact', COMPACT], ['winners-only', WINNERS_ONLY], ['no-scroll', NO_SCROLL], ['summary-only', SUMMARY_ONLY]]) panel.classList.toggle(name, active);
         if (panel?.dataset) panel.dataset.blindboxStyle = STYLE;
         stopPages?.(); stopPages = NO_SCROLL ? startOverlayPages(panel) : null;
         lastContentKey = null;
-        render(lastStats || { summary: {}, perUser: [] });
+        render(lastStats);
       },
-      onData(data) { lastStats = data || { summary: {}, perUser: [] }; render(lastStats); },
+      onData(data) { render(data); },
       onDispose() { stopPages?.(); window.removeEventListener('resize', resize); },
     });
     return;
@@ -239,6 +239,15 @@ function render(stats) {
     title.textContent = settingsTitle || '今日盲盒盈亏';
   }
 
+  if (isComponentPreview() && !stats?.summary) {
+    lastStats = stats;
+    lastContentKey = null;
+    document.getElementById('blindboxSummary').innerHTML = `<div class="blindbox-empty" role="status"><span class="empty-text">${stats?.previewError ? '统计暂时不可用' : '等待统计同步'}</span></div>`;
+    document.getElementById('blindboxLeaderboard').innerHTML = '';
+    const panel = document.querySelector('.blindbox-panel');
+    if (panel?.dataset) { panel.dataset.profitTone = 'flat'; panel.dataset.userCount = '0'; }
+    return;
+  }
   if (!stats) return;
   lastStats = stats;
   const { summary, perUser } = stats;
@@ -265,7 +274,8 @@ function render(stats) {
     panel.dataset.profitTone = boxCount === 0 ? 'flat' : (totalProfit >= 0 ? 'up' : 'down');
     panel.dataset.userCount = String(users.length);
   }
-  const contentKey = JSON.stringify([SUMMARY_ONLY, summary, users]);
+  const failed = isComponentPreview() && stats.previewError;
+  const contentKey = JSON.stringify([SUMMARY_ONLY, summary, users, failed]);
   if (contentKey === lastContentKey) return;
   lastContentKey = contentKey;
 
@@ -287,6 +297,7 @@ function render(stats) {
   } else {
     summaryEl.innerHTML = '';
   }
+  if (failed) summaryEl.innerHTML += '<div class="blindbox-empty" role="status"><span class="empty-text">刷新失败，显示上次统计</span></div>';
 
   // ── 排行榜 ──
   const leaderboard = document.getElementById('blindboxLeaderboard');

@@ -12,6 +12,7 @@ import { createGiftMotionPlayer } from './gift-motion-player.js';
 import { createGiftMotionSamples } from '../shared/gift-motion-samples.js';
 import { GIFT_DROP_EXIT_MS } from '../shared/gift-drop-physics.js';
 import { isGiftFrameEventForLayer } from '../shared/gift-frame-style-triggers.js';
+import { hasInstalledAppearance } from '../shared/scene-shared-appearance.js';
 
 export function mountGiftEffectComponent() {
   if (!isComponentPreview()) return false;
@@ -108,6 +109,11 @@ export function mountGiftEffectComponent() {
   }
   mountSceneExtraClient(type, {
     onConfig(value) {
+      if (!sample && config.style === value.style && !hasInstalledAppearance(config) && !hasInstalledAppearance(value)) {
+        // Events already admitted to this live layer keep their playback and queue position.
+        config = value;
+        return;
+      }
       const previous = config.mediaStyle;
       const next = value.mediaStyle;
       if (frame && mediaPlayer && previous?.giftCaption && next?.giftCaption

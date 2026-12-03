@@ -231,6 +231,18 @@ test('blind box filter selections update without replacing unchanged options and
   giftAnalysis.close();
 });
 
+test('empty opening records distinguish expired details from a filter with no openings', async () => {
+  const { giftAnalysis, element, finish } = await createAnalysisHarness();
+  const body = element('blindBoxAnalysisBody');
+  giftAnalysis.open({ view: 'records' });
+  await finish(0, 1);
+  assert.match(body.innerHTML, /保留期/);
+  element('blindBoxAnalysisBox').emit('change', { target: { value: '另一个盒型' } });
+  await finish(1, 0);
+  assert.doesNotMatch(body.innerHTML, /保留期/);
+  giftAnalysis.close();
+});
+
 test('blind box sorting resets the page and carries the selected order through pagination and filters', async () => {
   const { giftAnalysis, element, requests, finish, clickSort } = await createAnalysisHarness();
   const filters = { selectedBox: '红盒' };
@@ -391,7 +403,7 @@ async function createBlindboxAppearanceHarness() {
   field('blindboxWinnersOnly').type = 'checkbox';
   field('blindboxOverlayTitle').type = 'text';
   const { createBlindboxSettings } = await loadModuleExports(
-    path.join(ROOT_DIR, 'public/js/admin/settings-blindbox.js'), { document },
+    path.join(ROOT_DIR, 'public/js/admin/settings-blindbox.js'), { document, location: { search: '' }, URLSearchParams },
   );
   createBlindboxSettings({
     documentRef: document, toast() {}, getGifts: () => null, getState: () => null,
@@ -511,4 +523,38 @@ test('blindbox style buttons save selection, update live preview, and sync incom
   assert.equal(byStyle.classic.getAttribute('aria-pressed'), 'true');
   assert.equal(field('blindboxThemeSwatches').hidden, false);
   assert.match(field('blindboxThemeFontLabel').textContent, /与点歌板共用字体和配色/);
+});
+
+test('classic blindbox desktop preview follows the same saved theme as a published canvas layer', async () => {
+  const { field, receive, writes } = await createBlindboxAppearanceHarness();
+  const { DEFAULT_SETTINGS } = require('../../src/storage/settings-defaults');
+  const { createSceneSharedAppearance } = require('../../src/server/scene-shared-appearance');
+  const values = { ...DEFAULT_SETTINGS, themeFontScale: '1.4', themeRadius: '24', backdropBlur: '8',
+    glowIntensity: '4', enableGradient: 'true', gradientEnd: '#345678' };
+  const context = { settings: { get: () => values, setMany: patch => Object.assign(values, patch) }, system: {} };
+  const snapshot = { blindboxStyle: 'classic', themeRadius: '8' };
+  const canvas = createSceneSharedAppearance(context).read('blindbox', snapshot);
+  assert.equal(canvas.themeRadius, '24');
+  assert.equal(canvas.gradientEnd, '#345678');
+  receive(values);
+  let panel = field('blindboxPreviewCanvas').children[0];
+  assert.equal(panel.style['--overlay-radius'], '24px');
+  assert.equal(panel.style['--overlay-font-scale'], '1.4');
+  assert.ok(panel.classList.contains('gradient-bg'));
+  assert.equal(panel.style['--overlay-gradient-b'], '120');
+
+  const scale = field('blindboxAppearance-themeFontScale');
+  scale.value = '1.6';
+  scale.listeners.change();
+  assert.deepEqual({ ...writes[0].patch }, { themeFontScale: '1.6' });
+  context.settings.setMany(writes[0].patch);
+  writes[0].resolve();
+  assert.equal(createSceneSharedAppearance(context).read('blindbox', snapshot).themeFontScale, '1.6');
+
+  createSceneSharedAppearance(context).patch('blindbox', snapshot, { glowIntensity: '12', enableGradient: 'false' });
+  receive(values);
+  panel = field('blindboxPreviewCanvas').children[0];
+  assert.equal(panel.style['--overlay-glow-size'], '12px');
+  assert.ok(!panel.classList.contains('gradient-bg'));
+  assert.equal(snapshot.themeRadius, '8');
 });

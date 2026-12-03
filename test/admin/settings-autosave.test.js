@@ -126,10 +126,13 @@ test('canvas edits remain drafts until publication while desktop edits still aut
 for (const previewFirst of [true, false]) {
   test(`mixed clock edits autosave only desktop fields (${previewFirst ? 'canvas' : 'desktop'} first)`, async () => {
     const { bindComponentAutosave } = await loadModuleExports(entry);
-    const { createComponentConfigController } = await loadModuleExports(path.resolve(__dirname, '../../public/js/admin/component-config-controller.js'));
+    const { createClockDraftController } = await loadModuleExports(path.resolve(__dirname, '../../public/js/admin/clock-draft-controller.js'));
     const clock = createClock(), writes = [];
-    const controller = createComponentConfigController({ initial: { label: 'Clock', showSeconds: true },
-      persist: async (value, changed) => { writes.push({ value, changed }); return value; } });
+    const profile = { label: 'Clock', hourFormat: '24', showSeconds: true };
+    const initial = { style: 'peach', ...profile, styleOptions: { peach: profile } };
+    const controller = createClockDraftController({ initial, read: async () => initial, confirm: async () => writes.at(-1),
+      persist: async value => { writes.push(value); return value; } });
+    await controller.reload();
     const binding = bindComponentAutosave(controller, { windowRef: clock });
     const preview = () => controller.edit({ showSeconds: false }, { source: 'preview' });
     const desktop = () => controller.edit({ label: 'Desk' });
@@ -137,12 +140,14 @@ for (const previewFirst of [true, false]) {
     clock.tick(600);
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(writes.length, 1);
-    assert.deepEqual({ ...writes[0].changed }, { label: 'Desk' });
-    assert.deepEqual({ ...writes[0].value }, { label: 'Desk', showSeconds: true });
+    assert.equal(writes[0].label, 'Desk');
+    assert.equal(writes[0].showSeconds, true);
+    assert.equal(writes[0].styleOptions.peach.showSeconds, true);
     assert.equal(controller.getState().draft.showSeconds, false);
     assert.equal(controller.getStatus().dirty, true);
     assert.equal(await controller.save(), true);
-    assert.deepEqual({ ...writes[1].changed }, { showSeconds: false });
+    assert.equal(writes[1].styleOptions.peach.showSeconds, false);
+    assert.equal(writes[1].label, 'Desk');
     assert.equal(controller.getStatus().dirty, false);
     binding.dispose();
   });

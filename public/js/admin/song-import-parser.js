@@ -92,6 +92,9 @@ function detectDelimiter(text) {
     } else if (!inQuote && char === '\t') {
       return '\t';
     } else if (!inQuote && (char === '\n' || char === '\r') && hasContent) {
+      // A pasted spreadsheet with just a song-name heading has one column.
+      const [header] = parseDelimited(text.slice(0, i), ',');
+      if (header?.length === 1 && aliases.name.includes(header[0])) return '\t';
       break;
     }
     if (/\S/.test(char)) hasContent = true;

@@ -132,7 +132,13 @@ function createDesktopReadinessController({
     unsubscribeLicense?.();
   }
 
-  return { initialRoute, start, onWindowReady, dispose };
+  function onAccountSwitchAuthorized() {
+    if (!active || licenseManager.getState() !== LicenseState.AUTHORIZED) return;
+    // The switch IPC opened its own page. A same-workspace login can keep the existing authorized state.
+    navigateMain(runtime.isGiftCatalogInitialized() ? 'admin' : 'license', { fromSwitcher: true });
+  }
+
+  return { initialRoute, start, onWindowReady, onAccountSwitchAuthorized, dispose };
 }
 
 function refreshGiftCatalog(runtime, reason, writeLog) {
@@ -145,15 +151,21 @@ function refreshGiftCatalog(runtime, reason, writeLog) {
 function createMainNavigation({ getMainWindow, baseUrl, writeLog }) {
   let active = true;
   let mainRoute = '';
+  let loading = false;
   let navigationGeneration = 0;
-  function navigateMain(route) {
+  function navigateMain(route, { fromSwitcher = false } = {}) {
     const window = getMainWindow();
-    if (!active || mainRoute === route || !window || window.isDestroyed()) return;
+    if (!active || !window || window.isDestroyed()) return;
+    if (mainRoute === route && (loading || !fromSwitcher)) return;
     mainRoute = route;
+    loading = true;
     const generation = ++navigationGeneration;
     const pathname = route === 'admin' ? '/admin?desktop=1' : '/license';
-    window.loadURL(baseUrl + pathname).catch((error) => {
+    window.loadURL(baseUrl + pathname).then(() => {
+      if (generation === navigationGeneration) loading = false;
+    }, (error) => {
       if (active && generation === navigationGeneration && mainRoute === route) {
+        loading = false;
         mainRoute = '';
       }
       writeLog('license-navigation', error);

@@ -6,7 +6,7 @@ const { createGiftAggregateChanges } = require('./gift-aggregate-changes');
 const { retentionLedgerFilter, statisticsFilter, mergeSummaryStatistics, activeSnapshot } = require('./gift-retention-queries');
 const { readLocalBlindArchives } = require('./gift-local-retention');
 const { transaction } = require('./gift-retention-store');
-const { readDetailAvailability } = require('./gift-detail-coverage');
+const { localDetailStart, readDetailAvailability } = require('./gift-detail-coverage');
 
 const registeredGiftSqlFunctions = new WeakSet();
 const historyCountCaches = new WeakMap();
@@ -385,30 +385,33 @@ function createGiftQueryStore(giftDb) {
     return giftDb.prepare(sql).all(...params);
   }
 
-  function listBlindBoxRows({ sourceScope, from, to, boxName, includeUnknownProfit = false }) {
+  function listBlindBoxRows({ sourceScope, from, to, boxName, includeBoxId = null, includeUnknownProfit = false }) {
     const scope = normalizeSourceScope(sourceScope);
     const filter = {
       sql: `g.status = 'active' AND g.detection_status = 'final'
         AND g.is_blind_box = 1 AND g.created_at >= ? AND g.created_at < ? AND ${scope.sql}`,
       params: [from, to, ...scope.params],
     };
+    let detailStart = null;
     if (sourceScope?.kind === 'source') {
-      retentionLedgerFilter(giftDb, { sourceId: sourceScope.sourceId }, filter, { statistics: true });
+      const snapshot = activeSnapshot(giftDb, sourceScope.sourceId);
+      detailStart = localDetailStart(snapshot);
+      retentionLedgerFilter(giftDb, { sourceId: sourceScope.sourceId }, filter, { statistics: true, snapshot });
     } else {
       filter.sql += ' AND g.gift_stats_eligible = 1';
     }
     if (!includeUnknownProfit) filter.sql += ' AND g.blind_profit IS NOT NULL';
     if (boxName) {
-      filter.sql += ' AND g.blind_box_name = ?';
-      filter.params.push(boxName);
+      filter.sql += ' AND (g.blind_box_name = ? OR g.blind_box_id = ?)';
+      filter.params.push(boxName, includeBoxId);
     }
     const sql = `SELECT g.id, g.gift_id, g.gift_name, g.user_name, g.uid,
       g.blind_box_id, g.blind_box_name, g.blind_box_price,
-      g.total_price, g.blind_profit, g.num, g.created_at
+      g.total_price, g.blind_profit, g.num, g.created_at, g.created_at < ? AS detail_expired
       FROM gift_events g WHERE ${filter.sql}
       ORDER BY datetime(g.created_at) DESC, g.id DESC`;
-    return [...giftDb.prepare(sql).all(...filter.params), ...readLocalBlindArchives(giftDb, {
-      sourceScope, from, to, boxName, includeUnknownProfit,
+    return [...giftDb.prepare(sql).all(detailStart, ...filter.params), ...readLocalBlindArchives(giftDb, {
+      sourceScope, from, to, boxName, includeBoxId, includeUnknownProfit,
     })];
   }
 

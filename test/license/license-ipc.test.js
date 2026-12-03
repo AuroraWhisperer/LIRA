@@ -2,7 +2,10 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { createLicenseIpcFixture } = require('../helpers/license-ipc-fixture');
+const { EventEmitter } = require('node:events');
+const { createLicenseIpcFixture, DESKTOP_BASE_URL } = require('../helpers/license-ipc-fixture');
+const { registerLicenseIpc } = require('../../src/electron/ipc/license-ipc');
+const { createDesktopReadinessController } = require('../../src/electron/desktop-readiness-controller');
 
 const PUBLIC_STREAMER = { accountName: 'mlbb', displayName: 'mlbb', subdomain: '' };
 const PUBLIC_DEVICE = { id: 'd', name: '', status: '', licenseId: '' };
@@ -68,6 +71,77 @@ test('account IPC confines credentials to the license main frame and forwards on
   ]);
   assert.deepEqual(await ipc.invoke('license:forget-account', { accountName: 'fixture' }), { ok: true, step: 'relaunch' });
   ipc.dispose();
+});
+
+async function switchPage(t, login = async () => ({ ok: true, step: 'authorized' })) {
+  const events = new EventEmitter(), handlers = new Map(), paths = [];
+  const subscribe = (key, fn) => { events.on(key, fn); return () => events.off(key, fn); };
+  let state = 'authorized', ready = true;
+  const setState = next => { state = next; events.emit('license', { state }); };
+  const setReady = value => { ready = value; events.emit('catalog', { status: ready ? 'ready' : 'running' }); };
+  const contents = { send() {} };
+  const window = { webContents: contents, isDestroyed: () => false, async loadURL(url) {
+    contents.mainFrame = { url };
+    paths.push(url.slice(DESKTOP_BASE_URL.length));
+  } };
+  const manager = { getState: () => state, isAuthorized: () => state === 'authorized',
+    getAuthorizationGeneration: () => 1, onStateChanged: fn => subscribe('license', fn), login,
+    openAccountSwitcher: () => ({ ok: true }), cancelAccountSwitch: () => ({ ok: true }),
+    canLogoutOffline: () => state === 'needs_connection',
+    logout() { setState('needs_activation'); return { ok: true, step: 'relaunch' }; },
+  };
+  const controller = createDesktopReadinessController({ licenseManager: manager, baseUrl: DESKTOP_BASE_URL,
+    getMainWindow: () => window, writeLog() {}, runtime: { isGiftCatalogInitialized: () => ready,
+      initializeGiftCatalog: async () => {}, onGiftCatalogInitializationStateChanged: fn => subscribe('catalog', fn) } });
+  const dispose = registerLicenseIpc({ licenseManager: manager, getMainWindow: () => window,
+    getDesktopBaseUrl: () => DESKTOP_BASE_URL, onAccountSwitchAuthorized: controller.onAccountSwitchAuthorized,
+    ipcMain: { handle: (k, h) => handlers.set(k, h), removeHandler: k => handlers.delete(k) } });
+  t.after(() => { controller.dispose(); dispose(); });
+  const invoke = (name, ...args) => handlers.get(`license:${name}`)({ sender: contents, senderFrame: contents.mainFrame }, ...args);
+  controller.start();
+  await invoke('open-account-switcher');
+  return { paths, setState, setReady, invoke, login: () => invoke('login', { accountName: 'fixture', password: 'fixture-password' }) };
+}
+
+test('switch login opens the ready workspace once without a new authorization or catalog event', async t => {
+  const page = await switchPage(t);
+  page.setReady(true);
+  assert.deepEqual(page.paths, ['/admin?desktop=1', '/license?view=switch']);
+  assert.equal((await page.login()).step, 'authorized');
+  assert.equal(page.paths.at(-1), '/admin?desktop=1');
+  page.setReady(true);
+  assert.equal(page.paths.length, 3);
+});
+
+for (const logout of [false, true]) {
+  test(`switch login waits for catalog readiness ${logout ? 'and stays signed out after offline logout' : 'before opening admin'}`, async t => {
+    const page = await switchPage(t);
+    page.setReady(false);
+    await page.login();
+    assert.equal(page.paths.at(-1), '/license');
+    if (logout) {
+      page.setState('needs_connection');
+      assert.equal((await page.invoke('logout')).step, 'relaunch');
+    }
+    page.setReady(true);
+    assert.equal(page.paths.at(-1), logout ? '/license' : '/admin?desktop=1');
+  });
+}
+
+test('a relaunch or a late login from a cancelled chooser cannot enter the active workspace', async t => {
+  const late = Promise.withResolvers();
+  let result = { ok: true, step: 'relaunch' };
+  const page = await switchPage(t, () => result);
+  assert.equal((await page.login()).step, 'relaunch');
+  assert.equal(page.paths.at(-1), '/license?view=switch');
+  result = late.promise;
+  const login = page.login();
+  await page.invoke('cancel-account-switch');
+  assert.equal(page.paths.at(-1), '/admin?desktop=1');
+  await page.invoke('open-account-switcher');
+  late.resolve({ ok: true, step: 'authorized' });
+  await login;
+  assert.equal(page.paths.at(-1), '/license?view=switch');
 });
 
 test('song page access IPC rejects untrusted sources and non-boolean writes without exposing private fields', async () => {

@@ -148,14 +148,13 @@ function createFanBackupService({ store, now, detail, requireProfile }) {
       if (key) identityKeys.add(key);
       if (!Array.isArray(profile.records) || !Array.isArray(profile.reminders)) throw createPublicError('备份缺少完整记录。');
       for (const record of profile.records) {
-        const summary = record.kind === 'song' && input.version === 2;
-        // Accepted library credits and accumulated notes can exceed the manual entry limits.
-        const validated = recordData(record.kind, summary ? { ...record.data, artist: '', note: '' } : record.data);
+        const validated = record.kind === 'song' && input.version === 2
+          ? validateSongSummary(record.data)
+          : recordData(record.kind, record.data);
         // Restore the effective interval while preserving the source evidence, decisions and revisions.
         records.push(record.kind === 'membership' && validated.type === 'interval'
           ? { ...record, data: { ...record.data, startAt: validated.startAt, endAt: validated.endAt } }
           : record);
-        if (summary) validateSongSummary(record.data);
         if (record.kind === 'song' && input.version === 1 && Object.hasOwn(record.data, 'count'))
           throw createPublicError('点歌汇总需要第 2 版备份格式。');
         timestamp(record.occurredAt);

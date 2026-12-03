@@ -23,7 +23,9 @@ function createFeed(path) {
   }
   async function read(current, signal) {
     try {
-      const value = await requestGiftWish(requestPath, undefined, signal);
+      const needsAppearance = path === WISH_PATH && [...listeners].some(listener => listener.needsAppearance?.());
+      const url = needsAppearance ? `${requestPath}${requestPath.includes('?') ? '&' : '?'}includeAppearance=1` : requestPath;
+      const value = await requestGiftWish(url, undefined, signal);
       if (current === generation) {
         latest = value;
         for (const listener of listeners) listener.onData(value);
@@ -75,8 +77,8 @@ function createFeed(path) {
 }
 
 // The desktop editor and canvas share one request stream for each endpoint.
-export function createGiftWishFeed({ onData, onError, path = WISH_PATH, includeSession = true }) {
-  const listener = { onData, onError, includeSession };
+export function createGiftWishFeed({ onData, onError, path = WISH_PATH, includeSession = true, needsAppearance }) {
+  const listener = { onData, onError, includeSession, needsAppearance };
   let feed;
   return {
     start() {

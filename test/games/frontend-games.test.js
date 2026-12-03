@@ -17,6 +17,7 @@ test('wheel admin applies entry, label and weight limits from server state', asy
   };
   const limits = { minEntries: 2, maxEntries: 3, minWeight: 1, maxWeight: 7, maxLabelLength: 9 };
   const wheel = await loadModuleExports(path.join(ROOT_DIR, 'public', 'js', 'admin', 'games-wheel.js'), {
+    AbortController,
     document: {
       getElementById: node,
       querySelector: () => node('wheelCard'),
@@ -130,6 +131,7 @@ test('games admin retries an empty viewer list with backoff and fills both viewe
   };
   const location = { origin: 'http://127.0.0.1:3000', protocol: 'http:', host: '127.0.0.1:3000', search: '' };
   const games = await loadModuleExports(path.join(ROOT_DIR, 'public', 'js', 'admin', 'games.js'), {
+    AbortController,
     document: {
       hidden: false,
       getElementById: node,
@@ -256,6 +258,7 @@ test('games admin marks stale data once after a failed refresh and clears it on 
   };
   const location = { origin: 'http://127.0.0.1:3000', protocol: 'http:', host: '127.0.0.1:3000', search: '' };
   const sandbox = {
+    AbortController,
     document: {
       hidden: false,
       getElementById: node,
@@ -317,6 +320,7 @@ async function createGamePanelFixture() {
   const reads = [];
   const response = data => ({ ok: true, status: 200, text: async () => JSON.stringify({ ok: true, data }) });
   const games = await loadModuleExports(path.join(ROOT_DIR, 'public/js/admin/games.js'), {
+    AbortController,
     document: { hidden: false, getElementById: node, querySelector: node, querySelectorAll: () => [],
       createElement: tag => new FakeNode(tag), addEventListener() {}, removeEventListener() {} },
     window: { addEventListener: (type, fn) => listeners.set(type, fn), removeEventListener() {} },
@@ -439,6 +443,7 @@ async function createGameCommandFixture({ loadCategories, loadViewers, loadSessi
   const [games, { eventBus, Events }] = await loadModuleExports([
     path.join(ROOT_DIR, 'public/js/admin/games.js'), path.join(ROOT_DIR, 'public/js/shared/event-bus.js'),
   ], {
+    AbortController,
     document: { hidden: false, getElementById: node,
       querySelector: selector => selector === '[data-start-game="draw-guess"]' ? start('draw-guess') : node(selector),
       querySelectorAll: selector => selector === '[data-start-game]' ? starts

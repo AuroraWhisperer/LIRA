@@ -50,7 +50,7 @@ export function createResourceStyleSettings(style, { request = requestComponentS
         save.disabled = !state.dirty || state.saving;
         status.textContent = state.error || (state.saving ? '正在保存…' : state.dirty ? '有未保存的修改' : '已保存，与画布中的同样式组件同步。');
       });
-      const autosave = bindComponentAutosave(controller, { root, saveButton: save, status });
+      const autosave = bindComponentAutosave(controller, { root, draftLabel: `组件样式 · ${style.name}`, saveButton: save, status });
       const stopReturn = observeReturn(root);
       return { dispose() {
         stopReturn();

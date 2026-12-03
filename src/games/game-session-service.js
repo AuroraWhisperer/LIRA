@@ -1,6 +1,7 @@
 'use strict';
 
 const { createPublicError } = require('../shared/public-error');
+const { normalizeEmotes } = require('../bilibili/danmaku/feed-buffer');
 
 const { randomUUID } = require('node:crypto');
 const { performance } = require('node:perf_hooks');
@@ -141,6 +142,10 @@ function createGameSessionService(options = {}) {
     if (!session) return { accepted: false, reason: '当前没有进行中的游戏。' };
     materializeDrawGuessDeadline();
     if (session.game === 'draw-guess') return controlDrawGuess(input, player);
+    // HTTP supplies the displayed session ID. In-process moves run against the current turn synchronously.
+    if (Object.hasOwn(input, 'sessionId') && input.sessionId !== session.sessionId) {
+      return { accepted: false, reason: '游戏场次已变更，请刷新后重试。' };
+    }
     const result =
       session.game === 'gomoku'
         ? gomoku.placeStone(session.state, input.value, player)
@@ -458,6 +463,7 @@ function createGameSessionService(options = {}) {
 function normalizeGameDanmaku(danmaku = {}) {
   const requestedGuardLevel = Number(danmaku.requesterGuardLevel);
   const requestedMedalLevel = Math.trunc(Number(danmaku.requesterMedalLevel));
+  const emotes = normalizeEmotes(danmaku.emotes);
   return {
     uid: String(danmaku.uid || '')
       .trim()
@@ -469,6 +475,7 @@ function normalizeGameDanmaku(danmaku = {}) {
     message: String(danmaku.message || '')
       .trim()
       .slice(0, 300),
+    ...(emotes.length ? { emotes } : {}),
     avatarUrl: String(danmaku.avatarUrl || danmaku.face || '')
       .trim()
       .slice(0, 500),

@@ -74,7 +74,7 @@ async function fixture() {
   const file = path.resolve(__dirname, '../../public/js/admin/gift-motion-settings.js');
   const entry = new vm.SourceTextModule(fs.readFileSync(file, 'utf8'), { context, identifier: file });
   await entry.link(specifier => {
-    if (specifier === './component-config-controller.js') {
+    if (specifier === './component-config-controller.js' || specifier === '../shared/unsaved-changes.js') {
       return new vm.SourceTextModule(fs.readFileSync(path.join(path.dirname(file), specifier), 'utf8'), { context });
     }
     const values = dependencies[specifier];

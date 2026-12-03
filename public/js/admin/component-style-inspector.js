@@ -61,7 +61,7 @@ export function mountComponentStyleInspector(host, { item, model, component, con
     host.append(builtin);
   }
   if (item.appearance.config?.mediaStyle?.giftCaption) {
-    appearance = mountMedallionAppearance(host, item.appearance.config.mediaStyle, request);
+    appearance = mountMedallionAppearance(host, item.appearance.config.mediaStyle, request, item.name);
     stopAppearance = controller.subscribe(({ draft }) => {
       if (draft.mediaStyle?.giftCaption) appearance.update(draft.mediaStyle);
     });

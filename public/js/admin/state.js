@@ -31,6 +31,7 @@ export class StateService {
     this.songTags = new Set();
     this.ws = null;
     this.hasConnected = false;
+    this.hasConnectionSnapshot = false;
     this.reconnectTimer = null;
     this.lyricVersion = { generation: null, sequence: 0 };
     this.giftCatalogVersion = '';
@@ -147,6 +148,7 @@ export class StateService {
     this.ws.addEventListener('close', () => {
       if (this.ws !== connection) return;
       this.ws = null;
+      this.hasConnectionSnapshot = false;
       if (this.shuttingDown) return;
       eventBus.emit('ws:disconnected');
       this.reconnectTimer = setTimeout(() => {
@@ -162,6 +164,7 @@ export class StateService {
   async reloadAll() {
     // A completed local mutation may have no WebSocket echo while disconnected.
     this.songInvalidationVersion += 1;
+    eventBus.emit(Events.SONG_LIBRARY_CHANGED, this.songInvalidationVersion);
     clearTimeout(this.songReloadTimer);
     this.songReloadTimer = null;
     await this.reloadState();
@@ -239,6 +242,7 @@ export class StateService {
 
   applySnapshot(snapshot, startedAtVersion = Infinity, isConnectionSnapshot = false) {
     if (!isStateSnapshot(snapshot)) return;
+    if (isConnectionSnapshot) this.hasConnectionSnapshot = true;
     const previous = this.appState || {};
     const next = { ...snapshot };
     // HTTP hydrates untouched fields but cannot undo realtime work received
@@ -274,7 +278,7 @@ export class StateService {
       ['nowPlaying', 'app:now-playing'],
       ['nowPlayingConfig', 'app:now-playing-config'],
     ]) {
-      if (changedKeys.includes(key)) dispatchRealtimeState(eventName, next[key]);
+      if (changedKeys.includes(key)) dispatchRealtimeState(eventName, next[key], key === 'nowPlaying');
     }
     if (!changedKeys.length && !isConnectionSnapshot) return;
     eventBus.emit(Events.STATE_LOADED, {
@@ -356,6 +360,7 @@ export class StateService {
   scheduleSongReload() {
     if (this.shuttingDown) return;
     this.songInvalidationVersion += 1;
+    eventBus.emit(Events.SONG_LIBRARY_CHANGED, this.songInvalidationVersion);
     clearTimeout(this.songReloadTimer);
     this.songReloadTimer = setTimeout(() => {
       this.songReloadTimer = null;
@@ -464,7 +469,7 @@ function isGiftSnapshotReason(reason) {
 
 function isSongsSnapshotReason(reason) {
   const snapshotReason = String(reason || '');
-  return snapshotReason === 'cloud:songs' || snapshotReason.startsWith('songs:');
+  return ['cloud:songs', 'database:clear', 'database:clear-all'].includes(snapshotReason) || snapshotReason.startsWith('songs:');
 }
 
 // 创建单例实例

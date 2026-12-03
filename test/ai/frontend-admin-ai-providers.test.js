@@ -915,6 +915,51 @@ test('changing access clears completed diagnostics and discards late API results
   assert.equal(tests, 2);
 });
 
+for (const edit of ['picker', 'input']) {
+  test(`changing models via ${edit} gives the new model its own connection test`, async () => {
+    const old = Promise.withResolvers(), next = Promise.withResolvers();
+    const models = ['deepseek-flash', 'deepseek-v4-pro'];
+    let savedModel = models[0];
+    const tested = [];
+    const f = await createAiSettingsFixture({ config: { modelProvider: 'deepseek', model: savedModel }, request(url, options) {
+      if (url === '/api/ai/models') return aiResponse({ models });
+      if (url === '/api/ai/config' && options.method === 'PUT') {
+        savedModel = JSON.parse(options.body).model;
+        return aiResponse({ ...f.publicConfig, model: savedModel });
+      }
+      if (url === '/api/ai/test/deepseek') {
+        tested.push(savedModel);
+        return savedModel === models[0] ? old.promise : next.promise;
+      }
+    } });
+    const button = f.elements.get('xiaomiAiTestBtn');
+    f.fire(button.id, 'click');
+    await flushAiTasks();
+    await f.fire('xiaomiAiFetchModelsBtn', 'click');
+    const menu = f.elements.get('xiaomiAiModelMenu');
+    const select = i => edit === 'picker' ? menu.children[i].listeners.click() : f.input('xiaomiAiModel', models[i]);
+    select(0);
+    assert.equal(button.disabled, true, 'selecting the tested model keeps its pending test');
+    select(1);
+    await f.advance(700);
+    assert.equal(savedModel, models[1]);
+    assert.equal(button.disabled, false);
+    f.fire(button.id, 'click');
+    await flushAiTasks();
+    const detail = f.elements.get('aiTestDetail-deepseek');
+    const inProgress = detail.textContent;
+    old.reject(Object.assign(new Error('old model'), { code: 'UPSTREAM_TIMEOUT' }));
+    await flushAiTasks();
+    assert.equal(button.disabled, true);
+    assert.equal(detail.textContent, inProgress);
+    next.resolve(aiResponse({ model: models[1], reply: 'current reply' }));
+    await flushAiTasks();
+    assert.deepEqual(tested, models);
+    assert.match(detail.textContent, /current reply/);
+    assert.equal(button.disabled, false);
+  });
+}
+
 test('AI custom endpoint can be cleared and saved', async () => {
   const f = await createAiSettingsFixture();
   f.input('xiaomiAiDeepSeekUrl', '');

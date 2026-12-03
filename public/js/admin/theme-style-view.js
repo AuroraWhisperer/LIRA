@@ -9,7 +9,7 @@ const ILLUSTRATED_DEFAULT_LABELS = {
   'golden-lily': { fontFamily: '微软雅黑', fontWeight: '较粗' },
 };
 
-export function setOverlayStyle(style, root = document, resourcePreset) {
+export function setOverlayStyle(style, root = document, resourcePreset, cssStyle) {
   const nextStyle = normalizePersistedQueueStyle(style);
   const moonlit = resourcePreset === 'moonlit-queue';
   const fontArea = componentField(root, 'queueFontArea');
@@ -26,7 +26,9 @@ export function setOverlayStyle(style, root = document, resourcePreset) {
   if (fontFamilyDefault) fontFamilyDefault.textContent = `${illustratedDefaults.fontFamily}（默认）`;
   if (fontWeightDefault) fontWeightDefault.textContent = `样式默认（${illustratedDefaults.fontWeight}）`;
   root.querySelectorAll('[data-overlay-style]').forEach((button) => {
-    button.classList.toggle('active', button.dataset.overlayStyle === nextStyle);
+    const active = !resourcePreset && !cssStyle && button.dataset.overlayStyle === nextStyle;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
   });
   const classicArea = componentField(root, 'classicThemeArea');
   const classicActions = componentField(root, 'classicThemeActions');

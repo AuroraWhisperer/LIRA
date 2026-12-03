@@ -5,6 +5,7 @@ import { createGiftMotionSamples } from '../shared/gift-motion-samples.js';
 import { SCENE_EXTRA_COMPONENTS } from '../shared/scene-extra-components.js';
 import { mountGiftMotionParameters } from './gift-motion-parameters.js';
 import { createComponentConfigController } from './component-config-controller.js';
+import { trackUnsavedItem } from '../shared/unsaved-changes.js';
 import { saveComponentSettings, confirmComponentSettings } from './component-settings-save.js';
 
 let initialized = false;
@@ -50,6 +51,7 @@ export function initGiftMotionSettings() {
       saveTimer = setTimeout(() => { void autoSave(); }, 180);
     };
     const fields = node(`${effect.prefix}Fields`);
+    trackUnsavedItem(fields, `礼物特效 · ${effect.label}`, () => controller.getStatus().dirty);
     const view = mountGiftMotionParameters(fields, effect, { onEdit: edit });
     fields.addEventListener('change', () => { void autoSave(); });
     parameterViews.set(effect.prefix, view);

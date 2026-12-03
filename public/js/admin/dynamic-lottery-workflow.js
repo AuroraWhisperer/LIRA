@@ -1,6 +1,7 @@
 'use strict';
 
 import { copyText, readJsonResponse, toast } from '../shared/utils.js';
+import { trackUnsavedItem } from '../shared/unsaved-changes.js';
 
 const BASE = '/api/bilibili/dynamic-lottery';
 const NEW_LOTTERY_HINT = '另开一场前，请先复制要保留的旧中奖名单，再点「新建抽奖」。点击「获取参与名单」时会重新确定评论截止时间，建场成功后会清理当前 LIRA 账号已结束的场次。';
@@ -79,6 +80,13 @@ export function initLotteryWorkflow(root, { notify = toast, copy = copyText } = 
   let selectedId = '';
   let hydratedId = '';
   let creating = false;
+  const readDraft = () => JSON.stringify(['url', 'winnerCount', 'requireLike', 'requireRepost', 'requireFollow']
+    .map(name => {
+      const field = form.elements[name];
+      return field.type === 'checkbox' ? field.checked : field.value;
+    }));
+  let savedDraft = readDraft();
+  trackUnsavedItem(form, '动态抽奖设置', () => creating && readDraft() !== savedDraft);
   let submission = null;
   let creationRequestId = null;
   let busy = false;
@@ -150,6 +158,7 @@ export function initLotteryWorkflow(root, { notify = toast, copy = copyText } = 
     form.elements.requireLike.checked = task.rules.requiredActions?.includes('like') === true;
     form.elements.requireRepost.checked = task.rules.requiredActions?.includes('repost') === true;
     form.elements.requireFollow.checked = task.rules.requireFollow === true;
+    savedDraft = readDraft();
   }
 
   function renderControls(loadingHistory = false) {
@@ -497,6 +506,7 @@ export function initLotteryWorkflow(root, { notify = toast, copy = copyText } = 
     creating = false;
     creationRequestId = null;
     form.reset();
+    savedDraft = readDraft();
     render();
   }
 

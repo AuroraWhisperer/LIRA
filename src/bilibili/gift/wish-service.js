@@ -26,7 +26,7 @@ const GUARD_WISH_GIFTS = [
   },
 ];
 const PERIODS = new Set(['long', 'day', 'session']);
-const DISPLAY_STYLES = new Set(['card', 'text', 'circle', 'moonlit']);
+const DISPLAY_STYLES = new Set(['card', 'text', 'circle', 'moonlit', 'ribbon']);
 const TEXT_IMAGE_POSITIONS = new Set(['none', 'before', 'after', 'inline']);
 const TEXT_IMAGE_FORMATS = new Set(['animated', 'static']);
 

@@ -10,7 +10,7 @@ import { giftFrameLayoutKey } from '../shared/component-media-style.js';
 import { componentSaveMessage } from './component-config-controller.js';
 import { sharedControllerAppearance } from '../shared/scene-shared-appearance.js';
 
-export function mountSceneEditorInspector(host, { model, components, getSelection, report, requestStyles, onImportTarget, sharedAppearance, rejectedTextEdits, onValidityChange }) {
+export function mountSceneEditorInspector(host, { model, components, getSelection, report, requestStyles, onImportTarget, sharedAppearance, isNewItem, rejectedTextEdits, onValidityChange }) {
   let key = '';
   let panel = null;
   let stylePanel = null;
@@ -89,7 +89,7 @@ export function mountSceneEditorInspector(host, { model, components, getSelectio
       parameters.classList.toggle('is-danmaku', item.type === 'danmaku');
       parameters.classList.toggle('has-media-style', Boolean(item.appearance.config?.mediaStyle));
       const controller = item.appearance.mode === 'shared' ? component.controller
-        : createSceneItemController(model, item.id, component.controller, sharedAppearance);
+        : createSceneItemController(model, item.id, component.controller, sharedAppearance, isNewItem);
       host.append(geometry, target, parameters);
       stylePanel = mountComponentStyleInspector(parameters, { item, model, component, controller, request: requestStyles, onImportTarget, report });
       panel = component.createPanel(parameters, controller, item.type === 'text-box'
@@ -102,14 +102,17 @@ export function mountSceneEditorInspector(host, { model, components, getSelectio
         const status = previewElement('p', 'hint'); status.setAttribute('role', 'status');
         const retry = previewElement('button', 'secondary', '重试保存参数'); retry.type = 'button';
         retry.addEventListener('click', () => { void (controller.getState().dirty ? controller.save?.() : controller.reload?.()); });
-        parameters.append(status, retry);
+        const discard = previewElement('button', 'secondary', '使用已保存的参数'); discard.type = 'button';
+        discard.addEventListener('click', () => controller.discard?.());
+        parameters.append(status, retry, discard);
         stopStatus = controller.subscribe(state => {
           status.textContent = state.error || state.saving || state.loading || !state.loaded || state.conflict
             ? `公共参数：${componentSaveMessage(state)}`
             : state.dirty ? autoSavesAppearance ? '公共参数等待自动保存。' : '公共参数有未保存修改。'
               : '公共参数无未保存修改。';
-          retry.textContent = state.dirty ? '重试保存参数' : '重新读取参数';
-          retry.hidden = !state.error; retry.disabled = state.saving || state.loading;
+          retry.textContent = state.conflict ? '保留我的参数' : state.dirty ? '重试保存参数' : '重新读取参数';
+          retry.hidden = !state.error && !state.conflict; retry.disabled = state.saving || state.loading;
+          discard.hidden = !state.conflict; discard.disabled = state.saving || state.loading;
         });
       }
     }

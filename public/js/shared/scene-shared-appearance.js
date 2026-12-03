@@ -1,27 +1,20 @@
 import { SCENE_EXTRA_COMPONENTS } from './scene-extra-components.js';
+import { readSceneAppearanceSettings, SHARED_SCENE_SETTING_FIELDS } from './scene-appearance-settings-reader.js';
 import { giftFrameLayoutKey } from './component-media-style.js';
+
+export { SHARED_SCENE_SETTING_FIELDS };
 
 // Scene placement and the selected style belong to the scene. These fields belong
 // to the existing component owner, including when the item was saved as a snapshot.
 export const SHARED_CONTROLLER_TYPES = ['clock', 'queue', 'danmaku', 'overtime'];
-
-export const SHARED_SCENE_SETTING_FIELDS = Object.freeze({
-  'heart-box-collection': { showRewards: 'heartBoxCollectionShowRewards', backgroundStyle: 'heartBoxCollectionBackgroundStyle' },
-  'live-rankings': { range: 'liveRankingsRange' },
-});
 
 export const SHARED_SCENE_SETTING_DEFAULTS = Object.freeze(Object.fromEntries(
   Object.entries(SHARED_SCENE_SETTING_FIELDS).flatMap(([type, fields]) => Object.entries(fields)
     .map(([field, key]) => [key, String(SCENE_EXTRA_COMPONENTS[type].fields[field].default)])),
 ));
 
-export function sceneAppearanceFromSettings(type, settings = {}) {
-  return Object.fromEntries(Object.entries(SHARED_SCENE_SETTING_FIELDS[type]).map(([field, key]) => {
-    const definition = SCENE_EXTRA_COMPONENTS[type].fields[field];
-    const value = settings[key] ?? definition.default;
-    return [field, definition.type === 'checkbox' ? value === true || value === 'true'
-      : definition.type === 'number' ? Number(value) : value];
-  }));
+export function sceneAppearanceFromSettings(type, settings = {}, { sparse = false } = {}) {
+  return readSceneAppearanceSettings(type, settings, sparse ? undefined : SHARED_SCENE_SETTING_DEFAULTS);
 }
 
 export function sceneAppearanceSettingsPatch(type, patch) {

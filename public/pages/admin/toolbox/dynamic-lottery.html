@@ -105,7 +105,7 @@
             </fieldset>
             <div class="dynamic-lottery-submit">
               <button type="submit" class="primary" data-lottery-create disabled>获取参与名单</button>
-              <span class="hint">只统计点击「获取参与名单」之前发布的评论。</span>
+              <span class="hint">B 站评论时间精确到秒。点击「获取参与名单」的这一秒也计入，下一秒起的评论不参与。</span>
             </div>
           </form>
         </section>
@@ -120,7 +120,7 @@
               <dd><a data-lottery-task-link target="_blank" rel="noopener noreferrer"></a></dd>
               <dt>内容作者</dt>
               <dd data-lottery-task-author></dd>
-              <dt>评论截止</dt>
+              <dt>评论截止（含该秒）</dt>
               <dd data-lottery-task-cutoff></dd>
             </dl>
           </details>

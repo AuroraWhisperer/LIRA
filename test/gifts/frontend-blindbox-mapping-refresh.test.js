@@ -223,7 +223,7 @@ test('adding a blind box preserves a malformed advanced draft until it is correc
   const { createParameterDocument } = require('../helpers/parameter-dom');
   const document = createParameterDocument();
   const field = (id) => document.getElementById(id);
-  const { createBlindboxSettings } = await loadModuleExports(path.join(ROOT_DIR, 'public/js/admin/settings-blindbox.js'), { document });
+  const { createBlindboxSettings } = await loadModuleExports(path.join(ROOT_DIR, 'public/js/admin/settings-blindbox.js'), { document, location: { search: '' }, URLSearchParams });
   const writes = [];
   createBlindboxSettings({
     documentRef: document, value: (id) => field(id).value, toast() {}, getGifts: () => null, getState: () => null,
@@ -261,7 +261,7 @@ test('adding a blind box preserves a malformed advanced draft until it is correc
 async function blindboxEditor(saveSettings) {
   const document = require('../helpers/parameter-dom').createParameterDocument();
   const field = id => document.getElementById(id);
-  const { createBlindboxSettings } = await loadModuleExports(path.join(ROOT_DIR, 'public/js/admin/settings-blindbox.js'), { document }, {
+  const { createBlindboxSettings } = await loadModuleExports(path.join(ROOT_DIR, 'public/js/admin/settings-blindbox.js'), { document, location: { search: '' }, URLSearchParams }, {
     moduleFixtures: new Map([[path.join(ROOT_DIR, 'public/js/shared/confirmation-dialog.js'), {
       showConfirmationDialog: async () => true, dangerConfirm() {}, logoutConfirm() {},
     }]]),
@@ -328,6 +328,22 @@ test('retrying a failed blind-box addition saves one copy of the corrected box',
   field('blindBoxPrice').value = '4';
   await add();
   assert.deepEqual(saved.map(box => [box.giftId, box.price]), [['101', 4]]);
+});
+
+test('renaming a rejected blind box with no gift ID replaces the failed addition', async () => {
+  const { normalizeGiftBlindBoxCustomConfigV2 } = require('../../src/bilibili/gift/blind-box-config');
+  let saved;
+  const { fill, add, field } = await blindboxEditor(async ({ giftBlindBoxCustomConfigV2 }) => {
+    saved = normalizeGiftBlindBoxCustomConfigV2(JSON.parse(giftBlindBoxCustomConfigV2));
+  });
+  const box = ['', '春日盒', '15', '35207:幸运泡泡:1.5'];
+  fill(box);
+  await add();
+  fill(box);
+  await assert.rejects(add(), /INVALID_GIFT_BLIND_BOX_CONFIG/);
+  field('blindBoxName').value = '夏日盒';
+  await add();
+  assert.deepEqual(saved.map(box => box.name), ['春日盒', '夏日盒']);
 });
 
 test('consecutive additions persist in submission order even when the first write is delayed', async () => {

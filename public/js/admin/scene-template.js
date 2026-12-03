@@ -6,6 +6,11 @@ import { normalizeTextBoxConfig } from '../shared/text-box-config.js';
 export const MAX_NON_TEXT_BOX_SCENE_ITEMS = 32;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const ARRAY_INDEX = /^(0|[1-9]\d*)$/;
+const CREDENTIAL_QUERY = /(?:[?&#]|%26|%3f|%23)(?:[^=&\s]*(?:token|secret|password|credential)|authorization|cookie)=/i;
+const BEARER = /\bBearer\s+\S/i;
+// Desktop session, scene/preview token, scoped overlay token, current/legacy preview link key.
+const ISSUED_BEARER = /\bBearer\s+(?:[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}|(?:ov1:[a-z-]+:)?[\da-f]{64}|[a-z\d_-]{22}|[a-z\d_-]{43})(?![a-z\d_-])/i;
 const FORBIDDEN = new Set(['__proto__', 'prototype', 'constructor', 'queue', 'superchats', 'gifts',
   'giftrecords', 'events', 'livesessionid', 'streamerid', 'roomid', 'owner', 'ownerscope', 'data',
   'runtime', 'publication', 'publishedversion', 'revision', 'capability', 'hash', 'encryptedpackage',
@@ -15,19 +20,32 @@ function invalid() {
   return new Error('场景模板仅允许有效的显示文档，不允许凭据、运行状态或业务数据。');
 }
 
-function safeJson(value, ancestors = new Set(), depth = 0, path = [], allowBrowserUrls = false) {
-  if (depth > 64) throw invalid();
+function validateTextBoxProse(nodes) {
+  // Formatting can split a single phrase. Media separates text runs.
+  const text = nodes.map(node => node.type === 'text' ? node.text : '\0').join('');
+  for (const run of text.split('\0')) {
+    if (CREDENTIAL_QUERY.test(run) || /\bauthorization\s*:\s*Bearer\s+\S/i.test(run) || ISSUED_BEARER.test(run)) throw invalid();
+  }
+}
+
+function safeJson(value, ancestors = new Set(), path = [], itemType) {
+  if (path.length > 64) throw invalid();
   if (value === null || typeof value === 'boolean') return value;
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   if (typeof value === 'string') {
-    const sourceUrl = allowBrowserUrls && path.length === 5 && path[0] === 'items'
-      && /^(0|[1-9]\d*)$/.test(path[1]) && path[2] === 'appearance' && path[3] === 'config' && path[4] === 'url';
-    if (!sourceUrl && /(?:[?&#]|%26|%3f|%23)(?:[^=&\s]*(?:token|secret|password|credential)|authorization|cookie)=|\bBearer\s+\S+/i.test(value)) throw invalid();
+    const configField = path[2] === 'appearance' && path[3] === 'config';
+    const sourceUrl = itemType === 'browser' && configField && path.length === 5 && path[4] === 'url';
+    const textBody = itemType === 'text-box' && configField && path.length === 7
+      && path[4] === 'nodes' && ARRAY_INDEX.test(path[5]) && path[6] === 'text';
+    if (!sourceUrl && !textBody && (CREDENTIAL_QUERY.test(value) || BEARER.test(value))) throw invalid();
     return value;
   }
   if (!value || typeof value !== 'object' || ancestors.has(value)) throw invalid();
   const prototype = Object.getPrototypeOf(value);
   if (!Array.isArray(value) && prototype !== null && Object.getPrototypeOf(prototype) !== null) throw invalid();
+  if (path.length === 2 && path[0] === 'items' && ARRAY_INDEX.test(path[1])) {
+    itemType = Object.getOwnPropertyDescriptor(value, 'type')?.value;
+  }
   ancestors.add(value);
   const result = Array.isArray(value) ? [] : {};
   for (const key of Reflect.ownKeys(value)) {
@@ -37,8 +55,8 @@ function safeJson(value, ancestors = new Set(), depth = 0, path = [], allowBrows
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     if (!descriptor.enumerable || !Object.hasOwn(descriptor, 'value') || FORBIDDEN.has(key)
       || FORBIDDEN.has(normalized) || /token|secret|password|credential|authorization|cookie/i.test(key)) throw invalid();
-    if (Array.isArray(value) && (!/^(0|[1-9]\d*)$/.test(key) || Number(key) >= value.length)) throw invalid();
-    result[key] = safeJson(descriptor.value, ancestors, depth + 1, [...path, key], allowBrowserUrls);
+    if (Array.isArray(value) && (!ARRAY_INDEX.test(key) || Number(key) >= value.length)) throw invalid();
+    result[key] = safeJson(descriptor.value, ancestors, [...path, key], itemType);
   }
   if (Array.isArray(value) && Object.keys(result).length !== value.length) throw invalid();
   ancestors.delete(value);
@@ -59,7 +77,7 @@ export function validateSceneDocumentSize(document) {
 }
 
 export function validateSceneDocument(input) {
-  const document = safeJson(input, new Set(), 0, [], true);
+  const document = safeJson(input);
   validateSceneDocumentSize(document);
   exactKeys(document, ['schemaVersion', 'id', 'title', 'canvas', 'items']);
   if (document.schemaVersion !== 1 || !UUID.test(document.id)) throw invalid();
@@ -87,8 +105,10 @@ export function validateSceneDocument(input) {
       // Provider capabilities are allowed only in this external source URL.
       // Every owned component keeps the ordinary credential-free config rules.
       if (item.type === 'browser') item.appearance.config = normalizeBrowserSourceConfig(item.appearance.config, { allowEmptyUrl: true });
-      else if (item.type === 'text-box') item.appearance.config = normalizeTextBoxConfig(item.appearance.config);
-      else safeJson(item.appearance.config);
+      else if (item.type === 'text-box') {
+        item.appearance.config = normalizeTextBoxConfig(item.appearance.config);
+        validateTextBoxProse(item.appearance.config.nodes);
+      }
     } else throw invalid();
   }
   return document;

@@ -765,6 +765,30 @@ test('blacklisting clears the selected fan and invalidates calendar only after a
   assert.equal(ui.f.run('suppression-list').length, 1);
 });
 
+test('unblocking another fan in settings keeps the selected detail and refreshes the list and reminders', async t => {
+  const ui = await archiveUi(t);
+  const other = ui.f.create({
+    alias: '观众乙', identity: { ...IDENTITY, value: '900000003' }, birthday: { monthDay: '09-18' },
+  });
+  ui.f.run('suppress', { id: other.id, revision: other.revision });
+  const form = ui.nodes.get('fanEditorForm'), editor = ui.nodes.get('fanEditor');
+  const cancel = ui.documentRef.createElement('button');
+  form.querySelector = selector => selector === '[data-fan-action="cancel-edit"]' ? cancel : null;
+  form.elements = { identity: { value: '0' }, confirm: { checked: true } };
+  editor.showModal = () => { editor.open = true; };
+  editor.close = () => { editor.open = false; editor.fire('close'); };
+
+  await ui.click({ fanId: ui.a.id });
+  await ui.click({ fanPage: 'settings' });
+  await ui.click({ fanAction: 'suppressions' });
+  await form.fire('submit', { preventDefault() {} });
+  await ui.click({ fanPage: 'profiles' });
+  assert.match(ui.detail(), /当前观众A/);
+  assert.match(ui.people(), /观众乙/);
+  await ui.click({ fanPage: 'reminders' });
+  assert.match(ui.nodes.get('fanRemindersPage').innerHTML, /观众乙/);
+});
+
 test('scope loading hides old entries, ignores stale results, and failure retries in the target scope', async (t) => {
   const ui = await archiveUi(t);
   const old = deferred();

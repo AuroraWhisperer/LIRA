@@ -20,6 +20,7 @@ const check = (label, value = true) => ({ label, type: 'checkbox', default: valu
 const color = (label, value, opacity) => ({ label, type: 'color', default: value, ...(opacity ? { opacity } : {}) });
 const select = (label, value, options) => ({ label, type: 'select', default: value, options });
 const variant = (value, label, sample = label) => ({ value, label, sample });
+const giftWishLimit = number('显示条数', 1, 1, 30);
 const fontWeight = select('字重', '800', { 400: '常规', 500: '中等', 600: '半粗', 700: '加粗', 800: '特粗', 900: '超粗' });
 
 export const SCENE_EXTRA_COMPONENTS = Object.freeze({
@@ -49,7 +50,7 @@ export const SCENE_EXTRA_COMPONENTS = Object.freeze({
       songBoardTitle: settingsText('标题', '可点歌单'), category: text('曲风（留空显示全部）'),
       songBoardSortMode: select('歌曲排序', 'initial', { initial: '首字母', category: '曲风', artist: '歌手', language: '语种', length: '歌名长度' }),
       scrollSeconds: number('滚动速度（1–100，数值越大越快）', '20', 1, 100),
-      songBoardFontFamily: text('字体', 'Microsoft YaHei'), songBoardFontWeight: fontWeight,
+      songBoardFontFamily: settingsText('字体', 'Microsoft YaHei'), songBoardFontWeight: fontWeight,
       songBoardSongFontSize: number('歌曲字号', '28', 10, 100), songBoardTitleFontSize: number('标题字号', '24', 10, 100),
       songBoardSongColor: { ...color('歌曲颜色', ''), allowEmpty: true }, songBoardThemeText: color('文字颜色', '#fff7fb'),
       songBoardThemePrimary: color('主色', '#ff6f91'), songBoardThemeAccent: color('强调色', '#21b6a8'),
@@ -126,7 +127,7 @@ export const SCENE_EXTRA_COMPONENTS = Object.freeze({
       { ...variant('draw-guess', '你画我猜', '主播画 · 弹幕猜'), size: [1280, 720] }],
     fields: {
       game: select('游戏', 'number-bomb', { 'number-bomb': '数字炸弹', gomoku: '五子棋', 'draw-guess': '你画我猜' }),
-      showTitle: check('显示游戏标题'), showDanmaku: check('显示你画我猜弹幕'),
+      showTitle: check('显示游戏标题', false), showDanmaku: check('显示你画我猜弹幕'),
       opacity: number('整体不透明度', 1, 0, 1, 0.05),
     },
   },
@@ -146,7 +147,7 @@ export const SCENE_EXTRA_COMPONENTS = Object.freeze({
       interactionTextColor: color('文字颜色', '#172b3a'), interactionBackgroundColor: color('背景颜色', '#ffffff', 'interactionBackgroundOpacity'),
       interactionBackgroundOpacity: number('背景不透明度（%）', '100', 0, 100),
       interactionOverallOpacity: number('整体不透明度（%）', '100', 0, 100),
-      interactionBarColor: color('进度条颜色', '#bee9e2'), interactionTrackColor: color('进度条底色', '#f0f3f6'),
+      interactionBarColor: color('进度 / 得分', '#bee9e2'), interactionTrackColor: color('轨道底色', '#f0f3f6'),
       interactionFontSize: number('字号', '20', 16, 24), interactionCornerRadius: number('圆角', '20', 0, 32),
       interactionShowStatus: check('显示状态', 'true'), interactionShowParticipants: check('显示人数', 'true'),
     },
@@ -199,18 +200,23 @@ export const SCENE_EXTRA_COMPONENTS = Object.freeze({
       noScroll: check('自动翻页'), themeBackground: color('背景颜色', '#181823', 'themeOpacity'),
       themeOpacity: number('背景不透明度', '0.48', 0, 1, 0.01), themeText: color('文字颜色', '#fff7fb'),
       themePrimary: color('主色', '#ff6f91'), themeAccent: color('强调色', '#21b6a8'),
-      overlayFontFamily: text('字体', 'Microsoft YaHei'), overlayFontWeight: fontWeight,
+      themeRadius: number('圆角', '8', 0, 24), backdropBlur: number('背景模糊', '0', 0, 30),
+      glowIntensity: number('发光强度', '0', 0, 20), enableGradient: check('渐变背景', 'false'),
+      gradientEnd: color('渐变结束颜色', '#181823', 'themeOpacity'),
+      overlayFontFamily: settingsText('字体', 'Microsoft YaHei'), overlayFontWeight: fontWeight,
       themeFontScale: number('字号比例', '1', 0.5, 3, 0.1),
     },
   },
   'gift-wishes': {
     title: '礼物许愿', size: [440, 600], path: '/gift-wishes', variantKey: 'displayStyle',
-    variants: [variant('card', '礼物卡片', '心愿进度'), variant('text', '文字版', '距离目标还差…'), variant('circle', '圆形徽章', '完成进度'),
+    variants: [{ ...variant('original', '跟随每条许愿'), image: '/img/component-previews/gift-wishes-card.webp',
+      config: { displayStyle: 'original', limit: giftWishLimit.max } },
+      variant('card', '礼物卡片', '心愿进度'), variant('text', '文字版', '距离目标还差…'), variant('circle', '圆形徽章', '完成进度'),
       variant('ribbon', '流光彩带', '动态许愿进度')],
     fields: {
       period: select('许愿周期', 'all', { all: '全部', long: '长效许愿', day: '本日许愿', session: '本场直播许愿' }),
       displayStyle: select('展示样式', 'card', { original: '跟随每条许愿', card: '礼物卡片', text: '文字版', circle: '圆形徽章', ribbon: '流光彩带', moonlit: '月渡花汀' }),
-      showCompleted: check('显示已完成许愿'), limit: number('显示条数', 1, 1, 30),
+      showCompleted: check('显示已完成许愿'), limit: giftWishLimit,
       gap: number('条目间距', 12, 0, 80), textPendingColor: color('当日未收到的文字颜色', '#3b6ea8'),
       textReceivedColor: color('当日已收到的文字颜色', '#21815c'),
       ...GIFT_WISH_RIBBON_FIELDS,
@@ -218,7 +224,7 @@ export const SCENE_EXTRA_COMPONENTS = Object.freeze({
   },
   'gift-sprint': {
     title: '月底冲刺', size: [600, 80], path: '/gift-sprint',
-    variants: [variant('default', '月底冲刺', '还差 100 个水晶球')],
+    variants: [variant('default', '月底冲刺', '显示距冲刺目标还差的水晶球数')],
     fields: {},
   },
   'heart-box-collection': {

@@ -146,6 +146,87 @@ test('large multiline paste uses one native edit, preserves final newlines and r
   assert.ok(await readText(page) === text);
 });
 
+for (const [selection, color, paste = '甲\n乙'] of [
+  ['plain text', null], ['colored text', '#38ad70'], ['image', null], ['plain text with a final newline', null, '甲\n乙\n'],
+]) {
+  test(`multiline paste over ${selection} preserves text, color and image placement`, async t => {
+    const original = [{ type: 'text', text: 'A', ...(color && { color }) },
+      { type: 'image', name: '插图', src: '/scene-text-images/11111111-1111-4111-8111-111111111111.gif' }];
+    const page = await mount(t, original);
+    await page.addStyleTag({ url: `${fixture.origin}/css/admin/text-box.css` });
+    if (selection === 'image') {
+      await page.locator('[data-text-box-node]').evaluate(atom => {
+        window.composer.editor.focus();
+        const range = document.createRange();
+        range.selectNode(atom);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+      });
+    } else await selectText(page, 'A');
+    const result = await page.evaluate(async paste => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData('text/plain', paste);
+      window.composer.editor.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+      const { renderTextBox } = await import('/js/shared/text-box-renderer.js');
+      const output = document.body.appendChild(document.createElement('div'));
+      renderTextBox(output, window.config);
+      const nodes = window.config.nodes.filter(node => node.type === 'text' && /甲|乙/.test(node.text));
+      const spans = [...output.children].filter(span => /甲|乙/.test(span.textContent));
+      const image = output.querySelector('img');
+      let imageLine = null;
+      if (image) {
+        await image.decode();
+        const text = spans.find(span => span.textContent.includes('乙')).firstChild;
+        const glyph = document.createRange();
+        glyph.setStart(text, text.data.indexOf('乙'));
+        glyph.setEnd(text, glyph.startOffset + 1);
+        const letter = glyph.getBoundingClientRect();
+        const box = image.getBoundingClientRect();
+        if (box.top >= letter.bottom) imageLine = 'below';
+        else if (box.bottom > letter.top && box.left >= letter.right) imageLine = 'beside';
+      }
+      return { text: output.textContent, imageLine, images: output.querySelectorAll('img').length, colors: [...new Set(nodes.map(node => node.color ?? null))],
+        output: [...new Set(spans.map(span => getComputedStyle(span).color))] };
+    }, paste);
+    const expected = selection === 'image' ? `A${paste}` : paste;
+    const imageLine = selection === 'image' ? null : paste.endsWith('\n') ? 'below' : 'beside';
+    assert.deepEqual({ saved: await readText(page), rendered: result.text, imageLine: result.imageLine },
+      { saved: expected, rendered: expected, imageLine });
+    assert.equal(result.images, selection === 'image' ? 0 : 1);
+    assert.deepEqual({ saved: result.colors, rendered: result.output },
+      { saved: [color], rendered: [color ? 'rgb(56, 173, 112)' : 'rgb(255, 255, 255)'] });
+    await page.keyboard.press('Control+z');
+    assert.deepEqual(await read(page), original);
+  });
+}
+
+test('multiline paste across text formats keeps the native paragraph and its following image', async t => {
+  const image = { type: 'image', name: '插图', src: '/scene-text-images/11111111-1111-4111-8111-111111111111.gif' };
+  const format = { color: '#38ad70', bold: true };
+  const page = await mount(t, [{ type: 'text', text: '前A', ...format }, { type: 'text', text: 'B', italic: true }, image]);
+  await page.addStyleTag({ url: `${fixture.origin}/css/admin/text-box.css` });
+  await selectText(page, '前A', 1, 1);
+  await page.keyboard.press('Enter');
+  const original = await read(page);
+  assert.equal(await readText(page), '前\nAB');
+  await selectText(page, 'A');
+  await page.evaluate(() => {
+    const selection = getSelection();
+    const end = window.composer.editor.querySelector('[data-text-box-node]').previousSibling.firstChild;
+    selection.extend(end, end.length);
+    window.composer.rememberSelection();
+    window.composer.insertText('甲\n乙');
+  });
+  const pasted = await read(page);
+  assert.equal(await readText(page), '前\n甲\n乙');
+  assert.deepEqual(pasted.slice(-2), [{ type: 'text', text: '甲\n乙', ...format }, image]);
+  await page.keyboard.press('Control+z');
+  assert.deepEqual(await read(page), original);
+  await page.keyboard.press('Control+Shift+z');
+  assert.deepEqual(await read(page), pasted);
+});
+
 test('nested styles preserve underline from ancestors and only a terminal placeholder BR is ignored', async (t) => {
   const page = await mount(t);
   const result = await page.evaluate(() => {
@@ -213,6 +294,39 @@ test('formatting applies only to selected text and leaves defaults unchanged for
   assert.equal(await page.evaluate(() => window.config.fontSize), 32);
   assert.deepEqual(letters(await read(page)).map(node => node.fontSize || 32), [32, 32, 48, 48, 32, 32, 32]);
 });
+
+for (const [lead, withBlankAndImage] of [['Bearer of', false], ['Bringer of', true]]) {
+  test(`bold on the first line preserves the native paragraph after "${lead}"`, async t => {
+    const page = await mount(t);
+    await page.addStyleTag({ url: `${fixture.origin}/css/admin/text-box.css` });
+    const editor = page.getByRole('textbox', { name: '文本框内容' });
+    await editor.fill(lead);
+    await editor.press('End');
+    await editor.press('Enter');
+    if (withBlankAndImage) await editor.press('Enter');
+    await page.keyboard.insertText(withBlankAndImage ? 'Light尾' : 'Light');
+    const suffix = withBlankAndImage ? '\n\nLight' : '\nLight';
+    const tail = [];
+    if (withBlankAndImage) {
+      const image = { type: 'image', name: '插图', src: '/scene-text-images/11111111-1111-4111-8111-111111111111.gif' };
+      await editor.press('ArrowLeft');
+      await page.evaluate(node => { window.composer.rememberSelection(); window.composer.insertNode(node); }, image);
+      tail.push(image, { type: 'text', text: '尾' });
+    }
+    const original = [{ type: 'text', text: lead + suffix }, ...tail];
+    assert.deepEqual(await read(page), original);
+    await editor.press('Control+Home');
+    await editor.press('Shift+End');
+    assert.equal(await page.evaluate(() => getSelection().toString()), lead);
+    await page.getByRole('button', { name: '加粗 (Ctrl+B)', exact: true }).click();
+    const formatted = [{ type: 'text', text: lead, bold: true }, { type: 'text', text: suffix }, ...tail];
+    assert.deepEqual(await read(page), formatted);
+    await editor.press('Control+z');
+    assert.deepEqual(await read(page), original);
+    await editor.press('Control+Shift+z');
+    assert.deepEqual(await read(page), formatted);
+  });
+}
 
 test('formatting a selection across different marks retains each mark and supports separate size/color undo and redo', async (t) => {
   const page = await mount(t, [{ type: 'text', text: '首甲', bold: true },

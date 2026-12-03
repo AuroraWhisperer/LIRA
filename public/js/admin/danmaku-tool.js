@@ -2,6 +2,7 @@
 import { toast as defaultToast } from '../shared/utils.js';
 import { readApiResponse } from '../shared/json-response.js';
 import { bilibiliAvatarSource } from '../shared/bilibili-avatar.js';
+import { trackUnsavedItem } from '../shared/unsaved-changes.js';
 
 import { createCustomReplyEditor } from './danmaku-libraries.js';
 import { initDanmakuDailyBots } from './danmaku-daily-bots.js';
@@ -126,6 +127,7 @@ function init({ toast = defaultToast, reconnectBilibili } = {}) {
     }
   };
 
+  trackUnsavedItem(elements.message, '待发送的弹幕', () => elements.message.value.trim());
   elements.message.addEventListener('input', updateCounter);
   elements.message.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && event.ctrlKey) elements.form.requestSubmit();

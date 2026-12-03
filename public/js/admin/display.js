@@ -22,15 +22,21 @@ export const display = (() => {
   function initDisplayForm() {
     if (controller) return controller;
     const form = document.getElementById('displayForm');
+    let savedSettings;
+    const fromSettings = settings => {
+      savedSettings = { ...settings };
+      return songBoardConfigFromSettings(settings);
+    };
     controller = createComponentConfigController({
-      initial: songBoardConfigFromSettings(stateService.getAppState()?.settings || {}),
-      confirm: async () => songBoardConfigFromSettings(await confirmComponentSettings()),
-      persist: async (draft, changed) => songBoardConfigFromSettings(
-        await saveComponentSettings(songBoardSettingsPayload(draft, changed)),
-      ),
+      initial: fromSettings(stateService.getAppState()?.settings || {}),
+      confirm: async () => fromSettings(await confirmComponentSettings()),
+      persist: async (draft, changed) => fromSettings(await saveComponentSettings(songBoardSettingsPayload(draft, changed), {
+        readSettings: () => savedSettings,
+        onConflict: settings => controller.receive(fromSettings(settings)),
+      })),
     });
     const view = bindSongBoardSettings(form, controller);
-    const unregister = registerComponentSettings('song-board', controller, songBoardConfigFromSettings, songBoardSettingsPayload);
+    const unregister = registerComponentSettings('song-board', controller, fromSettings, songBoardSettingsPayload);
     window.addEventListener('pagehide', () => { view.dispose(); unregister(); }, { once: true });
 
     document.querySelectorAll('[data-copy-url]').forEach((button) => {

@@ -493,6 +493,7 @@ function readWorksheetCell(attrs, body, sharedStrings, maxTextChars) {
 }
 
 module.exports = {
+  XLSX_LIMITS,
   columnName,
   createZip,
   escapeXml,

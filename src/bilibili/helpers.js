@@ -1,17 +1,8 @@
 // 编写人：Aurora
-// Bilibili 杂项辅助函数 — 诊断记录、身份解析、时间戳工具。
+// Bilibili 命令诊断、时间戳和粉丝榜数据读取。
 'use strict';
 
-const { cleanText, normalizeTimestampMs, normalizePositiveInteger } = require('../shared/utils');
-const { normalizeGuardLevel } = require('../shared/bilibili-value-contract');
-
-// ── 数值转换 ──
-
-function parseBooleanLike(value) {
-  if (value === true || value === 1) return true;
-  const text = cleanText(value).toLowerCase();
-  return text === 'true' || text === '1' || text === 'yes';
-}
+const { cleanText, normalizeTimestampMs } = require('../shared/utils');
 
 // ── 诊断记录 ──
 
@@ -45,31 +36,6 @@ function buildBilibiliCommandKey(uid, message, timestampMs) {
   return cleanText(uid) + '|' + secondBucket + '|' + text;
 }
 
-// ── 身份/勋章解析 ──
-
-function normalizeRequesterIdentity(input) {
-  return {
-    uid: cleanText(input && input.uid),
-    userName: cleanText(input && input.userName),
-    guardLevel: normalizeGuardLevel(input && input.guardLevel),
-    medalName: cleanText(input && input.medalName),
-    medalLevel: normalizePositiveInteger(input && input.medalLevel),
-    seenAt: normalizePositiveInteger(input && input.seenAt) || undefined,
-  };
-}
-
-function readMedalName(medalInfo) {
-  return cleanText(
-    (medalInfo && (medalInfo.medal_name || medalInfo.medalName || medalInfo.medal || medalInfo.name)) || '',
-  );
-}
-
-function readMedalLevel(medalInfo) {
-  return normalizePositiveInteger(
-    (medalInfo && (medalInfo.medal_level || medalInfo.medalLevel || medalInfo.level)) || 0,
-  );
-}
-
 function readBilibiliFansMembersRankItems(data) {
   if (!data || typeof data !== 'object') return [];
   const candidates = [data.item, data.items, data.list, data.fans_members, data.fansMembers];
@@ -80,12 +46,8 @@ function readBilibiliFansMembersRankItems(data) {
 }
 
 module.exports = {
-  parseBooleanLike,
   recordBilibiliCommandDiagnostic,
   isCapturableBilibiliTimestamp,
   buildBilibiliCommandKey,
-  normalizeRequesterIdentity,
-  readMedalName,
-  readMedalLevel,
   readBilibiliFansMembersRankItems,
 };

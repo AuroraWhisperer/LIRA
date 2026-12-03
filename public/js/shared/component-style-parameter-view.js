@@ -11,7 +11,7 @@ function previewElement(tag, className, text) {
   return element;
 }
 
-export function mountStyleParameters(host, controller, type, { messageHost, getTransformHost, fieldsRoot, helpPopover = true } = {}) {
+export function mountStyleParameters(host, controller, type, { messageHost, getTransformHost, fieldsRoot, helpPopover = true, groupRemoval } = {}) {
   host.querySelector('[data-style-parameters-panel]')?.remove();
   messageHost?.querySelector('[data-show-entry-messages]')?.closest('label').remove();
   if (!document.querySelector('link[data-style-parameters-css]')) {
@@ -38,8 +38,9 @@ export function mountStyleParameters(host, controller, type, { messageHost, getT
   function change(group, value) {
     try {
       const { draft } = controller.getState();
-      const patch = editStyleParameter(draft, group, value);
-      controller.edit({ styleParameters: normalizeStyleParameters(type, patch.styleParameters) });
+      const removal = value === null && groupRemoval?.(draft, group);
+      if (removal) controller.edit(removal);
+      else controller.edit({ styleParameters: normalizeStyleParameters(type, editStyleParameter(draft, group, value).styleParameters) });
       status.hidden = true;
     } catch (error) { status.textContent = error.message; status.hidden = false; }
   }

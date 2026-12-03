@@ -6,6 +6,7 @@ import { previewElement } from './component-preview-elements.js';
 import { mountComponentPreview } from './component-preview-surface.js';
 import { appendSceneParameterControl, groupSceneExtraParameters } from './scene-extra-parameter-layout.js';
 import { bindComponentAutosave } from './settings-autosave.js';
+import { draftSaveDecision } from '../shared/unsaved-changes.js';
 import { observePanelVisibility } from './panel-visibility.js';
 
 const STYLE = 'bunny-loading';
@@ -44,6 +45,8 @@ export function mountBunnyOpeningSettings(host, { initial, request, onPreview, i
   let lastProfile = initial;
   async function saveParameters() {
     while (controller.getStatus().dirty) {
+      const decision = draftSaveDecision(root.ownerDocument);
+      if (decision && !await decision) return false;
       if (!await controller.save()) return false;
     }
     return true;
@@ -154,7 +157,7 @@ export function mountBunnyOpeningSettings(host, { initial, request, onPreview, i
     onPreview?.(draft);
   }
   const stop = controller.subscribe(render);
-  const autosave = bindComponentAutosave(controller, { root, saveButton: retry, status: saveStatus });
+  const autosave = bindComponentAutosave(controller, { root, draftLabel: '兔耳开播', saveButton: retry, status: saveStatus });
   let preview;
   const stopVisibility = inlinePreview ? observePanelVisibility(root, visible => {
     if (!visible) { preview?.dispose(); preview = null; return; }

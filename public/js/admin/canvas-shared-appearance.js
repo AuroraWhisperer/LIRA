@@ -1,8 +1,8 @@
 import { createComponentConfigController } from './component-config-controller.js';
-import { hasInstalledAppearance, sceneAppearanceKey } from '../shared/scene-shared-appearance.js';
+import { hasInstalledAppearance, sceneAppearanceKey, SHARED_SCENE_SETTING_FIELDS } from '../shared/scene-shared-appearance.js';
 
 const LOCAL_TYPES = ['opening', 'songlist', 'now-playing', 'lyrics', 'interactions', 'blindbox', 'gift-feed', 'guard-thanks',
-  'gift-frame', 'heart-box-collection', 'live-rankings'];
+  'gift-frame', ...Object.keys(SHARED_SCENE_SETTING_FIELDS)];
 
 export function createCanvasSharedAppearance({ model, request }) {
   const entries = new Map();
@@ -50,7 +50,13 @@ export function createCanvasSharedAppearance({ model, request }) {
     }, persist: async (_draft, patch) => {
       writing += 1;
       revision += 1;
-      try { return await request({ action: 'patch', type: entry.type, config: entry.config, patch }, requests.signal); }
+      const { saved } = entry.controller.getState();
+      const base = Object.fromEntries(Object.keys(patch).filter(key => Object.hasOwn(saved, key)).map(key => [key, saved[key]]));
+      try { return await request({ action: 'patch', type: entry.type, config: entry.config, patch, base }, requests.signal); }
+      catch (error) {
+        if (error.code === 'SCENE_APPEARANCE_CONFLICT') entry.controller.receive(error.payload.data);
+        throw error;
+      }
       finally { writing -= 1; revision += 1; }
     } });
     entries.set(key, entry);
@@ -92,18 +98,20 @@ export function createCanvasSharedAppearance({ model, request }) {
   }
   function releaseIfUnused(entry) {
     if (active.has(entry.key) || entry.saving) return;
-    const { dirty, error } = entry.controller.getStatus();
+    const { dirty, error, conflict } = entry.controller.getStatus();
     // The style still owns its scheduled edit when the last layer goes away.
-    if (dirty && !error) return;
+    if (dirty && !error && !conflict) return;
     clearTimeout(entry.timer);
     entry.stop();
     entries.delete(entry.key);
   }
-  function save(entry) {
+  function save(entry, resolveConflict = false) {
     clearTimeout(entry.timer);
     if (entry.saving) return entry.saving;
     entry.saving = (async () => {
       while (entries.get(entry.key) === entry && entry.controller.getStatus().dirty) {
+        if (entry.controller.getStatus().conflict && !resolveConflict) return false;
+        resolveConflict = false;
         if (!await entry.controller.save()) {
           return false;
         }
@@ -150,7 +158,7 @@ export function createCanvasSharedAppearance({ model, request }) {
       clearTimeout(entry.timer);
       entry.timer = setTimeout(() => { void save(entry); }, 180);
     },
-    async save(item) { const entry = entryFor(item); return entry ? save(entry) : true; },
+    async save(item) { const entry = entryFor(item); return entry ? save(entry, true) : true; },
     reload: refresh,
     discard(item) { const entry = entryFor(item); clearTimeout(entry?.timer); entry?.controller.discard(); },
     discardAll() {
@@ -162,7 +170,10 @@ export function createCanvasSharedAppearance({ model, request }) {
     },
     async flush() {
       for (const entry of entries.values()) {
-        if (!await save(entry) && active.get(entry.key) === entry) throw new Error(entry.controller.getState().error || '共享参数尚未保存，请重试。');
+        if (!await save(entry) && active.get(entry.key) === entry) {
+          const state = entry.controller.getStatus();
+          throw new Error(state.conflict ? '其他入口已修改同一参数，请在图层参数中选择要保留的值。' : state.error || '共享参数尚未保存，请重试。');
+        }
       }
     },
     subscribe(listener, item) {

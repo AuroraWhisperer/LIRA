@@ -85,7 +85,7 @@ test('music login rejects off-provider redirects without opening an external bro
   }
 });
 
-test('Kugou confines the official QR callback and closes the login window with its owner', async () => {
+test('Kugou confines the login callback and SMS captcha and closes the window with its owner', async () => {
   const fixture = createFixture();
   const parent = new EventEmitter();
   const completion = fixture.open('kugou', parent);
@@ -94,18 +94,31 @@ test('Kugou confines the official QR callback and closes the login window with i
   const login = 'https://login-user.kugou.com';
   const callback = 'https://staticssl.kugou.com/common/html/login/regok.html?callback=UsLoginCallback';
   const initiator = { origin: login, parent: null };
+  const callbackPage = { origin: 'https://staticssl.kugou.com', parent: null };
+  const mainFrame = { origin: 'null', parent: null };
+  const child = { origin: 'null', parent: initiator };
+  const captcha = 'https://turing.captcha.gtimg.com/1/template/drag_ele.html';
+  const fallback = 'https://turing.captcha.qcloud.com/template/drag_ele.html';
   try {
-    for (const [url, source, allowed] of [
-      [callback, initiator, true],
-      [callback, { origin: 'https://example.invalid', parent: null }, false],
-      [callback, { origin: login, parent: initiator }, false],
-      [`${callback}&return_to=elsewhere`, initiator, false],
-      ['https://www.kugou.com/song/', initiator, false],
+    for (const [url, frame, source, allowed, eventName = 'will-frame-navigate'] of [
+      [callback, mainFrame, initiator, true],
+      [callback, mainFrame, callbackPage, false],
+      [callback, mainFrame, { origin: login, parent: initiator }, false],
+      [`${callback}&return_to=elsewhere`, mainFrame, initiator, false],
+      ['https://www.kugou.com/song/', mainFrame, initiator, false],
+      [captcha, child, initiator, true],
+      [fallback, child, initiator, true],
+      [captcha, mainFrame, initiator, false],
+      [captcha, { parent: callbackPage }, callbackPage, false],
+      [captcha, { parent: child }, initiator, false],
+      [captcha, child, child, false],
+      ['https://turing.captcha.gtimg.com/other', child, initiator, false, 'will-redirect'],
     ]) {
       let prevented = false;
-      const event = { url, frame: { origin: 'null' }, initiator: source, isMainFrame: true, preventDefault() { prevented = true; } };
-      webContents.emit('will-frame-navigate', event);
-      assert.equal(prevented, !allowed);
+      const isMainFrame = frame.parent === null;
+      const event = { url, frame, initiator: source, isMainFrame, preventDefault() { prevented = true; } };
+      webContents.emit(eventName, event, url, false, isMainFrame);
+      assert.equal(prevented, !allowed, url);
     }
     assert.equal(popup({ url: KUGOU_LOGIN_CONFIG.loginUrl }).action, 'deny');
     const outside = 'https://elsewhere.example/';

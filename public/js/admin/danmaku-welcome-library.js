@@ -27,7 +27,6 @@ export function createWelcomeLibrary({ documentRef, element, libraries, changed 
       number.textContent = String(index + 1).padStart(2, '0');
       const field = documentRef.createElement('input');
       field.type = 'text';
-      field.maxLength = 80;
       field.value = text;
       field.setAttribute('aria-label', `${LIBRARIES[key]}第 ${index + 1} 条`);
       field.addEventListener('input', () => {

@@ -2,6 +2,7 @@ import { validMessages } from './danmaku-welcome-model.js';
 import { revealEditorItem } from './danmaku-editor-pagination.js';
 import { createAutosave } from './settings-autosave.js';
 import { observeLicenseState } from './authorized-account.js';
+import { trackUnsavedItem } from '../shared/unsaved-changes.js';
 
 const SWITCHES = { enabled: 'Toggle', reportEnabled: 'ReportToggle', visitorWelcomeEnabled: 'VisitorToggle' };
 const EXTENSION_FIELDS = ['reportEnabled', 'visitorWelcomeEnabled', 'visitorWelcomeDelaySeconds', 'visitorWelcomeMessages'];
@@ -32,6 +33,9 @@ export function initDanmakuPkReport({
   const autosave = createAutosave({ root: element('Panel'), windowRef,
     canSave: () => Boolean(settings && !pending && draft.dirty), save: () => saveDraft(true) });
   const supported = () => Boolean(settings && Object.hasOwn(settings, 'reportEnabled'));
+  trackUnsavedItem(list, 'PK 串门欢迎', () => draft.addition || (draft.dirty &&
+    (draft.delay !== String(settings?.visitorWelcomeDelaySeconds) ||
+      JSON.stringify(draft.messages) !== JSON.stringify(settings?.visitorWelcomeMessages))));
   function controls() {
     element('Panel').setAttribute('aria-busy', String(pending));
     for (const [key, suffix] of Object.entries(SWITCHES)) {

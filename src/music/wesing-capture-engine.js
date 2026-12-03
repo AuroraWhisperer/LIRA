@@ -36,6 +36,7 @@ function createWeSingCapture(options = {}) {
   const resolveFallbackLyrics =
     typeof options.resolveFallbackLyrics === 'function' ? options.resolveFallbackLyrics : null;
   let cachePath = safeInitialCachePath(options.cachePath);
+  let persistedCachePath = cachePath;
   let lyricOffsetMs = safeInitialLyricOffsetMs(options.lyricOffsetMs);
   let monitor = null;
   let playbackRefreshTimer = null;
@@ -45,16 +46,18 @@ function createWeSingCapture(options = {}) {
   let lyricDurationMs = 0;
   let refreshVersion = 0;
   let lifecycleVersion = 0;
+  let windowVersion = 0;
   let pendingRefresh = Promise.resolve();
   let loadingTrackTitle = '';
   let cachePathQueue = Promise.resolve();
   let cachePathVersion = 0;
+  let discoverySourceVersion = 0;
   let pendingCacheDiscovery = null;
   let pendingAutomaticRefresh = null;
   let lastAutomaticRefreshAt = -Infinity;
   let nextDiscoveryAt = 0;
   let nextDriveDiscoveryAt = 0;
-  let unsavedCachePath = '';
+  let pendingCachePaths = [];
   let nextEmptyLookupAt = 0;
   let observedSongMid = '';
   let lastEmitted;
@@ -102,11 +105,16 @@ function createWeSingCapture(options = {}) {
       firstLineStartMs: lyrics[0]?.startMs, hasCurrentLine: Boolean(state.lyricState.lineText) }),
   });
 
+  function supersedeCacheConfiguration() {
+    cachePathVersion += 1;
+    discoverySourceVersion += 1;
+  }
+
   async function prepareConfiguration(input) {
     const nextLyricOffsetMs = Object.hasOwn(input, 'lyricOffsetMs')
       ? normalizeWeSingLyricOffsetMs(input.lyricOffsetMs)
       : undefined;
-    if (Object.hasOwn(input, 'cachePath')) cachePathVersion += 1;
+    if (Object.hasOwn(input, 'cachePath')) supersedeCacheConfiguration();
     const nextCachePath = Object.hasOwn(input, 'cachePath')
       ? await ensureWeSingCacheDirectory(input.cachePath)
       : undefined;
@@ -116,13 +124,18 @@ function createWeSingCapture(options = {}) {
       async apply() {
         const pathChanged = nextCachePath !== undefined && nextCachePath !== cachePath;
         const offsetChanged = nextLyricOffsetMs !== undefined && nextLyricOffsetMs !== lyricOffsetMs;
+        if (nextCachePath !== undefined) {
+          // Discovery can start while the user's directory is still being validated.
+          supersedeCacheConfiguration();
+          persistedCachePath = nextCachePath;
+          pendingCachePaths = [];
+        }
         if (!pathChanged && !offsetChanged) return getStatus();
         if (offsetChanged) {
           lyricOffsetMs = nextLyricOffsetMs;
           state.lyricOffsetMs = lyricOffsetMs;
         }
         if (pathChanged) {
-          unsavedCachePath = '';
           stopQrcWatcher();
           cacheReader.clear();
           cachePath = nextCachePath;
@@ -139,14 +152,16 @@ function createWeSingCapture(options = {}) {
   }
 
   function setCachePath(input, { authorize = () => {} } = {}) {
-    cachePathVersion += 1;
+    supersedeCacheConfiguration();
     const update = cachePathQueue.then(async () => {
       authorize();
       const prepared = await prepareConfiguration({ cachePath: input });
       authorize();
       if (typeof options.saveCachePath === 'function') await options.saveCachePath(prepared.cachePath);
       authorize();
-      return prepared.cachePath === cachePath ? refresh({ discover: false }) : prepared.apply();
+      const samePath = prepared.cachePath === cachePath;
+      const status = await prepared.apply();
+      return samePath ? refresh({ discover: false }) : status;
     });
     cachePathQueue = update.catch(() => {});
     return update;
@@ -170,12 +185,10 @@ function createWeSingCapture(options = {}) {
     }
     state.active = nextActive;
     const version = ++lifecycleVersion;
-    pendingCacheDiscovery = null;
-    pendingAutomaticRefresh = null;
+    invalidateWindowRefreshes();
     lastAutomaticRefreshAt = -Infinity;
     nextDriveDiscoveryAt = 0;
-    unsavedCachePath = '';
-    refreshVersion += 1;
+    pendingCachePaths = [];
     cacheReader.clear();
     resolveFallbackLyrics?.clear?.();
     if (!nextActive) {
@@ -227,30 +240,36 @@ function createWeSingCapture(options = {}) {
     }
   }
 
-  async function discoverCachePath(readCache, includeDriveRoots) {
+  function rememberCachePath(candidate) {
+    if (candidate && !pendingCachePaths.includes(candidate)) pendingCachePaths = [...pendingCachePaths, candidate];
+  }
+
+  async function discoverCachePath(readCache, includeDriveRoots, hintedPaths) {
     const title = state.trackTitle;
     const previous = pendingCacheDiscovery;
-    if (previous && previous.title === title && previous.cachePath === cachePath) {
+    if (previous && previous.title === title && previous.cachePath === cachePath && previous.hintedPaths === hintedPaths) {
       if (!includeDriveRoots || previous.includeDriveRoots) return previous.promise;
-      const version = lifecycleVersion;
+      const version = windowVersion;
       const match = await previous.promise;
-      if ((match && match !== previous.cachePath) || version !== lifecycleVersion || title !== state.trackTitle || previous.cachePath !== cachePath) return match;
-      return discoverCachePath(readCache, true);
+      if ((match && match !== previous.cachePath) || version !== windowVersion || title !== state.trackTitle || previous.cachePath !== cachePath) return match;
+      return discoverCachePath(readCache, true, hintedPaths);
     }
     const requestedCachePath = cachePath;
     const discovery = Promise.resolve()
-      .then(() => options.discoverCachePath({ cachePath: requestedCachePath, title, readCache, includeDriveRoots }))
+      .then(() => options.discoverCachePath({ cachePath: requestedCachePath, title, readCache, includeDriveRoots, hintedPaths }))
       .catch(() => '')
       .finally(() => {
         if (pendingCacheDiscovery?.promise === discovery) pendingCacheDiscovery = null;
       });
-    pendingCacheDiscovery = { title, cachePath: requestedCachePath, includeDriveRoots, promise: discovery };
+    pendingCacheDiscovery = { title, cachePath: requestedCachePath, includeDriveRoots, hintedPaths, promise: discovery };
     return discovery;
   }
 
   async function refresh({ discover = true, automatic = false, discoverDrives = true } = {}) {
     if (!automatic && state.active && state.supported && !startMonitor()) return getStatus();
-    const version = lifecycleVersion;
+    const version = windowVersion;
+    const lifecycle = lifecycleVersion;
+    const sourceVersion = discoverySourceVersion;
     const requestedTitle = state.trackTitle;
     const previousCachePath = cachePath;
     const previousCacheReady = state.cacheReady;
@@ -261,30 +280,42 @@ function createWeSingCapture(options = {}) {
       if (!snapshots.has(candidate)) snapshots.set(candidate, cacheReader.read(candidate, requestedTitle));
       return snapshots.get(candidate);
     };
-    const isCurrent = () => version === lifecycleVersion && configurationVersion === cachePathVersion &&
+    const isConfigurationCurrent = () => lifecycle === lifecycleVersion && configurationVersion === cachePathVersion &&
       requestedCachePath === cachePath && (!discover || requestedTitle === state.trackTitle);
+    const isCurrent = () => version === windowVersion && isConfigurationCurrent();
     let snapshot = await readCache(requestedCachePath);
     let cacheReady = snapshot.cacheReady;
     if (!isCurrent()) return getStatus();
     if (discover && state.active && state.supported && typeof options.discoverCachePath === 'function' &&
-        (!automatic || (state.platformDetected && (unsavedCachePath || now() >= nextDiscoveryAt)))) {
+        (!automatic || (state.platformDetected && (pendingCachePaths.length || now() >= nextDiscoveryAt)))) {
       nextDiscoveryAt = now() + RECONCILE_INTERVAL_MS;
+      const retryPaths = pendingCachePaths;
       const includeDriveRoots = discoverDrives && (!automatic || now() >= nextDriveDiscoveryAt);
-      const retryPath = automatic && unsavedCachePath;
-      unsavedCachePath = '';
-      if (includeDriveRoots && !retryPath) nextDriveDiscoveryAt = now() + DRIVE_DISCOVERY_INTERVAL_MS;
-      const detectedPath = retryPath || await discoverCachePath(readCache, includeDriveRoots);
-      if (!isCurrent()) return getStatus();
-      if (detectedPath && (detectedPath !== cachePath || !cacheReady)) {
+      if (includeDriveRoots) nextDriveDiscoveryAt = now() + DRIVE_DISCOVERY_INTERVAL_MS;
+      const detectedPath = await discoverCachePath(readCache, includeDriveRoots, retryPaths);
+      const rememberInterruptedDiscovery = () => {
+        // Another automatic selection can win first. Its directory must still compete with this one on fresh reads.
+        if (includeDriveRoots && !isCurrent() && lifecycle === lifecycleVersion && sourceVersion === discoverySourceVersion) {
+          rememberCachePath(detectedPath);
+        }
+      };
+      if (!isCurrent()) {
+        rememberInterruptedDiscovery();
+        return getStatus();
+      }
+      if (detectedPath && (detectedPath !== cachePath || detectedPath !== persistedCachePath || !cacheReady)) {
         const update = cachePathQueue.then(async () => {
           if (!isCurrent()) return false;
           const verifiedPath = await ensureWeSingCacheDirectory(detectedPath);
           if (!isCurrent()) return false;
           if (typeof options.saveCachePath === 'function') {
             try { await options.saveCachePath(verifiedPath); }
-            catch (error) { if (isCurrent()) unsavedCachePath = verifiedPath; throw error; }
+            catch (error) { if (isCurrent()) rememberCachePath(verifiedPath); throw error; }
           }
+          // A write can finish after window loss while the runtime still uses the previous path.
+          persistedCachePath = verifiedPath;
           if (!isCurrent()) return false;
+          if (verifiedPath === cachePath && cacheReady) return true;
           stopQrcWatcher();
           cacheReader.clear();
           cachePath = verifiedPath;
@@ -295,11 +326,13 @@ function createWeSingCapture(options = {}) {
           return true;
         });
         cachePathQueue = update.catch(() => {});
-        if (!(await update)) return getStatus();
+        if (!(await update.finally(rememberInterruptedDiscovery))) return getStatus();
         cacheReady = true;
         snapshot = await readCache(requestedCachePath);
         if (!isCurrent()) return getStatus();
       }
+      // A concurrent scan may have discovered another directory while these were being compared.
+      if (retryPaths.length) pendingCachePaths = pendingCachePaths.filter(candidate => !retryPaths.includes(candidate));
     }
     state.cacheReady = cacheReady;
     await syncQrcWatcher();
@@ -326,7 +359,7 @@ function createWeSingCapture(options = {}) {
       emit();
       return getStatus();
     }
-    if (state.trackTitle) {
+    if (state.platformDetected && state.trackTitle) {
       pendingRefresh = refreshLyrics(state.trackTitle, matchingSnapshot, !automatic);
       await pendingRefresh;
     } else {
@@ -349,12 +382,12 @@ function createWeSingCapture(options = {}) {
     }
     if (pendingAutomaticRefresh || timestamp - lastAutomaticRefreshAt < AUTOMATIC_REFRESH_INTERVAL_MS) return;
     lastAutomaticRefreshAt = timestamp;
-    const version = lifecycleVersion;
+    const version = windowVersion;
     const configurationVersion = cachePathVersion;
     const title = state.trackTitle;
     const update = refresh({ automatic: true })
       .catch((error) => {
-        if (version !== lifecycleVersion || configurationVersion !== cachePathVersion || title !== state.trackTitle || !state.active) return;
+        if (version !== windowVersion || configurationVersion !== cachePathVersion || title !== state.trackTitle || !state.active) return;
         state.message = `缓存自动检测暂未完成，将自动重试：${String(error.message || error).slice(0, 120)}`;
         emit();
       })
@@ -387,6 +420,13 @@ function createWeSingCapture(options = {}) {
       Number.isFinite(sampledDurationSec) && sampledDurationSec > 0 ? sampledDurationSec * 1000 : 0;
 
     if (!state.platformDetected) {
+      if (wasPlatformDetected) {
+        invalidateWindowRefreshes();
+        if (state.status !== 'empty') {
+          nextEmptyLookupAt = 0;
+          resolveFallbackLyrics?.clear?.();
+        }
+      }
       cancelPlaybackRefresh();
       loadingTrackTitle = '';
       pausePlaybackClock(timestamp);
@@ -402,12 +442,25 @@ function createWeSingCapture(options = {}) {
     const titleChanged = title !== state.trackTitle;
     const platformResumed = !wasPlatformDetected && !titleChanged;
     if (platformResumed) {
+      // A manual cache scan can start while the window is absent and still carry this title.
+      if (title) invalidateWindowRefreshes();
       state.currentMs = 0;
       state.playing = false;
       resetPlaybackClock(timestamp);
+      // Local QRC content can change during window loss even when its mid is unchanged.
+      if (state.qrcReady && state.lyricSource !== 'wesing') {
+        state.status = 'ready';
+        state.message = `已恢复《${title}》的歌词。`;
+      } else if (title && timestamp >= nextEmptyLookupAt) {
+        pendingRefresh = refreshLyrics(title);
+      } else if (title) {
+        state.status = 'empty';
+        state.message = `暂未匹配到《${title}》的歌词，将自动重试。`;
+      }
     }
     if (titleChanged) {
-      unsavedCachePath = '';
+      discoverySourceVersion += 1;
+      pendingCachePaths = [];
       cancelPlaybackRefresh();
       playbackRefreshPending = Boolean(title);
       loadingTrackTitle = '';
@@ -475,7 +528,7 @@ function createWeSingCapture(options = {}) {
 
   async function refreshSongIdentity(logEntry) {
     const title = state.trackTitle;
-    if (!state.active || !title) return;
+    if (!state.active || !state.platformDetected || !title) return;
     const version = refreshVersion;
     const entry = logEntry === undefined
       ? await cacheReader.read(cachePath, title).then((snapshot) => snapshot.logEntry, () => null)
@@ -493,8 +546,9 @@ function createWeSingCapture(options = {}) {
   }
 
   async function refreshLyrics(title, snapshot, forceOnline = false, localDownload) {
-    if (!state.active) return;
+    if (!state.active || !state.platformDetected) return;
     const version = ++refreshVersion;
+    const isCurrent = () => version === refreshVersion && state.active && title === state.trackTitle;
     state.status = 'loading';
     state.message = `正在匹配《${title}》的歌词…`;
     updateLyricState();
@@ -504,13 +558,13 @@ function createWeSingCapture(options = {}) {
       title,
       cacheReady: state.cacheReady,
       durationMs: state.durationMs,
-      resolveFallbackLyrics,
+      resolveFallbackLyrics: (input, context) => isCurrent() ? resolveFallbackLyrics?.(input, context) : null,
       forceOnline,
       loadLyrics: localDownload ? () => localDownload : cacheReader.loadLyrics,
       logEntry: snapshot?.logEntry,
       readLogEntry: (path, title) => cacheReader.read(path, title).then((value) => value.logEntry),
     });
-    if (!state.active || version !== refreshVersion || title !== state.trackTitle) return;
+    if (!isCurrent()) return;
     observedSongMid = songMid || '';
     nextEmptyLookupAt = result?.lines.length ? 0 : now() + RECONCILE_INTERVAL_MS;
     if (!result) {
@@ -578,6 +632,13 @@ function createWeSingCapture(options = {}) {
     return 'idle';
   }
 
+  function invalidateWindowRefreshes() {
+    windowVersion += 1;
+    refreshVersion += 1;
+    pendingAutomaticRefresh = null;
+    pendingCacheDiscovery = null;
+  }
+
   function resetLyrics() {
     nextEmptyLookupAt = 0;
     refreshVersion += 1;
@@ -604,11 +665,11 @@ function createWeSingCapture(options = {}) {
   }
 
   function schedulePlaybackRefresh(title) {
-    const version = lifecycleVersion;
+    const version = windowVersion;
     playbackRefreshPending = false;
     if (playbackRefreshTimer !== null) clearTimer(playbackRefreshTimer);
     playbackRefreshTimer = setTimer(() => {
-      if (version !== lifecycleVersion) return;
+      if (version !== windowVersion) return;
       playbackRefreshTimer = null;
       if (!state.active || !state.platformDetected || state.trackTitle !== title) return;
       pendingRefresh = refreshLyrics(title);
@@ -658,11 +719,9 @@ function createWeSingCapture(options = {}) {
   function stop() {
     diagnostics.stop();
     lifecycleVersion += 1;
-    refreshVersion += 1;
+    invalidateWindowRefreshes();
     cacheReader.clear();
     resolveFallbackLyrics?.clear?.();
-    pendingCacheDiscovery = null;
-    pendingAutomaticRefresh = null;
     state.active = false;
     loadingTrackTitle = '';
     pausePlaybackClock(now());

@@ -5,6 +5,8 @@ const { resolveGiftSourceScope } = require('./source-scope');
 const { normalizeHistoryFilters } = require('./history-filters');
 
 const BLIND_BOX_ANALYSIS_VIEWS = new Set(['users', 'boxes', 'records']);
+const HEART_BOX_NAME = '心动盲盒';
+const HEART_BOX_ID = '32251';
 const RECORD_SORT_VALUES = {
   createdAt: (row) => row.created_at,
   profit: (row) => normalizeSignedMoney(row.blind_profit),
@@ -67,11 +69,11 @@ function getBlindBoxStats(context, { boxName = '', top = -1, hideLoss = false, i
 }
 
 function calculateBlindBoxStats(context, boxName, nowDate) {
-  const heartBoxOnly = cleanText(boxName) === '心动盲盒';
+  const heartBoxOnly = boxName === HEART_BOX_NAME;
   const { todayStart, query } = prepareBlindBoxQuery(context, { boxName, includeUnknownProfit: heartBoxOnly }, nowDate);
-  const openings = context.queryStore.listBlindBoxRows(query);
+  const openings = context.queryStore.listBlindBoxRows({ ...query, includeBoxId: heartBoxOnly ? HEART_BOX_ID : null });
   const heartBoxProgress = heartBoxOnly ? summarizeHeartBoxProgress(openings) : null;
-  const rows = heartBoxOnly ? openings.filter(row => row.blind_profit !== null) : openings;
+  const rows = heartBoxOnly ? openings.filter(row => row.blind_box_name === boxName && row.blind_profit !== null) : openings;
   if (rows.length === 0) {
     return {
       today: todayStart,
@@ -130,7 +132,7 @@ function calculateBlindBoxStats(context, boxName, nowDate) {
     }))
     .sort((a, b) => b.totalProfit - a.totalProfit);
 
-  const records = rows.filter((row) => !row.archived).slice(0, 500).map((row) => ({
+  const records = rows.filter(isBlindBoxDetail).slice(0, 500).map((row) => ({
     id: row.id,
     user_name: (row.user_name || '观众').trim(),
     uid: (row.uid || '').trim(),
@@ -156,9 +158,14 @@ function calculateBlindBoxStats(context, boxName, nowDate) {
   };
 }
 
+function isBlindBoxDetail(row) {
+  return !row.archived && !row.detail_expired;
+}
+
 function summarizeHeartBoxProgress(rows) {
   let openedSinceCastle = 0;
-  const heartBoxes = rows.filter(row => String(row.blind_box_id || '32251') === '32251')
+  const heartBoxes = rows
+    .filter(row => row.blind_box_id ? String(row.blind_box_id) === HEART_BOX_ID : row.blind_box_name === HEART_BOX_NAME)
     .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.id - b.id);
   for (const row of heartBoxes) {
     if (String(row.gift_id) === '32132') openedSinceCastle = 0;
@@ -301,7 +308,7 @@ function projectBlindBoxRecord({ row, userName }) {
 function buildBlindBoxAnalysisItems(rows, view, sort) {
   if (view === 'records') {
     const sortValue = RECORD_SORT_VALUES[sort];
-    return rows.filter((row) => !row.archived).map((row) => ({
+    return rows.filter(isBlindBoxDetail).map((row) => ({
       row,
       [sort]: sortValue(row),
       userName: cleanText(row.user_name) || '观众',

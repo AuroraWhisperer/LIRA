@@ -1,5 +1,6 @@
 import { setEditorPageContext } from './danmaku-editor-pagination.js';
 import { createAutosave } from './settings-autosave.js';
+import { trackUnsavedItem } from '../shared/unsaved-changes.js';
 import { observeLicenseState } from './authorized-account.js';
 
 export function initDanmakuViewerNames({
@@ -18,6 +19,10 @@ export function initDanmakuViewerNames({
   let settings = null, items = [], page = 1, total = 0, loaded = false, editing = null, notice = '', stateNotice = '';
   const blockedWordsInput = get('BlockedWords');
   let blockedWordsDirty = false;
+  trackUnsavedItem(blockedWordsInput, '观众昵称黑名单', () =>
+    blockedWordsDirty && blockedWordsInput.value !== settings?.blockedWords?.join('\n'));
+  trackUnsavedItem(list, '观众昵称', () => editing?.mode === 'edit' &&
+    editing.name !== items.find(item => item.uid === editing.uid)?.name);
   let blockedWordsRevision = 0, blockedWordsFailed = false;
   const autosave = createAutosave({ root: blockedWordsInput.parentElement, windowRef,
     canSave: () => Boolean(owner && Array.isArray(settings?.blockedWords) && blockedWordsDirty && !busy), save: saveBlockedWords });

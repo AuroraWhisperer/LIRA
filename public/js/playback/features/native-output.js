@@ -49,7 +49,9 @@ export function createNativeOutput(audio, { bridge, onFault, AudioContextClass =
       context = new AudioContextClass({ sampleRate: 48000 });
       await context.audioWorklet.addModule('/js/playback/features/output-worklet.js');
       if (disposed) return;
-      node = new WorkletNodeClass(context, 'lira-playback-output', { outputChannelCount: [2], channelCount: 2 });
+      node = new WorkletNodeClass(context, 'lira-playback-output', {
+        channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'speakers', outputChannelCount: [2],
+      });
       node.port.onmessage = ({ data }) => {
         if (!stream || data.stream !== stream || disposed) return;
         if (packets.length >= 4) { fail('音频发送拥堵，播放已暂停，请重新选择输出设备。'); return; }

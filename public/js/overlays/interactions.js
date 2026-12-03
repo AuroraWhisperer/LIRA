@@ -114,8 +114,18 @@ const component = mountSceneExtraClient('interactions', {
   onDispose() { clock.dispose(); },
 });
 function renderComponent() {
-  const next = componentData?.sessions?.[componentKind] || componentData?.session;
+  const current = componentData?.session;
+  const example = current === undefined && componentData?.sessions?.[componentKind];
+  const next = example || current;
   const selected = next?.kind === componentKind ? next : null;
+  const notice = byId('interactionPreviewNotice');
+  let message = '';
+  if (example) message = '样式示例';
+  else if (componentData?.preview && !selected) {
+    message = current === undefined ? '等待客户端同步互动场次' : `暂无${componentKind === 'poll' ? '投票' : '评分'}场次`;
+  }
+  notice.textContent = message;
+  notice.hidden = !message;
   countdown.sync(selected);
   render({ session: selected });
 }

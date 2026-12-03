@@ -1,9 +1,10 @@
 import { FRAME_PALETTES, medallionAppearance } from '../shared/component-media-style.js';
 import { createComponentConfigController } from './component-config-controller.js';
+import { trackUnsavedItem } from '../shared/unsaved-changes.js';
 import { previewElement as element } from './component-preview-elements.js';
 import { subscribeComponentFields, syncComponentFieldValue } from './component-preview-panel.js';
 
-export function mountMedallionAppearance(host, media, request) {
+export function mountMedallionAppearance(host, media, request, name) {
   const section = element('details', 'component-style-advanced gift-medallion-settings');
   section.append(element('summary', '', '题词与配色'));
   const grid = element('div', 'component-style-fields');
@@ -24,6 +25,7 @@ export function mountMedallionAppearance(host, media, request) {
       return medallionAppearance(current.config.mediaStyle);
     },
   });
+  trackUnsavedItem(section, `礼物题词与配色 · ${name}`, () => controller.getStatus().dirty);
   const inputs = new Map();
   for (const [key, title, type] of [
     ['inscription', '底部题词', 'text'], ['palette', '花边配色', 'select'],

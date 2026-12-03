@@ -130,7 +130,8 @@ Windows 发布验证要求使用 Node.js 24 LTS 最新补丁版（至少 `24.16.
 - **静态图压缩与保留规则**：弹幕装饰源码保留 PNG，安装包仅打包对应 WebP；队列底图（第 3–6 套）、弹幕示意头像、辉光纹章、唱片机底盘与队列空状态插画使用高质量 WebP（质量 90，透明通道无损）；礼物占位图为 512×512 RGBA PNG（保留原 URL）。琉璃与杏花白统一使用 B 站原图（缺失留空不回退旧插画）；当前 `crane-*` 装饰、组件缩略图、千舰徽章/头像框及兼容字体入口保留分发。打包验收以实际生成的 `app.asar` 为准。
 - **元数据、诊断页与生产依赖精简**：
   - 排除 `AGENTS.md`、`.map`、图片目录的 `README.md` / `SOURCES.md` / `generated.md` / `provenance.json` / `.webp.json` / `sources.json` / `*-sources.json` / `*.sources.json`、字体目录 `README.md` 与 `src/shared/danmaku-source-manifest.json`（运行依赖、字体 OFL 与播放器 LICENSE 保留）。
-  - 排除旧诊断页 `public/pages/gift-audit.html`、`public/css/gift-audit.css`、`public/js/gift-audit/`（边界见 [app.md](../frontend/app.md#9-子页面gift-audithtml)）及仅供历史报告引用的截图。
+  - 排除旧诊断页 `public/pages/gift-audit.html`、`public/css/gift-audit.css`、`public/js/gift-audit/`（边界见 [app.md](../frontend/app.md#9-子页面gift-audithtml)）。`public/img/usage-guide/` 随包交付当前手册引用的截图，打包范围测试按组合后的手册核对。历史评审使用的候选原图保存在 `docs/images/usage-guide/`。
+  - 更新器在 Electron 主进程通过 `builder-util-runtime` 加载 `debug`。包内保留 `debug/src/index.js` 和 Node 实现，排除浏览器实现 `debug/src/browser.js`。
   - 生产依赖排除未使用的源码、测试、类型声明和浏览器构建副本（`@jixun/qmweb-sign/src/`、`tsconfig.json`、`dist/web.{cjs,mjs}`、`pend/test.js`、`.d.cts` / `.d.mts`、`semver/range.bnf`、semver 与 js-yaml 的 CLI、`js-yaml/lib/index_vite_proxy.tmp.mjs`、`@clamber_l/crypto/Readme.MD`、`dist/loader-inline.js`、`pako/dist/*.js`、`js-yaml/dist/*.js`）；保留 Node CJS/ESM 入口、解密 WASM 与许可文件（注意 `pako/lib/zlib/README` 含 zlib 许可，不可按普通 README 排除）。
 
 ### 4.2 输出产物

@@ -179,11 +179,17 @@ test('wheel spin locks use monotonic elapsed time through wall clock changes', (
   monotonicMs += retry.delay;
   tasks.delete(retry);
   retry.callback();
-  assert.equal(wheel.getState().spin, null);
+  const finished = wheel.getState();
+  assert.equal(finished.spin, null);
   assert.equal(published.length, beforeFinish + 1);
   assert.equal(published.at(-1).state.spin, null);
-  assert.deepEqual(wheel.getState().lastResult, started.lastResult);
-  assert.doesNotThrow(() => wheel.configure(entries));
+  assert.deepEqual(finished.lastResult, started.lastResult);
+
+  const resaved = wheel.configure([{ label: ' A ', weight: '1' }, entries[1]]);
+  assert.deepEqual(resaved.lastResult, finished.lastResult);
+  assert.equal(resaved.revision, finished.revision);
+  assert.equal(published.length, beforeFinish + 1);
+
   wheel.spin();
   retry.callback();
   assert.ok(published.at(-1).state.spin);

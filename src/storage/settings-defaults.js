@@ -16,6 +16,16 @@ const DEFAULT_SETTINGS = {
   heartBoxCollectionShowRewards: 'true',
   heartBoxCollectionBackgroundStyle: 'white',
   liveRankingsRange: 'all',
+  // A new shared field leaves previously published layer values in effect until its first edit.
+  ...Object.fromEntries([
+    'giftWishPeriod', 'giftWishShowCompleted', 'giftWishLimit', 'giftWishGap',
+    'giftWishRibbonColor', 'giftWishRibbonTrackColor', 'giftWishRibbonBorderColor', 'giftWishRibbonTextColor',
+    'giftWishRibbonOutlineColor', 'giftWishRibbonHeight', 'giftWishRibbonBorderWidth', 'giftWishRibbonRadius',
+    'giftWishRibbonFontSize', 'giftWishRibbonNumberFontSize', 'giftWishRibbonStripeWidth', 'giftWishRibbonFlowDirection',
+    'giftWishRibbonSpeed', 'giftWishRibbonDecorationStyle', 'giftWishRibbonDecorations',
+    'gameShowTitle', 'gameShowDanmaku', 'gameOpacity', 'wheelShowResult', 'wheelTextColor', 'wheelLabelFontSize', 'wheelOpacity',
+    'liveRankingsColumns', 'liveRankingsTheme', 'liveRankingsFontSize', 'liveRankingsShowAvatar', 'liveRankingsAccent',
+  ].map(key => [key, 'null'])),
   interactionOverlayTitle: '',
   interactionOverlayHint: '',
   interactionRatingRules: '弹幕发送整数 1–10\n重复评分取最后一次',
@@ -206,6 +216,7 @@ const DEFAULT_SETTINGS = {
   songBoardSongFontSize: '16',
   songBoardTitleFontSize: '15',
   songBoardSortMode: 'initial',
+  songBoardCategory: ' ', // Unedited: keep each legacy layer's filter. Explicit inputs are trimmed, including '' for all.
   // 桌面歌词设置
   nowPlayingAppearance: '{}',
   desktopLyricFontFamily: 'Lira Maiyuan',

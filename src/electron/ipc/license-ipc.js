@@ -109,11 +109,18 @@ function registerLicenseIpc(options = {}) {
     if (!saved) return { ok: true };
     return { ok: true, password: saved.password, expiresAt: saved.expiresAt };
   });
-  accountHandle('license:login', loginPage, 1, async payload => {
+  accountHandle('license:login', loginPage, 1, async (payload, event) => {
     const input = validateLoginInput(payload);
     if (!input.ok) return input;
+    const frame = event.senderFrame;
+    const switchUrl = getDesktopBaseUrl() + ACCOUNT_SWITCH_PAGE;
+    const fromSwitcher = frame.url === switchUrl;
     bindCandidate();
-    return sanitizeLoginResponse(await licenseManager.login(payload));
+    const result = sanitizeLoginResponse(await licenseManager.login(payload));
+    if (fromSwitcher && result.step === 'authorized' && getMainWindow()?.webContents.mainFrame === frame && frame.url === switchUrl) {
+      options.onAccountSwitchAuthorized?.();
+    }
+    return result;
   });
   accountHandle('license:forget-account', loginPage, 1, async payload => {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||

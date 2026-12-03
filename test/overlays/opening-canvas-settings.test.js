@@ -14,10 +14,10 @@ const { createComponentPreviewSessions } = require('../../src/server/component-p
 const state = { draft: { document: {} }, saved: { document: {} }, generation: 0, loaded: true };
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==', 'base64');
 
-async function fixture(t) {
+async function fixture(t, inflightTracker) {
   const dataDir = createScratchDirectory('opening-canvas-', t);
   const values = { ...DEFAULT_SETTINGS, openingTitle: '经典文案', openingQuality: 'high' };
-  const server = await startComponentPreviewServer({ dataDir, getState: () => ({ settings: values }), settings: {
+  const server = await startComponentPreviewServer({ dataDir, inflightTracker, getState: () => ({ settings: values }), settings: {
     defaults: DEFAULT_SETTINGS, get: () => values,
     set: (key, value) => { values[key] = value; }, setMany: patch => Object.assign(values, patch),
   } });
@@ -39,6 +39,40 @@ async function fixture(t) {
   }
   return { ...server, dataDir, values, session, query, request };
 }
+
+test('clearing a slot in the canvas supersedes a desktop upload still reading its body', async t => {
+  let onRequest;
+  const f = await fixture(t, { run(work) {
+    const result = work();
+    onRequest?.();
+    onRequest = null;
+    return result;
+  } });
+  const music = { name: 'original.mp3', bytes: Buffer.from('fixture audio') };
+  await f.request('music', { file: music, style: 'classic' });
+
+  const entered = Promise.withResolvers();
+  onRequest = entered.resolve;
+  const body = new PassThrough();
+  const uploading = fetch(`${f.origin}/api/opening/music`, {
+    method: 'POST', body, duplex: 'half',
+    headers: { Authorization: `Bearer ${f.token}`, 'Content-Type': 'multipart/form-data; boundary=test' },
+  });
+  body.write('--test\r\nContent-Disposition: form-data; name="file"; filename="late.mp3"\r\n\r\nfixture audio');
+  try {
+    await entered.promise;
+    assert.equal((await f.request('music', { method: 'DELETE', style: 'classic' })).data.styles.classic.audioUrl, '');
+    assert.equal((await f.request('music', { file: music })).status, 200);
+  } finally {
+    body.end('\r\n--test--\r\n');
+  }
+  const response = await uploading;
+  const { styles } = (await f.request('config')).data;
+  assert.equal(styles.classic.audioUrl, '');
+  assert.equal(styles['pixel-cassette'].audioName, 'original.mp3');
+  assert.equal(response.status, 409);
+  assert.equal(fs.readdirSync(path.join(f.dataDir, 'opening-music')).length, 2);
+});
 
 test('canvas edits only the chosen opening profile and shares uploaded media with the desktop', async t => {
   const f = await fixture(t);

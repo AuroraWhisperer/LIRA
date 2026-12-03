@@ -682,6 +682,7 @@ async function startDesktopApp() {
   disposeLicenseIpc = registerLicenseIpc({
     ipcMain,
     licenseManager,
+    onAccountSwitchAuthorized: () => readinessController?.onAccountSwitchAuthorized(),
     getCloudSyncController: () => cloudSyncController,
     onOverlaySettings: (update) => runtime.receiveSceneCloudSettings(update),
     onFixedReplySettings: (settings, revision) => runtime.applyCloudFixedReplySettingsSnapshot(settings, revision),

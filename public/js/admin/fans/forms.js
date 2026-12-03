@@ -187,7 +187,8 @@ export function profileForm(profile = {}, { previewIdentity, lookupFormerNames, 
           if (!isCurrent()) return;
           const existing = readNames();
           const sameIdentity = uid === profile.identity?.value;
-          const seen = new Set([...existing, ...(sameIdentity ? [profile.platformName, ...(profile.excludedFormerNames || [])] : [])]);
+          const seen = new Set([...existing, ...(profile.excludedFormerNames || [])]);
+          if (sameIdentity) seen.add(profile.platformName);
           const added = result.names.filter(name => !seen.has(name));
           for (const name of added) appendedNames.add(name);
           form.elements.formerNames.value = [...new Set([...existing, ...added])].join('\n');

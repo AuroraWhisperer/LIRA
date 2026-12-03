@@ -4,11 +4,12 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { expect } = require('playwright/test');
 const { useSharedBrowser } = require('../helpers/shared-browser');
 const { launchElectron } = require('../helpers/shared-electron');
 const { createScratchDirectory, removeScratchDirectory } = require('../helpers/scratch-directory');
 const { installResourceStyles, mountResourceStylePage } = require('../helpers/resource-style-fixture');
-const { readAdminFragmentHtml } = require('../helpers/admin-html');
+const { readAdminFragmentHtml, readAdminHtml } = require('../helpers/admin-html');
 
 const openBrowserSession = useSharedBrowser();
 
@@ -119,7 +120,11 @@ test('desktop and canvas share local settings and imported resources across inst
   await mountResourceStylePage(desktop);
   await desktop.evaluate(async markup => {
     const source = new DOMParser().parseFromString(markup, 'text/html');
-    for (const section of [...source.body.children]) {
+    const queue = source.getElementById('queueList').closest('section');
+    queue.hidden = true;
+    document.body.append(queue);
+    for (const id of ['displayPage', 'nowPlayingPage']) {
+      const section = source.getElementById(id);
       section.hidden = false; section.style.display = 'block'; document.body.append(section);
     }
     const status = document.createElement('span'); status.id = 'wsStatus'; document.body.append(status);
@@ -134,8 +139,7 @@ test('desktop and canvas share local settings and imported resources across inst
     initNowPlaying();
     const { openComponentPreview } = await import('/js/admin/component-preview-dialog.js');
     openComponentPreview();
-  }, fs.readFileSync(path.join(root, 'public/pages/admin/song/song-board.html'), 'utf8')
-    + fs.readFileSync(path.join(root, 'public/pages/admin/live-components/now-playing.html'), 'utf8'));
+  }, readAdminHtml());
   await desktop.waitForFunction(() => document.getElementById('songBoardTitle').value === '客户端已保存');
   let url;
   for (let i = 0; i < 100 && !url; i++) {
@@ -462,4 +466,168 @@ test('motion, advanced lyrics and shared viewing controls save through desktop a
   await canvas.locator('.preview-canvas-layer-select').filter({ hasText: '礼物掉落' }).click();
   await canvas.waitForFunction(() => document.querySelector('[data-component-parameter="giftDropCount"]').value === '60');
   assert.deepEqual(errors, []);
+});
+
+test('gift wish ribbon survives concurrent desktop and canvas edits, publishing and reopening', { timeout: 90000 }, async t => {
+  const root = path.resolve(__dirname, '../..');
+  const directory = createScratchDirectory('gift-wish-canvas-electron-');
+  const browser = openBrowserSession();
+  let app;
+  t.after(async () => { await browser.close(); await app?.close(); removeScratchDirectory(directory); });
+
+  async function enterWishes() {
+    app = await launchElectron({ cwd: root, args: ['test/fixtures/danmaku-canvas-editor.cjs', directory, '--gift-wishes'], timeout: 15000 });
+    const desktop = await app.firstWindow();
+    desktop.setDefaultTimeout(8000);
+    await desktop.locator('#danmakuParameterFields > .danmaku-parameter-section').first().waitFor({ state: 'attached' });
+    assert.deepEqual(await app.evaluate(({ app }) => [app.getPath('userData'), app.getPath('sessionData')]), [directory, directory]);
+    t.diagnostic(`Electron ${new URL(desktop.url()).origin}, userData/sessionData ${path.basename(directory)}`);
+    await desktop.evaluate(async () => {
+      const { createFeatureNavigation } = await import('/js/admin/toolbox-navigation.js');
+      const { initGiftAssistant } = await import('/js/admin/gift-assistant.js');
+      const { stateService } = await import('/js/admin/state.js');
+      const { receiveComponentSettings } = await import('/js/admin/component-settings-sync.js');
+      const { eventBus, Events } = await import('/js/shared/event-bus.js');
+      // This fixture mounts only the gift tab. Use the same settings receiver as the full admin page.
+      eventBus.on(Events.STATE_LOADED, ({ state }) => receiveComponentSettings(state.settings));
+      document.getElementById('liveComponentsPage').classList.add('active');
+      createFeatureNavigation({ pageId: 'liveComponentsPage', storagePrefix: 'admin.liveComponents' }).initOtherPage({
+        onFeatureSelected(id) { if (id === 'giftWishesFeature') initGiftAssistant(); },
+      });
+      stateService.connectSocket();
+    });
+    await desktop.getByRole('tab', { name: '礼物许愿', exact: true }).click();
+    await desktop.locator('#giftWishCards').getByRole('button', { name: '编辑' }).click();
+    return desktop;
+  }
+  async function openSource(url) {
+    assert.equal((await fetch(url)).status, 200);
+    const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+    page.setDefaultTimeout(8000);
+    await page.goto(url, { waitUntil: 'domcontentloaded' });
+    return page;
+  }
+  async function openCanvas(desktop) {
+    await desktop.locator('#liveComponentsCanvas').click();
+    const address = () => app.evaluate(() => global.canvasTest.externalUrls.at(-1));
+    await expect.poll(address).toBeTruthy();
+    return openSource(await address());
+  }
+  async function editNumber(input, value) {
+    await input.fill(value);
+    await input.press('Tab');
+  }
+  async function expectRibbon(surface, decoration, stopped = false) {
+    const card = surface.locator('.wish-card--ribbon');
+    await expect(card.getByRole('progressbar', { name: '合成小花收集进度' })).toHaveAttribute('aria-valuenow', '3');
+    await expect(card.locator('.wish-ribbon-target')).toHaveText('/18');
+    await expect(card).toHaveCSS('--wish-ribbon-height', '81px');
+    const sticker = card.locator(`.wish-ribbon-sticker[src="/img/shared/gift-wish-ribbon/${decoration}.webp"]`);
+    await expect(sticker).toBeVisible();
+    await expect.poll(() => sticker.evaluate(image => image.naturalWidth)).toBeGreaterThan(0);
+    if (stopped) await expect(card.locator('.wish-ribbon-flow')).toHaveCSS('animation-name', 'none');
+  }
+
+  const desktop = await enterWishes();
+  await desktop.getByRole('radio', { name: '流光彩带' }).check();
+  await desktop.locator('#giftWishTarget').fill('18');
+  const panel = desktop.locator('#giftWishesPanel');
+  await panel.locator('summary').filter({ hasText: '浏览器源与画布显示设置' }).click();
+  await expect(panel.getByRole('spinbutton', { name: '显示条数' })).toHaveValue('30');
+  await panel.getByLabel('右下角装饰', { exact: true }).selectOption('sakura');
+  await editNumber(panel.getByRole('spinbutton', { name: '彩带条高', exact: true }), '81');
+  await expectRibbon(desktop.locator('#giftWishDraftPreview'), 'sakura');
+  await desktop.locator('#giftWishSave').click();
+  await expectRibbon(desktop.locator('#giftWishCards'), 'sakura');
+
+  const standalone = await openSource(await desktop.locator('#giftWishUrl').textContent());
+  await expectRibbon(standalone, 'sakura');
+  const canvas = await openCanvas(desktop);
+  await canvas.getByRole('button', { name: '添加组件', exact: true }).click();
+  await canvas.locator('[data-category="gift-wishes"]').click();
+  await canvas.getByRole('button', { name: '添加流光彩带' }).click();
+  await expect(canvas.locator('[data-component-parameter="ribbonDecorationStyle"]')).toHaveValue('sakura');
+  await expect(canvas.getByRole('spinbutton', { name: '彩带条高', exact: true })).toHaveValue('81');
+  const preview = canvas.frameLocator('.scene-editor-item[data-component="gift-wishes"] iframe');
+  await expectRibbon(preview, 'sakura');
+  await desktop.locator('#giftWishCards').getByRole('button', { name: '编辑' }).click();
+
+  // Hold the canvas request until the desktop has committed a different field from the same starting state.
+  const changesCorner = req => new URL(req.url()).pathname === '/api/component-preview/appearance'
+    && req.postDataJSON()?.patch?.ribbonDecorationStyle === 'star';
+  const gate = Promise.withResolvers();
+  await canvas.route(url => url.pathname === '/api/component-preview/appearance', async route => {
+    if (changesCorner(route.request())) await gate.promise;
+    await route.continue();
+  });
+  try {
+    await canvas.getByRole('button', { name: '右下角装饰', exact: true }).click();
+    const [canvasWrite] = await Promise.all([
+      canvas.waitForRequest(changesCorner),
+      canvas.getByRole('option', { name: '流星', exact: true }).click(),
+    ]);
+    assert.equal(Object.hasOwn(canvasWrite.postDataJSON().patch, 'ribbonSpeed'), false);
+    const [desktopResponse] = await Promise.all([
+      desktop.waitForResponse(res => res.ok() && new URL(res.url()).pathname === '/api/settings'
+        && res.request().postDataJSON()?.giftWishRibbonSpeed === '0'),
+      editNumber(panel.getByRole('spinbutton', { name: /彩带流动周期/ }), '0'),
+    ]);
+    assert.equal(Object.hasOwn(desktopResponse.request().postDataJSON(), 'giftWishRibbonDecorationStyle'), false);
+  } finally {
+    gate.resolve();
+  }
+  await expect(panel.locator('[data-component-parameter="ribbonDecorationStyle"]')).toHaveValue('star');
+  await expect(canvas.getByRole('spinbutton', { name: /彩带流动周期/ })).toHaveValue('0');
+  await expectRibbon(desktop.locator('#giftWishDraftPreview'), 'star', true);
+  await expectRibbon(preview, 'star', true);
+  await expectRibbon(standalone, 'star', true);
+
+  const save = canvas.getByRole('button', { name: '保存并应用', exact: true });
+  await save.click();
+  await save.click({ trial: true });
+  assert.equal(await app.evaluate(() => global.canvasTest.scene().publishedVersion), 1);
+  await canvas.getByRole('button', { name: '复制场景地址', exact: true }).click();
+  const sceneAddress = canvas.locator('#previewCanvasSource');
+  await expect(sceneAddress).toBeVisible();
+  const published = await openSource(await sceneAddress.textContent());
+  await expectRibbon(published.frameLocator('iframe[title*="流光彩带"]'), 'star', true);
+
+  await browser.close();
+  await app.close();
+  const reopened = await enterWishes();
+  await expect(reopened.getByRole('radio', { name: '流光彩带' })).toBeChecked();
+  await expectRibbon(reopened.locator('#giftWishDraftPreview'), 'star', true);
+  const reopenedCanvas = await openCanvas(reopened);
+  await reopenedCanvas.locator('.preview-canvas-layer-select').filter({ hasText: '流光彩带' }).click();
+  await expect(reopenedCanvas.locator('[data-component-parameter="ribbonDecorationStyle"]')).toHaveValue('star');
+  await expect(reopenedCanvas.getByRole('spinbutton', { name: '彩带条高', exact: true })).toHaveValue('81');
+  await expect(reopenedCanvas.getByRole('spinbutton', { name: /彩带流动周期/ })).toHaveValue('0');
+
+  const reopenedPanel = reopened.locator('#giftWishesPanel');
+  await reopenedPanel.locator('summary').filter({ hasText: '浏览器源与画布显示设置' }).click();
+  const canvasHeight = reopenedCanvas.getByRole('spinbutton', { name: '彩带条高', exact: true });
+  const releaseHeight = Promise.withResolvers();
+  await reopenedCanvas.route(url => url.pathname === '/api/component-preview/appearance', async route => {
+    if (route.request().postDataJSON()?.patch?.ribbonHeight === 78) {
+      await releaseHeight.promise;
+    }
+    await route.continue();
+  });
+  const conflict = reopenedCanvas.waitForResponse(response => response.url().includes('/api/component-preview/appearance?')
+    && response.request().postDataJSON()?.patch?.ribbonHeight === 78);
+  try {
+    await Promise.all([reopenedCanvas.waitForRequest(request => new URL(request.url()).pathname === '/api/component-preview/appearance'
+      && request.postDataJSON()?.patch?.ribbonHeight === 78), editNumber(canvasHeight, '78')]);
+    const written = reopened.waitForResponse(response => new URL(response.url()).pathname === '/api/settings'
+      && response.request().postDataJSON()?.giftWishRibbonHeight === '92');
+    await editNumber(reopenedPanel.getByRole('spinbutton', { name: '彩带条高', exact: true }), '92');
+    assert.equal((await written).status(), 200);
+  } finally {
+    releaseHeight.resolve();
+  }
+  assert.equal((await conflict).status(), 409);
+  await expect(canvasHeight).toHaveValue('78');
+  await reopenedCanvas.getByRole('button', { name: '使用已保存的参数', exact: true }).click();
+  await expect(canvasHeight).toHaveValue('92');
+  await expect(reopenedPanel.getByRole('spinbutton', { name: '彩带条高', exact: true })).toHaveValue('92');
 });

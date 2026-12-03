@@ -1,13 +1,21 @@
 import { localOverlayOrigin, toast } from '../../shared/utils.js';
+import { trackUnsavedItem } from '../../shared/unsaved-changes.js';
 import { bindCopyUrl } from '../../shared/copy-url.js';
-import { openComponentPreview } from '../component-preview-dialog.js';
+import { openOrCreateCanvasItem } from '../canvas-item-entry.js';
+import { createInitialPreviewItem } from '../component-preview-definitions.js';
+import { mountSharedSceneSettingsPanel } from '../shared-scene-settings-controller.js';
+import { SCENE_EXTRA_COMPONENTS } from '../../shared/scene-extra-components.js';
+import { hasInstalledAppearance } from '../../shared/scene-shared-appearance.js';
 import {
+  applyGiftWishAppearance,
   createGiftWishCard,
+  renderGiftWishCards,
   getGiftWishTextTemplate,
   getGiftWishTextRuns,
   DEFAULT_WISH_TEXT,
   DEFAULT_WISH_TEXT_COLORS,
 } from '../../shared/gift-wish-card.js';
+import { GIFT_WISH_RIBBON_FIELDS } from '../../shared/gift-wish-ribbon-appearance.js';
 import { createGiftWishFeed, requestGiftWish } from '../../shared/gift-wish-client.js';
 import { setGiftArtwork } from '../../shared/gift-image.js';
 import { createWishPicker } from './wish-picker.js';
@@ -29,6 +37,7 @@ export function createGiftWishes() {
   const stylePreview = createWishStylePreview(get('giftWishDraftPreview'));
   let importedStyle = null;
   let builtinStyle = 'card';
+  let appearance = {};
   let period = 'long';
   let snapshot = null;
   let revision = null;
@@ -129,9 +138,10 @@ export function createGiftWishes() {
       stylePreview.update(importedStyle, wish);
       return;
     }
-    const nextSignature = JSON.stringify(wish);
+    const styledWish = applyGiftWishAppearance(wish, appearance);
+    const nextSignature = JSON.stringify(styledWish);
     if (nextSignature === draftSignature) return;
-    get('giftWishDraftPreview').replaceChildren(createGiftWishCard(wish));
+    renderGiftWishCards(get('giftWishDraftPreview'), [styledWish]);
     draftSignature = nextSignature;
   }
 
@@ -152,8 +162,11 @@ export function createGiftWishes() {
     ]);
   }
 
+  const hasChanges = () => Boolean(savedForm) && readWishForm() !== savedForm;
+  trackUnsavedItem(get('giftWishForm'), '礼物许愿', hasChanges);
+
   async function confirmDiscard() {
-    if (!savedForm || readWishForm() === savedForm) return true;
+    if (!hasChanges()) return true;
     return showConfirmationDialog({
       variant: 'caution',
       title: '放弃未保存的许愿修改？',
@@ -191,10 +204,11 @@ export function createGiftWishes() {
     get('giftWishPick').disabled = true;
     get('giftWishTarget').value = wish.target;
     get('giftWishLabel').value = wish.label;
+    builtinStyle = wish.displayStyle || 'card';
     get('giftWishDisplayStyle')
       .querySelectorAll('input')
       .forEach((input) => {
-        input.checked = input.value === (wish.displayStyle || 'card');
+        input.checked = input.value === builtinStyle;
       });
     textEditor.setValue(getGiftWishTextTemplate(wish), getGiftWishTextRuns(wish));
     get('giftWishTextImageFormat').value = wish.textImageFormat || 'animated';
@@ -211,7 +225,8 @@ export function createGiftWishes() {
 
   function render() {
     if (!snapshot) return;
-    const items = snapshot.items.filter((wish) => wish.period === period);
+    const items = snapshot.items.filter((wish) => wish.period === period)
+      .map((wish) => applyGiftWishAppearance(wish, appearance));
     const status = [];
     if (snapshot.partial) status.push('礼物流水正在同步，进度可能尚未完整。');
     if (period === 'session' && snapshot.session) {
@@ -385,8 +400,29 @@ export function createGiftWishes() {
   const url = `${localOverlayOrigin(location)}/gift-wishes`;
   get('giftWishUrl').textContent = url;
   bindCopyUrl(get('giftWishUrl'), { onCopied: () => toast('许愿浏览器源地址已复制'), onError: fail });
-  get('giftWishPreview').addEventListener('click', () => openComponentPreview({ id: 'gift-wishes' }));
   selectPeriod(period);
+  const settingsPanel = mountSharedSceneSettingsPanel(get('giftWishSharedSettings'), 'gift-wishes', {
+    config: { displayStyle: 'ribbon' },
+    fieldKeys: ['period', 'showCompleted', 'limit', 'gap', ...Object.keys(GIFT_WISH_RIBBON_FIELDS)],
+    fieldDefaults: { limit: SCENE_EXTRA_COMPONENTS['gift-wishes'].fields.limit.max },
+    previewHint: '未设置显示条数时，独立浏览器源和新建的「跟随每条许愿」图层展示全部许愿。彩带外观适用于使用「流光彩带」的许愿。',
+    onChange(draft) {
+      appearance = draft;
+      render();
+    },
+  });
+  get('giftWishPreview').addEventListener('click', () => {
+    const fields = SCENE_EXTRA_COMPONENTS['gift-wishes'].fields;
+    void openOrCreateCanvasItem({
+      type: 'gift-wishes',
+      findItem: items => items.find(({ type, appearance }) => type === 'gift-wishes'
+        && appearance.config?.displayStyle === 'original' && !hasInstalledAppearance(appearance.config)),
+      createItem: (scene, component) => createInitialPreviewItem(component, scene, {
+        id: crypto.randomUUID(), name: fields.displayStyle.options.original,
+        config: { limit: fields.limit.max, ...settingsPanel.controller.getState().saved, displayStyle: 'original' },
+      }),
+    }).catch(fail);
+  });
   const unsubscribe = eventBus.on(Events.STATE_LOADED, ({ state }) => {
     if (!state?.gifts || state.gifts.viewRevision === revision) return;
     revision = state.gifts.viewRevision;
@@ -399,6 +435,7 @@ export function createGiftWishes() {
     feed.refresh();
   });
   window.addEventListener('pagehide', () => {
+    settingsPanel.dispose();
     textEditor.dispose();
     stylePreview.dispose();
     feed.stop();

@@ -14,6 +14,7 @@ export function createTextBoxPlayback(host) {
   let position = 0;
   let distance = 0;
   let hasContent = false;
+  let playbackActive = true;
   let disposed = false;
   const observer = new view.ResizeObserver(measure);
 
@@ -32,7 +33,7 @@ export function createTextBoxPlayback(host) {
   }
 
   function resume() {
-    if (!disposed && !document.hidden && mode !== 'none' && distance > 0 && frame === null) {
+    if (playbackActive && !disposed && !document.hidden && mode !== 'none' && distance > 0 && frame === null) {
       frame = view.requestAnimationFrame(tick);
     }
   }
@@ -64,6 +65,11 @@ export function createTextBoxPlayback(host) {
   document.addEventListener('visibilitychange', visibility);
 
   return {
+    setPlaybackActive(active) {
+      playbackActive = active;
+      if (active) resume();
+      else stop();
+    },
     update(input) {
       if (disposed) return;
       const config = normalizeTextBoxConfig(input);

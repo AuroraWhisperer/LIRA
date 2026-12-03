@@ -181,6 +181,7 @@ export const Events = {
   SONG_ADDED: 'song:added',
   SONG_REMOVED: 'song:removed',
   SONG_UPDATED: 'song:updated',
+  SONG_LIBRARY_CHANGED: 'song:library-changed',
 
   // 队列相关
   QUEUE_UPDATED: 'queue:updated',

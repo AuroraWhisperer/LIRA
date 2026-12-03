@@ -49,7 +49,6 @@ const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
 const START_PORT = 3000;
 const PORT_CLEANUP_TIMEOUT_MS = 7500;
 const PORT_CLEANUP_POLL_MS = 120;
-const MAX_BODY_BYTES = 16 * 1024 * 1024;
 const { createWorldClockTemperature } = require('./server/world-clock-temperature');
 
 function createServerRuntime(runtimeOptions = {}) {
@@ -352,7 +351,6 @@ function createServerRuntime(runtimeOptions = {}) {
     getWorldClock: () => worldClock,
     giftCards: giftRuntime.giftCards,
     getDynamicLottery: () => dynamicLottery,
-    maxBodyBytes: MAX_BODY_BYTES,
     defaultSettings: DEFAULT_SETTINGS,
     systemPaths: {
       rootDir: ROOT_DIR,

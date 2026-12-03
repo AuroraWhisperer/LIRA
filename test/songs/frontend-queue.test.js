@@ -67,15 +67,34 @@ test('queue opacity percentages survive snapshot and preset refresh without chan
 });
 
 test('queue theme controls retain legacy font and scroll units without rewriting the draft', async () => {
-  const { queueThemeControlValues } = await loadModuleExports(path.join(ROOT_DIR, 'public/js/admin/queue-theme-config.js'));
+  const { queueConfigFromSettings, queueThemeControlValues } = await loadModuleExports(path.join(ROOT_DIR, 'public/js/admin/queue-theme-config.js'));
   const settings = Object.freeze({ overlayQueueStyle: 'storybook', themeFontScale: '1.25',
     queueScrollSpeed: '125', storybookQueueFontSize: '42', storybookQueueScrollSpeed: '200' });
-  const controls = queueThemeControlValues(settings);
+  const controls = queueThemeControlValues(queueConfigFromSettings(settings));
   assert.equal(Number(controls.queueSongFontSize), 35);
   assert.equal(Number(controls.queueTitleFontSize), 38);
   assert.equal(Number(controls.identityQueueFontSize), 42);
   assert.equal(controls.queueScrollSpeed, '51');
   assert.equal(controls.identityQueueScrollSpeed, '100');
+});
+
+test('selecting the underlying native queue style replaces imported CSS', async t => {
+  const document = createParameterDocument();
+  const root = document.body;
+  root.getElementById = document.getElementById;
+  const classic = document.createElement('button');
+  classic.dataset.overlayStyle = 'classic';
+  root.querySelectorAll = selector => selector === '[data-overlay-style]' ? [classic] : [];
+  const [{ bindQueueTheme }, { createComponentConfigController }] = await loadModuleExports([
+    path.join(ROOT_DIR, 'public/js/admin/queue-theme-view.js'), path.join(ROOT_DIR, 'public/js/admin/component-config-controller.js'),
+  ], { document, window: {}, queueMicrotask });
+  const controller = createComponentConfigController({ initial: { overlayQueueStyle: 'classic', cssStyle: { id: 'imported' } } });
+  const binding = bindQueueTheme(root, controller);
+  t.after(() => binding.dispose());
+  assert.equal(classic.getAttribute('aria-pressed'), 'false');
+  classic.events.click();
+  assert.equal(controller.getState().draft.cssStyle, null);
+  assert.equal(classic.getAttribute('aria-pressed'), 'true');
 });
 
 test('queue theme controls collect persistable fields for the selected style', async () => {

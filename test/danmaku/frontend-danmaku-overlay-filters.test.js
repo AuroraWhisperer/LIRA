@@ -1,8 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
+const { loadModuleExports } = require('../helpers/frontend-modules');
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 const saved = (patch = {}) => ({ ok: true, blockedUsers: [], blockedKeywords: [], ...patch });
 
@@ -16,6 +15,7 @@ async function fixture() {
     textContent: '',
     disabled: false,
     hidden: false,
+    dataset: {},
     children: [],
     events: {},
     addEventListener(type, fn) {
@@ -41,7 +41,7 @@ async function fixture() {
   };
   let observe;
   const confirmations = [];
-  const context = vm.createContext({
+  const globals = {
     document: { getElementById: node, createElement: makeNode },
     window: {
       liraLicense: {
@@ -51,27 +51,23 @@ async function fixture() {
         getOverlayViewers: () => new Promise((resolve) => viewerReads.push(resolve)),
       },
     },
-  });
-  const source = fs.readFileSync(path.join(__dirname, '../../public/js/admin/danmaku-overlay-filters.js'), 'utf8');
-  const module = new vm.SourceTextModule(source, { context });
-  await module.link(
-    (specifier) => specifier.includes('confirmation-dialog')
-      ? new vm.SyntheticModule(['showConfirmationDialog'], function () {
-        this.setExport('showConfirmationDialog', options => new Promise(resolve => confirmations.push({ options, resolve })));
-      }, { context }) :
-      new vm.SyntheticModule(
-        ['observeServerOverlayUrl'],
-        function () {
-          this.setExport('observeServerOverlayUrl', (fn) => {
-            observe = fn;
-            fn('account-one');
-          });
-        },
-        { context },
-      ),
+  };
+  const jsDir = path.resolve(__dirname, '../../public/js');
+  const moduleFixtures = new Map([
+    [path.join(jsDir, 'shared/confirmation-dialog.js'), {
+      showConfirmationDialog: options => new Promise(resolve => confirmations.push({ options, resolve })),
+    }],
+    [path.join(jsDir, 'admin/server-overlay-url.js'), {
+      observeServerOverlayUrl(fn) {
+        observe = fn;
+        fn('account-one');
+      },
+    }],
+  ]);
+  const { initDanmakuOverlayFilters } = await loadModuleExports(
+    path.join(jsDir, 'admin/danmaku-overlay-filters.js'), globals, { moduleFixtures },
   );
-  await module.evaluate();
-  module.namespace.initDanmakuOverlayFilters();
+  initDanmakuOverlayFilters();
   const get = (id) => node(`danmaku${id}`);
   return {
     get,

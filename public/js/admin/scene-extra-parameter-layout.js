@@ -8,6 +8,7 @@ const PARAMETER_GROUPS = {
     ['appearance', '布局与配色', ['columns', 'theme', 'fontSize', 'showAvatar', 'accent']],
   ],
   'now-playing': [
+    ['preview', '编辑器预览', ['previewMode']],
     ['appearance', '唱片与布局', ['style', 'nowPlayingLayout', 'nowPlayingRecordSize', 'nowPlayingGap']],
     ['content', '显示内容', ['nowPlayingShowRecord', 'nowPlayingShowTitle', 'nowPlayingShowArtist']],
     ['text', '字体与颜色', ['nowPlayingFontFamily', 'nowPlayingTitleFontSize', 'nowPlayingArtistFontSize',
@@ -24,11 +25,13 @@ const PARAMETER_GROUPS = {
       'songBoardBackdropBlur', 'songBoardGlowIntensity', 'songBoardEnableGradient', 'songBoardGradientEnd']],
   ],
   blindbox: [
+    ['preview', '编辑器预览', ['previewMode']],
     ['style', '卡片样式', ['blindboxStyle']],
     ['content', '榜单与筛选', ['blindboxOverlayTitle', 'top', 'winnersOnly', 'heartBoxOnly',
       'blindboxCastleMultiplier', 'blindboxShowCastlesRemaining', 'blindboxCastlesRemaining', 'blindboxShowOpenedSinceCastle']],
     ['appearance', '外观设置', ['compact', 'noScroll', 'overlayFontFamily', 'overlayFontWeight', 'themeFontScale',
-      'themeBackground', 'themeOpacity', 'themeText', 'themePrimary', 'themeAccent']],
+      'themeBackground', 'themeOpacity', 'themeText', 'themePrimary', 'themeAccent', 'themeRadius', 'backdropBlur',
+      'glowIntensity', 'enableGradient', 'gradientEnd']],
   ],
   interactions: [
     ['content', '内容与参与', ['kind', 'interactionOverlayTitle', 'interactionOverlayHint', 'interactionRatingRules',

@@ -167,6 +167,7 @@ async function createStartupFixture({ confirm = async () => false, hash } = {}) 
     './component-preview-registry.js': { setComponentPreviewPreparation: noop, getComponentPreviews: () => [] },
     './authorized-account.js': { waitForAuthorizedAccountInitialization: async () => {} },
     './component-preview-canvas-controller.js': { prepareComponentPreviewCanvas: noop },
+    '../shared/unsaved-changes.js': { trackUnsavedChanges: noop },
     './component-style-client.js': { initComponentStyleLibraries: noop },
   };
   const entry = new vm.SourceTextModule(fs.readFileSync(path.join(ROOT_DIR, 'public/js/admin/app.js'), 'utf8'), {

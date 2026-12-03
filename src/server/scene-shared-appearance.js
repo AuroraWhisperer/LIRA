@@ -1,5 +1,6 @@
 'use strict';
 
+const { isDeepStrictEqual } = require('node:util');
 const { normalizeSceneConfig } = require('./scene-components');
 const { normalizeSceneExtraConfig } = require('./scene-extra-config');
 const { createComponentStyleLibrary } = require('./component-style-library');
@@ -66,7 +67,7 @@ function createSceneSharedAppearance(context) {
       return { mediaStyle: media, ...readGiftFrameStyleTrigger(settings, media.id) };
     }
     if (hasInstalledAppearance(config)) return {};
-    if (Object.hasOwn(SHARED_SCENE_SETTING_FIELDS, type)) return sceneAppearanceFromSettings(type, settings);
+    if (Object.hasOwn(SHARED_SCENE_SETTING_FIELDS, type)) return sceneAppearanceFromSettings(type, settings, { sparse: true });
     if (type === 'gift-frame') {
       const effects = GIFT_MOTION_EFFECTS.filter(effect => !config.style || config.style === 'follow' || config.style === effect.style);
       return Object.fromEntries(effects.flatMap(effect => giftMotionSettingKeys(effect).map(key => [key, settings[key]])));
@@ -83,12 +84,17 @@ function createSceneSharedAppearance(context) {
     if (defaults) return sharedControllerAppearance(type, config, defaults);
     if (LOCAL_TYPES.includes(type)) {
       const result = Object.fromEntries(settingsKeys(type).map(key => [key, settings[key]]));
+      if (type === 'songlist' && settings.songBoardCategory !== DEFAULT_SETTINGS.songBoardCategory) {
+        result.category = settings.songBoardCategory;
+      }
       if (type === 'songlist' && settings.songBoardSyncTheme !== 'false') {
         for (const [field, key] of Object.entries(SONG_BOARD_THEME_FIELDS)) result[field] = settings[key];
       }
       if (type === 'blindbox') {
         for (const [field, key] of Object.entries(BLINDBOX_KEYS)) result[field] = field === 'top' ? Number(settings[key]) : settings[key] === 'true';
       }
+      // Queue settings own this preference; only the editable component fields are accepted in patches.
+      if (type === 'songlist' || type === 'blindbox') result.overlayLowPowerMode = settings.overlayLowPowerMode;
       return result;
     }
     if (type === 'gift-feed') {
@@ -108,15 +114,26 @@ function createSceneSharedAppearance(context) {
     }
     return {};
   }
-  function patch(type, config, patch) {
+  function patch(type, config, patch, base) {
+    const current = read(type, config);
+    const mapped = !hasInstalledAppearance(config) && (type === 'songlist'
+      ? { category: 'songBoardCategory' } : SHARED_SCENE_SETTING_FIELDS[type]) || {};
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)
+      || !Object.keys(patch).length || Object.keys(patch).some(key => (!Object.hasOwn(current, key) && !Object.hasOwn(mapped, key))
+        || ['resourceStyle', 'cssStyle', 'mediaStyle', 'backgroundDefaults'].includes(key))) throw invalid();
+    if (base !== undefined) {
+      if (!base || typeof base !== 'object' || Array.isArray(base)
+        || Object.keys(base).some(key => !Object.hasOwn(patch, key))) throw invalid();
+      const stale = Object.entries(patch).some(([key, value]) =>
+        !isDeepStrictEqual(current[key], base[key]) && !isDeepStrictEqual(current[key], value));
+      if (stale) throw Object.assign(new Error('同一参数已在其他入口保存，请选择要保留的值。'), {
+        statusCode: 409, code: 'SCENE_APPEARANCE_CONFLICT', current,
+      });
+    }
     if (type === 'gift-frame' && config.mediaStyle?.giftCaption) {
       const trigger = patchGiftFrameStyleTrigger(context, config.mediaStyle.id, patch);
       return { ...read(type, config), ...trigger };
     }
-    const current = read(type, config);
-    if (!patch || typeof patch !== 'object' || Array.isArray(patch)
-      || !Object.keys(patch).length || Object.keys(patch).some(key => !Object.hasOwn(current, key)
-        || ['resourceStyle', 'cssStyle', 'mediaStyle', 'backgroundDefaults'].includes(key))) throw invalid();
     if (config.resourceStyle) {
       if (type === 'queue' && ['queueRequestRequesterColor', 'queueRequestSongColor'].some(key => Object.hasOwn(patch, key))) throw invalid();
       return sharedResourceAppearance(type,
@@ -157,8 +174,10 @@ function createSceneSharedAppearance(context) {
       const effect = GUARD_THANKS_EFFECTS.find(effect => effect.style === config.style);
       values = { [`${effect.prefix}TextMode`]: next.textMode };
     } else {
-      values = Object.fromEntries(Object.keys(patch).map(key => [type === 'blindbox' ? BLINDBOX_KEYS[key] || key : key,
+      const keys = type === 'blindbox' ? BLINDBOX_KEYS : mapped;
+      values = Object.fromEntries(Object.keys(patch).map(key => [keys[key] || key,
         key === ADVANCED_LYRIC_PRESETS_SETTING ? patch[key] : String(next[key])]));
+      if (Object.hasOwn(values, 'songBoardCategory')) values.songBoardCategory = values.songBoardCategory.trim();
       if (type === 'lyrics' && Object.hasOwn(patch, 'desktopLyricKaraokeMode')) values.desktopLyricKaraokeEnabled = String(next.desktopLyricKaraokeMode !== 'off');
     }
     const normalized = normalizeSettingsPatch(values, context.settings.defaults || DEFAULT_SETTINGS);

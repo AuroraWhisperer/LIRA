@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { useSharedBrowser } = require('../helpers/shared-browser');
 const { startComponentPreviewServer } = require('../helpers/component-preview-server');
+const { readAdminFragmentHtml } = require('../helpers/admin-html');
 
 const openBrowser = useSharedBrowser();
 
@@ -27,6 +28,39 @@ async function mountRenderer(t) {
   });
   return page;
 }
+
+test('both desktop widgets stay editable when a saved source selects text only', async t => {
+  const page = await mountRenderer(t);
+  const { NOW_PLAYING_DEFAULTS } = require('../../public/js/shared/now-playing-appearance.js');
+  const saved = { ...NOW_PLAYING_DEFAULTS, nowPlayingPart: 'text', nowPlayingRecordSize: 92 };
+  const patches = [];
+  await page.route('**/api/now-playing/config', route => {
+    if (route.request().method() === 'POST') {
+      const { patch } = route.request().postDataJSON();
+      patches.push(patch);
+      Object.assign(saved, patch);
+    }
+    return route.fulfill({ json: { ok: true, data: saved } });
+  });
+  await page.evaluate(async html => {
+    document.body.insertAdjacentHTML('beforeend', html);
+    document.getElementById('nowPlayingPage').hidden = false;
+    window.liraLicense = { getState: async () => ({ state: 'authorized', streamer: { accountName: 'preview' } }) };
+    (await import('/js/admin/now-playing.js')).initNowPlaying();
+  }, readAdminFragmentHtml('pages/admin/live-components/now-playing.html'));
+  const size = page.locator('[data-component-parameter="nowPlayingRecordSize"]');
+  await page.waitForFunction(() => document.querySelector('[data-component-parameter="nowPlayingRecordSize"]').value === '92');
+  await size.fill('136');
+  await size.press('Tab');
+  const title = page.locator('[data-component-parameter="nowPlayingShowTitle"]');
+  const confirmed = page.waitForResponse(response => response.url().endsWith('/api/now-playing/config')
+    && response.request().method() === 'POST' && response.request().postDataJSON()?.patch?.nowPlayingShowTitle === false);
+  await title.uncheck();
+  assert.equal((await confirmed).status(), 200);
+  assert.equal(saved.nowPlayingRecordSize, 136);
+  assert.equal(saved.nowPlayingShowTitle, false);
+  assert.equal(patches.some(patch => Object.hasOwn(patch, 'nowPlayingPart')), false);
+});
 
 test('record follows playback without lyrics, preserves its paused angle and renders metadata literally', async t => {
   const page = await mountRenderer(t);

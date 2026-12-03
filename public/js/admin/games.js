@@ -6,6 +6,7 @@ import { bindCopyUrl } from '../shared/copy-url.js';
 import { createInteractionClient } from '../shared/interaction-client.js';
 import { initWheelAdmin } from './games-wheel.js';
 import { createDrawAdmin } from './games-draw-admin.js';
+import { mountSharedSceneSettingsPanel } from './shared-scene-settings-controller.js';
 
 let initialized = false;
 let interactionCollecting = null;
@@ -106,6 +107,14 @@ export function initGames(initialState) {
     }
   });
   const wheelRefresh = initWheelAdmin();
+  const appearancePanels = Array.from(document.querySelectorAll('[data-games-appearance]'), host => {
+    const type = host.dataset.gamesAppearance;
+    // The desktop page edits all three games, including the drawing game's chat.
+    return mountSharedSceneSettingsPanel(host, type, type === 'games' ? {
+      config: { game: 'draw-guess' }, fieldKeys: ['showTitle', 'showDanmaku', 'opacity'],
+      previewHint: '三个游戏共用标题和不透明度，弹幕开关只影响你画我猜。',
+    } : { previewHint: '文字、结果和不透明度同步到转盘浏览器源。' });
+  });
   const interactions = createInteractionClient({
     onState(state) {
       const collecting = state.session?.phase === 'collecting';
@@ -135,6 +144,7 @@ export function initGames(initialState) {
     offReconnect();
     offState();
     drawAdmin.dispose();
+    appearancePanels.forEach(panel => panel.dispose());
     interactions.dispose();
     offInteractions?.();
     window.removeEventListener('app:interaction-update', receiveInteraction);

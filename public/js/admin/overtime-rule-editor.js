@@ -12,6 +12,7 @@ export function createOvertimeRuleEditor(root, markDirty, dependencies = {}) {
   const documentRef = dependencies.document || root.ownerDocument || globalThis.document;
   let ruleControlSequence = 0;
   let limits = null;
+  let savedRules = '[]';
 
   const effectEditor = createOvertimeRuleEffectEditor({
     createHelp,
@@ -47,13 +48,20 @@ export function createOvertimeRuleEditor(root, markDirty, dependencies = {}) {
     return limits;
   }
 
+  function ruleSignature() {
+    try { return JSON.stringify(readRules(root, getLimits())); }
+    catch { return null; } // An incomplete rule is still an edit.
+  }
+
   function renderRules(rules) {
     root.replaceChildren();
     if (!rules.length) {
+      savedRules = '[]';
       root.append(createMessage('overtime-rule-empty', '还没有规则。添加礼物后设置固定时间或时间盲盒。'));
       return;
     }
     rules.forEach((rule, index) => root.append(createRuleRow(rule, index, rules.length)));
+    savedRules = ruleSignature();
   }
 
   function createRule(gift) {
@@ -346,6 +354,7 @@ export function createOvertimeRuleEditor(root, markDirty, dependencies = {}) {
       return target;
     },
     readRules: () => readRules(root, getLimits()),
+    hasChanges: () => savedRules === null || ruleSignature() !== savedRules,
     renderRules,
     createRule,
     setLimits,

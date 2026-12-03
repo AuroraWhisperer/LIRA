@@ -582,6 +582,30 @@ test('opening retains related settings received during a refresh or while local 
   assert.equal(dom.document.getElementById('openingCharacterName').textContent, '新人物图.png');
 });
 
+test('the opening editor follows the saved active style and edits that style after a settings refresh', async () => {
+  const dom = createDom();
+  const classic = savedConfig({ style: 'classic', volume: 0.25 });
+  const pixel = savedConfig({ style: 'pixel-cassette', volume: 0.7 });
+  let active = classic;
+  const writes = [];
+  const module = await loadModuleExports(entry('admin', 'start-animation.js'), dom.globals(async (_url, options = {}) => {
+    if (options.method === 'POST') { writes.push(JSON.parse(options.body)); return { ok: true }; }
+    return reply({ ...active, styles: { classic, 'pixel-cassette': pixel } });
+  }));
+  module.initStartAnimation();
+  await flush();
+  active = pixel;
+  await dom.window.dispatch('app:settings-state', { detail: { openingStyle: active.style } });
+  await flush();
+  const volume = dom.document.getElementById('openingAudioVolume');
+  assert.equal(dom.document.getElementById('openingStyle').value, pixel.style);
+  assert.equal(volume.value, '70');
+  volume.value = '80';
+  await dom.document.getElementById('openingAnimationForm').dispatch('input', { target: volume });
+  await dom.tick(220);
+  assert.deepEqual(writes, [{ openingPixelAudioVolume: '0.8' }]);
+});
+
 test('opening focus refresh preserves newer edits and permits restoring a value changed in the canvas', async () => {
   const dom = createDom();
   const writes = [];

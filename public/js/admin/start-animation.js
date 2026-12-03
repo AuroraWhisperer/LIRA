@@ -10,6 +10,7 @@ import { mountBunnyOpeningSettings } from './bunny-opening-settings.js';
 import { requestOpeningSettings } from './opening-settings-api.js';
 import { refreshOnPanelReturn } from './panel-visibility.js';
 import { stateService } from './state.js';
+import { draftSaveDecision, trackUnsavedItem } from '../shared/unsaved-changes.js';
 import {
   OPENING_DEFAULTS,
   OPENING_STYLE_SETTING_KEYS,
@@ -130,6 +131,8 @@ function initStartAnimation() {
   let activeStyle = 'classic';
   let styleConfigs = {};
   let pendingSettings = {};
+  trackUnsavedItem(form, '开播动画设置', () => hydrated && (saveInFlight ||
+    Object.entries(pendingSettings).some(([key, value]) => value !== savedSettings[key])));
   let receivedSettingsSignature = openingSettingsSignature(stateService.getAppState()?.settings);
   let settingsRefreshPending = false;
   let picker;
@@ -205,6 +208,8 @@ function initStartAnimation() {
     setSaveState('saving');
     try {
       while (saveQueued) {
+        const decision = draftSaveDecision(root);
+        if (decision && !await decision) return false;
         saveQueued = false;
         const submitted = Object.fromEntries(Object.entries(pendingSettings)
           .filter(([key, value]) => value !== savedSettings[key]));
@@ -265,6 +270,15 @@ function initStartAnimation() {
     }
   };
 
+  function applySavedConfig(config) {
+    activeStyle = Object.hasOwn(OPENING_STYLE_SETTING_KEYS, config.style) ? config.style : 'classic';
+    styleConfigs = config.styles || { classic: config,
+      'pixel-cassette': { ...OPENING_DEFAULTS, style: 'pixel-cassette' } };
+    setFormConfig(root, { ...config, ...styleConfigs[activeStyle], style: activeStyle });
+    updateMediaConfig(config);
+    savedSettings = openingSettingsPayload(readStartAnimationConfig(root));
+  }
+
   const loadSavedConfig = async () => {
     if (loading || hydrated) return;
     loading = true;
@@ -276,12 +290,7 @@ function initStartAnimation() {
       });
       const payload = await readApiResponse(response, '开播配置读取失败');
       if (!payload.data) throw new Error('开播配置读取失败');
-      activeStyle = Object.hasOwn(OPENING_STYLE_SETTING_KEYS, payload.data.style) ? payload.data.style : 'classic';
-      styleConfigs = payload.data.styles || { classic: payload.data,
-        'pixel-cassette': { ...OPENING_DEFAULTS, style: 'pixel-cassette' } };
-      setFormConfig(root, { ...payload.data, ...styleConfigs[activeStyle], style: activeStyle });
-      updateMediaConfig(payload.data);
-      savedSettings = openingSettingsPayload(readStartAnimationConfig(root));
+      applySavedConfig(payload.data);
       hydrated = true;
     } catch {
       if (configStatus) configStatus.textContent = '开播配置读取失败，请重新读取后再编辑。';
@@ -317,10 +326,7 @@ function initStartAnimation() {
       if (!payload.data) throw new Error('开播设置同步失败');
       if (saveInFlight || Object.keys(pendingSettings).length
         || before !== JSON.stringify(readStartAnimationConfig(root))) return;
-      styleConfigs = payload.data.styles;
-      setFormConfig(root, { ...payload.data, ...styleConfigs[activeStyle], style: activeStyle });
-      updateMediaConfig(payload.data);
-      savedSettings = openingSettingsPayload(readStartAnimationConfig(root));
+      applySavedConfig(payload.data);
       render();
     } catch { toast('开播设置同步失败，已保留当前输入，请重新切回页面重试。'); }
     finally {

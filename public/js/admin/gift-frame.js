@@ -7,6 +7,7 @@ import { sceneExtraPreviewData } from './scene-extra-preview-data.js';
 import { requestComponentStyles } from './component-style-api.js';
 import { createAutosave } from './settings-autosave.js';
 import { renderSaveStatus } from '../shared/save-status.js';
+import { trackUnsavedItem } from '../shared/unsaved-changes.js';
 
 const MISSING_STYLE_MESSAGE = '请先在本页最下方「＋ 添加样式」导入林间花信样式包。';
 const WOODLAND_PACKAGE = 'lira.woodland-gift-frame';
@@ -61,6 +62,8 @@ export function initGiftFrame() {
   root.addEventListener('change', markDraft);
 
   for (const effect of EFFECTS) {
+    trackUnsavedItem(document.getElementById(effect.ids.save), `礼物特效 · ${effect.label}`,
+      () => draftFields.has(effect.enabledKey) || draftFields.has(effect.thresholdKey));
     autosaves.set(effect.enabledKey, createAutosave({ root,
       canSave: () => !savingFields.has(effect.enabledKey)
         && [effect.enabledKey, effect.thresholdKey].some(key => draftFields.has(key))

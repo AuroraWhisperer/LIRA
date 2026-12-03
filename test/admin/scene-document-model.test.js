@@ -356,6 +356,38 @@ test('template size cap counts UTF-8 bytes and config normalization remains serv
   assert.throws(() => exportSceneTemplate(document));
 });
 
+test('only text-box body text admits a bearer noun phrase in a scene template', async () => {
+  const [, { validateSceneDocument }] = await modules;
+  const { createTextBoxDefaults } = require('../../public/js/shared/text-box-config.js');
+  const document = fixture();
+  const item = document.items[2];
+  const prose = 'The bearer of good news has arrived.';
+  item.type = 'text-box';
+  item.appearance.config = { ...createTextBoxDefaults(), nodes: [{ type: 'text', text: prose }] };
+  assert.equal(validateSceneDocument(document).items[2].appearance.config.nodes[0].text, prose);
+  item.appearance.config.nodes = [{ type: 'text', text: 'Bearer of', bold: true }, { type: 'text', text: '\nLight' }];
+  assert.equal(validateSceneDocument(document).items[2].appearance.config.nodes.map(node => node.text).join(''), 'Bearer of\nLight');
+  for (const sentence of ['The bearer carries the light', 'Bearer in the Sky', 'The bearer smiled...',
+    'The bearer re-entered.', 'The flag\nbearer re-entered.', 'Bearer and\nKeeper of Light', 'Bearer xyz\nOrdinary explanation']) {
+    item.appearance.config.nodes = [{ type: 'text', text: sentence }];
+    assert.equal(validateSceneDocument(document).items[2].appearance.config.nodes[0].text, sentence);
+  }
+  item.appearance.config.nodes = [{ type: 'text', text: 'Authorization: ' }, { type: 'text', text: 'Bearer xyz', bold: true }];
+  assert.throws(() => validateSceneDocument(document));
+  const { createOverlayToken } = require('../../src/server/access-policy');
+  const { randomBytes } = require('node:crypto');
+  for (const token of [createOverlayToken('fixture', 'clock'), randomBytes(16).toString('base64url')]) {
+    item.appearance.config.nodes = [{ type: 'text', text: `Bearer ${token}` }];
+    assert.throws(() => validateSceneDocument(document));
+  }
+  item.appearance.config.nodes = [{ type: 'text', text: prose }];
+  item.name = prose;
+  assert.throws(() => validateSceneDocument(document));
+  item.name = '文本框';
+  item.type = 'overtime';
+  assert.throws(() => validateSceneDocument(document));
+});
+
 test('template import regenerates identities and requires explicit font, media and logical-source bindings', async () => {
   const [, { exportSceneTemplate, importSceneTemplate }] = await modules;
   const document = fixture();

@@ -2,7 +2,7 @@ import { toast } from '../../shared/utils.js';
 import { html } from './view.js';
 import { exportForm } from './forms.js';
 
-export function createFanTransferUi({ request, openForm, beginIntent, onProfile, onReset }) {
+export function createFanTransferUi({ request, openForm, beginIntent, onProfile, onUnsuppressed, onReset }) {
   async function mergeDraft(patch, targetId) {
     const isCurrent = beginIntent();
     const input = { id: patch.id, revision: patch.revision, targetId, patch };
@@ -125,7 +125,7 @@ export function createFanTransferUi({ request, openForm, beginIntent, onProfile,
       },
       async (payload) => {
         await request('unsuppress', payload);
-        await onReset();
+        await onUnsuppressed();
         toast('已解除屏蔽。');
       },
     );

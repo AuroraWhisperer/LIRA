@@ -3,10 +3,12 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { EventEmitter } = require('node:events');
+const fs = require('node:fs');
+const vm = require('node:vm');
 const { pathToFileURL } = require('node:url');
 const { registerScreenColorPicker } = require('../../src/electron/screen-color-picker');
 
-function fixture(t, capture) {
+function fixture(t, capture, rgbAt = () => [0x12, 0x34, 0x56]) {
   const handlers = new Map();
   const ipcMain = Object.assign(new EventEmitter(), {
     handle: (name, handler) => handlers.set(name, handler), removeHandler: name => handlers.delete(name),
@@ -14,7 +16,7 @@ function fixture(t, capture) {
   const sender = Object.assign(new EventEmitter(), { mainFrame: { url: 'http://127.0.0.1:1234/admin' } });
   const owner = { webContents: sender, isDestroyed: () => false, focus() {} };
   const displays = [
-    { id: 1, bounds: { x: 0, y: 0, width: 1000, height: 800 }, size: { width: 1000, height: 800 }, scaleFactor: 1 },
+    { id: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, size: { width: 1920, height: 1080 }, scaleFactor: 1 },
     { id: 2, bounds: { x: -800, y: -100, width: 800, height: 600 }, size: { width: 800, height: 600 }, scaleFactor: 1.5 },
   ];
   const screen = Object.assign(new EventEmitter(), {
@@ -25,7 +27,11 @@ function fixture(t, capture) {
   const sources = displays.map(display => ({ display_id: String(display.id), thumbnail: {
     isEmpty: () => false, toDataURL: () => 'data:image/png;base64,test',
     getSize: () => ({ width: display.size.width * display.scaleFactor, height: display.size.height * display.scaleFactor }),
-    crop: rect => { crops.push({ id: display.id, rect }); return { toBitmap: () => Buffer.from([0x56, 0x34, 0x12, 255]) }; },
+    crop(rect) {
+      crops.push({ id: display.id, rect });
+      const [r, g, b] = rgbAt(rect.x, rect.y);
+      return { toBitmap: () => Buffer.from([b, g, r, 255]) };
+    },
   } })).reverse();
   class Window extends EventEmitter {
     constructor(options) {
@@ -93,6 +99,54 @@ test('screen picker maps display IDs and scaled coordinates and cleans all windo
   assert.ok(f.windows.every(window => window.destroyed));
   assert.equal(f.sender.listenerCount('did-start-navigation'), 0);
   assert.equal(f.screen.listenerCount('display-removed'), 0);
+});
+
+test('picker preview and confirmed crop hit the same single-pixel stripes at desktop and fractional coordinates', async t => {
+  const stripes = [[0, 0, 255], [255, 0, 0], [0, 255, 0]];
+  const rgbAt = x => stripes[x - 122] || [0, 0, 0];
+  for (const [display, innerWidth, innerHeight, clientX, clientY, x, y, hex] of [
+    [0, 1920, 1080, 122, 100, 122, 100, '#0000FF'],
+    [0, 1920, 1080, 123, 100, 123, 100, '#FF0000'],
+    [0, 1920, 1080, 124, 100, 124, 100, '#00FF00'],
+    [1, 640, 480, 65.75, 100.75, 123, 188, '#FF0000'],
+  ]) {
+    const f = fixture(t, undefined, rgbAt);
+    const result = f.invoke('pick-screen-color');
+    await settle();
+    const window = f.windows[display];
+    const { width, height } = f.sources.find(source => source.display_id === String(display + 1)).thumbnail.getSize();
+    const ipcRenderer = new EventEmitter();
+    const sender = window.webContents;
+    ipcRenderer.send = (channel, value) => f.ipcMain.emit(channel, { sender, senderFrame: sender.mainFrame }, value);
+    const document = new EventEmitter();
+    document.addEventListener = document.on;
+    let zoomCenter;
+    const elements = {
+      screen: { getContext: () => ({ drawImage() {}, getImageData: (x, y) => ({ data: [...rgbAt(x, y), 255] }) }) },
+      sample: { classList: { add() {} }, style: {}, offsetWidth: 110, offsetHeight: 120 },
+      zoom: { getContext: () => ({ fillRect() {}, strokeRect() {}, drawImage(_canvas, left, top, w, h) {
+        zoomCenter = [left + (w - 1) / 2, top + (h - 1) / 2];
+      } }) },
+      hex: {},
+    };
+    document.getElementById = id => elements[id];
+    vm.runInNewContext(fs.readFileSync(window.options.webPreferences.preload, 'utf8'), {
+      require: () => ({ ipcRenderer }), document, window: document, innerWidth, innerHeight,
+      Image: class { naturalWidth = width; naturalHeight = height; async decode() {} },
+    });
+    document.emit('DOMContentLoaded');
+    ipcRenderer.emit('screen-color-picker:image', {}, 'data:image/png;base64,test');
+    await settle();
+    const point = { pointerId: 1, button: 0, clientX, clientY,
+      screenX: window.bounds.x + clientX, screenY: window.bounds.y + clientY };
+    document.emit('pointermove', point);
+    assert.deepEqual(zoomCenter, [x, y]);
+    assert.equal(elements.hex.textContent, hex);
+    document.emit('pointerup', point);
+    document.emit('click', { ...point, clientX: Math.floor(clientX), clientY: Math.floor(clientY) });
+    assert.deepEqual(await result, { ok: true, sRGBHex: hex.toLowerCase() });
+    assert.deepEqual(f.crops[0].rect, { x, y, width: 1, height: 1 });
+  }
 });
 
 test('cancel during capture prevents late windows from opening', async t => {

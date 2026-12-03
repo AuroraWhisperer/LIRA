@@ -41,7 +41,7 @@ export function createOvertimeAppearance({ initial = {}, onSavedState }) {
       ? componentSaveMessage(state)
       : '';
   });
-  bindComponentAutosave(controller, { root: save.closest('section'), saveButton: save,
+  bindComponentAutosave(controller, { root: save.closest('section'), draftLabel: '加班机画面', saveButton: save,
     discardButton: discard, status: saveState });
   function receive(state, { allowRevisionReset = false } = {}) {
     if (!state) return;

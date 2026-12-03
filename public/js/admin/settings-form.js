@@ -4,6 +4,7 @@ import { eventBus, Events } from '../shared/event-bus.js';
 import { renderSongCooldownControls, renderSongCooldownValidity } from './song-cooldown-settings.js';
 import { createAutosave } from './settings-autosave.js';
 import { renderSaveStatus } from '../shared/save-status.js';
+import { trackUnsavedChanges, trackUnsavedItem } from '../shared/unsaved-changes.js';
 
 export function createSettingsForm({
   documentRef,
@@ -76,6 +77,14 @@ export function createSettingsForm({
     blacklistEditor?.init();
     userBlacklistEditor?.init();
     const roomInput = documentRef.getElementById('roomId');
+    const differsFromSaved = field => {
+      if (field.dataset.dirty !== 'true') return false;
+      const saved = getState()?.getAppState?.()?.settings?.[field.id];
+      if (field.validity?.badInput) return true;
+      if (field.dataset.emptyUnlimited === 'true' && !field.value && Number(saved) === 0) return false;
+      return field.value !== String(saved ?? '');
+    };
+    trackUnsavedItem(roomInput, '直播间号', () => differsFromSaved(roomInput));
     roomInput.addEventListener('input', () => {
       roomInput.dataset.preserveDirty = 'true';
       roomInput.dataset.dirty = 'true';
@@ -90,6 +99,15 @@ export function createSettingsForm({
       await reloadState();
     });
     const songRequestForm = documentRef.getElementById('songRequestSettingsForm');
+    const blacklistLabels = { songRequestBlacklist: '屏蔽词', songRequestUserBlacklist: '用户黑名单' };
+    trackUnsavedChanges(songRequestForm, () => [...songRequestForm.querySelectorAll('[id][data-dirty="true"]')]
+      .filter(differsFromSaved)
+      .map(field => {
+        const label = field.labels?.[0];
+        const name = blacklistLabels[field.id] || field.getAttribute('aria-label')
+          || label?.firstChild?.textContent.trim() || label?.querySelector('span')?.firstChild?.textContent.trim();
+        return name ? `点歌规则 · ${name}` : '点歌规则';
+      }));
     const requestSaveButton = documentRef.getElementById('songRequestSettingsSave');
     const requestSaveState = documentRef.getElementById('songRequestSettingsSaveState');
     let requestDirty = false;
@@ -187,6 +205,7 @@ export function createSettingsForm({
     });
     const sprintForm = documentRef.getElementById('giftSprintForm');
     const sprintTarget = documentRef.getElementById('giftSprintTargetRmb');
+    trackUnsavedItem(sprintTarget, '礼物冲刺目标', () => differsFromSaved(sprintTarget));
     const sprintSave = sprintForm.querySelector('button[type="submit"]');
     const sprintStatus = documentRef.getElementById('giftSprintSaveState');
     sprintTarget.dataset.preserveDirty = 'true';

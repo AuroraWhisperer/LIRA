@@ -406,6 +406,12 @@ test('canvas activity wakes desktop consumers on attach and detach without closi
   const update = (await batch).updates[0];
   assert.equal(update.attached, false);
   assert.equal(update.closed, false, 'drafts and the reusable editor link remain available');
+  const newAttachmentId = randomUUID();
+  sessions.browser({ id: canvas.id, action: 'attach', attachmentId: newAttachmentId, previousAttachmentId: attachmentId }, canvas.token);
+  const resumed = sessions.exchangeBatch({ entries: [{ ...entry, knownAttached: false }], waitMs: 20000 });
+  assert.equal(resumed.updates[0].attached, true, 'an attach between desktop polls is delivered without waiting for a timeout');
+  sessions.browser({ id: canvas.id, action: 'detach', attachmentId: newAttachmentId }, canvas.token);
+  assert.equal(sessions.exchange({ ...entry, knownAttached: true, waitMs: 20000 }).attached, false);
 });
 
 test('canvas preset relay only selects desktop-listed presets and isolates their recovery keys', () => {
@@ -814,6 +820,24 @@ test('only the attached overtime editor can queue time operations and retries ru
   assert.equal(sessions.exchange({ id: overtime.id, ack: accepted.sequence, incremental: true }).commands.length, 0);
   sessions.revoke(overtime.id);
   assert.throws(() => sessions.browser(command, overtime.token), { statusCode: 410 });
+});
+
+test('a temporary library read failure lets an attached song board retry the same revision', async t => {
+  let unavailable = true;
+  const fixture = await startComponentPreviewServer({ extraContext: { songs: { list() {
+    if (unavailable) throw new Error('synthetic database busy');
+    return [];
+  } } } });
+  t.after(fixture.close);
+  const { data: session } = await fixture.post({ action: 'open', component: 'canvas', state: state() });
+  const attachmentId = randomUUID();
+  await fixture.post({ action: 'attach', id: session.id, attachmentId, previousAttachmentId: null }, session.token);
+  const read = () => fixture.post({ action: 'songlist', id: session.id, attachmentId }, session.token, { Origin: fixture.origin });
+  const failure = await read();
+  assert.equal(failure.status, 503);
+  assert.doesNotMatch(failure.error, /synthetic database busy/);
+  unavailable = false;
+  assert.deepEqual((await read()).data, []);
 });
 
 test('browser preview never receives admin authority or bypasses Host/Origin protection', async (t) => {

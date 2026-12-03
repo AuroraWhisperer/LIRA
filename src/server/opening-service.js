@@ -22,6 +22,22 @@ const MAX_TEXT_LENGTHS = Object.freeze({
 });
 
 const BUNNY_SLOTS = { logo: 'openingBunnyLogo', pet: 'openingBunnyPet' };
+const mediaOrdersByStore = new WeakMap();
+
+function mediaSlotOrder({ settings }, { settingPrefix }) {
+  // Each HTTP request has a fresh context, but both editors use the same settings writer.
+  let slots = mediaOrdersByStore.get(settings.setMany);
+  if (!slots) {
+    slots = new Map();
+    mediaOrdersByStore.set(settings.setMany, slots);
+  }
+  if (!slots.has(settingPrefix)) slots.set(settingPrefix, { issued: 0, committed: 0 });
+  return slots.get(settingPrefix);
+}
+
+function beginOpeningMediaUpload(context, slot) {
+  return ++mediaSlotOrder(context, slot).issued;
+}
 
 function resolveOpeningMediaSlot(kind, style = DEFAULT_OPENING_STYLE, slot = null) {
   const normalizedStyle = normalizeOpeningStyle(style);
@@ -38,7 +54,9 @@ function resolveOpeningMediaSlot(kind, style = DEFAULT_OPENING_STYLE, slot = nul
   return { kind, settingPrefix: normalizedStyle === 'pixel-cassette' ? 'openingPixelCharacter' : 'openingCharacter' };
 }
 
-function saveOpeningMedia(context, slot, upload) {
+function saveOpeningMedia(context, slot, upload, revision = beginOpeningMediaUpload(context, slot)) {
+  const order = mediaSlotOrder(context, slot);
+  if (revision < order.committed) return null;
   pruneUploadedMedia(context);
   const { settings, system, broadcastSnapshot } = context;
   const fileName = saveOpeningMediaFile(system.dataDir, slot.kind, upload);
@@ -53,6 +71,7 @@ function saveOpeningMedia(context, slot, upload) {
     catch (cleanupError) { console.warn('[Opening] Upload rollback failed:', cleanupError.code || 'UNKNOWN'); }
     throw error;
   }
+  order.committed = revision;
   broadcastSnapshot('settings');
   return getOpeningConfig({ settings, system });
 }
@@ -68,6 +87,8 @@ function clearOpeningMedia(context, slot) {
     values[slot.settingPrefix] = settings.defaults[slot.settingPrefix];
   }
   settings.setMany(values);
+  const order = mediaSlotOrder(context, slot);
+  order.committed = ++order.issued;
   broadcastSnapshot('settings');
   return getOpeningConfig({ settings, system });
 }
@@ -161,6 +182,7 @@ function parseBoolean(value, fallback) {
 module.exports = {
   getOpeningConfig,
   resolveOpeningMediaSlot,
+  beginOpeningMediaUpload,
   saveOpeningMedia,
   clearOpeningMedia,
   updateOpeningStyleSettings,

@@ -5,6 +5,7 @@ const { normalizeClockStyleOptions } = require('./clock-contract');
 const { NOW_PLAYING_FIELDS } = require('../../public/js/shared/now-playing-appearance.js');
 const { BUNNY_OPENING_FIELDS } = require('../../public/js/shared/opening-appearance.js');
 const { LYRIC_VISUAL_DEFAULTS } = require('../../public/js/shared/advanced-lyric-appearance.js');
+const { SHARED_SCENE_SETTING_FIELDS } = require('../../public/js/shared/scene-shared-appearance.js');
 
 // Page capabilities select fields, never a whole runtime object or settings prefix.
 const SETTING_KEYS = {
@@ -29,7 +30,7 @@ const SETTING_KEYS = {
   songlist: `backdropBlur enableGradient glowIntensity gradientEnd
     themeAccent themeBackground themeOpacity themePrimary themeRadius themeText
     overlayFontFamily overlayFontWeight overlayLowPowerMode overlayRequesterColor overlaySongColor overlayTitle
-    scrollSeconds songBoardBackdropBlur songBoardEnableGradient songBoardFontFamily songBoardFontSize
+    scrollSeconds songBoardBackdropBlur songBoardCategory songBoardEnableGradient songBoardFontFamily songBoardFontSize
     songBoardFontWeight songBoardGlowIntensity songBoardGradientEnd songBoardSongColor songBoardSongFontSize
     songBoardSortMode songBoardSyncTheme songBoardThemeAccent songBoardThemeBackground songBoardThemeOpacity
     songBoardThemePrimary songBoardThemeRadius songBoardThemeText songBoardTitle songBoardTitleFontSize`,
@@ -57,10 +58,10 @@ const SETTING_KEYS = {
     interactionBackgroundColor interactionBackgroundOpacity interactionOverallOpacity interactionBarColor interactionTrackColor
     interactionFontSize interactionCornerRadius interactionShowStatus interactionShowParticipants`,
   overtime: '',
-  games: '',
-  wheel: '',
+  games: Object.values(SHARED_SCENE_SETTING_FIELDS.games).join(' '),
+  wheel: Object.values(SHARED_SCENE_SETTING_FIELDS.wheel).join(' '),
   'gift-feed': '',
-  'gift-wishes': '',
+  'gift-wishes': Object.values(SHARED_SCENE_SETTING_FIELDS['gift-wishes']).join(' '),
   'heart-box-collection': 'heartBoxCollectionShowRewards heartBoxCollectionBackgroundStyle',
   'gift-sprint': '',
   'gift-export': '',
@@ -182,6 +183,7 @@ const RESPONSE_SCHEMAS = {
   'gift-wishes': {
     '/api/gifts/wishes': {
       ...fields('viewRevision asOf day partial'),
+      settings: SETTING_SCHEMAS['gift-wishes'],
       session: fields('state stale startedAt endedAt'),
       items: [
         {
@@ -332,7 +334,7 @@ function projectRoomGuard(roomGuard) {
 function getOverlayStateFields(scope) {
   if (!Object.hasOwn(STATE_SCHEMAS, scope)) return [];
   // Legacy game contexts may still provide this field without a full runtime snapshot.
-  if (scope === 'games') return ['games'];
+  if (scope === 'games') return ['games', 'settings'];
   return [
     ...Object.keys(STATE_SCHEMAS[scope]),
     ...(ROOM_GUARD_SCOPES.has(scope) ? ['roomGuard'] : []),

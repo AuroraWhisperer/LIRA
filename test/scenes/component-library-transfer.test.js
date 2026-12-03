@@ -60,6 +60,30 @@ async function fixture(t, withContents = true) {
   return { dataDir, server, library, store, transfer, pack, web, document };
 }
 
+test('a published poll backs up and restores the complete title and hint at their grapheme limits', async t => {
+  const source = await fixture(t, false);
+  const scenes = source.server.service;
+  const { document, revision } = scenes.create({ title: '投票', canvas: { width: 800, height: 600 } });
+  document.items.push(item('interactions', {}));
+  const saved = scenes.save({ id: document.id, document, expectedRevision: revision });
+  scenes.publishCanvas({ id: document.id, expectedRevision: saved.revision, expectedPublishedVersion: 0 });
+  const hint = '提'.repeat(79) + '👍🏻';
+  for (const title of ['票'.repeat(59) + '👍', '票'.repeat(59) + '👍🏻']) {
+    const settings = await fetch(`${source.server.origin}/api/settings`, { method: 'POST',
+      headers: { Authorization: `Bearer ${source.server.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ interactionOverlayTitle: title, interactionOverlayHint: hint }) });
+    assert.equal(settings.status, 200);
+    const target = await fixture(t, false);
+    const preview = await target.transfer.inspect(source.transfer.backup(allow), allow);
+    assert.equal((await target.transfer.restore(preview.id, allow)).created, 2);
+    for (const record of target.server.service.list()) {
+      const config = record.document.items[0].appearance.config;
+      assert.equal(config.interactionOverlayTitle, title);
+      assert.equal(config.interactionOverlayHint, hint);
+    }
+  }
+});
+
 test('portable backup restores current parameters, media, local HTML and text images into a different data directory', async t => {
   const source = await fixture(t); const destination = await fixture(t, false);
   const archive = await bytes(source.transfer.backup(allow));

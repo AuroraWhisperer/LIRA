@@ -9,7 +9,7 @@ function equal(left, right) {
     && keys.every((key) => Object.hasOwn(right, key) && equal(left[key], right[key]));
 }
 
-export function createComponentConfigController({ initial = {}, read, persist, confirm: confirmSaved = read, validate }) {
+export function createComponentConfigController({ initial = {}, read, persist, confirm: confirmSaved = read, validate, missingFieldValue }) {
   let saved = clone(initial);
   let draft = clone(initial);
   let loaded = !read;
@@ -30,9 +30,11 @@ export function createComponentConfigController({ initial = {}, read, persist, c
   const listeners = new Set();
   const changeListeners = new Set();
 
+  const sameField = (left = missingFieldValue, right = missingFieldValue) => equal(left, right);
+
   function changes(source) {
     return Object.fromEntries(Object.entries(draft).filter(([key, value]) =>
-      (!source || fieldSources[key] === source) && !equal(value, saved[key])));
+      (!source || fieldSources[key] === source) && !sameField(value, saved[key])));
   }
 
   const getStatus = () => ({ dirty, loaded, loading, saving, error, conflict, applied, generation });
@@ -47,7 +49,7 @@ export function createComponentConfigController({ initial = {}, read, persist, c
   function edit(change, { source = 'local' } = {}) {
     let changed = Boolean(error);
     for (const [key, value] of Object.entries(change)) {
-      if (equal(draft[key], value)) continue;
+      if (sameField(draft[key], value)) continue;
       draft[key] = clone(value);
       fieldRevisions[key] = ++editRevision;
       fieldSources[key] = source;
@@ -69,13 +71,13 @@ export function createComponentConfigController({ initial = {}, read, persist, c
       return true;
     }
     for (const key of new Set([...Object.keys(saved), ...Object.keys(next)])) {
-      const edited = !equal(draft[key], saved[key])
+      const edited = !sameField(draft[key], saved[key])
         || (submissionRevisions && fieldRevisions[key] !== submissionRevisions[key]);
       if (!edited) {
         if (Object.hasOwn(next, key)) draft[key] = clone(next[key]);
         else delete draft[key];
-      } else if (!equal(saved[key], next[key]) && !equal(draft[key], next[key])
-        && !(submission && equal(submission[key], next[key]))) {
+      } else if (!sameField(saved[key], next[key]) && !sameField(draft[key], next[key])
+        && !(submission && sameField(submission[key], next[key]))) {
         conflict = true;
       }
     }
@@ -161,15 +163,15 @@ export function createComponentConfigController({ initial = {}, read, persist, c
           }
           for (const key of new Set([...Object.keys(saved), ...Object.keys(next)])) {
             if (fieldRevisions[key] !== submittedRevisions[key]) continue;
-            if (source && !Object.hasOwn(changed, key) && !equal(draft[key], saved[key])) continue;
+            if (source && !Object.hasOwn(changed, key) && !sameField(draft[key], saved[key])) continue;
             if (Object.hasOwn(next, key)) draft[key] = clone(next[key]);
             else delete draft[key];
           }
           saved = clone(next);
           authorityRevision += 1;
-          const superseded = Object.keys(changed).some((key) => !equal(next[key], acknowledged[key]));
+          const superseded = Object.keys(changed).some((key) => !sameField(next[key], acknowledged[key]));
           applied = !superseded;
-          conflict = Object.keys(changes()).some((key) => !equal(next[key], acknowledged[key]));
+          conflict = Object.keys(changes()).some((key) => !sameField(next[key], acknowledged[key]));
           if (superseded) error = '保存期间配置已在其他入口更新，请确认当前配置。';
           return !superseded;
         } catch (failure) {

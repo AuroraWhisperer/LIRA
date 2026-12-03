@@ -26,7 +26,7 @@ export const RANKING_FLAGS = Object.freeze({ hot: 'showHot', 'hot-new': 'showNew
 export const rankingDefaults = () => Object.fromEntries(Object.entries(LIVE_RANKING_COMPONENT.fields).map(([key, field]) => [key, field.default]));
 
 export function rankingSelection(id) {
-  return { ...Object.fromEntries(Object.entries(RANKING_FLAGS).map(([board, flag]) => [flag, board === id])), columns: '1' };
+  return Object.fromEntries(Object.entries(RANKING_FLAGS).map(([board, flag]) => [flag, board === id]));
 }
 
 export function singleRankingId(config) {

@@ -3,8 +3,10 @@ import { requestTextBoxMedia } from './text-box-media.js';
 import { requestComponentStyles } from './component-style-api.js';
 import { requestOpeningSettings } from './opening-settings-api.js';
 import { applyRoomGuardState } from '../shared/bilibili-guard-icons.js';
+import { clockPreviewPatch, hasNativeClockProfiles, mergeClockPreviewPatch } from '../shared/clock-settings.js';
+import { EMPTY_PROGRESS_PREVIEW } from './scene-extra-preview-data.js';
 
-export function createRemotePreviewController(initial, send) {
+export function createRemotePreviewController(initial, send, component = hasNativeClockProfiles(initial.draft) ? 'clock' : '') {
   let state = initial;
   let stateKey = JSON.stringify(initial);
   let pending = [];
@@ -18,7 +20,11 @@ export function createRemotePreviewController(initial, send) {
     const current = structuredClone(state);
     if (connectionError) current.error = connectionError;
     for (const command of pending) {
-      if (command.action === 'edit') { Object.assign(current.draft, structuredClone(command.change)); current.dirty = true; }
+      if (command.action === 'edit') {
+        const change = structuredClone(command.change);
+        Object.assign(current.draft, component === 'clock' ? mergeClockPreviewPatch(current.draft, change) : change);
+        current.dirty = true;
+      }
       if (command.action === 'discard') { current.draft = structuredClone(current.saved); current.dirty = false; }
       if (command.action === 'save') current.saving = true;
     }
@@ -27,8 +33,10 @@ export function createRemotePreviewController(initial, send) {
   function notify() { for (const listener of listeners) listener(getState()); }
   function enqueue(action, change) {
     if (stopped || !state.loaded) return;
+    const draft = getState().draft;
+    if (component === 'clock' && action === 'edit') change = clockPreviewPatch(draft, change);
     const command = { action, ...(change ? { change: structuredClone(change) } : {}) };
-    const document = getState().draft.document;
+    const document = draft.document;
     if (action === 'edit' && change?.document?.id === document?.id && Array.isArray(document?.items)) {
       command.baseDocument = document;
     }
@@ -110,7 +118,7 @@ export function createBrowserPreviewConnection({ id, token, component, pollBatch
   const requests = new AbortController();
   const displayListeners = new Set();
 
-  async function requestOnce(command, keepalive = false) {
+  async function requestOnce(command, keepalive = false, signal) {
     if (!keepalive && command.action === 'read' && command.waitMs > 0 && pollBatch) {
       return pollBatch.request({ attachmentId, ...command, id, token }, { signal: requests.signal });
     }
@@ -118,7 +126,7 @@ export function createBrowserPreviewConnection({ id, token, component, pollBatch
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify({ attachmentId, ...command, id }), keepalive,
       signal: keepalive ? AbortSignal.timeout(5000)
-        : AbortSignal.any([requests.signal, AbortSignal.timeout((command.waitMs || 0) + 5000)]) });
+        : AbortSignal.any([requests.signal, ...(signal ? [signal] : []), AbortSignal.timeout((command.waitMs || 0) + 5000)]) });
     try {
       return (await readApiResponse(response, '预览连接失败，请从客户端重新打开。')).data;
     } catch (error) {
@@ -136,6 +144,10 @@ export function createBrowserPreviewConnection({ id, token, component, pollBatch
     requests.abort(error);
     rejectOperation?.(error);
     focusListener = null;
+    if (component === 'canvas' && Object.keys(EMPTY_PROGRESS_PREVIEW).some(type => display?.previewData?.[type] != null)) {
+      display = { ...display, previewData: { ...display.previewData, ...EMPTY_PROGRESS_PREVIEW } };
+      for (const listener of displayListeners) listener(display);
+    }
     displayListeners.clear();
   }
 
@@ -166,6 +178,12 @@ export function createBrowserPreviewConnection({ id, token, component, pollBatch
           throw error;
         }
         controller?.setConnectionError('连接暂时中断，正在自动重连；未保存修改仍保留在当前场景。');
+        if (component === 'canvas' && (display?.previewData?.blindbox != null || display?.previewData?.['now-playing'] != null)) {
+          display = { ...display, previewData: { ...display.previewData, blindbox: null, 'now-playing': null } };
+          displayRevision = undefined;
+          for (const listener of displayListeners) listener(display);
+        }
+        if (command.action === 'read' && displayRevision === undefined) delete command.displayRevision;
         await wait(delay);
         delay = Math.min(delay * 2, 5000);
       }
@@ -194,7 +212,7 @@ export function createBrowserPreviewConnection({ id, token, component, pollBatch
       draftKey = update.draftKey;
       controller.receive(update);
       stateRevision = update.stateRevision;
-      displayRevision = update.displayRevision;
+      if (displayRevision !== undefined || Object.hasOwn(update, 'display')) displayRevision = update.displayRevision;
       ack = update.ack;
       if (Object.hasOwn(update, 'display')) {
         display = update.display;
@@ -242,6 +260,10 @@ export function createBrowserPreviewConnection({ id, token, component, pollBatch
 
   return {
     component,
+    readSongLibrary: signal => requestOnce({ action: 'songlist' }, false, signal),
+    readBlindboxStats: (heartOnly, signal, epoch) => requestOnce({ action: 'blindbox-stats', heartOnly, epoch }, false, signal),
+    setBlindboxMode: mode => send({ action: 'blindbox-mode', change: mode }),
+    setNowPlayingMode: mode => send({ action: 'now-playing-mode', change: mode }),
     async requestAppearance(body, signal) {
       if (closed || component !== 'canvas') throw new Error('预览连接已结束，请从客户端重新打开。');
       const url = new URL('/api/component-preview/appearance', location.origin);
@@ -292,7 +314,7 @@ export function createBrowserPreviewConnection({ id, token, component, pollBatch
         initial = await request({ action: 'read' });
       }
       draftKey = initial.draftKey;
-      controller = createRemotePreviewController(initial.state, send);
+      controller = createRemotePreviewController(initial.state, send, component);
       stateRevision = initial.stateRevision;
       displayRevision = initial.displayRevision;
       ack = initial.ack;

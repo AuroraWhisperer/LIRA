@@ -13,6 +13,7 @@ import { createInteractionClient } from '../shared/interaction-client.js';
 import { createPollCountdown, renderPollRows, interactionStatus } from '../shared/interaction-view.js';
 import { initInteractionAppearance } from './interaction-appearance.js';
 import { showConfirmationDialog } from '../shared/confirmation-dialog.js';
+import { trackUnsavedItem } from '../shared/unsaved-changes.js';
 
 let initialized = false;
 
@@ -140,12 +141,13 @@ export function initInteractions() {
       validateOptions();
     }),
   );
-  async function mutate(path, input) {
+  async function mutate(path, input, onAccepted) {
     if (busy) return;
     busy = true;
     render();
     try {
       const result = await api(path, input);
+      onAccepted?.();
       client.receive(result.data);
     } finally {
       busy = false;
@@ -154,18 +156,24 @@ export function initInteractions() {
     }
   }
   for (const kind of ['poll', 'rating']) {
+    const readDraft = () => {
+      const draft = { kind, title: get(`${kind}Title`).value };
+      if (kind === 'poll') Object.assign(draft, { options: inputs().map(item => item.value), durationSeconds: durationSeconds() });
+      return draft;
+    };
+    let submitted = JSON.stringify(readDraft());
+    trackUnsavedItem(get(`${kind}Form`), kind === 'poll' ? '弹幕投票设置' : '观众评分设置',
+      () => JSON.stringify(readDraft()) !== submitted);
     get(`${kind}Form`).addEventListener('submit', (event) => {
       event.preventDefault();
-      const input = { kind, title: get(`${kind}Title`).value };
-      if (kind === 'poll')
-        Object.assign(input, { options: inputs().map((item) => item.value), durationSeconds: durationSeconds() });
+      const input = readDraft();
       try {
         validateInteractionConfig(input);
       } catch (error) {
         showError(error);
         return;
       }
-      mutate('/api/interactions/session', input).catch(showError);
+      mutate('/api/interactions/session', input, () => { submitted = JSON.stringify(input); }).catch(showError);
     });
   }
   get('interactionFinish').addEventListener('click', () =>

@@ -8,6 +8,7 @@ const { applySettingsPatch } = require('../settings-service');
 const prefixes = ['/api/settings'];
 const routes = {
   async 'POST /api/settings'(context, request, res) {
+    const body = await request.body();
     const result = await applySettingsPatch({
       settings: context.settings,
       weSing: context.weSing,
@@ -16,9 +17,10 @@ const routes = {
       cloudSync: context.cloudSync,
       authorize: request.authorize,
       updateEdit: request.req?.headers?.['x-lira-update-edit'],
-    }, await request.body());
+    }, body, body?.base);
     if (result.error) {
-      sendJson(res, 400, { ok: false, error: result.error });
+      sendJson(res, result.statusCode || 400, { ok: false, error: result.error,
+        ...(result.code ? { code: result.code, data: context.system.getState() } : {}) });
       return;
     }
     const minimal = request.query?.get('return') === 'minimal';

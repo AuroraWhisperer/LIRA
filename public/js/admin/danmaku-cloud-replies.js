@@ -4,6 +4,7 @@ import { initDanmakuInteractionThanks } from './danmaku-interaction-thanks.js';
 import { createAutosave } from './settings-autosave.js';
 import { renderSaveStatus } from '../shared/save-status.js';
 import { observeLicenseState } from './authorized-account.js';
+import { trackUnsavedItem } from '../shared/unsaved-changes.js';
 
 export function initDanmakuCloudReplies({
   documentRef = globalThis.document,
@@ -28,6 +29,14 @@ export function initDanmakuCloudReplies({
   const available = Boolean(bridge?.getFixedReplySettings && bridge?.updateFixedReplySettings);
   let owner = '', generation = 0, saved = null, pending = false, dirty = false, disposed = false;
   let draftRevision = 0;
+  trackUnsavedItem(form, '定时弹幕', () => {
+    if (!dirty || !saved) return false;
+    const schedule = saved.scheduledDanmaku;
+    return mode.value !== schedule.mode || selection.value !== schedule.selection
+      || interval.value !== String(schedule.intervalSeconds) || min.value !== String(schedule.minSeconds)
+      || max.value !== String(schedule.maxSeconds)
+      || JSON.stringify(library.read({ reportValidity: false })) !== JSON.stringify(schedule.messages);
+  });
   let syncQueue = Promise.resolve();
   const scheduledAutosave = createAutosave({ root: form, windowRef,
     canSave: () => Boolean(dirty && owner && available && saved && !pending && !disposed), save: saveScheduled });

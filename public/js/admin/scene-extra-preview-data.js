@@ -1,3 +1,5 @@
+import { BLINDBOX_PREVIEW_SAMPLE } from './blindbox-preview-data.js';
+
 const giftFeedAvatars = ['viewer', 'captain', 'admiral'];
 const giftFeedGifts = [
   { giftId: '31036', giftName: '小花花', unitPrice: 0.1, artwork: 'flower' },
@@ -5,22 +7,15 @@ const giftFeedGifts = [
   { giftId: '35534', giftName: '打call', unitPrice: 0.2, artwork: 'call' },
 ];
 
+export const EMPTY_PROGRESS_PREVIEW = Object.freeze({ 'gift-sprint': null, 'heart-box-collection': null, wheel: null, songlist: null, interactions: null, blindbox: null, 'now-playing': null });
+
 export function sceneExtraPreviewData(type) {
   const session = (game, state) => ({ game, sessionId: `preview-${game}`, eventRevision: 1, state, danmaku: [] });
   const examples = {
     'live-rankings': { status: 'loading', boards: [], message: '正在读取当前直播间的真实榜单…' },
-    'gift-sprint': { targetRmb: 10000, remainingCrystalBalls: 100 },
-    'heart-box-collection': { preview: true, count: 37, target: 40, remaining: 3, completed: false,
-      status: 'collecting', partial: false, imagePath: '/img/heart-box-collection/heart-box.webp',
-      castleImagePath: '/img/heart-box-collection/castle.webp', stages: [
-        { target: 20, multiplier: 4, castles: 1, unlocked: true },
-        { target: 40, multiplier: 4, castles: 2, unlocked: false },
-        { target: 80, multiplier: 5, castles: 1, unlocked: false },
-        { target: 120, multiplier: 5, castles: 2, unlocked: false },
-      ] },
+    ...EMPTY_PROGRESS_PREVIEW,
     opening: { enabled: true, audio: 'none' },
-    songlist: { preview: true, songs: Array.from({ length: 20 }, (_, index) => ({ id: index + 1, name: `示例歌曲 ${index + 1}`, artist: '示例歌手', category_name: '流行', language: '国语', name_initial: 'S' })) },
-    'now-playing': { nowPlaying: { source: 'internal', trackTitle: '把此刻唱成一首歌', artists: ['示例歌手'], coverUrl: '', playing: true } },
+    songlist: { songs: [] },
     lyrics: { lyricTimeline: { trackTitle: '示例歌曲', lines: [
       { startMs: 0, endMs: 10000, text: '把此刻唱成一首歌', translation: 'Sing this moment into a song' },
       { startMs: 10000, endMs: 20000, text: '让旋律陪伴每一刻', translation: '' },
@@ -30,12 +25,8 @@ export function sceneExtraPreviewData(type) {
       gomoku: session('gomoku', { size: 15, board: Array.from({ length: 15 }, (_, y) => Array.from({ length: 15 }, (_, x) => y === 7 && [6, 7, 8].includes(x) ? (x === 7 ? 2 : 1) : 0)), turn: 'host', winner: null }),
       'draw-guess': session('draw-guess', { phase: 'drawing', round: 1, totalRounds: 5, wordLength: 3, remainingMs: 60000, serverNowMs: Date.now(), answerRevealed: false, correct: [], scores: [], canvas: { revision: 1, totalPoints: 0, strokes: [] } }),
     } },
-    wheel: { entries: [{ label: '唱一首歌', weight: 1 }, { label: '聊聊天', weight: 1 }, { label: '再来一次', weight: 1 }, { label: '谢谢参与', weight: 1 }], spin: null, lastResult: null },
-    interactions: { sessions: {
-      poll: { sessionId: 'preview-poll', kind: 'poll', phase: 'active', connected: true, participants: 100, endsAt: Date.now() + 60000, options: [{ text: '流行歌曲', votes: 65, percentage: 65 }, { text: '经典老歌', votes: 35, percentage: 35 }] },
-      rating: { sessionId: 'preview-rating', kind: 'rating', phase: 'finished', participants: 100, average: 8.6 },
-    } },
-    blindbox: { summary: { boxCount: 16, totalCost: 180, totalValue: 268.5, totalProfit: 88.5 }, heartBoxProgress: { openedSinceCastle: 7 }, perUser: [{ userName: '示例观众', boxCount: 8, totalProfit: 56.5 }, { userName: '雾岛听雨', boxCount: 4, totalProfit: 28 }, { userName: '星川折纸', boxCount: 2, totalProfit: 12 }, { userName: '另一位观众', boxCount: 2, totalProfit: -8 }] },
+    interactions: { preview: true },
+    blindbox: BLINDBOX_PREVIEW_SAMPLE,
     'gift-feed': {
       preview: true,
       items: [[0, 0], [1, 1], [2, 2], [0, 1], [1, 2], [2, 0]].map(([viewer, giftIndex], index) => {

@@ -30,6 +30,28 @@ function context(t) {
     settings: { defaults: DEFAULT_SETTINGS, get: () => values, setMany: patch => Object.assign(values, patch) } };
 }
 
+test('wish ribbons share edited fields and retain the other values of each existing layer', t => {
+  const ctx = context(t);
+  const items = [64, 92].map(height => ({ id: `wish-${height}`, type: 'gift-wishes',
+    appearance: { config: normalizeSceneConfig('gift-wishes', { displayStyle: 'ribbon', ribbonHeight: height, ribbonDecorations: false }) } }));
+  const output = () => {
+    const shared = readSceneSharedAppearances(ctx, items);
+    return items.map(item => ({ ...item.appearance.config, ...shared[item.id] }));
+  };
+  const owner = createSceneSharedAppearance(ctx);
+  assert.deepEqual(output().map(wish => wish.ribbonHeight), [64, 92]);
+  owner.patch('gift-wishes', items[0].appearance.config, { ribbonDecorationStyle: 'star' });
+  const desktop = normalizeSettingsPatch({ giftWishRibbonNumberFontSize: '32' }, DEFAULT_SETTINGS);
+  assert.equal(desktop.error, undefined);
+  ctx.settings.setMany(desktop.values);
+  assert.deepEqual(output().map(wish => [wish.ribbonHeight, wish.ribbonDecorationStyle, wish.ribbonNumberFontSize]),
+    [[64, 'star', '32'], [92, 'star', '32']]);
+  assert.equal(output()[0].ribbonDecorations, true);
+  assert.throws(() => owner.patch('gift-wishes', items[0].appearance.config, { displayStyle: 'card' }));
+  owner.patch('gift-wishes', items[0].appearance.config, { ribbonNumberFontSize: '' });
+  assert.equal(output()[0].ribbonNumberFontSize, '');
+});
+
 test('lyric layers share visual settings while retaining their own output filter', t => {
   const ctx = context(t);
   const basic = normalizeSceneConfig('lyrics', { lyricLayer: 'basic' });
@@ -155,14 +177,27 @@ test('canvas resource saves notify the style library and preserve each lyric lay
 test('shared projections prefer desktop settings without rewriting snapshots and both entry points use the same values', t => {
   const ctx = context(t);
   const config = { ...createSceneExtraDefaults('songlist'), songBoardTitle: '旧场景标题', category: '动画' };
-  const item = id => ({ id, type: 'songlist', appearance: { mode: 'independent', config } });
-  const projected = readSceneSharedAppearances(ctx, [item('first'), item('second')]);
+  const item = (id, category = config.category) => ({ id, type: 'songlist',
+    appearance: { mode: 'independent', config: { ...config, category } } });
+  const items = [item('first'), item('second', '爵士')];
+  const categories = () => {
+    const shared = readSceneSharedAppearances(ctx, items);
+    return items.map(({ id, appearance }) => shared[id].category ?? appearance.config.category);
+  };
+  const projected = readSceneSharedAppearances(ctx, items);
   assert.equal(projected.first.songBoardTitle, '客户端标题');
   assert.deepEqual(projected.first, projected.second);
   assert.equal(Object.hasOwn(projected.first, 'category'), false);
   createSceneSharedAppearance(ctx).patch('songlist', config, { songBoardTitle: '画布修改', songBoardFontSize: '40' });
   assert.equal(ctx.values.songBoardTitle, '画布修改');
   assert.equal(config.songBoardTitle, '旧场景标题');
+  ctx.settings.setMany(normalizeSettingsPatch({ songBoardCategory: DEFAULT_SETTINGS.songBoardCategory }, DEFAULT_SETTINGS).values);
+  assert.deepEqual(categories(), ['动画', '爵士']);
+  createSceneSharedAppearance(ctx).patch('songlist', config, { category: ' ' });
+  assert.equal(ctx.values.songBoardCategory, '');
+  assert.deepEqual(categories(), ['', '']);
+  ctx.settings.setMany(normalizeSettingsPatch({ songBoardCategory: ' R&B ' }, DEFAULT_SETTINGS).values);
+  assert.deepEqual(categories(), ['R&B', 'R&B']);
   ctx.values.songBoardTitle = '客户端再次修改';
   assert.equal(readSceneSharedAppearances(ctx, [item('first')]).first.songBoardTitle, '客户端再次修改');
   createSceneSharedAppearance(ctx).patch('lyrics', createSceneExtraDefaults('lyrics'), { desktopLyricKaraokeMode: 'off' });
@@ -170,12 +205,12 @@ test('shared projections prefer desktop settings without rewriting snapshots and
 });
 
 test('native shared text follows desktop rules without weakening scene snapshots', async t => {
-  for (const [type, key, text, otherKey, settingKey, value] of [
+  for (const [type, key, text, otherKey, settingKey, value, graphemeLimit] of [
     ['songlist', 'songBoardTitle', '展'.repeat(81), 'songBoardFontSize', 'songBoardFontSize', '40'],
     ['blindbox', 'blindboxOverlayTitle', '榜'.repeat(81), 'compact', 'blindboxCompact', 'true'],
     ['interactions', 'interactionRatingRules', '评'.repeat(301), 'interactionFontSize', 'interactionFontSize', '22'],
-    ['interactions', 'interactionOverlayTitle', '👍🏻'.repeat(40), 'interactionFontSize', 'interactionFontSize', '22'],
-    ['interactions', 'interactionOverlayHint', '👍🏻'.repeat(50), 'interactionFontSize', 'interactionFontSize', '22'],
+    ['interactions', 'interactionOverlayTitle', '👍🏻'.repeat(40), 'interactionFontSize', 'interactionFontSize', '22', 60],
+    ['interactions', 'interactionOverlayHint', '👍🏻'.repeat(50), 'interactionFontSize', 'interactionFontSize', '22', 80],
   ]) await t.test(key, t => {
     const ctx = context(t);
     const config = createSceneExtraDefaults(type);
@@ -185,7 +220,9 @@ test('native shared text follows desktop rules without weakening scene snapshots
     ctx.settings.setMany(desktop.values);
     const owner = createSceneSharedAppearance(ctx);
     assert.equal(owner.read(type, config)[key], text);
-    assert.throws(() => normalizeSceneConfig(type, { ...config, [key]: text }), { code: 'INVALID_SCENE_CONFIG' },
+    if (graphemeLimit) assert.equal(normalizeSceneConfig(type, { ...config, [key]: text })[key], text);
+    const tooLong = graphemeLimit ? '👍🏻'.repeat(graphemeLimit + 1) : text;
+    assert.throws(() => normalizeSceneConfig(type, { ...config, [key]: tooLong }), { code: 'INVALID_SCENE_CONFIG' },
       'shared settings must not relax the scene contract used by snapshots, templates and imported styles');
 
     const updated = owner.patch(type, config, { [otherKey]: value });
@@ -476,6 +513,12 @@ test('canvas appearance access is bounded to a current canvas attachment and rec
   assert.equal(result.data[sceneAppearanceKey('lyrics', config)].desktopLyricFontSize, ctx.values.desktopLyricFontSize);
   assert.equal((await call({ action: 'patch', type: 'lyrics', config, patch: { desktopLyricFontSize: '42' } })).status, 200);
   assert.equal(ctx.values.desktopLyricFontSize, '42');
+  ctx.values.overlayLowPowerMode = 'true';
+  for (const type of ['songlist', 'blindbox']) {
+    const response = await call({ action: 'patch', type, config: {}, patch: { overlayLowPowerMode: 'false' } });
+    assert.equal(response.status, 400);
+  }
+  assert.equal(ctx.values.overlayLowPowerMode, 'true');
   assert.equal((await call({ action: 'read', items: [] }, { Origin: 'null' })).status, 403);
   assert.equal((await call({ action: 'read', items: [] }, { Authorization: `Bearer ${server.token}` })).status, 403);
   await server.post({ action: 'revoke', id: session.id });

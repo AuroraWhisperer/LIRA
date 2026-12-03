@@ -234,7 +234,7 @@ test('current menu is projected into pending uploads and changes request cloud s
   assert.deepEqual(requested, []);
   const board = await request('/api/games/session', { game: 'gomoku', mode: 'multi' });
   assert.deepEqual(requested, []);
-  await request('/api/games/session/move', { value: 'A1' });
+  await request('/api/games/session/move', { sessionId: board.data.sessionId, value: 'A1' });
   assert.deepEqual(requested, ['settings']);
   assert.equal(runtime.getCloudSettingsSnapshot().menuCommands.length, 1);
   requested.length = 0;

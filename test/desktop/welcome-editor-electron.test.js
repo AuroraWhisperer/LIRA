@@ -80,6 +80,59 @@ test('welcome audience and medal edits persist through the authorized desktop ed
   assert.equal(await page.locator('#danmakuWelcomeBlacklistList input').count(), 0);
 });
 
+test('welcome library native edits preserve 80 Unicode code points and autosave corrected drafts', { timeout: 45000 }, async (t) => {
+  const root = path.resolve(__dirname, '../../tmp');
+  await fs.mkdir(root, { recursive: true });
+  const directory = await fs.mkdtemp(path.join(root, 'welcome-library-editor-'));
+  let app;
+  t.after(async () => {
+    await app?.close();
+    assert.equal(path.dirname(await fs.realpath(directory)), await fs.realpath(root));
+    await fs.rm(directory, { recursive: true, force: true });
+  });
+  app = await launchElectron({ cwd: path.resolve(__dirname, '../..'),
+    args: ['test/fixtures/daily-bot-editor.cjs', directory], timeout: 15000 });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(7000);
+  await page.waitForURL('**/admin');
+  await page.locator('[data-danmaku-tab="welcome"]').click();
+  await page.locator('[data-fixed-open="welcome"]').click();
+  await page.locator('[data-welcome-view="libraries"]').click();
+
+  const addition = page.getByLabel('新增欢迎语', { exact: true });
+  const row = page.getByLabel('欢迎词库第 1 条', { exact: true });
+  const drafts = page.locator('#danmakuWelcomeLibraryDrafts');
+  const writes = () => app.evaluate(() => global.dailyLibraryTest.requests
+    .filter(entry => entry.operation === 'welcome-update').map(entry => entry.input.messages));
+  const original = await row.inputValue();
+  const notes = '🎵'.repeat(79);
+  const added = `新${notes}`;
+  const edited = `改${notes}`;
+
+  await page.clock.install();
+  await addition.click();
+  await page.keyboard.insertText(added);
+  assert.equal(await addition.inputValue(), added);
+  await page.keyboard.insertText('!');
+  await addition.press('Enter');
+  assert.equal(await addition.inputValue(), `${added}!`);
+  await addition.press('Backspace');
+  await page.clock.fastForward(1000);
+  assert.deepEqual(await writes(), []);
+  await page.locator('#danmakuWelcomeAddBtn').click();
+  await drafts.waitFor({ state: 'hidden' });
+
+  await row.press('ControlOrMeta+a');
+  await page.keyboard.insertText(`${edited}!`);
+  await page.clock.fastForward(1000);
+  assert.equal(await row.inputValue(), `${edited}!`);
+  await drafts.filter({ hasText: '80' }).waitFor();
+  assert.deepEqual(await writes(), [[original, added]]);
+  await row.press('Backspace');
+  await drafts.waitFor({ state: 'hidden' });
+  assert.deepEqual(await writes(), [[original, added], [edited, added]]);
+});
+
 test('time welcome changes the displayed library and persists edits through desktop IPC', { timeout: 45000 }, async (t) => {
   const root = path.resolve(__dirname, '../../tmp');
   await fs.mkdir(root, { recursive: true });

@@ -68,7 +68,9 @@ async function start() {
   if (canvas) {
     let sceneId = canvas.controller.getState().draft.document.id;
     stopCanvas = canvas.controller.subscribe(({ draft }) => {
-      if (closed || draft.document.id === sceneId) return;
+      if (closed) return;
+      entry.rememberCanvasDraftKey?.(canvas.draftKey);
+      if (draft.document.id === sceneId) return;
       sceneId = draft.document.id;
       recovery.dispose();
       view.dispose();
@@ -88,6 +90,9 @@ function mount(selectedId, selectedSize = null, selectedItemId) {
       ...(id === 'overtime' ? { control: change => connection.execute('control', change) } : {}) })]
       : definition.sceneOnly && canvasConnection
         ? [definition.createPreview({ startPreviewData: canvasConnection.startActualData,
+          readSongLibrary: canvasConnection.readSongLibrary,
+          ...(id === 'blindbox' && { readBlindboxStats: canvasConnection.readBlindboxStats, setBlindboxMode: canvasConnection.setBlindboxMode }),
+          ...(id === 'now-playing' && { setNowPlayingMode: canvasConnection.setNowPlayingMode }),
           openingSettings: canvasConnection.requestOpeningSettings,
           media: canvasConnection.requestTextBoxMedia })] : [];
   });

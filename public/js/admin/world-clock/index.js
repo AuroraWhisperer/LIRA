@@ -121,8 +121,13 @@ export function initWorldClock() {
   }
 
   function save() {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ ids, format, selectedId, customOrder })); }
-    catch (error) { console.warn('世界地图设置未保存。', error); }
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ ids, format, selectedId, customOrder }));
+      get('save-warning').hidden = true;
+    } catch (error) {
+      get('save-warning').hidden = false;
+      console.warn('世界地图设置未保存。', error);
+    }
   }
 
   function syncMarkers(focus = false) {

@@ -4,7 +4,7 @@ import { readApiResponse } from '../shared/json-response.js';
 import { localOverlayOrigin, toast } from '../shared/utils.js';
 import { bindCopyUrl } from '../shared/copy-url.js';
 import { clockSettingsPayload, clockConfigFromSettings } from '../shared/clock-settings.js';
-import { createComponentConfigController } from './component-config-controller.js';
+import { createClockDraftController } from './clock-draft-controller.js';
 import { openComponentPreview } from './component-preview-dialog.js';
 import { registerComponentPreview } from './component-preview-registry.js';
 import { bindClockParameters, buildClockUrl, createClockPreview } from './clock-preview.js';
@@ -22,7 +22,7 @@ function initClockCard() {
   if (!preview) return;
   initialized = true;
   const fixedUrl = `${localOverlayOrigin(location)}/clock`;
-  const controller = createComponentConfigController({
+  const controller = createClockDraftController({
     initial: clockConfigFromSettings({}),
     confirm: async () => clockConfigFromSettings(await confirmComponentSettings()),
     read: async () => {
@@ -77,7 +77,7 @@ function initClockCard() {
   const getClockPreview = () => createClockPreview({ controller });
   registerComponentPreview('clock', getClockPreview);
   document.getElementById('clockOpenPreview').addEventListener('click', () => openComponentPreview(getClockPreview()));
-  bindComponentAutosave(controller, { root: document.getElementById('otherClockFeature'),
+  bindComponentAutosave(controller, { root: document.getElementById('otherClockFeature'), draftLabel: '时钟设置',
     saveButton: document.getElementById('clockSave'), discardButton: document.getElementById('clockDiscard'),
     status: document.getElementById('clockSaveState') });
   void controller.reload();

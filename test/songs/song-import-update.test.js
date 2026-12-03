@@ -172,6 +172,22 @@ test('CSV replacement preserves multiline quoted fields and rejects the whole fi
   assert.deepEqual(store.listRows().map((song) => song.id), [original.id]);
 });
 
+test('pasting a single song-name column keeps commas and existing queue references on replacement', (t) => {
+  const { db, save, preview, apply } = fixture(t);
+  const existing = save({ name: 'Fly, Away' });
+  db.prepare('INSERT INTO queue (song_id, song_name, created_at, updated_at) VALUES (?, ?, ?, ?)')
+    .run(existing.id, existing.name, 'fixture', 'fixture');
+  const text = '歌名\r\nFly, Away\r\n新歌';
+  const rows = textParser()(text, { preserveMissing: true });
+  assert.deepEqual(rows, textParser()(text, { preserveMissing: true, delimiter: '\t' }));
+  const input = { replaceAll: true, rows };
+  const plan = preview(input);
+  assert.equal(plan.counts.unchanged, 1);
+  assert.equal(plan.counts.deleted, 0);
+  apply(input, plan);
+  assert.equal(db.prepare('SELECT song_id FROM queue').get().song_id, existing.id);
+});
+
 test('replacement rolls back deleted songs, references and prior updates when a later insert fails', (t) => {
   const { db, store, save, preview, apply } = fixture(t);
   const original = save({ name: '删除项' });

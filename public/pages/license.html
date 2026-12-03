@@ -85,40 +85,42 @@
             </div>
             <form id="licenseForm" novalidate>
               <fieldset id="licenseFields" class="license-fields" aria-label="账号验证">
-              <div id="licenseAccountChoice" class="license-field" hidden>
-                <div class="license-choice-heading">
-                  <label for="licenseAccountSelect">选择账号</label>
-                  <button id="licenseForgetAccount" type="button" class="danger license-forget-account" hidden>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <use href="/img/admin/workbench-icons.svg#trash"></use>
-                    </svg>
-                    忘记此账号
-                  </button>
+              <div class="license-identity">
+                <div id="licenseAccountChoice" class="license-field" hidden>
+                  <div class="license-choice-heading">
+                    <label for="licenseAccountSelect">选择账号</label>
+                    <button id="licenseForgetAccount" type="button" class="danger license-forget-account" hidden>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <use href="/img/admin/workbench-icons.svg#trash"></use>
+                      </svg>
+                      忘记此账号
+                    </button>
+                  </div>
+                  <select id="licenseAccountSelect"></select>
+                  <small id="licenseRememberedNote" hidden>已记住，可直接进入。</small>
                 </div>
-                <select id="licenseAccountSelect"></select>
-                <small id="licenseRememberedNote" hidden>已记住，可直接进入。</small>
-              </div>
-              <div id="licenseAccountField" class="license-field">
-                <div class="license-field-label">
-                  <label for="licenseAccountName">用户名</label>
-                  <lira-help label="用户名说明" tooltip-id="licenseAccountNameRules">
-                    用户名会出现在网页歌单的域名开头。注册时请选择还没人用的名字。长度为 2–32 个字符，注册后无法在客户端改名。大写字母会转为小写，中划线不能放在开头或结尾。
-                  </lira-help>
+                <div id="licenseAccountField" class="license-field">
+                  <div class="license-field-label">
+                    <label for="licenseAccountName">用户名</label>
+                    <lira-help label="用户名说明" tooltip-id="licenseAccountNameRules">
+                      用户名会出现在网页歌单的域名开头。注册时请选择还没人用的名字。长度为 2–32 个字符，注册后无法在客户端改名。大写字母会转为小写，中划线不能放在开头或结尾。
+                    </lira-help>
+                  </div>
+                  <input
+                    id="licenseAccountName"
+                    name="accountName"
+                    type="text"
+                    inputmode="text"
+                    autocomplete="username"
+                    autocapitalize="none"
+                    spellcheck="false"
+                    aria-describedby="licenseAccountNameRules licenseAccountNameHelp"
+                    maxlength="32"
+                    placeholder="请输入用户名"
+                    required
+                  />
+                  <small id="licenseAccountNameHelp">可用英文字母、数字和中划线（-）</small>
                 </div>
-                <input
-                  id="licenseAccountName"
-                  name="accountName"
-                  type="text"
-                  inputmode="text"
-                  autocomplete="username"
-                  autocapitalize="none"
-                  spellcheck="false"
-                  aria-describedby="licenseAccountNameRules licenseAccountNameHelp"
-                  maxlength="32"
-                  placeholder="请输入用户名"
-                  required
-                />
-                <small id="licenseAccountNameHelp">可用英文字母、数字和中划线（-）</small>
               </div>
               <div id="licensePasswordField" class="license-field">
                 <div class="license-field-label">

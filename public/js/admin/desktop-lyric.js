@@ -17,6 +17,7 @@ import { groupDesktopLyricParameters } from './desktop-lyric-parameter-layout.js
 import { createAdvancedLyricEditor } from './advanced-lyric-editor.js';
 import { createFloatingLyricEditor } from './floating-lyric-editor.js';
 import { createComponentConfigController } from './component-config-controller.js';
+import { draftSaveDecision, trackUnsavedItem } from '../shared/unsaved-changes.js';
 import { saveComponentSettings, confirmComponentSettings } from './component-settings-save.js';
 import { renderSaveStatus } from '../shared/save-status.js';
 
@@ -160,6 +161,7 @@ export function createDesktopLyric({
       confirm: async () => project(await confirmSettings()),
     });
 
+    trackUnsavedItem(autosaveState, '桌面歌词设置', () => controller.getStatus().dirty);
     const stopController = controller.subscribe(config => {
       if (!settingsLoaded) return;
       if (!editingForm) loadDesktopLyricSettings(config.draft);
@@ -180,6 +182,8 @@ export function createDesktopLyric({
     };
 
     const saveDesktopLyric = async () => {
+      const decision = draftSaveDecision(form.ownerDocument);
+      if (decision && !await decision) return;
       if (!settingsLoaded) return;
       editForm();
       if (controller.getStatus().saving) {

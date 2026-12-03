@@ -101,6 +101,17 @@ export function renderConfig(config, preservedFieldIds = new Set()) {
   renderConfigSummary(config, {}, preservedFieldIds);
 }
 
+export function hasUnsavedAiConfig(editedFieldIds) {
+  if (!editedFieldIds.size) return false;
+  const current = collectConfig(editedFieldIds);
+  return Object.entries(FIELD_MAP).some(([key, [id, kind]]) => {
+    if (!editedFieldIds.has(id)) return false;
+    if (document.getElementById(id)?.validity?.valid === false) return true;
+    if (!Object.hasOwn(current, key)) return false;
+    return kind === 'secret' || current[key] !== modelConfig[key];
+  });
+}
+
 export function renderConfigSummary(config, savedConfig = {}, preservedFieldIds = new Set()) {
   modelConfig = config;
   renderToolSettings();

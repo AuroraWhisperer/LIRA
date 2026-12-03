@@ -96,6 +96,7 @@ function summarizeSongs(records, at, legacyOrigin) {
 
 function validateSongSummary(data) {
   const fail = () => { throw createPublicError('备份中的点歌汇总无效。'); };
+  if (typeof data?.songName !== 'string' || !data.songName.trim()) fail();
   if ((data.artist != null && typeof data.artist !== 'string') || typeof data.note !== 'string') fail();
   if (data.contributionVersion !== undefined &&
       (typeof data.contributionVersion !== 'string' ||
@@ -117,14 +118,14 @@ function validateSongSummary(data) {
   for (const item of data.dailyCounts) {
     dateValue(item.date, '点歌统计日期', false);
     if (!data.recentDates.length || item.date > data.recentDates[0]) fail();
-    if (typeof item.category !== 'string' || item.category.length > 300 ||
-        !Number.isSafeInteger(item.count) || item.count < 1) fail();
+    if (typeof item.category !== 'string' || !Number.isSafeInteger(item.count) || item.count < 1) fail();
     const key = JSON.stringify([item.date, item.category]);
     if (keys.has(key)) fail();
     keys.add(key);
     counted += item.count;
   }
   if (!Number.isSafeInteger(counted) || counted > data.count) fail();
+  return data;
 }
 
 module.exports = { SONG_STATS_DAYS, LEGACY_SONG_GROUP_PREFIX, songIdentity, songSummaryProof, recentSongCounts, summarizeSongs, validateSongSummary };

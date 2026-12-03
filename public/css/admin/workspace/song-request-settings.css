@@ -50,12 +50,10 @@
   margin-top: var(--spacing-md);
 }
 
-/* Queue rules fill the left column; interval and eligibility stack on the right with matching bottoms. */
+/* Queue rules span the three cards stacked in the right column. */
 .song-request-board {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-template-rows: auto 1fr;
-  align-items: start;
   gap: var(--spacing-md);
 }
 
@@ -69,19 +67,15 @@
 }
 
 .song-request-card-queue {
+  display: grid;
+  grid-template-rows: auto 1fr;
   grid-column: 1;
-  grid-row: 1 / span 2;
+  grid-row: 1 / span 3;
 }
 
-.song-request-card-interval {
-  grid-column: 2;
-  grid-row: 1;
-}
-
-.song-request-card-eligibility {
-  grid-column: 2;
-  grid-row: 2;
-  align-self: stretch;
+.song-request-card-queue .song-request-rows {
+  display: grid;
+  align-content: space-between;
 }
 
 .song-request-card-wide,
@@ -107,11 +101,11 @@
 }
 
 .song-request-card .song-board-section-heading {
-  font-size: var(--type-size-card-title);
+  font-size: calc(var(--type-size-card-title) + 1.5px);
 }
 
-:is(.song-request-card-queue, .song-request-card-interval, .song-request-card-eligibility) .song-board-section-heading {
-  font-size: calc(var(--type-size-card-title) + 1.5px);
+.song-request-card-wide .song-board-section-heading {
+  font-size: var(--type-size-card-title);
 }
 
 .song-request-card-header > button {
@@ -128,16 +122,12 @@
   margin-inline: -22px;
   padding: 8px 22px;
   color: var(--text);
-  font-size: var(--type-size-body);
+  font-size: calc(var(--type-size-body) + 1px);
   font-weight: var(--type-weight-regular);
   line-height: var(--type-leading-body);
 }
 
-:is(.song-request-card-queue, .song-request-card-interval, .song-request-card-eligibility) .song-request-row {
-  font-size: calc(var(--type-size-body) + 1px);
-}
-
-:is(.song-request-card-queue, .song-request-card-interval, .song-request-card-eligibility) .song-request-row > :is(select, .lira-select, .lira-number-field, .song-cooldown-controls) {
+.song-request-row > :is(select, .lira-select, .lira-number-field, .song-cooldown-controls) {
   font-size: var(--type-size-body);
 }
 
@@ -178,26 +168,14 @@
   grid-template-columns: minmax(max-content, 1fr) minmax(0, 280px);
 }
 
-.song-request-limits,
-.song-request-limit-head {
+.song-request-limits {
+  --number-field-unit-space: 28px;
+  --number-field-unit-inset: 8px;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--spacing-sm);
   min-width: 0;
   font-size: var(--type-size-body);
-}
-
-.song-request-limits {
-  --number-field-unit-space: 28px;
-  --number-field-unit-inset: 8px;
-}
-
-.song-request-limit-head {
-  width: min(100%, 280px);
-  margin-left: auto;
-  color: var(--muted);
-  font-size: var(--type-size-caption);
-  text-align: center;
 }
 
 .song-request-limits input {
@@ -368,13 +346,9 @@ span.song-request-tier-mark::before {
 @media (max-width: 1000px) {
   .song-request-board {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: none;
   }
 
-  .song-request-card-queue,
-  .song-request-card-interval,
-  .song-request-card-eligibility {
-    grid-column: 1;
+  .song-request-card-queue {
     grid-row: auto;
   }
 }
@@ -387,9 +361,5 @@ span.song-request-tier-mark::before {
 
   .song-blacklist-words {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .song-request-limit-head {
-    width: 100%;
   }
 }

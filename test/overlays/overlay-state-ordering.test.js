@@ -19,6 +19,7 @@ async function fixture(name) {
     if (!elements.has(id)) {
       let html = '';
       elements.set(id, {
+        dataset: {},
         textContent: '',
         writes: 0,
         get innerHTML() {
@@ -53,6 +54,7 @@ async function fixture(name) {
       getElementById: element,
       createElement: () => element('created'),
       querySelector: () => element('panel'),
+      querySelectorAll: () => [],
       documentElement: element('root'),
       body: element('body'),
     },
@@ -434,8 +436,9 @@ for (const name of ['games', 'wheel']) {
       f.observed.map((value) => value.id),
       ['new-http'],
     );
-    f.message(update({ id: 'ready', entries: [{ weight: 1 }, { weight: 1 }] }));
-    const action = name === 'games' ? f.call('submitMove', 3) : f.call('spinFromWheel');
+    const ready = name === 'games' ? { id: 'ready', sessionId: 'game' } : { id: 'ready', entries: [{ weight: 1 }, { weight: 1 }] };
+    f.message(update(ready));
+    const action = name === 'games' ? f.call('submitMove', 3, ready.sessionId) : f.call('spinFromWheel');
     assert.equal(f.requests[2].url, name === 'games' ? '/api/games/session/move' : '/api/wheel/spin');
     assert.equal(f.requests[2].options.method, 'POST');
     f.message(update({ id: 'after-action' }));

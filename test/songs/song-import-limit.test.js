@@ -7,7 +7,9 @@ const { SONG_SCHEMA } = require('../../src/storage/schema');
 const { createSongStore } = require('../../src/storage/song-store');
 const songService = require('../../src/music/song-service');
 const { buildSongsWorkbook } = require('../../src/music/song-file-codec');
+const { previewSongImport, applySongImport } = require('../../src/music/song-import-update');
 const { routes } = require('../../src/server/routes/song-routes');
+const { listenHttpServer } = require('../helpers/transport-fixtures');
 
 const limitError = { code: 'SONG_IMPORT_LIMIT_EXCEEDED', statusCode: 422 };
 
@@ -212,4 +214,43 @@ test('manual save route reports the capacity error without broadcasts or cloud w
   assert.equal(response.body.error, limitError.code);
   assert.deepEqual(signals, []);
   assert.equal(store.countSongs(), 5000);
+});
+
+test('a full-size Excel export can be previewed and applied through the local HTTP transport', async (t) => {
+  const { db, store } = fixture(t, 5000);
+  const price = '价额说明'.repeat(200);
+  db.prepare('UPDATE songs SET request_price = ?').run(price);
+  const { origin } = await listenHttpServer(t, {
+    inflightTracker: { run: (run) => run() },
+    createApiContext: () => ({
+      sessionToken: 'synthetic-token',
+      songs: {
+        list: () => songService.listSongs(store),
+        previewImport: (input) => previewSongImport(store, input),
+        applyImport: (input) => applySongImport(store, input),
+      },
+      broadcastSnapshot() {},
+      cloudSync: { request() {} },
+    }),
+  });
+  const headers = { Authorization: 'Bearer synthetic-token', Origin: origin, 'Content-Type': 'application/json' };
+  const endpoint = `${origin}/api/songs`;
+  const exported = await fetch(`${endpoint}/export.xlsx`, { headers });
+  assert.equal(exported.status, 200);
+  const base64 = Buffer.from(await exported.arrayBuffer()).toString('base64');
+  assert.ok(base64.length > 16 * 1024 * 1024);
+  db.exec("UPDATE songs SET request_price = '' WHERE id = 1");
+  const post = (path, fields) => fetch(`${endpoint}/${path}`, {
+    method: 'POST', headers, body: JSON.stringify({ base64, replaceAll: true, ...fields }),
+  });
+  const preview = await post('import-preview');
+  assert.equal(preview.status, 200);
+  const { counts, previewToken } = (await preview.json()).data;
+  assert.equal(counts.unchanged, 4999);
+  assert.equal(counts.updated, 1);
+  const applied = await post('import-apply', { previewToken });
+  assert.equal(applied.status, 200);
+  assert.equal((await applied.json()).data.updated, 1);
+  assert.equal(db.prepare('SELECT count(*) AS count FROM songs WHERE request_price = ?').get(price).count, 5000);
+  assert.equal((await post('import')).status, 413);
 });

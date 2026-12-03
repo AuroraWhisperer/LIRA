@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const test = require('node:test');
 const { loadModuleExports } = require('../helpers/frontend-modules');
-const { FakeNode } = require('../helpers/fake-dom');
+const { FakeNode, allNodes } = require('../helpers/fake-dom');
 
 class Node {
   constructor(tagName = '') {
@@ -52,6 +52,7 @@ class Node {
     this.children = this.children.filter((child) => child !== node);
     node.parentNode = null;
   }
+  remove() { this.parentNode?.removeChild(this); }
   addEventListener() {}
   setAttribute() {}
 }
@@ -187,14 +188,55 @@ test('published scene motion edits retain visible messages and their deadlines',
   f.flush();
   const node = f.root.children[0];
   const timers = [...f.timers.keys()];
-  f.advance(1000);
+  f.advance(5999);
   await f.sceneConfiguration({ style: 'outline', fullscreenDurationSeconds: 6,
     styleOptions: { outline: { durationSeconds: 12, exitAnimation: 'none' } } });
   f.flush();
   assert.equal(f.root.children[0], node);
   assert.deepEqual([...f.timers.keys()], timers);
-  f.advance(5000);
+  f.advance(1);
   assert.equal(f.root.children.length, 0, 'saving keeps the original expiry');
+});
+
+test('Harbor threshold edits filter visible and queued gifts without replaying chat or SC', async () => {
+  const f = await fixture({ scene: true });
+  const configure = (fontSize, minGiftAmount) => f.sceneConfiguration({ style: 'harbor',
+    styleOptions: { harbor: { fontSize, minGiftAmount } } });
+  const deliver = (...events) => f.sceneSnapshot({ status: 'connected', epoch: 'one', state: { liveStatus: 1, liveSessionId: 'live', confirmationMessage: '开播' },
+    events: events.map(event => ({ liveSessionId: 'live', name: '观众', ...event })) });
+  const chat = message => ({ type: 'danmaku', message });
+  const gift = (giftName, giftTotalPrice) => ({ type: 'gift', giftName, giftCount: 1, giftTotalPrice });
+  const visible = () => allNodes(f.root).map(node => node.textContent).filter(text => text.startsWith('@'));
+  await configure(31, 0);
+  f.root.clientHeight = 42; // One card fits. The first chat leaves the viewport but remains in recent history.
+  await deliver(chat('@历史聊天'), chat('@聊天甲'));
+  f.flush();
+  assert.deepEqual(visible(), ['@聊天甲']);
+  f.root.clientHeight = 720;
+  await deliver({ type: 'superchat', message: '@醒目留言', price: 30 }, gift('@达标礼物', 10), gift('@低价礼物', 9.99));
+  f.flush();
+  const kept = ['@聊天甲', '@醒目留言', '@达标礼物'];
+  const originalCards = f.root.children.slice(0, 3);
+  await configure(32, 0);
+  f.flush();
+  assert.deepEqual(visible(), [...kept, '@低价礼物'], 'changing only the font keeps the feed');
+
+  await deliver(chat('@待绘制聊天'), gift('@待绘制低价礼物', 9.99));
+  await configure(32, 10); // Before the pending delivery frame.
+  f.flush();
+  const afterRaising = visible();
+  await deliver(gift('@新低价礼物', 9.99), gift('@新达标礼物', 10), chat('@新聊天'));
+  f.flush();
+  assert.deepEqual(visible().filter(text => text.startsWith('@新')), ['@新达标礼物', '@新聊天']);
+  await deliver(chat('@连改待绘制聊天'), gift('@连改待绘制低价礼物', 1));
+  await configure(32, 9); // This still excludes the queued gift. Lower again before its delivery frame.
+  await configure(32, 0);
+  f.flush();
+  const survivors = [...kept, '@待绘制聊天'];
+  assert.deepEqual({ afterRaising, afterLowering: visible() }, {
+    afterRaising: survivors, afterLowering: [...survivors, '@新达标礼物', '@新聊天', '@连改待绘制聊天'],
+  });
+  assert.ok(originalCards.every(card => f.root.children.includes(card)), 'surviving cards must not re-enter');
 });
 
 test('unchanged snapshots preserve actual nodes and timers for fixed and random feeds', async () => {

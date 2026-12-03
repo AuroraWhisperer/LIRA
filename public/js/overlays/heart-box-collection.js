@@ -1,5 +1,6 @@
 import { renderHeartBoxCollection } from '../shared/heart-box-collection.js';
 import { createGiftWishFeed } from '../shared/gift-wish-client.js';
+import { readSceneAppearanceSettings } from '../shared/scene-appearance-settings-reader.js';
 import { createOverlaySocket } from './socket-client.js';
 import { mountSceneExtraClient } from './scene-extra-client.js';
 
@@ -18,13 +19,13 @@ function render() {
 const feed = createGiftWishFeed({
   path: '/api/gifts/heart-box-collection',
   onData(value) {
-    data = value;
-    revision = value.viewRevision;
+    data = revision === undefined || value.viewRevision === revision ? value : null;
     render();
     if (!status.hidden) status.hidden = true;
   },
   onError(error) {
-    if (['GIFT_SOURCE_UNAVAILABLE', 'GIFT_VIEW_STALE'].includes(error.code)) { data = null; render(); }
+    data = null;
+    render();
     status.textContent = error.message;
     status.hidden = query.get('preview') !== '1';
   },
@@ -33,20 +34,24 @@ const socket = createOverlaySocket({
   onMessage(message) {
     if (message.type !== 'snapshot') return;
     const settings = message.state?.settings;
-    const nextRewards = query.has('showRewards') ? showRewards : settings?.heartBoxCollectionShowRewards !== 'false';
-    const nextBackground = query.has('backgroundStyle') ? backgroundStyle : settings?.heartBoxCollectionBackgroundStyle || 'white';
-    const nextRevision = message.state?.gifts?.viewRevision;
-    const sourceChanged = nextRevision !== revision;
+    const appearance = readSceneAppearanceSettings('heart-box-collection', settings);
+    const nextRewards = settings && !query.has('showRewards') ? appearance.showRewards ?? true : showRewards;
+    const nextBackground = settings && !query.has('backgroundStyle') ? appearance.backgroundStyle ?? 'white' : backgroundStyle;
+    const nextRevision = Object.hasOwn(message.state?.gifts || {}, 'viewRevision') ? message.state.gifts.viewRevision : revision;
+    const previous = revision === undefined ? data?.viewRevision : revision;
+    revision = nextRevision;
+    const sourceChanged = nextRevision !== undefined && nextRevision !== previous;
     if (!sourceChanged && nextRewards === showRewards && nextBackground === backgroundStyle) return;
     showRewards = nextRewards;
     backgroundStyle = nextBackground;
     if (sourceChanged) {
       data = null;
-      revision = nextRevision;
+      if (revision === null) feed.stop();
+      else if (previous !== undefined) void feed.start();
     }
     render();
-    if (sourceChanged) feed.refresh();
   },
+  onWorkspaceEnd() { feed.stop(); },
 });
 const component = mountSceneExtraClient('heart-box-collection', {
   onConfig(config) {

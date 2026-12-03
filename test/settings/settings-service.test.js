@@ -62,6 +62,28 @@ test('preparation errors are validation results and do not write settings', asyn
   assert.equal(dependencies.settings.get().paused, 'false');
 });
 
+test('conditional settings compare after async preparation and reauthorize before revealing conflicts', async () => {
+  const { dependencies, events } = fixture();
+  let release;
+  dependencies.weSing.prepareConfiguration = () => new Promise(resolve => { release = resolve; });
+  const base = dependencies.settings.get();
+  const patch = { giftWishRibbonHeight: 92, weSingLyricOffsetMs: 200 };
+  const expected = { giftWishRibbonHeight: base.giftWishRibbonHeight, weSingLyricOffsetMs: base.weSingLyricOffsetMs };
+  const saving = applySettingsPatch(dependencies, patch, expected);
+  await applySettingsPatch(dependencies, { giftWishRibbonHeight: 81 });
+  events.length = 0;
+  release({ apply() { events.push('apply'); } });
+  assert.equal((await saving).code, 'SETTINGS_CONFLICT');
+  assert.equal(dependencies.settings.get().giftWishRibbonHeight, '81');
+  assert.equal(events.length, 0, 'a conflict neither commits nor applies or publishes');
+
+  dependencies.authorize = () => { throw Object.assign(new Error('account switched'), { code: 'REQUEST_AUTHORIZATION_CHANGED' }); };
+  const switched = applySettingsPatch(dependencies, patch, expected);
+  release({ apply() { events.push('apply'); } });
+  await assert.rejects(switched, { code: 'REQUEST_AUTHORIZATION_CHANGED' });
+  assert.equal(events.length, 0);
+});
+
 test('persistence errors propagate without applying prepared configuration or notifying consumers', async () => {
   const { dependencies, events } = fixture();
   dependencies.settings.setMany = () => { throw new Error('database write failed'); };

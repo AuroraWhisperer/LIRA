@@ -74,7 +74,7 @@
 
 **跨源匹配。** 双方都有可靠 UID 时只比较 UID。任一方缺少 UID 时，先清洗昵称并转为小写，再比较全名或掩码两端的可见字符。缺少可用昵称时沿用窗口内的一对一匿名匹配。昵称仅用于去重，点歌权限、冷却和队列归属仍按各自的身份规则判定。
 
-**消息可捕获窗口** `isCapturableBilibiliTimestamp(ts, startedAtMs)`([helpers.js:41-50](../../../../src/bilibili/helpers.js#L41-L50)):
+**消息可捕获窗口** `isCapturableBilibiliTimestamp(ts, startedAtMs)`（[helpers.js](../../../../src/bilibili/helpers.js)）：
 
 ```
 ts >= max(startedAtMs - 5000, now - 30*60*1000)   // 不早于启动前 5s, 不早于 30 分钟前
@@ -301,7 +301,7 @@ AI 自动接话通过同一 sender 的等待限流、授权与会话断言发送
 | 身份缓存 TTL / 清理 | 10 分钟，读取与回收时机见 §10 | [user-info-service.js](../../../../src/bilibili/users/user-info-service.js) |
 | 去重:跨源窗 / 保留 / 上限 | 1.5s / 30min / 1000→500          | [message-deduplicator.js:8-10](../../../../src/bilibili/danmaku/message-deduplicator.js#L8-L10)                                                                  |
 | 重连延迟                  | 1/2/4/8/16/30 秒，有上限；稳定认证连接后清零 | [danmaku-client.js](../../../../src/bilibili/danmaku-client.js) |
-| 可捕获窗口                | 启动前 5s ~ 30min 前 ~ 未来 5min | [helpers.js:41-50](../../../../src/bilibili/helpers.js#L41-L50)                                                                                                  |
+| 可捕获窗口                | 启动前 5s ~ 30min 前 ~ 未来 5min | [helpers.js](../../../../src/bilibili/helpers.js) |
 | 发送限速 / 单条上限       | 1.5s / 40 字符                   | [sender-service.js:19](../../../../src/bilibili/danmaku/sender-service.js#L19)、[sender-service.js:5](../../../../src/bilibili/danmaku/sender-service.js#L5)     |
 | 签到/抽签日期             | 北京时间 UTC+8                   | [云端规格](../../../../specs/cloud-daily-bots.md)                                                                                           |
 | 自定义回复上限            | 30 条 / 关键词 30 / 文本 120     | [custom-reply-service.js:7-9](../../../../src/bilibili/custom-reply-service.js#L7-L9)                                                                            |

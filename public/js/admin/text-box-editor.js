@@ -92,19 +92,50 @@ export function mountTextBoxEditor(host, { getConfig, onChange, onError }) {
       document.execCommand(name, false, value);
     });
   }
+  function endsBeforeInlineMedia(range) {
+    let node = range.endContainer;
+    if (node.nodeType === Node.TEXT_NODE && range.endOffset < node.length) return false;
+    let next = node.childNodes[range.endOffset];
+    while (!next && node !== editor && !['DIV', 'P'].includes(node.nodeName)) {
+      next = node.nextSibling;
+      node = node.parentNode;
+    }
+    while (next?.nodeName === 'SPAN' && !next.dataset.textBoxNode) next = next.firstChild;
+    return Boolean(next?.dataset?.textBoxNode);
+  }
   function insertText(value) {
     if (!value.includes('\n')) { command('insertText', value); return; }
-    // insertText emits a separate edit for every line. One escaped text span
-    // keeps large pastes compact, including trailing newlines and native undo.
+    // insertText emits a separate edit for every line. Keep the paste in one native edit.
     edit(() => {
       const range = restore();
       let source = range.startContainer;
       if (source.nodeType === Node.ELEMENT_NODE) source = source.childNodes[range.startOffset] || source;
       const element = source.nodeType === Node.TEXT_NODE ? source.parentElement : source;
+      const atom = element.closest('[data-text-box-node]');
       const config = getConfig();
+      const format = atom ? {} : readTextStyle(element, editor, config);
       const fragment = previewElement('div');
-      renderTextBox(fragment, { ...config, nodes: [{ type: 'text', text: value, ...readTextStyle(element, editor, config) }] });
-      document.execCommand('insertHTML', false, fragment.innerHTML);
+      renderTextBox(fragment, { ...config, nodes: [{ type: 'text', text: value, ...format }] });
+      if (!atom && range.commonAncestorContainer.nodeType === Node.TEXT_NODE) {
+        // Replacing text inside its own run retains its marks. A new span here
+        // makes Chromium insert a BR before a following inline media token.
+        document.execCommand('insertHTML', false, fragment.firstElementChild.innerHTML);
+        return;
+      }
+      let anchor;
+      if (!range.collapsed && endsBeforeInlineMedia(range)) {
+        // Keep the starting paragraph nonempty while Chromium replaces multiple
+        // runs. Otherwise it inserts a placeholder BR or moves the media to a new block.
+        const start = range.startContainer;
+        const block = (start.nodeType === Node.TEXT_NODE ? start.parentElement : start).closest('div, p');
+        const atStart = start === block && range.startOffset === 0;
+        anchor = previewElement('span');
+        anchor.contentEditable = 'false';
+        block.prepend(anchor);
+        if (atStart) { range.setStartAfter(anchor); select(range); }
+      }
+      try { document.execCommand('insertHTML', false, fragment.innerHTML); }
+      finally { anchor?.remove(); }
     });
   }
   function transformSelection(transform) {

@@ -1,5 +1,7 @@
 'use strict';
 
+const { readRetryAfter } = require('../shared/http-retry-after');
+
 const API_ROOT = 'https://api.live.bilibili.com/xlive/general-interface/v1/rank/';
 const RANK_BOARDS = Object.freeze([
   { id: 'hot', title: '热门 · 全站', limit: 50, unit: '热度值', subRankType: 1 },
@@ -29,6 +31,15 @@ function rankEntry(source) {
   };
 }
 
+function normalizeRankRoom(profile) {
+  if (!/^\d+$/.test(String(profile?.roomId)) || !/^\d+$/.test(String(profile?.uid))) throw new Error('请先配置有效的直播间');
+  return { roomId: String(profile.roomId), uid: String(profile.uid), name: text(profile.name), avatarUrl: avatar(profile.avatarUrl) };
+}
+
+function rankBoardTitle(definition, area) {
+  return definition.id === 'popular-area' && area ? `人气 · ${area.title}` : definition.title;
+}
+
 function createLiveRankProvider({ fetch: fetchImpl = globalThis.fetch, now = Date.now } = {}) {
   async function request(endpoint, params, signal) {
     const url = new URL(endpoint, API_ROOT);
@@ -38,9 +49,11 @@ function createLiveRankProvider({ fetch: fetchImpl = globalThis.fetch, now = Dat
       headers: { Referer: 'https://live.bilibili.com/', 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' },
     });
     if (!response.ok) {
-      const retryAfter = Number(response.headers.get('retry-after'));
+      const seconds = Number(response.headers.get('retry-after'));
+      const delay = Number.isFinite(seconds) ? seconds * 1000 : (readRetryAfter(response, now()) ?? 0);
       throw Object.assign(new Error(response.status === 429 ? 'B 站请求受限，正在降频重试' : 'B 站榜单暂时不可用'), {
-        retryAfterMs: Number.isFinite(retryAfter) ? Math.min(60000, Math.max(0, retryAfter * 1000)) : 0,
+        status: response.status,
+        retryAfterMs: Math.min(60000, Math.max(0, delay)),
       });
     }
     const body = await response.json();
@@ -48,21 +61,19 @@ function createLiveRankProvider({ fetch: fetchImpl = globalThis.fetch, now = Dat
     return body.data;
   }
 
-  async function getContext(profile, signal) {
-    if (!/^\d+$/.test(String(profile?.roomId)) || !/^\d+$/.test(String(profile?.uid))) throw new Error('请先配置有效的直播间');
+  async function getArea(room, signal) {
     const data = await request('getRankTabConfigWithList', {
-      ruid: profile.uid, room_id: profile.roomId, source: 1, rank_type: 1, rank_category: 1, list_size: 1,
+      ruid: room.uid, room_id: room.roomId, source: 1, rank_type: 1, rank_category: 1, list_size: 1,
     }, signal);
     const tab = data.popular_rank_tab_list?.find(item => item.type === 1);
     const area = tab?.sub_tab_list?.find(item => item.type === 2 || item.type === 3);
-    return { room: { roomId: String(profile.roomId), uid: String(profile.uid), name: text(profile.name), avatarUrl: avatar(profile.avatarUrl) },
-      area: area ? { title: text(area.title), type: area.type, rankId: count(area.rank_id) || 0,
-        parentAreaId: count(area.parent_area_id) || 0, areaId: count(area.area_id) || 0 } : null };
+    return area ? { title: text(area.title), type: area.type, rankId: count(area.rank_id) || 0,
+      parentAreaId: count(area.parent_area_id) || 0, areaId: count(area.area_id) || 0 } : null;
   }
 
   async function getBoard(definition, context, signal) {
     const { room, area } = context;
-    const title = definition.id === 'popular-area' && area ? `人气 · ${area.title}` : definition.title;
+    const title = rankBoardTitle(definition, area);
     const meta = { id: definition.id, title, unit: definition.unit, limit: definition.limit };
     if (definition.id === 'popular-area' && !area) return { ...meta, rows: [], current: null,
       status: 'unavailable', message: '该房间暂无对应分区榜', updatedAt: now(), endsAt: null };
@@ -86,7 +97,7 @@ function createLiveRankProvider({ fetch: fetchImpl = globalThis.fetch, now = Dat
       endsAt: countdown === null ? null : Math.round((startedAt + updatedAt) / 2) + countdown * 1000 };
   }
 
-  return { getContext, getBoard };
+  return { getArea, getBoard };
 }
 
-module.exports = { RANK_BOARDS, createLiveRankProvider };
+module.exports = { RANK_BOARDS, createLiveRankProvider, normalizeRankRoom, rankBoardTitle };

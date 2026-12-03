@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createLiveRankProvider, RANK_BOARDS } = require('../../src/bilibili/live-rank-provider');
+const { createLiveRankProvider, normalizeRankRoom, RANK_BOARDS } = require('../../src/bilibili/live-rank-provider');
 const signal = () => new AbortController().signal;
 
 test('rank provider uses the room-recommended category and distinct official boards', async () => {
@@ -17,7 +17,8 @@ test('rank provider uses the room-recommended category and distinct official boa
         uinfo: { uid: 9, base: { name: '<b>主播</b>', face: 'https://untrusted.test/a.png' } } } };
     return Response.json({ code: 0, data });
   } });
-  const context = await provider.getContext({ roomId: '88', uid: '9' }, signal());
+  const room = normalizeRankRoom({ roomId: 88, uid: 9 });
+  const context = { room, area: await provider.getArea(room, signal()) };
   const boards = await Promise.all(RANK_BOARDS.map(board => provider.getBoard(board, context, signal())));
   assert.equal(requests[1].searchParams.get('sub_rank_type'), '1');
   assert.equal(requests[2].searchParams.get('sub_rank_type'), '2');
@@ -32,14 +33,19 @@ test('rank provider uses the room-recommended category and distinct official boa
 });
 
 test('rank provider rejects failed or malformed upstream data instead of publishing an empty success', async () => {
+  const now = Date.UTC(2026, 8, 1, 12);
   const context = { room: { roomId: '88', uid: '9' }, area: null };
   let response = Response.json({ code: -400, message: 'upstream detail' });
-  const provider = createLiveRankProvider({ fetch: async () => response });
+  const provider = createLiveRankProvider({ now: () => now, fetch: async () => response });
   await assert.rejects(provider.getBoard(RANK_BOARDS[0], context, signal()));
   response = Response.json({ code: 0, data: {} });
   await assert.rejects(provider.getBoard(RANK_BOARDS[0], context, signal()));
   response = new Response('', { status: 429, headers: { 'Retry-After': '8' } });
   await assert.rejects(provider.getBoard(RANK_BOARDS[0], context, signal()), error => error.retryAfterMs === 8000);
+  response = new Response(null, { status: 503, headers: { 'Retry-After': new Date(now + 5000).toUTCString() } });
+  await assert.rejects(provider.getArea(context.room, signal()), error => error.retryAfterMs === 5000);
+  response = Response.json({ code: 0, data: { popular_rank_tab_list: [] } });
+  context.area = await provider.getArea(context.room, signal());
   const missing = await provider.getBoard(RANK_BOARDS[3], context, signal());
   assert.equal(missing.status, 'unavailable');
 });

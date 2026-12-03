@@ -3,6 +3,8 @@
 import { createOverlaySocket } from './socket-client.js';
 import { isComponentPreview } from './component-preview-client.js';
 import { mountSceneExtraClient } from './scene-extra-client.js';
+import { readSceneAppearanceSettings } from '../shared/scene-appearance-settings-reader.js';
+import { sameDisplayValue } from './same-display-value.js';
 
 let socketController = null;
 let snapshotRetryTimer = null;
@@ -18,13 +20,13 @@ let segmentsKey = '';
 
 document.addEventListener('DOMContentLoaded', () => {
   if (isComponentPreview()) {
+    byId('wheelStage').hidden = true;
     mountSceneExtraClient('wheel', {
-      onConfig(config) {
-        componentConfig = config;
-        document.body.style.opacity = String(config.opacity);
-        renderState(currentState);
+      onConfig: applyAppearance,
+      onData(state) {
+        byId('wheelStage').hidden = !state;
+        renderState(state);
       },
-      onData: renderState,
       onDispose() { animationToken += 1; },
     });
     return;
@@ -36,7 +38,6 @@ document.addEventListener('DOMContentLoaded', () => {
     event.preventDefault();
     spinFromWheel();
   });
-  loadState();
   connectSocket();
   window.addEventListener(
     'beforeunload',
@@ -74,11 +75,17 @@ function connectSocket() {
   socketController = createOverlaySocket({
     onOpen: () => loadState(),
     onClose: (_event, wasOpen) => {
-      if (!wasOpen) return;
+      if (!wasOpen) {
+        if (stateRevision === 0) void loadState();
+        return;
+      }
       stateRevision += 1;
       clearTimeout(snapshotRetryTimer);
     },
     onMessage: (payload) => {
+      if (payload.type === 'snapshot' && payload.state?.settings) {
+        applyAppearance(readSceneAppearanceSettings('wheel', payload.state.settings));
+      }
       if (payload.type !== 'wheel:update') return;
       stateRevision += 1;
       clearTimeout(snapshotRetryTimer);
@@ -86,6 +93,29 @@ function connectSocket() {
     },
   });
   socketController.start();
+}
+
+function applyAppearance(config) {
+  if (sameDisplayValue(config, componentConfig)) return;
+  componentConfig = config;
+  document.body.style.opacity = config.opacity ?? '';
+  const rebuilt = renderEntries(currentState?.entries || []);
+  if (rebuilt && !currentState?.spin && currentState?.lastResult) highlightResult(currentState.lastResult.index);
+}
+
+function renderEntries(entries) {
+  const nextSegmentsKey = JSON.stringify([entries.map(entry => [entry.label, entry.weight]), componentConfig?.labelFontSize || 22]);
+  const rebuilt = nextSegmentsKey !== segmentsKey;
+  if (rebuilt) {
+    drawSegments(entries);
+    segmentsKey = nextSegmentsKey;
+  }
+  if (componentConfig) {
+    byId('wheelMessage').hidden = componentConfig.showResult === false;
+    byId('wheelLegend').style.color = componentConfig.textColor ?? '';
+    for (const label of document.querySelectorAll('.wheel-label')) label.style.fill = componentConfig.textColor ?? '';
+  }
+  return rebuilt;
 }
 
 function renderState(state) {
@@ -96,16 +126,7 @@ function renderState(state) {
     lastResult: null,
   };
   const entries = currentState.entries || [];
-  const nextSegmentsKey = JSON.stringify([entries.map(entry => [entry.label, entry.weight]), componentConfig?.labelFontSize || 22]);
-  if (nextSegmentsKey !== segmentsKey) {
-    drawSegments(entries);
-    segmentsKey = nextSegmentsKey;
-  }
-  if (componentConfig) {
-    byId('wheelMessage').hidden = !componentConfig.showResult;
-    byId('wheelLegend').style.color = componentConfig.textColor;
-    for (const label of document.querySelectorAll('.wheel-label')) label.style.fill = componentConfig.textColor;
-  }
+  renderEntries(entries);
   const spin = currentState.spin;
   setCenterBusy(Boolean(spin));
   if (spin && spin.id !== renderedSpinId) {
@@ -125,7 +146,7 @@ function renderState(state) {
     } else clearResultHighlight();
   }
   if (!(currentState.entries || []).length) setMessage('等待主播配置转盘');
-  else if (!spin && !currentState.lastResult) setMessage(componentConfig ? '等待主播开始抽取' : '点击中心 GO 开始');
+  else if (!spin && !currentState.lastResult) setMessage(isComponentPreview() ? '等待主播开始抽取' : '点击中心 GO 开始');
 }
 
 function drawSegments(entries) {

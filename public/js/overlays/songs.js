@@ -26,8 +26,9 @@ let lastOrderKey = null;
 let lastLayoutKey = null;
 let lastMotionKey = null;
 let lastThemeKey = null;
-let componentSongs = [];
-let componentCategory = '';
+let availableSongs = [];
+let filteredCategory = '';
+const urlCategory = new URLSearchParams(location.search).get('category');
 const THEME_FIELDS = [...Object.keys(SONG_BOARD_THEME_FIELDS), ...Object.values(SONG_BOARD_THEME_FIELDS),
   'songBoardSyncTheme', 'songBoardFontSize', 'songBoardSongFontSize', 'songBoardTitleFontSize', 'overlayRequesterColor', 'overlayLowPowerMode'];
 const SONG_FIELDS = ['id', 'name', 'artist', 'category_name', 'language', 'name_initial'];
@@ -40,12 +41,9 @@ document.addEventListener('DOMContentLoaded', () => {
         state = { settings: { ...config, ...(config.songBoardSyncTheme === 'true'
           ? Object.fromEntries(Object.entries(SONG_BOARD_THEME_FIELDS).map(([field, key]) => [key, config[field]]))
           : { songBoardSyncTheme: 'false' }) } };
-        if (componentCategory !== config.category) {
-          componentCategory = config.category;
-          updateComponentSongs();
-        } else render();
+        render();
       },
-      onData(data) { componentSongs = data?.songs || []; updateComponentSongs(); },
+      onData(data) { render(data?.songs || []); },
       onDispose: destroyScroller,
     });
     return;
@@ -55,11 +53,6 @@ document.addEventListener('DOMContentLoaded', () => {
   window.addEventListener('beforeunload', disposeSocket, { once: true });
 });
 
-function updateComponentSongs() {
-  setSongs(songsInCategory(componentSongs, componentCategory));
-  render();
-}
-
 function songsInCategory(items, selection) {
   const category = selection?.trim().toLowerCase();
   return category ? items.filter(song => {
@@ -68,7 +61,11 @@ function songsInCategory(items, selection) {
   }) : items;
 }
 
-function setSongs(next) {
+function updateFilteredSongs(items, category) {
+  if (items === availableSongs && category === filteredCategory) return;
+  availableSongs = items;
+  filteredCategory = category;
+  const next = songsInCategory(items, category);
   if (songs === next || (songs.length === next.length && next.every((song, index) =>
     SONG_FIELDS.every(field => song[field] === songs[index][field])))) return;
   songs = next;
@@ -130,11 +127,11 @@ async function loadAll({ includeState = true } = {}) {
   const revision = ++loadRevision;
   const expectedStateRevision = stateRevision;
   const expectedLiveStatusRevision = liveStatusRevision;
+  let loadedSongs;
   try {
-    const category = new URLSearchParams(location.search).get('category') || '';
     const [stateResponse, songsResponse] = await Promise.all([
       includeState ? fetch('/api/state') : null,
-      fetch(`/api/songs?enabledOnly=true${category ? `&category=${encodeURIComponent(category)}` : ''}`),
+      fetch(`/api/songs?enabledOnly=true${urlCategory ? `&category=${encodeURIComponent(urlCategory)}` : ''}`),
     ]);
     const statePayload = await stateResponse?.json();
     const songsPayload = await songsResponse.json();
@@ -143,11 +140,11 @@ async function loadAll({ includeState = true } = {}) {
       if (expectedLiveStatusRevision !== liveStatusRevision) statePayload.data.liveStatus = state.liveStatus;
       state = statePayload.data;
     }
-    if (songsPayload.ok) setSongs(songsInCategory(songsPayload.data, category));
+    if (songsPayload.ok) loadedSongs = songsPayload.data;
   } catch (error) {
     console.warn('[overlay-songs] loadAll failed:', error.message || error);
   }
-  if (revision === loadRevision) render();
+  if (revision === loadRevision) render(loadedSongs);
 }
 
 function connectSocket() {
@@ -190,15 +187,16 @@ function disposeSocket() {
   socketController = null;
 }
 
-function render() {
+function render(items = availableSongs) {
+  const settings = state?.settings || {};
+  const category = (urlCategory ?? settings.category ?? settings.songBoardCategory ?? '').trim();
+  updateFilteredSongs(items, category);
   if (!state || !scroller) return;
-  const settings = state.settings || {};
-  const category = new URLSearchParams(location.search).get('category') || '';
   const sortMode = settings.songBoardSortMode || 'initial';
   const orderKey = `${songsRevision}:${sortMode}`;
   const layoutKey = computeLayoutKey(settings);
   const motionKey = String(resolveSongScrollSpeed(settings));
-  const themeKey = JSON.stringify(THEME_FIELDS.map(key => settings[key]));
+  const themeKey = JSON.stringify([category, ...THEME_FIELDS.map(key => settings[key])]);
   const orderChanged = orderKey !== lastOrderKey;
   const layoutChanged = layoutKey !== lastLayoutKey;
   if (!orderChanged && !layoutChanged && motionKey === lastMotionKey && themeKey === lastThemeKey) return;
@@ -206,10 +204,7 @@ function render() {
 
   if (layoutChanged) scroller.pause();
   if (themeKey !== lastThemeKey) {
-    applyTheme(settings);
-    if (!settings.overlayTitle && !settings.songBoardTitle) {
-      document.getElementById('songBoardTitle').textContent = category ? `可点歌单 · ${category}` : '可点歌单';
-    }
+    applyTheme(settings, category);
     lastThemeKey = themeKey;
   }
 
@@ -383,7 +378,7 @@ const SONG_BOARD_KEY_BY_THEME_KEY = Object.freeze(
   Object.fromEntries(Object.entries(SONG_BOARD_THEME_FIELDS).map(([boardKey, themeKey]) => [themeKey, boardKey])),
 );
 
-function applyTheme(settings) {
+function applyTheme(settings, category) {
   const useOwnTheme = settings.songBoardSyncTheme === 'false';
   const root = document.documentElement;
   const panel = document.querySelector('.overlay-panel');
@@ -392,6 +387,8 @@ function applyTheme(settings) {
     const boardKey = SONG_BOARD_KEY_BY_THEME_KEY[themeKey];
     if (useOwnTheme && boardKey) {
       const override = settings[boardKey];
+      // Empty is an explicit choice for these two controls: default title or board text color.
+      if (override === '' && (boardKey === 'songBoardTitle' || boardKey === 'songBoardSongColor')) return '';
       if (override !== undefined && override !== '') return override;
     }
     return settings[themeKey] !== undefined && settings[themeKey] !== '' ? settings[themeKey] : defaultValue;
@@ -406,7 +403,7 @@ function applyTheme(settings) {
   const titleEl = document.getElementById('songBoardTitle');
   if (titleEl) {
     const customTitle = String(resolve('overlayTitle', '')).trim();
-    titleEl.textContent = customTitle || '可点歌单';
+    titleEl.textContent = customTitle || (category ? `可点歌单 · ${category}` : '可点歌单');
   }
 
   if (useOwnTheme) {

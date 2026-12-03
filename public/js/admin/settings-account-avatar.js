@@ -3,6 +3,7 @@
 import { ACCOUNT_AVATAR_PRESETS, DEFAULT_ACCOUNT_AVATAR, isAccountAvatar } from '../shared/account-avatar.js';
 import { api, toast } from '../shared/utils.js';
 import { prepareAccountAvatar } from './account-avatar-image.js';
+import { trackUnsavedItem } from '../shared/unsaved-changes.js';
 
 function avatarSource(value) {
   return Object.hasOwn(ACCOUNT_AVATAR_PRESETS, value) ? `/img/account-avatars/${value}.webp` : value;
@@ -46,6 +47,7 @@ export function initSettingsAccountAvatar({ documentRef, getSettings }) {
   let selection = 0;
   let decoding = false;
   let saving = false;
+  trackUnsavedItem(dialog, '账号头像', () => dialog.open && (decoding || draft !== saved));
 
   function receive(settings) {
     if (!settings) return;

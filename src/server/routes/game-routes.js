@@ -64,7 +64,7 @@ const routes = {
   async 'POST /api/games/session/move'(context, request, res) {
     const body = await request.body();
     const value = body.value?.action ? { ...body.value, sessionId: body.value.sessionId ?? null } : body.value;
-    const result = context.games.move({ value }, 'host');
+    const result = context.games.move({ value, sessionId: body.sessionId ?? null }, 'host');
     sendJson(res, result.accepted ? 200 : 400, {
       ok: result.accepted,
       ...(result.accepted ? { data: result.session } : { error: result.reason || '落子无效。' }),

@@ -101,7 +101,6 @@
         <div class="song-request-card-header">
           <h3 id="songRequestIntervalTitle" class="song-board-section-heading">点歌间隔与每日上限 <lira-help label="点歌间隔与每日上限说明">按观众在本直播间的大航海身份分别限制（留空或填 0 为不限，各档位独立设置）。每日上限统计当天成功点歌的次数，取消或删除不退回次数，每天 00:00（北京时间）重置；主播手动加歌不占额度。</lira-help></h3>
         </div>
-        <div class="song-request-limit-head" aria-hidden="true"><span>间隔</span><span>每日上限</span></div>
         <div class="song-request-rows">
           <div class="song-request-row">
             <span class="song-request-tier"><span class="song-request-tier-mark" aria-hidden="true"></span>非大航海</span>
@@ -133,7 +132,22 @@
           </div>
         </div>
       </section>
-      <section class="song-request-card song-request-card-eligibility" aria-labelledby="songRequestIdentityTitle">
+      <section class="song-request-card" aria-labelledby="songRequestNoticeTitle">
+        <div class="song-request-card-header">
+          <h3 id="songRequestNoticeTitle" class="song-board-section-heading">点歌结果提示 <lira-help label="点歌结果提示配色说明">设置点歌板顶部弹窗提示里的「点歌人」和「歌名」颜色（点歌成功与失败共用），修改后自动保存。</lira-help></h3>
+        </div>
+        <div class="song-request-rows">
+          <label class="song-request-row">
+            点歌人颜色
+            <input id="queueRequestRequesterColor" type="color" data-color-alpha="false" value="#1d4f91" aria-label="点歌人颜色" />
+          </label>
+          <label class="song-request-row">
+            歌名颜色
+            <input id="queueRequestSongColor" type="color" data-color-alpha="false" value="#743b8e" aria-label="歌名颜色" />
+          </label>
+        </div>
+      </section>
+      <section class="song-request-card" aria-labelledby="songRequestIdentityTitle">
         <div class="song-request-card-header">
           <h3 id="songRequestIdentityTitle" class="song-board-section-heading">点歌资格</h3>
         </div>
@@ -157,21 +171,6 @@
               <option value="false">关闭</option>
               <option value="true">开启</option>
             </select>
-          </label>
-        </div>
-      </section>
-      <section class="song-request-card song-request-card-wide" aria-labelledby="songRequestNoticeTitle">
-        <div class="song-request-card-header">
-          <h3 id="songRequestNoticeTitle" class="song-board-section-heading">点歌结果提示 <lira-help label="点歌结果提示配色说明">设置点歌板顶部弹窗提示里的「点歌人」和「歌名」颜色（点歌成功与失败共用），修改后自动保存。</lira-help></h3>
-        </div>
-        <div class="song-request-rows">
-          <label class="song-request-row">
-            点歌人颜色
-            <input id="queueRequestRequesterColor" type="color" data-color-alpha="false" value="#1d4f91" aria-label="点歌人颜色" />
-          </label>
-          <label class="song-request-row">
-            歌名颜色
-            <input id="queueRequestSongColor" type="color" data-color-alpha="false" value="#743b8e" aria-label="歌名颜色" />
           </label>
         </div>
       </section>

@@ -5,6 +5,7 @@ import { assertApiResponse } from '../../shared/json-response.js';
 import { formatTimeMs as formatTime } from '../utils.js';
 import { LyricWordRenderer } from '../../shared/lyric-word-renderer.js';
 import { refreshParameterRange } from '../../shared/parameter-range.js';
+import { trackUnsavedItem } from '../../shared/unsaved-changes.js';
 import { createWeSingDiagnostics } from './wesing-diagnostics.js';
 
 const EMPTY_STATUS = {
@@ -98,6 +99,8 @@ export class WeSingService {
       void this.saveLyricOffset(0);
     });
     const cachePathInput = document.getElementById('weSingCachePath');
+    trackUnsavedItem(cachePathInput, '全民 K 歌缓存文件夹', () =>
+      this.cachePathDraft !== null && this.cachePathDraft.trim() !== this.status.cachePath);
     cachePathInput?.addEventListener('input', () => {
       this.cachePathDraft = cachePathInput.value;
     });

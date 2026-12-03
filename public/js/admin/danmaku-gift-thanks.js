@@ -2,6 +2,7 @@ import { createGiftThanksTextEditor } from './gift-thanks-text-editor.js';
 import { createGiftThanksLibrary } from './gift-thanks-library.js';
 import { createAutosave } from './settings-autosave.js';
 import { observeLicenseState } from './authorized-account.js';
+import { trackUnsavedItem } from '../shared/unsaved-changes.js';
 import { DEFAULT_GIFT_THANKS_TEMPLATES, normalizeGiftThanksTemplates, renderGiftThanksTemplate,
   createGiftThanksReplies, normalizeGiftThanksReplies } from '../shared/gift-thanks-templates.js';
 
@@ -33,6 +34,7 @@ export function initDanmakuGiftThanks({
   const editors = Object.fromEntries(['gift', 'guard'].map(kind => [kind,
     createGiftThanksTextEditor(get(`danmakuThanks${kind}Editor`), changed)]));
   const values = () => advanced ? library.read() : Object.fromEntries(Object.entries(editors).map(([kind, editor]) => [kind, editor.read()]));
+  trackUnsavedItem(form, '礼物答谢文案', () => dirty && JSON.stringify(values()) !== JSON.stringify(saved));
   const listen = (element, type, handler) => element.addEventListener(type, handler, { signal: lifetime.signal });
   const autosave = createAutosave({ root: form, windowRef,
     canSave: () => Boolean(owner && saved && valid && dirty && !pending), save: saveTemplates });

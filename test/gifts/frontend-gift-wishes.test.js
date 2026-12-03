@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const { createUiFixture } = require('../helpers/ui-edit-state-fixture');
 const { readAdminFragmentHtml } = require('../helpers/admin-html');
@@ -17,7 +18,7 @@ async function open(t) {
   }));
   await page.route('**/js/admin/component-preview-dialog.js', (route) => route.fulfill({
     contentType: 'text/javascript',
-    body: 'export const openComponentPreview = options => { window.openedComponent = options.id; };',
+    body: 'export const openComponentPreview = options => window.wishCanvasFocus.push(options);',
   }));
   await page.route('**/js/shared/event-bus.js', (route) =>
     route.fulfill({
@@ -105,11 +106,11 @@ async function loadSharedFont(page) {
   });
 }
 
-async function openOverlay(t, period, missingAbortMethods, display = {}, { preview = false, empty = false, state = 'live' } = {}) {
+async function openOverlay(t, period, missingAbortMethods, display = {}, { preview = false, empty = false, state = 'live', settings = {}, httpSettings } = {}) {
   const page = await fixture(t, 'wish-overlay');
   await page.setContent('<main id="giftWishStage"></main><p id="giftWishOverlayStatus" hidden></p>');
   await page.evaluate(
-    async ({ period, missingAbortMethods, display, preview, empty, state }) => {
+    async ({ period, missingAbortMethods, display, preview, empty, state, httpSettings }) => {
       const params = new URLSearchParams();
       if (period) params.set('period', period);
       if (preview) params.set('preview', '1');
@@ -137,6 +138,7 @@ async function openOverlay(t, period, missingAbortMethods, display = {}, { previ
         window.wishRequests++;
         window.wishUrl = url;
         const data = structuredClone(window.wishData);
+        if (request.searchParams.get('includeAppearance') === '1' && httpSettings) data.settings = httpSettings;
         if (request.searchParams.get('includeSession') === '0' && !data.items.some(wish => wish.period === 'session')) {
           data.session = null;
         }
@@ -144,8 +146,12 @@ async function openOverlay(t, period, missingAbortMethods, display = {}, { previ
       };
       await import('/js/overlays/gift-wishes.js');
     },
-    { period, missingAbortMethods, display, preview, empty, state },
+    { period, missingAbortMethods, display, preview, empty, state, httpSettings },
   );
+  if (settings === null) return page;
+  await page.evaluate(settings => window.socketOptions.onMessage({
+    type: 'snapshot', reason: 'connect', state: { gifts: { viewRevision: 'one' }, settings },
+  }), settings);
   await page.waitForFunction(
     () => document.querySelector('.wish-card') || document.getElementById('giftWishOverlayStatus').textContent,
   );
@@ -167,7 +173,7 @@ test('period wishes load and update without AbortSignal any or timeout', async (
 
 test('unified wish source displays all periods and refreshes them together', async (t) => {
   const page = await openOverlay(t, null, ['any', 'timeout']);
-  assert.equal(await page.evaluate(() => window.wishUrl), '/api/gifts/wishes?includeSession=0');
+  assert.equal(await page.evaluate(() => new URL(window.wishUrl, location.href).searchParams.get('includeSession')), '0');
   assert.deepEqual(await page.locator('.wish-card').evaluateAll((cards) => cards.map((card) => card.dataset.wishId)),
     ['long', 'day', 'session']);
   await page.evaluate(() => {
@@ -186,15 +192,55 @@ test('unified wish source displays all periods and refreshes them together', asy
   assert.equal(await page.evaluate(() => window.wishRequests), 3);
 });
 
+test('standalone wishes apply shared list and ribbon settings to cached progress', async t => {
+  const page = await openOverlay(t, null, [], { displayStyle: 'ribbon', ribbonHeight: 81 }, { settings: null });
+  await page.clock.install();
+  const cards = page.locator('.wish-card');
+  assert.equal(await cards.count(), 0, 'cached progress waits for the first display settings');
+  const settings = { giftWishPeriod: 'day', giftWishLimit: '1', giftWishGap: '0', giftWishRibbonSpeed: '0' };
+  const sendSettings = values => page.evaluate(settings => {
+    window.socketOptions.onMessage({ type: 'snapshot', reason: 'settings', state: { settings } });
+  }, values);
+  await sendSettings(settings);
+  assert.equal(await cards.count(), 1);
+  assert.equal(await cards.getAttribute('data-wish-id'), 'day');
+  assert.equal(await cards.locator('.wish-ribbon-count').textContent(), '3');
+  assert.equal(await cards.evaluate(card => card.classList.contains('is-ribbon-static')
+    && card.style.getPropertyValue('--wish-ribbon-height') === '81px'), true);
+  assert.equal(await page.locator('#giftWishStage').evaluate(stage => stage.style.gap), '0px');
+  await page.evaluate(() => {
+    window.wishData.items[0].completed = true;
+    window.wishData.items[2].displayStyle = 'circle';
+    window.socketOptions.onMessage({ type: 'snapshot', reason: 'gift:wishes', state: { gifts: { viewRevision: 'one' } } });
+  });
+  await sendSettings({ ...settings, giftWishPeriod: 'all', giftWishLimit: '2', giftWishShowCompleted: 'false' });
+  await page.locator('.wish-card--circle').waitFor();
+  assert.deepEqual(await cards.evaluateAll(nodes => nodes.map(card => card.dataset.wishId)), ['day', 'session']);
+  assert.equal(await cards.last().evaluate(card => card.classList.contains('wish-card--circle')), true);
+  await sendSettings({});
+  assert.equal(await cards.count(), 3);
+  assert.equal(await page.evaluate(() => window.wishRequests), 2);
+});
+
+test('first wish read supplies the filter without waiting for a socket or another request', async t => {
+  const page = await openOverlay(t, null, [], {}, { settings: null, httpSettings: { giftWishPeriod: 'day' } });
+  assert.deepEqual(await page.locator('.wish-card').evaluateAll(cards => cards.map(card => card.dataset.wishId)), ['day']);
+  assert.equal(await page.evaluate(() => window.wishRequests), 1);
+});
+
 test('empty session preview requests live status; unified preview gets it with saved session wishes', async t => {
   const source = await openOverlay(t, 'session', [], {}, { empty: true });
-  assert.equal(await source.evaluate(() => window.wishUrl), '/api/gifts/wishes?includeSession=0');
+  assert.equal(await source.evaluate(() => new URL(window.wishUrl, location.href).searchParams.get('includeSession')), '0');
   assert.equal(await source.locator('#giftWishOverlayStatus').isHidden(), true);
   const session = await openOverlay(t, 'session', [], {}, { preview: true, empty: true, state: 'offline' });
-  assert.equal(await session.evaluate(() => window.wishUrl), '/api/gifts/wishes');
+  assert.equal(await session.evaluate(() => new URL(window.wishUrl, location.href).searchParams.has('includeSession')), false);
+  await session.evaluate(() => window.socketOptions.onMessage({
+    type: 'snapshot', state: { settings: { giftWishPeriod: 'day' } },
+  }));
   assert.match(await session.locator('#giftWishOverlayStatus').innerText(), /还未开播/);
+  assert.equal(await session.evaluate(() => window.wishRequests), 1);
   const unified = await openOverlay(t, null, [], {}, { preview: true, state: 'offline' });
-  assert.equal(await unified.evaluate(() => window.wishUrl), '/api/gifts/wishes?includeSession=0');
+  assert.equal(await unified.evaluate(() => new URL(window.wishUrl, location.href).searchParams.get('includeSession')), '0');
   assert.match(await unified.locator('#giftWishOverlayStatus').innerText(), /还未开播/);
 });
 
@@ -326,6 +372,53 @@ test('the browser-source URL stays unified and source changes discard an in-prog
   });
   await page.locator('#giftWishesRefresh').click();
   await page.waitForFunction(() => document.getElementById('giftWishTarget').value === '10');
+});
+
+test('opening the wish list on the canvas creates and then reuses a follow-each-wish layer', async t => {
+  const page = await open(t);
+  await page.evaluate(async ids => {
+    const { setComponentPreviewPreparation } = await import('/js/admin/component-preview-registry.js');
+    // The HTTP fixture lacks the secure-context UUID API that the desktop supplies.
+    crypto.randomUUID ??= () => ids[3];
+    const layers = [
+      { displayStyle: 'circle' },
+      { displayStyle: 'original', resourceStyle: { id: 'installed' } },
+    ].map((config, i) => ({
+      id: ids[i], type: 'gift-wishes', name: `已有图层 ${i}`, x: 0, y: 0, width: 440, height: 600,
+      visible: true, locked: false, appearance: { mode: 'independent', config },
+    }));
+    const draft = { document: { schemaVersion: 1, id: ids[2], title: '测试画布',
+      canvas: { width: 1920, height: 1080 }, items: layers } };
+    window.wishCanvasDraft = draft;
+    window.wishCanvasFocus = [];
+    setComponentPreviewPreparation(() => ({ id: 'canvas', controller: {
+      getState: () => ({ loaded: true, draft }), edit: patch => Object.assign(draft, patch),
+    } }));
+  }, Array.from({ length: 4 }, () => randomUUID()));
+  const openCanvas = page.locator('#giftWishPreview');
+  await openCanvas.click();
+  await openCanvas.click();
+  await page.waitForFunction(() => window.wishCanvasFocus.length === 2);
+  const { items, focus } = await page.evaluate(async () => {
+    const { createComponentConfigController } = await import('/js/admin/component-config-controller.js');
+    const items = window.wishCanvasDraft.document.items;
+    const selected = window.wishCanvasFocus.at(-1);
+    const config = items.find(item => item.id === selected.selectedItemId).appearance.config;
+    const host = document.createElement('section');
+    host.id = 'focusedWishInspector';
+    document.body.append(host);
+    window.wishLayerController = createComponentConfigController({ initial: config });
+    selected.createPanel(host, window.wishLayerController);
+    return { items, focus: window.wishCanvasFocus.map(request => request.selectedItemId) };
+  });
+  assert.deepEqual(items.map(item => item.appearance.config.displayStyle), ['circle', 'original', 'original']);
+  assert.equal(items[1].appearance.config.resourceStyle.id, 'installed');
+  assert.equal(items[2].appearance.config.limit, 30, 'a new list layer can show all wishes until a limit is saved');
+  assert.deepEqual(focus, [items[2].id, items[2].id]);
+  const corner = page.locator('#focusedWishInspector').getByLabel('右下角装饰', { exact: true });
+  assert.ok(await corner.isVisible());
+  await corner.selectOption('bow');
+  assert.equal(await page.evaluate(() => window.wishLayerController.getState().draft.ribbonDecorationStyle), 'bow');
 });
 
 test('wish drafts survive cancelled item and period changes and discard only after confirmation', async (t) => {
@@ -471,6 +564,13 @@ test('switching wish styles keeps the custom text template', async (t) => {
   await saved.locator('.wish-card--circle').waitFor();
   assert.equal(await page.evaluate(() => window.wishSaves[1].displayStyle), 'circle');
   await page.getByRole('button', { name: '编辑', exact: true }).click();
+  const ribbon = page.getByRole('radio', { name: '流光彩带', exact: true });
+  await ribbon.check();
+  await page.locator('#giftWishSave').click();
+  await saved.locator('.wish-card--ribbon').waitFor();
+  await page.getByRole('button', { name: '编辑', exact: true }).click();
+  assert.equal(await ribbon.isChecked(), true);
+  assert.equal(await page.locator('#giftWishDraftPreview .wish-ribbon-count').textContent(), '3');
   await page.getByRole('radio', { name: '文字版', exact: true }).check();
   assert.equal(await page.locator('#giftWishTextTemplate').inputValue(), '今天想要{礼物}\n已收 {已收} / {目标}');
 });
@@ -551,7 +651,7 @@ test('text overlay renders custom text safely', async (t) => {
   assert.equal(await page.locator('.wish-card img, .wish-card b').count(), 0);
 });
 
-test('scene wishes follow each saved wish color instead of legacy canvas overrides', async t => {
+test('scene text uses saved wish colors and ribbons use the effective layer appearance', async t => {
   const page = await fixture(t, 'wish-scene');
   await page.route('**/js/overlays/scene-extra-client.js', route => route.fulfill({
     contentType: 'text/javascript',
@@ -560,11 +660,14 @@ test('scene wishes follow each saved wish color instead of legacy canvas overrid
   await page.setContent('<main id="giftWishStage"></main><p id="giftWishOverlayStatus" hidden></p>');
   await page.evaluate(async () => {
     await import('/js/overlays/gift-wishes.js');
-    window.wishComponent.onConfig({ period: 'all', showCompleted: true, limit: 2, gap: 12, displayStyle: 'text',
-      textPendingColor: '#ff0000', textReceivedColor: '#00ff00' });
+    window.sceneConfig = { period: 'all', showCompleted: true, limit: 2, gap: 12, displayStyle: 'text',
+      textPendingColor: '#ff0000', textReceivedColor: '#00ff00' };
+    window.wishComponent.onConfig(window.sceneConfig);
     window.sceneWishes = [
-      { id: 'first', period: 'day', giftName: '小花花', todayCount: 0, textPendingColor: '#663399', textReceivedColor: '#b45309' },
-      { id: 'second', period: 'day', giftName: '打call', todayCount: 1, textPendingColor: '#123456', textReceivedColor: '#654321' },
+      { id: 'first', period: 'day', giftName: '小花花', displayStyle: 'ribbon', ribbonHeight: 83, count: 5, target: 20, progress: 25,
+        todayCount: 0, textPendingColor: '#663399', textReceivedColor: '#b45309' },
+      { id: 'second', period: 'day', giftName: '打call', displayStyle: 'circle', count: 1, target: 10, progress: 10,
+        todayCount: 1, textPendingColor: '#123456', textReceivedColor: '#654321' },
     ];
     window.wishComponent.onData({ items: window.sceneWishes });
   });
@@ -576,6 +679,16 @@ test('scene wishes follow each saved wish color instead of legacy canvas overrid
     window.wishComponent.onData({ items: window.sceneWishes });
   });
   assert.deepEqual(await colors(), ['#112233', '#123456']);
+  await page.evaluate(() => window.wishComponent.onConfig({ ...window.sceneConfig, displayStyle: 'original', ribbonSpeed: 0 }));
+  const ribbons = page.locator('.wish-card--ribbon');
+  assert.equal(await ribbons.count(), 1);
+  assert.equal(await page.locator('.wish-card--circle').getAttribute('data-wish-id'), 'second');
+  assert.equal(await ribbons.evaluate(card => card.style.getPropertyValue('--wish-ribbon-height')), '83px');
+  assert.equal(await ribbons.locator('.wish-ribbon-count').textContent(), '5');
+  assert.equal(await ribbons.evaluate(card => card.classList.contains('is-ribbon-static')), true);
+  await page.evaluate(() => window.wishComponent.onConfig({ ...window.sceneConfig, displayStyle: 'ribbon', ribbonHeight: 54 }));
+  assert.deepEqual(await ribbons.evaluateAll(cards => cards.map(card => card.style.getPropertyValue('--wish-ribbon-height'))),
+    ['54px', '54px']);
 });
 
 const animatedWishImage = 'data:image/webp;base64,UklGRoQAAABXRUJQVlA4WAoAAAACAAAAAwAAAwAAQU5JTQYAAAAAAAAAAABBTk1GKAAAAAAAAAAAAAMAAAMAAGQAAAJWUDhMDwAAAC8DwAAABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAAMAAAMAAGQAAABWUDhMDwAAAC8DwAAAB9D/iP4HIqL/AQA=';

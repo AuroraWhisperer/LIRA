@@ -10,47 +10,58 @@ const { loadModuleExports } = require('../helpers/frontend-modules');
 
 const adminPath = path.join(__dirname, '../../public/js/admin');
 
-test('current song preview shares one live subscription across layers and releases it when switching scenes', async () => {
-  const events = new Set();
-  const emitted = [];
+test('current song preview shares one subscription until the last visible layer, detach or disconnect', async () => {
+  const window = new EventTarget();
+  const subscriptions = () => getEventListeners(window, 'app:now-playing').length;
   let nowPlaying = { source: 'qq-client', trackTitle: '当前歌曲', artists: ['歌手'], playing: true };
-  let listener;
-  const state = { draft: { document: { items: [] } } };
-  const controller = { subscribe(receive) { listener = receive; receive(state); return () => { listener = null; }; } };
-  const context = vm.createContext({ window: {
-    addEventListener(name, receive) { assert.equal(name, 'app:now-playing'); events.add(receive); },
-    removeEventListener(_name, receive) { events.delete(receive); },
-  } });
-  const module = new vm.SourceTextModule(fs.readFileSync(path.join(adminPath, 'now-playing-canvas-data.js'), 'utf8'), { context });
-  await module.link(() => new vm.SyntheticModule(['stateService'], function () {
-    this.setExport('stateService', { getAppState: () => ({ nowPlaying }) });
-  }, { context }));
-  await module.evaluate();
-  const stop = module.namespace.startNowPlayingCanvasData(controller, value => emitted.push(value));
-  const latest = () => emitted.at(-1)?.previewData['now-playing'];
-  assert.equal(events.size, 0);
-  state.draft.document.items = [{ type: 'now-playing' }, { type: 'now-playing' }];
-  listener(state);
-  listener(state);
-  assert.equal(events.size, 1);
-  assert.equal(latest().nowPlaying.trackTitle, '当前歌曲');
+  const [{ prepareComponentPreviewCanvas }, { eventBus, Events }] = await loadModuleExports([
+    path.join(adminPath, 'component-preview-canvas-controller.js'), path.join(adminPath, '../shared/event-bus.js'),
+  ], { window, TextEncoder, crypto, clearTimeout }, { moduleFixtures: new Map([[path.join(adminPath, 'state.js'), {
+    stateService: { getAppState: () => ({ nowPlaying }) },
+  }]]) });
+  const document = { id: crypto.randomUUID(), canvas: { width: 1920, height: 1080 },
+    items: ['record', 'text'].map(part => ({ id: crypto.randomUUID(), type: 'now-playing', visible: true,
+      appearance: { mode: 'independent', config: { nowPlayingPart: part } } })) };
+  const canvas = await prepareComponentPreviewCanvas([], async action => action === 'list'
+    ? [{ document, revision: 1 }] : { activeSceneId: document.id, outputId: document.id });
+  let latest;
+  const stop = canvas.startActualData(({ previewData }) => { latest = previewData['now-playing']; });
+  assert.equal(subscriptions(), 0);
+  stop.setActive(true);
+  assert.equal(subscriptions(), 1);
+  assert.equal(latest.nowPlaying.trackTitle, '当前歌曲');
   nowPlaying = { ...nowPlaying, trackTitle: '切换后的歌曲', playing: false };
-  events.forEach(receive => receive({ detail: nowPlaying }));
-  assert.equal(latest().nowPlaying.trackTitle, '切换后的歌曲');
-  assert.equal(latest().nowPlaying.playing, false);
-  nowPlaying = null;
-  events.forEach(receive => receive({ detail: nowPlaying }));
-  assert.equal(latest(), null, 'No current track leaves sample selection to the preview renderer.');
-  state.draft.document.items = [{ type: 'lyrics' }];
-  listener(state);
-  assert.equal(events.size, 0);
-  nowPlaying = { trackTitle: '重新进入时的歌曲', artists: [], playing: true };
-  state.draft.document.items = [{ type: 'now-playing' }];
-  listener(state);
-  assert.equal(latest().nowPlaying.trackTitle, nowPlaying.trackTitle);
+  window.dispatchEvent(new Event('app:now-playing'));
+  assert.equal(latest.nowPlaying.playing, false);
+  document.items[0].visible = false;
+  canvas.controller.edit({ document });
+  assert.equal(subscriptions(), 1);
+  document.items[1].visible = false;
+  canvas.controller.edit({ document });
+  assert.equal(subscriptions(), 0);
+  assert.equal(latest, null);
+  document.items[1].visible = true;
+  canvas.controller.edit({ document });
+  assert.equal(latest.nowPlaying.trackTitle, nowPlaying.trackTitle);
+  eventBus.emit('ws:disconnected');
+  assert.equal(subscriptions(), 0);
+  assert.equal(latest, null);
+  nowPlaying = { ...nowPlaying, trackTitle: '重连歌曲' };
+  eventBus.emit(Events.STATE_LOADED, { state: { nowPlaying }, isConnectionSnapshot: false });
+  assert.equal(latest, null);
+  eventBus.emit(Events.STATE_LOADED, { state: { nowPlaying }, isConnectionSnapshot: true });
+  assert.equal(latest.nowPlaying.trackTitle, nowPlaying.trackTitle);
+  canvas.setNowPlayingPreviewMode('sample');
+  assert.equal(subscriptions(), 0);
+  assert.equal(latest.mode, 'sample');
+  canvas.setNowPlayingPreviewMode('live');
+  assert.equal(subscriptions(), 1);
+  stop.setActive(false);
+  assert.equal(subscriptions(), 0);
+  assert.equal(latest, null);
+  stop.setActive(true);
   stop();
-  assert.equal(events.size, 0);
-  assert.equal(listener, null);
+  assert.equal(subscriptions(), 0);
 });
 
 test('wish previews follow saved wishes across layers and cancel replies after leaving the scene', async () => {

@@ -35,6 +35,7 @@ export function queueConfigFromSettings(settings) {
   const config = queueAppearanceFromSettings(settings);
   config.overlayQueueStyle = normalizePersistedQueueStyle(settings.overlayQueueStyle);
   for (const style of STYLES) Object.assign(config, queueStyleSettingsPayload(style, readQueueStyleSettings(settings, style)));
+  if (settings.queueSongFontSize == null) config.queueSongFontSize = queueThemeControlValues(settings).queueSongFontSize;
   return config;
 }
 

@@ -60,6 +60,7 @@ function responseError(result) {
 function showLoginPrompt(error) {
   if (loginWait.until > Date.now()) setStatus(loginWait.message, 'error', loginWait.code);
   else if (error) showError(error);
+  else if (accounts.switching && form.currentSelected) setStatus('展开列表选择其他账号。登录成功后，原账号在本机的直播组件会停止输出。');
   else setStatus(form.currentSelected ? '展开账号列表，选择其他账号。' : '');
 }
 

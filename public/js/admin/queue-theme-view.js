@@ -32,8 +32,9 @@ export function bindQueueTheme(root, controller) {
   root.addEventListener('change', edit);
   root.addEventListener('submit', (event) => { event.preventDefault(); void saveComponentWithFeedback(controller, '点歌板主题'); });
   for (const button of root.querySelectorAll('[data-overlay-style]')) button.addEventListener('click', () => {
+    const { draft } = controller.getState();
     controller.edit({ overlayQueueStyle: button.dataset.overlayStyle,
-      ...(controller.getState().draft.resourceStyle ? { resourceStyle: null } : {}) });
+      ...(draft.cssStyle ? { cssStyle: null } : {}), ...(draft.resourceStyle ? { resourceStyle: null } : {}) });
   });
   const presets = node('classicPresets');
   if (!presets.firstElementChild) {
@@ -72,7 +73,7 @@ export function bindQueueTheme(root, controller) {
     for (const [rangeId, numberId, scale] of RANGE_PAIRS) {
       syncComponentFieldValue(node(numberId), formatRangeNumber(node(rangeId).value, scale));
     }
-    setOverlayStyle(draft.overlayQueueStyle, root, draft.resourceStyle?.preset);
+    setOverlayStyle(draft.overlayQueueStyle, root, draft.resourceStyle?.preset, draft.cssStyle);
     initParameterRanges(root);
     const save = node('queueThemeSave');
     if (save) save.disabled = !state.dirty || state.saving;

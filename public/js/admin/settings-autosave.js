@@ -1,4 +1,5 @@
 import { renderSaveStatus } from '../shared/save-status.js';
+import { draftSaveDecision, trackUnsavedItem } from '../shared/unsaved-changes.js';
 
 export function createAutosave({ save, canSave = () => true, root, windowRef = globalThis, delay = 600 }) {
   let timer = null, pending = null, wanted = false, composing = false, disposed = false, generation = 0;
@@ -10,6 +11,8 @@ export function createAutosave({ save, canSave = () => true, root, windowRef = g
   function schedule() { wanted = true; clear(); resume(); }
   async function flush() {
     clear();
+    const decision = draftSaveDecision(root?.ownerDocument);
+    if (decision && !await decision) return false;
     if (disposed || composing || !wanted) return false;
     if (pending) { await pending.catch(() => false); return flush(); }
     if (!canSave()) return false;
@@ -44,8 +47,9 @@ export function validAutosaveFields(root) {
         || (field.type === 'number' && !field.value && field.dataset?.autosaveOptional !== 'true')));
 }
 
-export function bindComponentAutosave(controller, { root, saveButton, discardButton, status, actions, windowRef } = {}) {
+export function bindComponentAutosave(controller, { root, draftLabel, saveButton, discardButton, status, actions, windowRef } = {}) {
   let signature, generation, retryError = '';
+  if (draftLabel) trackUnsavedItem(saveButton ?? root, draftLabel, () => controller.getStatus().dirty);
   const autosave = createAutosave({ root, windowRef,
     canSave: () => {
       const state = controller.getStatus();

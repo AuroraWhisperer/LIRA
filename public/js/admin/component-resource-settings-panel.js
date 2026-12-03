@@ -140,7 +140,7 @@ export function mountResourceStyleSettings(host, { style, request, onUse, onPrev
     updatePagePreview(state.draft);
   });
   save.addEventListener('click', () => { void controller.save(); });
-  const autosave = bindComponentAutosave(controller, { root, saveButton: save, discardButton: discard, status });
+  const autosave = bindComponentAutosave(controller, { root, draftLabel: `组件样式 · ${style.name}`, saveButton: save, discardButton: discard, status });
   const stopReturn = observeReturn(root);
   discard.addEventListener('click', () => controller.discard());
   use.addEventListener('click', async () => {

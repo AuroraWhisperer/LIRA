@@ -45,11 +45,15 @@ async function fixture(t, overrides = {}) {
         const body = JSON.parse(options.body);
         window.writes.push({ body, finish(ok = true) {
           if (ok) {
-            window.savedSettings = { ...window.savedSettings, ...body };
+            const { base, ...patch } = body;
+            window.savedSettings = { ...window.savedSettings, ...patch };
             window.emitSettings(window.savedSettings);
           }
           resolve(new Response(JSON.stringify(ok ? { ok: true, data: { settings: window.savedSettings } }
             : { ok: false, error: '模拟保存失败' }), { status: ok ? 200 : 500 }));
+        }, conflict() {
+          resolve(new Response(JSON.stringify({ ok: false, code: 'SETTINGS_CONFLICT', error: '设置冲突',
+            data: { settings: window.savedSettings } }), { status: 409 }));
         } });
       });
     };
@@ -64,6 +68,43 @@ async function choose(page, name, option) {
   await page.getByRole('button', { name, exact: true }).click();
   await page.getByRole('option', { name: option, exact: true }).click();
 }
+
+test('song board pauses a pending desktop write on a canvas conflict until discard or explicit save', async t => {
+  const page = await fixture(t);
+  await page.clock.install();
+  const category = page.getByLabel('曲风（留空显示全部）', { exact: true });
+  assert.equal(await category.inputValue(), '');
+  for (const [local, canvas] of [['流行', '爵士'], ['', '摇滚']]) {
+    await category.fill(local);
+    await page.evaluate(value => {
+      window.savedSettings.songBoardCategory = value;
+      window.emitSettings(window.savedSettings);
+    }, canvas);
+    await page.clock.runFor(300);
+    assert.equal(await page.evaluate(() => window.writes.length), 0);
+    assert.equal(await category.inputValue(), local);
+    if (local) {
+      await page.getByRole('button', { name: '放弃修改' }).click();
+      assert.equal(await category.inputValue(), canvas);
+    }
+  }
+  await page.getByRole('button', { name: '保存本机修改' }).click();
+  assert.equal(await page.evaluate(() => window.writes[0].body.songBoardCategory), '');
+  await page.evaluate(() => window.writes[0].finish());
+  await page.waitForFunction(() => !window.controller.getState().dirty);
+
+  // The canvas committed, but this desktop never received its settings broadcast.
+  await category.fill('民谣');
+  await page.clock.runFor(300);
+  await page.evaluate(() => {
+    window.savedSettings.songBoardCategory = '古风';
+    window.writes[1].conflict();
+  });
+  await page.waitForFunction(() => window.controller.getStatus().conflict);
+  assert.equal(await category.inputValue(), '民谣');
+  await page.getByRole('button', { name: '放弃修改' }).click();
+  assert.equal(await category.inputValue(), '古风');
+});
 
 test('song board refills an untouched focused title and saves only the edited font size', async (t) => {
   const page = await fixture(t, { songBoardSyncTheme: 'false', songBoardTitle: 'A' });
@@ -82,6 +123,7 @@ test('song board refills an untouched focused title and saves only the edited fo
   const patch = await page.evaluate(() => window.writes[0].body);
   assert.equal(patch.songBoardFontSize, '39');
   assert.equal(Object.hasOwn(patch, 'songBoardTitle'), false);
+  assert.equal(Object.hasOwn(patch, 'songBoardCategory'), false);
   assert.equal(titleAfterBlur, 'B');
   await page.evaluate(() => window.writes[0].finish());
   await page.waitForFunction(() => !window.controller.getState().dirty);
@@ -125,7 +167,8 @@ test('song board protects paired fields and enhanced selects through old snapsho
   await page.evaluate(() => window.writes[0].finish());
   await page.waitForFunction(() => window.writes.length === 2);
   assert.deepEqual(await page.evaluate(() => window.writes.map(({ body }) => body)), [
-    { songBoardFontSize: '40' }, { songBoardSortMode: 'artist', songBoardFontSize: '52' },
+    { songBoardFontSize: '40', base: { songBoardFontSize: '28' } },
+    { songBoardSortMode: 'artist', songBoardFontSize: '52', base: { songBoardSortMode: 'initial', songBoardFontSize: '40' } },
   ]);
   await page.evaluate(() => window.writes[1].finish());
   await page.waitForFunction(() => !window.controller.getState().dirty);

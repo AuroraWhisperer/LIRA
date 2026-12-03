@@ -47,9 +47,15 @@ const GUARD_THANKS_SETTING_KEYS = new Set(['guardThanksEnabled', 'guardThanksTex
   'guardThanksAuroraEnabled', 'guardThanksAuroraTextMode', 'guardThanksClassicEnabled', 'guardThanksClassicTextMode', 'guardThanksNauticalEnabled']);
 const DANMAKU_OVERLAY_STYLES = new Set(['bubble', 'signal', 'minimal', 'ranked', 'transparent', 'identity', 'outline']);
 
-function normalizeSettingValue(key, rawValue) {
+function normalizeSettingValue(key, rawValue, defaultValue) {
+  if (key === 'songBoardCategory') {
+    if (rawValue === defaultValue) return defaultValue;
+    try { return normalizeSceneExtraConfig('songlist', { category: rawValue }).category.trim(); }
+    catch { return null; }
+  }
   if (key === 'accountAvatar') return isAccountAvatar(rawValue) ? rawValue : null;
   if (Object.hasOwn(SHARED_SCENE_SETTING_DEFAULTS, key)) {
+    if (rawValue === 'null' && defaultValue === 'null') return rawValue;
     const [type, fields] = Object.entries(SHARED_SCENE_SETTING_FIELDS).find(([, fields]) => Object.values(fields).includes(key));
     const field = Object.keys(fields).find(field => fields[field] === key);
     try { return String(normalizeSceneExtraConfig(type, { [field]: rawValue })[field]); }
@@ -188,7 +194,7 @@ function normalizeSettingsPatch(input, defaults) {
   const values = {};
   for (const [key, rawValue] of Object.entries(input || {})) {
     if (!Object.prototype.hasOwnProperty.call(defaults, key)) continue;
-    const value = normalizeSettingValue(key, rawValue);
+    const value = normalizeSettingValue(key, rawValue, defaults[key]);
     if (value === null) return { error: `设置 ${key} 的值无效。` };
     values[key] = value;
   }

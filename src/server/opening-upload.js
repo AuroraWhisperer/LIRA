@@ -2,7 +2,8 @@
 'use strict';
 
 const path = require('node:path');
-const { readRawBody } = require('./http-utils');
+const { readRawBody, sendJson } = require('./http-utils');
+const { beginOpeningMediaUpload, saveOpeningMedia } = require('./opening-service');
 const { AUDIO_EXTENSIONS, CHARACTER_EXTENSIONS, BUNNY_MEDIA_EXTENSIONS, MAX_UPLOAD_BYTES,
   MAX_CHARACTER_UPLOAD_BYTES, cleanOpeningText } = require('./opening-contract');
 
@@ -15,8 +16,14 @@ const OPENING_UPLOAD_ERRORS = {
   bunny: '请选择 PNG、APNG、JPEG、GIF、WebP、AVIF 图片或 MP4、WebM 视频。',
 };
 
-function readOpeningUpload(req, kind) {
-  return kind === 'music' ? readMultipartAudio(req) : readMultipartCharacter(req, kind === 'bunny');
+async function handleOpeningUpload(context, req, res, slot, authorize) {
+  const revision = beginOpeningMediaUpload(context, slot);
+  const upload = slot.kind === 'music' ? await readMultipartAudio(req) : await readMultipartCharacter(req, slot.kind === 'bunny');
+  authorize?.();
+  if (!upload) return sendJson(res, 400, { ok: false, error: OPENING_UPLOAD_ERRORS[slot.kind] });
+  const data = saveOpeningMedia(context, slot, upload, revision);
+  if (!data) return sendJson(res, 409, { ok: false, error: '此上传已被同一素材位的后续操作取代。' });
+  sendJson(res, 200, { ok: true, data });
 }
 
 async function readMultipartAudio(req) {
@@ -108,4 +115,4 @@ async function readMultipartFile(req, maxBytes, extensions, fallbackName) {
   };
 }
 
-module.exports = { readOpeningUpload, OPENING_UPLOAD_ERRORS };
+module.exports = { handleOpeningUpload };

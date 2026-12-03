@@ -3,10 +3,12 @@ import { showStackedToast } from '../shared/utils.js';
 import { createPersonaControls } from './ai-assistant-personas.js';
 import { createSubscriptionControls } from './ai-assistant-subscription.js';
 import { createAiModelPicker } from './ai-model-picker.js';
+import { draftSaveDecision, trackUnsavedItem } from '../shared/unsaved-changes.js';
 
 import {
   readApi,
   collectConfig,
+  hasUnsavedAiConfig,
   renderConfig,
   renderConfigSummary,
   renderReasoningState,
@@ -69,7 +71,10 @@ function init({ notify = showStackedToast, confirm } = {}) {
   let initialLoadPromise = null;
   let restoreManualEndpointAfterProviderSave = false;
   let modelTestRevision = 0;
+  const modelInput = document.getElementById('xiaomiAiModel');
+  let testedModel = null;
   const editedFieldIds = new Set();
+  trackUnsavedItem(form, 'AI 助手设置', () => hasUnsavedAiConfig(editedFieldIds));
   let personaControls;
   const modelPicker = createAiModelPicker({
     readApi,
@@ -91,6 +96,7 @@ function init({ notify = showStackedToast, confirm } = {}) {
     const previousService = JSON.stringify(modelPicker.readService());
     renderConfig(config, editedFieldIds);
     personaControls.render(config, editedFieldIds);
+    if (configLoaded) checkTestModel();
     if (previousService !== JSON.stringify(modelPicker.readService())) {
       invalidateModelTest();
       modelPicker.invalidate({ preserveConfig: true });
@@ -134,6 +140,8 @@ function init({ notify = showStackedToast, confirm } = {}) {
   };
 
   const saveConfig = async () => {
+    const decision = draftSaveDecision(form.ownerDocument);
+    if (decision && !await decision) return false;
     if (!dirty) return true;
     if (!configLoaded) {
       setSaveState('配置尚未加载，暂时无法保存；请等待或刷新页面重试。', 'warn');
@@ -194,6 +202,7 @@ function init({ notify = showStackedToast, confirm } = {}) {
   };
 
   const scheduleSave = (immediate = false) => {
+    checkTestModel();
     editVersion += 1;
     dirty = true;
     clearTimeout(autosaveTimer);
@@ -336,7 +345,12 @@ function init({ notify = showStackedToast, confirm } = {}) {
     button.addEventListener('click', () => void runProviderTest(provider, button));
   }
 
+  function checkTestModel() {
+    if (testedModel !== null && modelInput.value.trim() !== testedModel) invalidateModelTest();
+  }
+
   function invalidateModelTest() {
+    testedModel = null;
     modelTestRevision++;
     const detail = document.getElementById('aiTestDetail-deepseek');
     if (detail) {
@@ -346,6 +360,7 @@ function init({ notify = showStackedToast, confirm } = {}) {
   }
 
   async function runProviderTest(provider, button) {
+    if (provider === 'deepseek') testedModel = modelInput.value.trim();
     const revision = modelTestRevision;
     const current = () => provider !== 'deepseek' || revision === modelTestRevision;
     const label = providerLabel(provider);
@@ -364,6 +379,7 @@ function init({ notify = showStackedToast, confirm } = {}) {
       if (!form.reportValidity()) throw codedClientError('FORM_INVALID', '请先修正表单中的网址或数值。');
       if (!(await flushPendingSave())) throw codedClientError('SAVE_FAILED', '配置保存失败，未运行连接测试。');
       if (!current()) return;
+      if (provider === 'deepseek') testedModel = modelInput.value.trim();
       setState(testDetail, `正在测试 ${label} 连接…`);
       const result = await readApi(`/api/ai/test/${provider}`, {
         method: 'POST',

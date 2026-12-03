@@ -2,6 +2,8 @@
 // 本机工作台：日历、备忘与待办。
 'use strict';
 
+import { trackUnsavedItem } from '../shared/unsaved-changes.js';
+
 import { isPanelVisible, observePanelVisibility } from './panel-visibility.js';
 import {
   STAGES,
@@ -316,10 +318,14 @@ export const todo = (() => {
     if (confirmed) removeTask(taskId);
   }
 
-  async function confirmNoteEdit(noteId) {
+  function hasNoteChanges() {
     const body = byId('plannerNoteBody').value.trim();
     const previous = moduleState.planner.notes.find((note) => note.id === moduleState.editingNoteId);
-    if (body !== (previous?.body || '') || byId('plannerNoteType').value !== (previous?.type || 'idea')) {
+    return body !== (previous?.body || '') || byId('plannerNoteType').value !== (previous?.type || 'idea');
+  }
+
+  async function confirmNoteEdit(noteId) {
+    if (hasNoteChanges()) {
       const confirmed = await showConfirmationDialog({
         variant: 'caution',
         title: '放弃修改？',
@@ -440,6 +446,8 @@ export const todo = (() => {
   function init() {
     const root = byId('streamerPlanner');
     if (!root || moduleState.initialized) return;
+    trackUnsavedItem(byId('plannerNoteForm'), '工作台备忘', hasNoteChanges);
+    trackUnsavedItem(byId('plannerTaskForm'), '工作台待办', () => byId('plannerTaskTitle').value.trim());
     byId('plannerTaskForm').addEventListener('submit', submitTask);
     byId('plannerNoteForm').addEventListener('submit', submitNote);
     byId('plannerNoteCancel').addEventListener('click', () => editNote());

@@ -4,9 +4,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { loadModuleExports } = require('../helpers/frontend-modules');
+const { createFakeDocument, findAllByClass } = require('../helpers/fake-dom');
 const { createGameSessionService } = require('../../src/games/game-session-service');
 const { chooseGameWord } = require('../helpers/draw-guess');
-const { projectWebSocketPayload } = require('../../src/server/overlay-projection');
+const { projectOverlayResponse, projectWebSocketPayload } = require('../../src/server/overlay-projection');
 
 function fixture(t) {
   const events = [];
@@ -44,6 +45,27 @@ test('chat and late avatars never transmit unchanged canvas or repeated chat his
   games.updateDanmakuAvatar({ uid: '1', avatarUrl: 'https://i0.hdslb.com/a.png' });
   assert.deepEqual(events.at(-1).avatar, { uid: '1', avatarUrl: 'https://i0.hdslb.com/a.png' });
   assert.equal(events.at(-1).item, undefined);
+});
+
+test('drawing chat renders approved inline emotes in live patches and reloaded sessions', async t => {
+  const { games, events } = fixture(t);
+  const { createDanmakuMessageRenderer, DEFAULT_DANMAKU_CLASSES } = await loadModuleExports(
+    path.resolve(__dirname, '../../public/js/overlays/danmaku-message-renderer.js'));
+  const render = createDanmakuMessageRenderer({
+    document: createFakeDocument(), style: 'bubble', classNames: DEFAULT_DANMAKU_CLASSES,
+  });
+  games.handleDanmaku({ uid: '1', userName: '观众', message: '好看[妙][其他]', emotes: [
+    { text: '[妙]', url: 'http://i0.hdslb.com/bfs/emote/miao.png', kind: 'inline' },
+    { text: '[其他]', url: 'https://example.invalid/other.png', kind: 'inline' },
+  ] });
+  const live = projectWebSocketPayload({ type: 'overlay', scope: 'games' }, events.at(-1)).item;
+  const reloaded = projectOverlayResponse('games', '/api/games/session', games.getSession()).danmaku.at(-1);
+  for (const item of [live, reloaded]) {
+    const card = render(item);
+    const images = findAllByClass(card, DEFAULT_DANMAKU_CLASSES.emote);
+    assert.deepEqual(images.map(image => image.src), ['https://i0.hdslb.com/bfs/emote/miao.png']);
+    assert.equal(findAllByClass(card, DEFAULT_DANMAKU_CLASSES.text).map(span => span.textContent).join(''), '好看[其他]');
+  }
 });
 
 test('score/phase deltas preserve public answer boundary, while a new round establishes a snapshot', (t) => {

@@ -76,7 +76,7 @@ export function initDanmakuOverlaySettings(elements, toast) {
     controller.reset();
     if (account) void controller.reload();
   });
-  bindComponentAutosave(controller, { root: document.getElementById('liveDanmakuFeature'),
+  bindComponentAutosave(controller, { root: document.getElementById('liveDanmakuFeature'), draftLabel: '弹幕姬外观',
     saveButton: applyButton, discardButton, status: elements.styleSaveState,
     actions: applyButton.closest('.danmaku-style-footer') });
   return controller;

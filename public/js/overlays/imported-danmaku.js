@@ -41,7 +41,6 @@ function messageContent(element, item) {
 function append(item) {
   if (!items) return;
   const name = String(item.name || '观众');
-  const authorType = item.isStreamer ? 'owner' : item.isAdmin ? 'moderator' : item.guardLevel > 0 ? 'member' : '';
   let row;
   if (engine === 'blc') {
     row = node('div', 'danmaku-item');
@@ -50,10 +49,12 @@ function append(item) {
     content.append(node('span', `danmaku-author-name with-colon${item.isStreamer ? ' anchor' : ''}${item.isAdmin ? ' owner' : ''}`, '', name));
     const message = node('span', 'danmaku-message'); messageContent(message, item); content.append(message); row.append(content);
   } else {
+    const guardLevel = item.roomGuardLevel ?? item.guardLevel ?? 0;
+    const authorType = item.isStreamer ? 'owner' : item.isAdmin ? 'moderator' : guardLevel > 0 ? 'member' : '';
     const tag = item.kind === 'superchat' ? 'yt-live-chat-paid-message-renderer' : 'yt-live-chat-text-message-renderer';
     const scope = `style-scope ${tag}`;
     row = node(tag, 'style-scope yt-live-chat-item-list-renderer');
-    row.setAttribute('author-type', authorType); row.setAttribute('blc-guard-level', String(item.guardLevel || 0));
+    row.setAttribute('author-type', authorType); row.setAttribute('blc-guard-level', String(guardLevel));
     const photo = node('yt-img-shadow', scope, 'author-photo');
     const avatar = image(item.avatarUrl, 'style-scope yt-img-shadow'); if (avatar) { avatar.id = 'img'; photo.append(avatar); }
     const content = node('div', scope, 'content');

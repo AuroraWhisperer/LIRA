@@ -2,6 +2,7 @@ import { openOrCreateCanvasItem } from './canvas-item-entry.js';
 import { createRankingsView } from '../shared/live-rankings-view.js';
 import { LIVE_RANKING_COMPONENT, RANKING_FLAGS, rankingDefaults, rankingSelection, singleRankingId } from '../shared/live-rankings.js';
 import { subscribeLiveRankings } from './live-rankings-client.js';
+import { mountSharedSceneSettingsPanel } from './shared-scene-settings-controller.js';
 import { toast } from '../shared/toast.js';
 
 function countRankedBoards({ room, status, boards }) {
@@ -33,8 +34,17 @@ export function initLiveRankings() {
   let snapshot;
   let stop;
   let clock;
-  const appearance = { ...rankingDefaults(), ...Object.fromEntries(Object.values(RANKING_FLAGS).map(flag => [flag, true])),
-    columns: '2', fontSize: 15, theme: 'inherit' };
+  const allBoards = Object.fromEntries(Object.values(RANKING_FLAGS).map(flag => [flag, true]));
+  const appearance = { ...rankingDefaults(), ...allBoards, columns: '2', fontSize: 15, theme: 'inherit' };
+  const settings = get('settings');
+  let settingsPanel;
+  settings.addEventListener('toggle', () => {
+    if (settings.open && !settingsPanel) {
+      settingsPanel = mountSharedSceneSettingsPanel(get('parameters'), 'live-rankings', {
+        config: allBoards, fieldKeys: ['range', 'columns', 'theme', 'fontSize', 'showAvatar', 'accent'],
+      });
+    }
+  });
   function render() {
     const boards = LIVE_RANKING_COMPONENT.variants.map(({ value, label }) => snapshot?.boards?.find(board => board.id === value)
       || { id: value, title: label, unit: value.startsWith('hot') ? '热度值' : '助力值', rows: [], current: null,
@@ -72,7 +82,10 @@ export function initLiveRankings() {
   function sync() {
     const visible = !document.hidden && root.getClientRects().length > 0;
     if (visible && !stop) {
+      snapshot = null;
       stop = subscribeLiveRankings(receive);
+      // An active subscriber replays its snapshot synchronously.
+      if (!snapshot) receive({ status: 'loading', room: null, boards: [] });
       clock = setInterval(() => view.tick(), 1000);
     } else if (!visible && stop) {
       stop(); stop = null; clearInterval(clock);
@@ -82,6 +95,6 @@ export function initLiveRankings() {
   observer.observe(root, { attributes: true, attributeFilter: ['hidden', 'class'] });
   observer.observe(document.getElementById('liveComponentsPage'), { attributes: true, attributeFilter: ['hidden', 'class'] });
   document.addEventListener('visibilitychange', sync);
-  window.addEventListener('pagehide', () => { observer.disconnect(); stop?.(); clearInterval(clock); view.dispose(); document.removeEventListener('visibilitychange', sync); }, { once: true });
-  render(); sync();
+  window.addEventListener('pagehide', () => { observer.disconnect(); stop?.(); clearInterval(clock); view.dispose(); settingsPanel?.dispose(); document.removeEventListener('visibilitychange', sync); }, { once: true });
+  sync();
 }

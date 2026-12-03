@@ -3,6 +3,7 @@
 import { showConfirmationDialog } from '../shared/confirmation-dialog.js';
 import { licenseErrorMessage } from '../license-errors.js';
 import { initSettingsAccountAvatar } from './settings-account-avatar.js';
+import { listUnsavedChanges, pauseDraftSaves } from '../shared/unsaved-changes.js';
 
 function assertLicenseResult(response) {
   if (response?.ok === false || response?.error) {
@@ -40,29 +41,44 @@ export async function initLicenseAccountDevice({ documentRef, licenseBridge, get
     pending = true;
     actionStatus.hidden = true;
     const target = accountName ? `「${accountName}」` : '';
+    let finishDraftDecision;
+    let leaving = false;
     try {
-      const confirmed = await showConfirmationDialog(switching ? {
-        title: '切换 LIRA 账号？',
-        description: '如有未保存的编辑，请先取消并保存。切换成功后，当前账号在本机的直播组件会停止输出。',
-        confirmLabel: '选择账号',
-        cancelLabel: '留在当前账号',
-        variant: 'caution',
+      const drafts = listUnsavedChanges(documentRef);
+      const hasDrafts = drafts.length > 0;
+      if (hasDrafts) finishDraftDecision = pauseDraftSaves(documentRef);
+      const prompt = switching ? {
+        title: '切换账号',
+        portraitSrc: documentRef.getElementById('licenseAccountAvatarImage')?.src,
+        context: accountName ? `当前账号 · ${accountName}` : '',
+        description: hasDrafts
+          ? '进入账号选择页会丢弃以下修改，返回也无法恢复。'
+          : '当前账号的直播组件会继续输出，直到你登录其他账号。',
+        confirmLabel: hasDrafts ? '放弃修改并切换' : '选择其他账号',
       } : {
+        variant: 'caution',
         title: `退出此电脑上的 LIRA 账号${target}？`,
         description: '本机会停止此账号的直播组件输出，并停用快捷登录。下次选中账号时，有效期内已保存的密码会自动填入。账号资料和设备授权会保留。',
-        confirmLabel: '退出登录',
-        cancelLabel: '取消',
-        variant: 'caution',
+        confirmLabel: hasDrafts ? '放弃修改并退出' : '退出登录',
+      };
+      const confirmed = await showConfirmationDialog({
+        ...prompt,
+        deletes: drafts,
+        deletesLabel: switching ? `未保存的项目（${drafts.length}）` : '未保存的项目',
+        cancelLabel: hasDrafts ? '继续编辑' : '取消',
+        initialFocus: 'cancel',
       });
       if (!confirmed) return;
       switchButton.disabled = logoutButton.disabled = true;
       const result = switching ? await licenseBridge.openAccountSwitcher() : await licenseBridge.logout();
       assertLicenseResult(result);
+      leaving = true;
     } catch (error) {
       actionStatus.textContent = error?.code === 'RECEIPT_STORAGE_UNAVAILABLE' ? licenseErrorMessage(error.code)
         : switching ? '未能打开账号选择页，请重试。' : '退出登录失败，请重试。';
       actionStatus.hidden = false;
     } finally {
+      finishDraftDecision?.(!leaving);
       pending = false;
       switchButton.disabled = logoutButton.disabled = false;
     }

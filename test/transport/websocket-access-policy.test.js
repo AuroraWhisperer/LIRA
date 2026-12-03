@@ -168,13 +168,13 @@ test('avatar publication reads settings only for the admin app and skips overlay
   assert.deepEqual(notifySceneOutput.mock.calls.map(call => call.arguments[0]), [{ types: undefined, invalidateTypes: ['blindbox'] }]);
 });
 
-test('legacy game contexts read only their game baseline and skip unrelated hot snapshots', async (t) => {
+test('game overlays request their session and appearance, accept a legacy baseline and skip gift snapshots', async (t) => {
   const reads = [];
   const { hub, socket } = overlayConnection(t, 'games', { context: { getState(fields) {
     reads.push(fields);
     return { games: { game: 'number-bomb', state: { min: 1, max: 10 } } };
   } } });
-  assert.deepEqual(reads, [['games']]);
+  assert.deepEqual(reads, [['games', 'settings']]);
   assert.ok(Object.hasOwn(messages(socket)[0].state, 'games'));
   hub.broadcastSnapshot({ getState() { assert.fail('a gift cannot change the game'); } }, 'bilibili:gift');
   await new Promise(queueMicrotask);

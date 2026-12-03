@@ -52,14 +52,14 @@ API 响应均为 `no-store`：400 为格式/清单/文件错误，401 为管理�
 `POST /api/component-preview/appearance?id=…&attachmentId=…` 要求当前已连接 canvas 会话的 Bearer；拒绝管理令牌、其他组件访问凭证、外站及不透明源（`Origin: null`），读取请求体后再次授权。JSON 最大 2 MiB，响应 `{ok:true,data}`，禁止缓存。
 
 - `{action:'read',items:[{type,config}]}`：最多 100 项，逐项按场景配置契约校验，返回以 `sceneAppearanceKey(type,config)` 为键的公共参数。
-- `{action:'patch',type,config,patch}` 只写入该样式已公开的公共字段。资源型样式使用样式库校验，滚动礼物按改动字段合并最新礼物显示配置，并校验金额和档位顺序。展示板、歌词、互动、盲盒、开播与感谢语言复用各自的 settings 键。礼物掉落和摇摇乐分别公开本款的启用、金额与动效键。心动收集共享 `showRewards` 和 `backgroundStyle`，榜单共享 `range`。服务端校验整批后写入，拒绝其他业务字段及素材身份替换。
+- `{action:'patch',type,config,patch,base?}` 只写入该样式已公开的公共字段。编辑画布在 `base` 中附上所改字段的上次保存值，省略原本未设置的字段。写入时若同一字段已有另一个值，返回 `409 SCENE_APPEARANCE_CONFLICT` 和该样式当前的公共参数，整笔修改保留为草稿。不同字段仍独立保存。旧请求可以省略 `base`。资源型样式使用样式库校验，滚动礼物按改动字段合并最新礼物显示配置，并校验金额和档位顺序。展示板、歌词、互动、盲盒、开播与感谢语言复用各自的 settings 键。礼物掉落和摇摇乐分别公开本款的启用、金额与动效键。心动收集共享 `showRewards` 和 `backgroundStyle`，榜单共享 `range`、`columns`、`theme`、`fontSize`、`showAvatar` 和 `accent`。服务端校验整批后写入，拒绝其他业务字段及素材身份替换。
 - 原生展示板标题、盲盒榜标题和评分说明沿用客户端文本限制。投票及评分的标题和提示按字素计算，分别限 60 和 80 个。场景快照、模板和导入样式按各自的字段长度、金额上限和体积校验。
 - 原生歌词公开完整高级视觉字段、轮换及 `advancedLyricSavedPresets`（预设库沿用 settings 校验，仅返回编辑接口，不进入场景配置或直播投影）；资源歌词仍写样式库，`lyricLayer` 保留为实例字段。
-- 原生 clock/queue/danmaku/overtime 写入仍经桌面会话控制器；该入口不替代远端弹幕授权。保存广播 `settings` 更新，失败保留客户端草稿。400 参数无效，403 权限或 Origin 无效，404 样式已移除，409 接管冲突，410 会话失效，413 体积超限，503 暂不可用。
+- 原生 clock/queue/danmaku/overtime 写入仍经桌面会话控制器；该入口不替代远端弹幕授权。保存广播 `settings` 更新，失败保留客户端草稿。400 参数无效，403 权限或 Origin 无效，404 样式已移除，409 表示接管冲突或同一字段已被修改，410 会话失效，413 体积超限，503 暂不可用。
 
 ### 浏览器组件预览
 
-`POST /api/component-preview` 由 [component-preview-routes.js](../../../src/server/routes/component-preview-routes.js) 处理，响应 `{ok:true,data}`。该接口用于客户端与系统默认浏览器之间的临时配置会话；组件保存、绑定场景发布与来源读取仍由创建会话的客户端控制器调用各自归属模块完成。
+`POST /api/component-preview` 由 [component-preview-routes.js](../../../src/server/routes/component-preview-routes.js) 处理，响应 `{ok:true,data}`。该接口用于客户端与系统默认浏览器之间的临时配置会话。组件保存、绑定场景发布与来源读取由创建会话的客户端控制器调用各自归属模块完成。已连接的画布可带当前 canvas Bearer、`id` 和 `attachmentId` 调用 `songlist`，取得已启用歌曲的 `id/name/artist/category_name/language/name_initial`，与展示板的直播投影字段相同。`blindbox-stats` 读取当前授权来源的今日盲盒统计，需要活动的盲盒预览、匹配的来源代次和 `heartOnly` 筛选，只返回直播画面可见的统计字段。两种读取在本地存储暂时不可用时返回 `503`，调用方可以重试。
 
 场景编辑器为四个已注册组件及直播场景分别创建会话，经 `link` 绑定为短入口 `/c#<22字符base64url访问凭证>`（四位端口下完整地址 46 字符，组件与尺寸不再放入 query）；浏览器经 `resolve` 读取各组件独立访问凭证、最近选中组件及已保存尺寸。短入口映射仅存内存并锚定 canvas 会话（缺少 canvas 时为首个组件），任一成员关闭、替换、撤销或账号/代次变化即失效，不持久化也不授予管理或正式直播源权限。
 
@@ -70,6 +70,8 @@ API 响应均为 `no-store`：400 为格式/清单/文件错误，401 为管理�
 “保存并应用”先处理资源样式已排队的公共参数写入，再等待当前场景及其共享外观归属模块的浏览器编辑被客户端确认，随后同步预检、冻结并批量保存，最后按修订号（revision）发布组合画面（原生时钟、队列、弹幕与加班机的独立实例同样参与对应公共归属模块保存，无关默认草稿不保存）。全部保存结束后再次核对各参与者的读取、保存、冲突、草稿与账号代次状态，以及本次场景保存的规范化结果与修订号；任一失败或并发修改均中止发布，保留已成功保存的部分，发布请求后的后续编辑留作下次草稿。
 
 资源样式的公共参数一经排入自动保存，移除最后一个图层引用后仍会提交。撤销删除或重新使用同款样式可接续待保存草稿。写入失败时，仍有引用的样式保留草稿供重试，并阻止本次发布。已无引用的样式释放失败状态，其余图层可继续发布。
+
+内置时钟的画布 `edit` 按款式提交改动的外观字段。`styleParameters[款式].patch` 可只含该效果中编辑的字段，效果组取 `null` 表示关闭该组，空 `patch` 表示恢复整款效果。旧格式继续按款替换。桌面自动保存只写本端修改的字段，画布草稿在「保存并应用」后生效。
 
 `publish` / `source` 仅允许 canvas 访问凭证排队，结果经该会话 `display` 的 `{sequence,busy,result?,error?}` 返回。复制整场景时，编辑页从来源结果读取 `canvas` 并拼接 `http://127.0.0.1:<实际端口>/scene?id=<场景ID>#token=<来源访问凭证>`。复制独立实例时取 `itemSizes[itemId]`。仅复制所选共享组件的原始地址时，`source` 命令携带 `change: {itemId}`。桌面核对该 ID 已发布，再按已保存图层的类型读取该组件尺寸。客户端地址目录在首次读取、页签点击、窗口 focus 及 `scene:published` 后刷新（未发布场景提示先保存并应用）。后续正常保存与发布沿用该地址，来源访问凭证不进入文档或模板。
 
@@ -93,9 +95,10 @@ API 响应均为 `no-store`：400 为格式/清单/文件错误，401 为管理�
 | `control` | 仅当前 overtime 会话 Bearer；`change:{action:'time',seconds}` 或 `{action:'enable'\|'disable'\|'start'\|'pause'\|'reset'}` | `{sequence}`；由客户端依次调用加班机接口，结果经 `display.operation` 按 `sequence` 返回，重试不重复执行 |
 | `preset` | 仅当前 canvas 会话 Bearer；`select`/`create`/`delete`/`refresh` | 操作 `state.presets` 中的预设；`refresh` 仅补入新增预设不覆盖草稿；删除当前输出时切向剩余已保存预设或透明空画面 |
 | `favorite` | 仅当前 canvas 会话 Bearer；`change:{style,favorite:boolean}` | `{sequence}`；写入当前账号本机弹幕样式收藏，经 `display.previewData.danmakuStyleFavorites` 同步（排序见 [弹幕姬参考](../frontend/overlays.md#61-弹幕姬)） |
+| `blindbox-mode` / `now-playing-mode` | 当前 canvas 会话 Bearer 和 `attachmentId`。`change` 为 `live` 或 `sample` | 返回 `{sequence}`。客户端和画布共用对应组件的预览选择。发布场景与独立来源继续读取实际数据 |
 | `close` | 当前会话 Bearer；`{id,attachmentId?}` | `{}`；显式关闭浏览器访问，客户端先处理已接受修改/保存再撤销会话 |
 
-接管后，网页变更与关闭必须携带当前 `attachmentId`，轮询同样校验附带标识；旧页面请求返回 409。画布 `exchange` 与 `exchange-batch` 的成员结果额外包含 `attached`：仅当网页已 `attach`、未 `detach` 且最近 30 秒内有 `attach`/`read` 活动时为 `true`；`attach`/`detach` 与过期后重读会唤醒管理端等待，该状态仅用于控制实时榜单等预览订阅的启停（正常关闭立即暂停、异常离开在活动租约过期后暂停），不撤销编辑链接、草稿或待保存命令（旧客户端可忽略，新客户端对接旧服务缺该字段时沿用原订阅行为）。
+接管后，网页变更与关闭必须携带当前 `attachmentId`，轮询同样校验附带标识；旧页面请求返回 409。画布 `exchange` 与 `exchange-batch` 可携带 `knownAttached`。当该值与服务端的挂接状态不同时，服务器立即返回，客户端可及时启动或停止预览订阅。成员结果中的 `attached` 表示当前状态，仅当网页已 `attach`、未 `detach` 且最近 30 秒内有 `attach`/`read` 活动时为 `true`；`attach`/`detach` 与过期后重读会唤醒管理端等待，该状态仅用于控制实时榜单等预览订阅的启停（正常关闭立即暂停、异常离开在活动租约过期后暂停），不撤销编辑链接、草稿或待保存命令（旧客户端可忽略，新客户端对接旧服务缺该字段时沿用原订阅行为）。
 
 客户端与网页各自将同一编辑器的空闲等待合并为单条批量请求（`entries` 非空、ID 不重复、最多 5 个会话，禁止嵌入 `waitMs`/`state`/`display` 或写入字段），避免占用多条 HTTP/1 长连接阻塞同源脚本；保存、编辑、发布与状态变更继续走单条接口。`waitMs` 可选（0–20000 整数，省略或 0 立即返回），每会话每侧至多一个等待；HTTP handler 完成同步鉴权与中继更新后即释放 in-flight tracker，被动等待不阻塞停机排空，回包前复核授权与运行阶段。
 
@@ -171,7 +174,7 @@ API 响应均为 `no-store`：400 为格式/清单/文件错误，401 为管理�
 - 405/404：管理路由方法不支持或路径不存在（overlay 未列入访问凭证表的请求一律返回 403）。
 - 400/413/500：请求解析器产生 `INVALID_JSON_BODY`（400）与 `REQUEST_BODY_TOO_LARGE`（413），XLSX 资源预算超限产生 `XLSX_RESOURCE_LIMIT_EXCEEDED`（413）；其他已标记 `statusCode: 400` 的领域输入错误返回可公开提示，未分类异常由统一边界记录脱敏诊断并返回固定 500 `Internal server error.`（详见 [server-core.md §4.1](server-core.md#41-api-路由分发)）。
 
-**请求体与预算**：常规 JSON 使用惰性 `createBodyReader`（空 body 视作 `{}`，默认入站预算 16 MiB，`/api/interactions/` 收紧为 **16 KiB**）；原始文件上传由各路由经 `readRawBody` 独立设限（如开播上传见 §2.1）。请求体超限时标记 `REQUEST_BODY_TOO_LARGE` 并返回 413（带 `Connection: close`，排空与连接回收机制见 [server-core.md §4.1](server-core.md#41-api-路由分发)），领域处理器须原样透传该错误。
+**请求体与预算**。常规 JSON 按需读取，空 body 视作 `{}`。默认入站预算 16 MiB，`/api/interactions/` 限 16 KiB，歌曲 `import-preview` 和 `import-apply` 限 65 MiB，可容纳 base64 工作簿及确认令牌。工作簿展开预算仍为单文件 32 MiB、合计 48 MiB。原始文件上传由各路由经 `readRawBody` 独立设限。请求体超限时领域处理器透传 `REQUEST_BODY_TOO_LARGE`，返回 413 和 `Connection: close`。[连接回收](server-core.md#41-api-路由分发)
 
 | 响应类别 | Content-Type / 缓存 | 响应与错误边界 |
 | --- | --- | --- |
@@ -194,10 +197,10 @@ API 响应均为 `no-store`：400 为格式/清单/文件错误，401 为管理�
 | `blindbox` | `GET /api/gifts/blind-box-stats` | 可选 `boxName`/`top`/`hideLoss`，仅读取公开汇总和排行 |
 | `gift-feed` | `GET /api/gifts/display-settings`、`/api/gifts/history`、`/api/gifts/card-profiles`、`/api/overtime/gifts/catalog`、`/api/bilibili/avatar` | `history` 强制北京时间今日、100 条、`created_at` 升序，仅转发 `cursor`/`viewRevision` 与可选 `conditional`/`contentRevision`/`delta`；`card-profiles` 转发 `viewRevision`/`contentRevision`，禁止选择旧日期、来源或用户过滤 |
 | `gift-export` | `GET /api/bilibili/avatar` | 导出数据由主进程注入冻结快照，无历史、selection 或导出 IPC 权限 |
-| `gift-wishes` | `GET /api/gifts/wishes` | 仅心愿展示字段、整数计数、进度及直播窗口，无来源 ID、送礼人或写权限 |
+| `gift-wishes` | `GET /api/gifts/wishes` | 心愿展示字段、整数计数、进度及直播窗口；首屏可附带本组件的显示设置。无来源 ID、送礼人或写权限 |
 | `heart-box-collection` | `GET /api/gifts/heart-box-collection` | 仅固定每周任务阶段、数量、周期与图片投影，契约见 [礼物域](#10-礼物域gifts) |
 | `interactions` | `GET /api/interactions/session` | 只读投票/评分公开结果，禁止写入与 `host-state` |
-| `games` | `GET /api/games/session`、`/api/games/winner-profile`、`/api/bilibili/avatar`；`POST /api/games/session`、`/api/games/session/move`、`/api/games/session/draw` | `session` 仅 `stop`/`restart`；`move` 的 `value` 仅 number/string；`draw` 仅 `append`/`undo`/`clear`。禁止新开配置、读取 `host-state`/词库/观众或揭晓答案 |
+| `games` | `GET /api/games/session`、`/api/games/winner-profile`、`/api/bilibili/avatar`；`POST /api/games/session`、`/api/games/session/move`、`/api/games/session/draw` | `session` 仅 `stop`/`restart`；`move` 仅接受数字或坐标 `value` 和棋盘所示 `sessionId`；`draw` 仅 `append`/`undo`/`clear`。禁止新开配置、读取 `host-state`/词库/观众或揭晓答案 |
 | `danmaku` | `GET /api/bilibili/avatar`、`GET /api/bilibili/room/profile`、`GET /api/danmaku/display`、`GET /api/danmaku/events`、`GET /api/component/size` | `room/profile` 只读当前配置房间四字段投影；`display` 返回当前账号外观及展示投影；`events` 仅发变更通知；`size` 只读本 scope 尺寸 |
 | `wheel` | `GET /api/wheel`、`POST /api/wheel/spin` | 只读展示配置与抽取，禁止编辑配置 |
 | `opening` | `GET /api/opening/config` | 仅文案、展示参数与当前媒体 URL |
@@ -293,6 +296,8 @@ Electron 主进程经 [remote-license-client.js](../../../src/electron/license/r
 
 单独保存 `enableAutoUpdate` 时，桌面页可附 `X-Lira-Update-Edit: <页面 UUID>/<序号>`。UUID 用小写十六进制，序号为页面内递增的正整数（最多 15 位，无前导零）。每个设置存储在内存中保留最近 32 个页面各自成功写入的最大序号。同页重复或更小的序号跳过写入，仍按请求的响应格式返回成功。缺少此头、格式无效或同时写入其他设置时，沿用普通写入流程。
 
+共享外观的桌面保存可在根键值 patch 中附可选 `base` 对象，例如 `{giftWishRibbonHeight:'92',base:{giftWishRibbonHeight:'81'}}`；设置仍位于根层，不使用请求包裹层。不带 `base` 的旧请求保持原行为。`base` 必须且只能覆盖本次归一化后接受的设置键，值为此前读取的存储字符串（包含未设置标记 `'null'`）或尚未读到值的 JSON `null`；格式不符返回 400。服务在异步 prepare 完成并复核授权后、同步写入前逐字段比较：只有当前值既不等于原值也不等于拟保存值时，整批返回 409 `SETTINGS_CONFLICT`，不落盘、不 apply、不广播，`data` 返回与成功响应同范围的 `system.getState()` 快照供用户选择。异字段更新不冲突，目标值已一致可成功确认。该元数据不进入存储，不扩展 `settings.defaults` 白名单，不改变身份验证；`return=minimal` 不省略冲突结果。
+
 归一化由 [settings-contract.js](../../../src/server/settings-contract.js) 的 `normalizeSettingsPatch` 负责；存储默认值与分组见 [storage.md](storage.md) §7。未在下表单独列出的白名单键才会回退为 `String(rawValue)` 写入，不可绕过下表的领域校验规则。
 
 下表的云快照“省略时保留本地值”适用于同账号恢复；跨账号恢复时，缺失的可选同步字段使用新基线的默认值，不沿用上一账号。旧监控总开关及所属账号门禁详见 [云端 scope 的本地落盘](storage.md#8-云端-scope-的本地落盘)。
@@ -341,7 +346,7 @@ Electron 主进程经 [remote-license-client.js](../../../src/electron/license/r
 > 模块文件：[src/server/routes/opening-routes.js](../../../src/server/routes/opening-routes.js)、[opening-service.js](../../../src/server/opening-service.js)、[opening-media-store.js](../../../src/server/opening-media-store.js)、[opening-upload.js](../../../src/server/opening-upload.js)
 > 前缀：`/api/opening`
 
-配置读取、样式媒体槽与保存/清除选择由 `opening-service` 负责，文件路径校验与临时文件原子重命名由 `opening-media-store` 负责。普通路由与画布预览路由各自负责 HTTP 与鉴权，共用上传解析器与应用服务，读取 body 后复核当前授权。
+配置读取、样式媒体槽与保存/清除选择由 `opening-service` 负责，文件路径校验与临时文件原子重命名由 `opening-media-store` 负责。普通路由与画布预览路由共用上传处理器，读完 body 后复核该入口的授权。同一账号、同一媒体槽若已成功清除或提交了更新的上传，较早开始且仍在途的上传返回 409，文件和当前选择保持最近一次成功操作的结果。不同媒体槽独立提交。
 
 `GET /api/opening/config` 的 `style` 标识当前内置样式 `classic`、`pixel-cassette`、`bunny-loading`，保留既有的 `moonlit-fan` 值。缺省或非法值回退 `classic`。`opening` 页面访问凭证的只读投影包含该字段。管理端经设置接口保存 `openingStyle`，非法输入返回 400。
 
@@ -624,13 +629,13 @@ CSV/XLSX 端点走 `sendCsv`/`sendBuffer` 下载(带 BOM / `Content-Disposition`
 > 模块文件:[src/server/routes/gift-routes.js](../../../src/server/routes/gift-routes.js)
 > 前缀:`/api/gifts/`
 
-礼物许愿接口由 `routes/gift-wish-routes.js` 合并到礼物路由。`GET /api/gifts/wishes` 返回当前授权来源的 `viewRevision/asOf/day/partial/session/items`；管理页额外取得内置舰队选择项。`POST /api/gifts/wishes/save` 接收 `viewRevision`、整数 `target`（1–999999999）、`label`（最多 40 字）；新建另需 `period`（`long/day/session`）及目录 `giftKey`（variantId 优先，舰队使用 guard ID），编辑只需 `id`，不改变礼物和起算时间。每个来源最多 30 条。`POST /api/gifts/wishes/delete` 接收 `viewRevision/id`。非法参数返回 400，来源未就绪或版本变化返回 409，客户端禁止选择 sourceId。保存/删除广播 `gift:wishes` 快照刷新通知。计数与时间窗口合同见 [礼物许愿](bilibili/gift.md#礼物许愿)。
+礼物许愿接口由 `routes/gift-wish-routes.js` 合并到礼物路由。`GET /api/gifts/wishes` 返回当前授权来源的 `viewRevision/asOf/day/partial/session/items`；管理页额外取得内置舰队选择项。`POST /api/gifts/wishes/save` 接收 `viewRevision`、整数 `target`（1–999999999）、`label`（最多 40 字）；新建另需 `period`（`long/day/session`）及目录 `giftKey`（variantId 优先，舰队使用 guard ID），编辑只需 `id`，不改变礼物和起算时间。每个来源最多 30 条。`POST /api/gifts/wishes/delete` 接收 `viewRevision/id`。非法参数返回 400，来源未就绪或版本变化返回 409，客户端禁止选择 sourceId。保存/删除广播 `gift:wishes` 快照刷新通知。单条许愿的 `displayStyle` 接受 `card`、`text`、`circle`、`ribbon`，并保留 `moonlit` 兼容值。彩带参数和列表显示设置通过客户端本机设置或已授权的画布外观接口逐字段保存。计数与时间窗口合同见 [礼物许愿](bilibili/gift.md#礼物许愿)。
 
-管理端和已授权的 `gift-wishes` 展示端均可使用 `GET /api/gifts/wishes?includeSession=0`。当前授权来源没有本场心愿时，该请求返回 `session: null`。有本场心愿，或省略此参数时，接口返回完整直播窗口。展示端沿用心愿字段白名单。
+管理端和已授权的 `gift-wishes` 展示端均可使用 `GET /api/gifts/wishes?includeSession=0`。当前授权来源没有本场心愿时，该请求返回 `session: null`。有本场心愿，或省略此参数时，接口返回完整直播窗口。展示端首屏可附加 `includeAppearance=1`，在同一响应的 `settings` 中取得该展示端已获准读取的许愿显示设置。
 
 保存支持以下可选外观字段（切换样式不改变礼物、创建时间或已收数量；所有字段及服务端计算的 `todayCount` 均返回给管理端与 overlay，图片与动态标记展示规则见 [前端页面](../frontend/pages.md)）：
 
-- **展示样式与图片**：`displayStyle`（`card` / `text` / `circle` / `moonlit`，新建默认 `card`）、`textTemplate`（≤ 240 个 Unicode 码点，含标记，去首尾空白）、`textImagePosition`（`none` / `before` / `after` / `inline`，新建默认 `none`；当前编辑器统一将图片写入模板 `{图片}` 标记并保存 `none`，旧配置读取时自动转换，显式 `{图片}` 优先）与 `textImageFormat`（`animated` / `static`，默认 `animated`）。编辑省略字段时保留已保存值，非法枚举返回 400。
+- **展示样式与图片**：`displayStyle`（`card` / `text` / `circle` / `ribbon` / `moonlit`，新建默认 `card`）、`textTemplate`（≤ 240 个 Unicode 码点，含标记，去首尾空白）、`textImagePosition`（`none` / `before` / `after` / `inline`，新建默认 `none`；当前编辑器统一将图片写入模板 `{图片}` 标记并保存 `none`，旧配置读取时自动转换，显式 `{图片}` 优先）与 `textImageFormat`（`animated` / `static`，默认 `animated`）。编辑省略字段时保留已保存值，非法枚举返回 400。
 - **文字颜色**：`textPendingColor` / `textReceivedColor`（`#RRGGBB` / `#RRGGBBAA`，无 Alpha 时完全不透明，存小写；空串使用默认色，编辑省略保留旧值，非法返回 400），仅作用于文字版，随每条许愿保存并投影给管理端与 overlay。
 - **富文本分段 `textRuns`**：最多 240 项（空数组沿用纯模板）；每项仅允许非空 `text` 及可选 `bold`/`italic`/`underline`/`stroke`/`shadow` 布尔值、`fontSize`（8–240 整数）、`fontFamily`（非空，≤ 200 UTF-16 代码单元，禁控制符及 `;{}<>`）与 `color`（6/8 位十六进制）。合并正文 ≤ 240 码点且去首尾空白后须与同提交的 `textTemplate` 一致，已知模板标记不可跨片段拆分（非法或错配返回 400）。同时省略模板与格式时保留两者；仅提交模板的旧请求清空旧格式以防错配。
 
@@ -858,7 +863,7 @@ ChatGPT 订阅端点沿用现有 AI 管理授权。不接受 URL、Cookie、acce
 
 `boards` 的 ID 为 `hot`、`hot-new`、`popular`、`popular-area`，分别对应热门全站 / 新人 TOP50、人气全站 / 当前房间推荐分区 TOP100。分区来自 B 站 `getRankTabConfigWithList`，不是全站列表的筛选结果。每榜包含 `title,unit,limit,rows,current,eligible,status,message,updatedAt,requestMs,endsAt`；失败重试时可附 `retryAt`。行字段为 `roomId,uid,name,avatarUrl,rank,score,supporters,areaName,distance`，未知数值为 `null`，不附带播放地址或凭据。时间为本机毫秒时间戳；`endsAt` 根据上游剩余秒数和请求中点估算，不能作为 B 站权威结榜时刻。
 
-[live-rank-provider.js](../../../src/bilibili/live-rank-provider.js) 只读官方接口并投影字段；[live-rank-service.js](../../../src/bilibili/live-rank-service.js) 由 `scene-runtime.js` 持有。管理页、编辑器和场景输出共享四榜调度，以 500ms 为目标间隔，每榜最多一个请求在途。刷新、退避、房间分区上下文的一分钟有效期和三秒观看租约均按单调时钟计时。租约从最后一次读取或续期起算，到期停止刷新并取消在途请求，系统时间回拨也按时释放。账号 / 房间变化清空旧快照。每榜错误独立退避 1–30 秒，HTTP Retry-After 最多采用 60 秒，保留最后成功数据；恢复后回到 500ms。上游建议的 15 秒不替代用户选择的查询间隔，也不保证每次查询有新分值。
+[live-rank-provider.js](../../../src/bilibili/live-rank-provider.js) 只读官方接口并投影字段。[live-rank-service.js](../../../src/bilibili/live-rank-service.js) 由 `scene-runtime.js` 持有。管理页、编辑器和场景输出共享四榜调度，以 500ms 为目标间隔，每榜最多一个请求在途。刷新、退避、房间分区上下文的一分钟有效期和三秒观看租约均按单调时钟计时。租约从最后一次读取或续期起算，到期停止刷新并取消在途请求，系统时间回拨也按时释放。同一已解析房间复查时暂缺 UID，保留最近成功的排名并标为延迟。确认账号、房间或 UID 变化后清空旧榜。推荐分区配置到期时独立复查，分区变更后清除旧分区排名。分区列表遇到限流时，新分区沿用该列表接口的冷却期限，全站三榜继续各自刷新。每榜错误独立退避 1–30 秒，HTTP Retry-After 最多采用 60 秒。恢复后回到 500ms。上游建议的 15 秒不替代用户选择的查询间隔，也不保证每次查询有新分值。
 
 浏览器源通过场景访问凭证读取同一快照，并以 `dataVersions['live-rankings']` 确认版本。管理页、画布预览与场景共用榜单服务发布的单榜版本。场景凭证不能访问管理端点。配置与呈现见 [榜单展示](../frontend/overlays.md#实时榜单)。画布预览的实时订阅启停由 `exchange`/`exchange-batch` 返回的 `attached` 状态控制，详见 [浏览器组件预览](#浏览器组件预览)。
 
@@ -888,7 +893,7 @@ ChatGPT 订阅端点沿用现有 AI 管理授权。不接受 URL、Cookie、acce
 | 端点 | 输入 | 输出与行为 |
 | --- | --- | --- |
 | `GET /api/bilibili/dynamic-lottery/state` | 可选 `taskId` 查询参数 | `{ok:true,data:{tasks,task,result,job,error}}`；当前授权账号最近 50 个活动、选中活动的进度、错误和获奖者（不返回 Cookie、内部游标或随机顺序，不触发上游请求） |
-| `POST /api/bilibili/dynamic-lottery/tasks` | `{url,winnerCount,requireLike,requireRepost,requireFollow,requestId,submittedAtMs?}` | 中奖人数 1–100，三个开关须为 boolean；`submittedAtMs` 为点击时的正整数毫秒值，同一次创建重试时复用。截止取点击与服务接收两者较早者，旧调用省略时取接收时刻。作者检查与采集后台执行，返回同形状态；同 `requestId` 同参数幂等，异参冲突 |
+| `POST /api/bilibili/dynamic-lottery/tasks` | `{url,winnerCount,requireLike,requireRepost,requireFollow,requestId,submittedAtMs?}` | 中奖人数 1–100，三个开关须为 boolean；`submittedAtMs` 为点击时的正整数毫秒值，同一次创建重试时复用。截止取点击与服务接收两者较早者，旧调用省略时取接收时刻。平台评论时间精确到秒，截止所在秒的评论可以入围。作者检查与采集后台执行，返回同形状态；同 `requestId` 同参数幂等，异参冲突 |
 | `POST /api/bilibili/dynamic-lottery/tasks/action` | `{taskId,revision,action:'pause'\|'resume'\|'draw'}` | 校验受信 scope 归属，继续/开奖须匹配 `revision`；`pause` 可省略 `taskId` 取消正在解析的链接；继续不重新随机，已结束活动不重抽 |
 
 `result.winners[]` 包含 `uid`、`position`、`verification`、`drawnAtMs` 及可空的 `displayName`（≤ 256 字符）与 `commentText`（均来自本轮冻结成员指向的评论证据，不可信纯文本，旧记录缺失返回 `null`）。响应均为 `Cache-Control: no-store`；错误为 `{ok:false,error:LOTTERY_*}`（401 通用鉴权、403 `LOTTERY_IDENTITY_UNAVAILABLE`、404 `LOTTERY_TASK_NOT_FOUND`、409 `LOTTERY_BUSY`/`LOTTERY_DRAW_CONFLICT`、其余 400）。
@@ -907,7 +912,7 @@ ChatGPT 订阅端点沿用现有 AI 管理授权。不接受 URL、Cookie、acce
 | `GET /api/games/host-state` | 无（仅管理身份，拒绝 `games` 访问凭证） | 你画我猜主持状态 `{sessionId,game,word,category,categoryIds,phase,round,totalRounds,choices}`。`sessionId` 对应公开场次。`choosing` 阶段 `word` 为空，`choices` 含本场分类内未用题词 | 403 |
 | `GET /api/games/winner-profile` | 无（管理身份或 `games` 访问凭证） | 按当前 `winner` 临时查 B 站头像 `{avatarUrl,name}`（不入库，前端经 `GET /api/bilibili/avatar` 代取） | — |
 | `POST /api/games/session` | `{game, mode, targetUid, targetName, viewerRoomId?}`（`game` 为 `number-bomb\|gomoku\|draw-guess`；画猜另支持 `totalRounds` 1–12 默认 5、`roundDurationSeconds` 15–300 默认 90、`categoryIds`）；或 `{action:"stop", sessionId}` / `{action:"restart", sessionId}`（仅数字炸弹、五子棋结算后可重开） | 创建（画猜先入 `choosing` 等待选词）、结束或原子重开会话；已有会话时普通开始返回 409。指定观众开局时传名单返回的 `viewerRoomId`，与当前房号不符返回 409，旧调用省略时跳过此检查。结束和重开必须传操作者看到的 `sessionId`。缺失、过期或当前无会话均返回 409，不修改游戏 | 400、409 |
-| `POST /api/games/session/move` | 主播落子 `{value}`；画猜主持动作（仅管理身份）：`{value:{action:'choose-word',word,sessionId,round}}` 或 `{value:{action:'finish-round'\|'reveal-answer'\|'next-round',sessionId,round}}` | 画猜主持动作须匹配提交时看到的场次和局次，缺失或过期返回 400。选词进入 `drawing` 并启动本局倒计时；`next-round` 清画布入 `choosing` 并保留总分；`reveal-answer` 前不暴露答案 | 400 |
+| `POST /api/games/session/move` | 五子棋落子或数字炸弹选数 `{value,sessionId}`；画猜主持动作（仅管理身份）：`{value:{action:'choose-word',word,sessionId,round}}` 或 `{value:{action:'finish-round'\|'reveal-answer'\|'next-round',sessionId,round}}` | 两种棋盘操作都要携带点击时所见场次。画猜主持动作校验内层的场次和局次。缺少或过期返回 400，请刷新游戏状态后操作。选词进入 `drawing` 并启动本局倒计时；`next-round` 清画布入 `choosing` 并保留总分；`reveal-answer` 前不暴露答案 | 400 |
 | `POST /api/games/session/draw` | `{action:'append',clientId,strokeId,color,width,points:[{x,y}],sessionId,round}`、`clear` 或 `undo`（固定颜色/笔宽、1–32 归一化坐标、≤ 160 笔与 6000 坐标；三类画布操作均须携带匹配的 `sessionId` 和 `round`） | 返回 `{revision}` 并广播 `game:draw`（撤销带回 `strokeId`，无笔画返回 400） | 400 |
 
 **内存会话与推送补充**：你画我猜为内存会话（题库位于 `src/games/draw-guess-words.js`，等价答案以 `|` 分隔），每局保留本局开始后最多 500 条弹幕，同一 UID 每局仅计分一次（第 1/2/3 位 10/7/5 分，其余 3 分）。`game:patch` 40 ms 比分合批、`game:draw` 与断线增量恢复协议见 [ws.md §3](ws.md#3-消息类型全集)。内部场景经 `getDisplaySession` 按版本选择公开字段，云菜单经 `getMenuState` 只读最小摘要；画笔追加仅复制当前修改笔画的坐标数组，未变笔画复用原状态。
@@ -916,7 +921,7 @@ ChatGPT 订阅端点沿用现有 AI 管理授权。不接受 URL、Cookie、acce
 
 `GET /api/wheel` 返回当前内存中的转盘配置、总份数、最近结果、活动抽取动画和服务端 `limits:{minEntries,maxEntries,maxLabelLength,minWeight,maxWeight,maxTotalWeight}`；`POST /api/wheel/config` 接受 `{entries:[{label,weight}]}`（2–12 个不重复内容、每项 1–100 份、总份数 ≤ 300）；`POST /api/wheel/spin` 按服务端权重抽取并广播 `wheel:update`。转盘服务独立于 `/api/games/session`，不参与小游戏单会话互斥；沿用 `{ok, data}` 统一响应格式，展示页访问凭证遵循 §0.0 限制。
 
-管理页从 HTTP 回执与 `wheel:update` 读取 `runtimeId` 和 `revision`。同一服务实例每次保存配置、开始或完成抽取都会推进版本，管理页据此合并重连读取与在途回执。
+管理页从 HTTP 回执与 `wheel:update` 读取 `runtimeId` 和 `revision`，据此合并重连读取与在途回执。停转后保存配置时，若归一化后的选项名称、顺序和份数均相同，服务直接返回当前状态，保留最近结果和版本号。配置实际变化时清空最近结果，推进版本并广播。开始和完成抽取也各推进一次版本。
 
 ## 投票与评分（类别 3）
 

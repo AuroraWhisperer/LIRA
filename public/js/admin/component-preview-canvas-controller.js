@@ -5,7 +5,13 @@ import { requestScene, readComponentOutputSize } from './scene-api.js';
 import { validateSceneDocument } from './scene-template.js';
 import { createCanvasDataReader } from './canvas-data-poller.js';
 import { startGiftWishesCanvasData } from './gift-wishes-canvas-data.js';
-import { startNowPlayingCanvasData } from './now-playing-canvas-data.js';
+import { subscribeGiftSprintPreview, subscribeHeartBoxPreview } from './gifts/progress-canvas-data.js';
+import { setBlindboxPreviewMode, subscribeBlindboxPreviewSource } from './blindbox-preview-source.js';
+import { subscribeWheelPreview } from './games-wheel.js';
+import { subscribeInteractionPreview } from './interaction-canvas-data.js';
+import { eventBus, Events } from '../shared/event-bus.js';
+import { stateService } from './state.js';
+import { setNowPlayingPreviewMode, subscribeNowPlayingPreview } from './now-playing-canvas-data.js';
 import { startGiftMotionCanvasData } from './gift-motion-canvas-data.js';
 import { startLiveRankingsCanvasData } from './live-rankings-client.js';
 import { danmakuStyleFavorites } from './danmaku-style-favorites.js';
@@ -238,6 +244,8 @@ export async function prepareComponentPreviewCanvas(components, request = reques
       try { return await action(); } finally { busy = false; }
     }
     return { id: 'canvas', title: '直播场景', controller,
+      setBlindboxPreviewMode,
+      setNowPlayingPreviewMode,
       startActualData(emit) {
         const previewData = {};
         const receive = data => {
@@ -248,18 +256,46 @@ export async function prepareComponentPreviewCanvas(components, request = reques
           emit: opening => receive({ previewData: { opening } }) });
         const games = createCanvasDataReader({ games: true, url: '/api/games/session',
           emit: session => receive({ previewData: { games: { preview: true, session } } }) });
+        const subscriptions = new Map();
+        const sources = { 'heart-box-collection': subscribeHeartBoxPreview, 'gift-sprint': subscribeGiftSprintPreview, wheel: subscribeWheelPreview,
+          blindbox: subscribeBlindboxPreviewSource,
+          interactions: subscribeInteractionPreview,
+          'now-playing': subscribeNowPlayingPreview,
+          songlist(emitRevision) {
+            const publish = revision => emitRevision({ revision });
+            publish(stateService.songInvalidationVersion);
+            return eventBus.on(Events.SONG_LIBRARY_CHANGED, publish);
+          },
+        };
+        // The dashboard keeps its last snapshot across a disconnect. Wait for the new connection's snapshot before reusing it.
+        let currentDashboard = !stateService.hasConnected || stateService.hasConnectionSnapshot;
         let attached = false;
         let types;
         function updateReaders() {
           opening.setActive(attached && types.has('opening'));
           games.setActive(attached && types.has('games'));
+          for (const [type, subscribe] of Object.entries(sources)) {
+            const stop = subscriptions.get(type);
+            const visible = attached && currentDashboard && !stateService.shuttingDown && types.has(type);
+            if (visible && !stop) {
+              subscriptions.set(type, subscribe(value => receive({ previewData: { [type]: value } })));
+            } else if (!visible && stop) {
+              stop();
+              subscriptions.delete(type);
+              receive({ previewData: { [type]: null } });
+            }
+          }
         }
         const stopTypes = controller.subscribe(({ draft }) => {
           types = new Set(draft.document.items.filter(item => item.visible !== false).map(item => item.type));
           updateReaders();
         });
+        const stopDisconnect = eventBus.on('ws:disconnected', () => { currentDashboard = false; updateReaders(); });
+        const stopConnect = eventBus.on(Events.STATE_LOADED, ({ isConnectionSnapshot }) => {
+          if (isConnectionSnapshot && !currentDashboard) { currentDashboard = true; updateReaders(); }
+        });
+        const stopShutdown = eventBus.on('app:shutdown', updateReaders);
         const stopWishes = startGiftWishesCanvasData(controller, receive);
-        const stopNowPlaying = startNowPlayingCanvasData(controller, receive);
         const stopGiftMotion = startGiftMotionCanvasData(controller, receive);
         const stopRankings = startLiveRankingsCanvasData(controller, receive);
         const stopFavorites = danmakuStyleFavorites.subscribe(state => receive({ previewData: { danmakuStyleFavorites: state } }));
@@ -271,7 +307,10 @@ export async function prepareComponentPreviewCanvas(components, request = reques
         }
         return Object.assign(() => {
           stopTypes(); opening.setActive(false); games.setActive(false);
-          stopWishes(); stopNowPlaying(); stopGiftMotion(); stopRankings(); stopFavorites();
+          stopDisconnect(); stopConnect(); stopShutdown();
+          for (const stop of subscriptions.values()) stop();
+          subscriptions.clear();
+          stopWishes(); stopGiftMotion(); stopRankings(); stopFavorites();
         }, { setActive });
       },
       getComponentSize: (...args) => active?.getComponentSize(...args),

@@ -119,7 +119,7 @@ test('heart box progress resets after each romantic castle in event time order a
   assert.equal(progress(), 4, 'late import before the castle must not change its following count');
   open('after', 200, { num: 4 });
   assert.equal(progress(), 4, 'replaying an event does not double count');
-  open('castle-2', 300, { giftId: '32132', giftName: '浪漫城堡', num: 2 });
+  open('castle-2', 300, { giftId: '32132', giftName: '浪漫城堡', blindBoxName: '旧盒名', num: 2 });
   assert.equal(progress(), 0);
   open('after-second', 400, { num: 3 });
   assert.equal(progress(), 3);
@@ -132,6 +132,10 @@ test('heart box progress includes unknown profit but excludes other boxes, direc
   });
   open('today');
   open('unknown', { num: 3, blindProfit: null, blindBoxPrice: null });
+  open('unnamed', { num: 4, blindBoxName: '', blindProfit: null, blindBoxPrice: null });
+  open('renamed', { num: 5, blindBoxName: '旧盒名' });
+  open('legacy', { num: 1, blindBoxId: null });
+  open('other-legacy', { blindBoxId: null, blindBoxName: '其他盒' });
   open('yesterday', { num: 50, createdAt: new Date(LOCAL_NOON - 86400000).toISOString() });
   open('tomorrow', { num: 50, createdAt: new Date(LOCAL_NOON + 86400000).toISOString() });
   open('other-box-castle', { giftId: '32132', blindBoxId: '32252', blindBoxName: '幸运盲盒' });
@@ -141,7 +145,8 @@ test('heart box progress includes unknown profit but excludes other boxes, direc
   const sourceId = createGiftSource(f.db.giftDb, 'f'.repeat(64));
   f.db.giftDb.prepare('UPDATE gift_events SET source_id = ? WHERE id = ?').run(sourceId, foreign.id);
   const stats = getBlindBoxStats(f.context, { boxName: '心动盲盒' });
-  assert.equal(stats.heartBoxProgress.openedSinceCastle, 5);
+  assert.equal(stats.heartBoxProgress.openedSinceCastle, 15);
+  assert.equal(stats.summary.boxCount, 5, 'the named profit leaderboard still includes only known-cost rows with that name');
   assert.equal(stats.records.some(row => row.id === foreign.id), false);
   assert.equal(stats.records.some(row => row.profit === null), false);
   assert.equal(getBlindBoxStats(f.context).heartBoxProgress, null);

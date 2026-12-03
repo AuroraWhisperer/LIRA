@@ -68,11 +68,21 @@ export function createBilibiliRoomProfile({ documentRef, fetchRef, onProfileChan
     onProfileChange(currentRoomProfile);
   }
 
+  function showDraft() {
+    requestVersion++;
+    refreshButton.disabled = true;
+    render('待保存', 'warn', '保存设置后显示房主资料');
+  }
+
   async function refresh(roomId, force = false) {
     const nextRoomId = String(roomId || '').trim();
     if (!force && nextRoomId === savedRoomId) return;
     const keepProfile = nextRoomId === savedRoomId && currentRoomProfile;
     savedRoomId = nextRoomId;
+    if (input.dataset.dirty === 'true' && input.value.trim() !== savedRoomId) {
+      showDraft();
+      return;
+    }
     const version = ++requestVersion;
     refreshButton.disabled = true;
     if (!savedRoomId) {
@@ -98,8 +108,7 @@ export function createBilibiliRoomProfile({ documentRef, fetchRef, onProfileChan
       void refresh(savedRoomId, true);
       return;
     }
-    requestVersion += 1;
-    render('待保存', 'warn', '保存设置后显示房主资料');
+    showDraft();
   });
   refreshButton.addEventListener('click', () => refresh(savedRoomId, true));
   avatar.addEventListener('error', () => {

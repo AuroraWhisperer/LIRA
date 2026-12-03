@@ -11,11 +11,15 @@ const LOGIN_ORIGIN = 'https://login-user.kugou.com';
 const SITE_URL = 'https://www.kugou.com/';
 const CALLBACK_URL = 'https://staticssl.kugou.com/common/html/login/regok.html';
 const CALLBACK_NAME = 'UsLoginCallback';
+const SMS_CAPTCHA_URLS = new Set([
+  'https://turing.captcha.gtimg.com/1/template/drag_ele.html',
+  'https://turing.captcha.qcloud.com/template/drag_ele.html',
+]);
 const SESSION_COOKIES = new Set(['KuGoo', 'kg_mid', 'kg_dfid']);
 const COOKIE_OCTETS = /^[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]+$/;
 const logoutBySession = new WeakMap();
 
-// The same QR entry and callback used by the official site's popuplogin widget.
+// The official site's popuplogin widget shares this entry and callback for QR and SMS.
 const KUGOU_LOGIN_CONFIG = {
   name: '酷狗音乐',
   get partition() { return workspacePartition('music-kugou'); },
@@ -252,11 +256,13 @@ function restrictKugouLoginWindow(win, parent, onInterrupted) {
   const prevent = event => event.preventDefault();
   function guardNavigation(event) {
     if (event.isMainFrame && event.url === KUGOU_LOGIN_CONFIG.loginUrl) return;
+    if (!event.isMainFrame && event.url === 'about:blank') return;
     // In a cross-site navigation Electron can already expose an opaque target frame.
     const source = event.initiator;
-    if (event.isMainFrame && event.url === `${CALLBACK_URL}?callback=${CALLBACK_NAME}` &&
-        source && !source.detached && source.parent === null && source.origin === LOGIN_ORIGIN) return;
-    if (!event.isMainFrame && event.url === 'about:blank') return;
+    if (source && !source.detached && source.parent === null && source.origin === LOGIN_ORIGIN) {
+      if (event.isMainFrame && event.url === `${CALLBACK_URL}?callback=${CALLBACK_NAME}`) return;
+      if (!event.isMainFrame && SMS_CAPTCHA_URLS.has(event.url) && event.frame?.parent === source) return;
+    }
     event.preventDefault();
   }
 

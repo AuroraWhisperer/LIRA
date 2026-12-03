@@ -15,6 +15,14 @@ import { createWelcomeCustom } from './danmaku-welcome-custom.js';
 import { createWelcomeAudience } from './danmaku-welcome-audience.js';
 import { createAutosave, validAutosaveFields } from './settings-autosave.js';
 import { observeLicenseState } from './authorized-account.js';
+import { trackUnsavedChanges } from '../shared/unsaved-changes.js';
+
+const LIBRARY_VALIDATION_HINT = '请保留 1～30 条文案，每条不超过 80 字';
+
+function messagesToSave(library) {
+  const messages = library.items.map((text) => text.trim());
+  return validMessages(messages) ? messages : null;
+}
 
 export function initDanmakuWelcome({
   documentRef = globalThis.document,
@@ -62,6 +70,21 @@ export function initDanmakuWelcome({
   const supportsOwnMedal = () => isV2() && typeof settings.welcomeOwnMedalOnly === 'boolean';
   const supportsLiveGreeting = () => isV2() && typeof settings.liveGreetingEnabled === 'boolean';
   const hasAudienceDrafts = () => Object.values(audience).some((domain) => domain.dirty);
+  trackUnsavedChanges(element('Panel'), () => {
+    const labels = [];
+    for (const [key, { label }] of Object.entries(PARAMETER_FIELDS)) {
+      if (parameters.dirty && parameters.values[key] !== String(settings?.[key] ?? '')) labels.push(`进场欢迎 · ${label}`);
+    }
+    const changed = (domain, saved) => domain.dirty && JSON.stringify(domain.items) !== JSON.stringify(saved ?? []);
+    for (const [key, domain] of Object.entries(libraries)) {
+      if (domain.addition || changed(domain, libraryMessages(settings, key))) labels.push(LIBRARIES[key]);
+    }
+    if (changed(custom, settings?.userWelcomeMessages)) labels.push('用户专属欢迎词');
+    for (const [key, domain] of Object.entries(audience)) {
+      if (changed(domain, settings?.[key])) labels.push(`进场欢迎 · ${AUDIENCE_LISTS[key].label}`);
+    }
+    return labels;
+  });
   const hasDrafts = () =>
     parameters.dirty || custom.dirty || hasAudienceDrafts() || Object.values(libraries).some((domain) => domain.dirty || domain.addition);
   const parameterInputs = () => {
@@ -152,7 +175,12 @@ export function initDanmakuWelcome({
     const dirtyNames = Object.entries(libraries)
       .filter(([, domain]) => domain.dirty)
       .map(([key]) => LIBRARIES[key]);
-    element('LibraryDrafts').textContent = dirtyNames.length ? `待自动保存：${dirtyNames.join('、')}` : '';
+    const draftStatus = element('LibraryDrafts');
+    if (library.dirty && !messagesToSave(library)) {
+      draftStatus.textContent = LIBRARY_VALIDATION_HINT;
+    } else {
+      draftStatus.textContent = dirtyNames.length ? `待自动保存：${dirtyNames.join('、')}` : '';
+    }
     refresh.disabled = !owner || busy;
     refresh.textContent = loading ? '刷新中…' : hasDrafts() ? '保留草稿并刷新' : '刷新';
     refresh.setAttribute('aria-busy', String(loading));
@@ -257,8 +285,8 @@ export function initDanmakuWelcome({
       if (requested !== generation || disposed) return;
       if (!domain.dirty || failedDomains.has(key)) continue;
       if (key === 'returningMessages' && !supportsReturning()) continue;
-      const messages = domain.items.map(text => text.trim());
-      if (validMessages(messages)) await write(libraryPatch(key, messages), [key], true);
+      const messages = messagesToSave(domain);
+      if (messages) await write(libraryPatch(key, messages), [key], true);
     }
     if (requested !== generation || disposed) return;
     if (custom.dirty && Array.isArray(settings?.userWelcomeMessages) && !failedDomains.has('userWelcomeMessages')
@@ -558,9 +586,9 @@ export function initDanmakuWelcome({
   element('SaveBtn').addEventListener('click', () => {
     if (editor.current() === 'returningMessages' && !supportsReturning()) return;
     const key = editor.current(),
-      messages = libraries[key].items.map((text) => text.trim());
-    if (!validMessages(messages)) {
-      toast('请保留 1～30 条文案，每条不超过 80 字');
+      messages = messagesToSave(libraries[key]);
+    if (!messages) {
+      toast(LIBRARY_VALIDATION_HINT);
       return;
     }
     void write(libraryPatch(key, messages), [key]);

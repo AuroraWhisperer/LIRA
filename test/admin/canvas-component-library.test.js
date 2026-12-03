@@ -11,20 +11,73 @@ const { createSceneSharedAppearance } = require('../../src/server/scene-shared-a
 
 const openBrowserSession = useSharedBrowser();
 
+test('songlist and blindbox follow the saved low-power preference in the editor, publication and standalone sources', { timeout: 30000 }, async t => {
+  const fixture = await startCanvasOutputFixture({ notifications: true, extraContext: {
+    songs: { list: () => [] }, gifts: { getBlindBoxStats: () => ({ summary: {}, perUser: [] }) },
+  } });
+  Object.assign(fixture.runtime.settings, { overlayLowPowerMode: 'true', backdropBlur: '9',
+    songBoardSyncTheme: 'false', songBoardBackdropBlur: '9' });
+  const browser = openBrowserSession();
+  t.after(async () => { await browser.close(); await fixture.close(); });
+  const desktop = await browser.newPage();
+  const editor = await browser.newPage();
+  const editorUrl = await openCanvasDesktop(desktop, fixture);
+  assert.equal((await fetch(editorUrl)).status, 200);
+  await editor.goto(editorUrl);
+  const types = ['songlist', 'blindbox'];
+  for (const type of types) {
+    await editor.getByRole('button', { name: '添加组件', exact: true }).click();
+    await editor.locator(`[data-category="${type}"]`).click();
+    await editor.locator('[data-picker-style="default"]').click();
+    assert.equal(await editor.locator('[data-component-parameter="overlayLowPowerMode"]').count(), 0);
+  }
+  await editor.getByRole('button', { name: '保存并应用', exact: true }).click();
+  await editor.locator('.preview-canvas-status').filter({ hasText: '已保存并应用' }).waitFor();
+  const source = fixture.service.getSource(fixture.service.list()[0].document.id);
+  const output = await browser.newPage();
+  const outputUrl = `${fixture.origin}/scene?id=${source.id}#token=${source.token}`;
+  assert.equal((await fetch(outputUrl)).status, 200);
+  await output.goto(outputUrl);
+  const views = [];
+  for (const type of types) {
+    const standalone = await browser.newPage();
+    const url = `${fixture.origin}/${type}`;
+    assert.equal((await fetch(url)).status, 200);
+    await standalone.goto(url);
+    views.push(standalone, editor.frameLocator(`.scene-editor-item[data-component="${type}"] iframe`),
+      output.frameLocator(`.scene-version:not(.is-staging) iframe[data-component="${type}"]`));
+  }
+  async function checkBlur(selector, expected) {
+    await Promise.all(views.map(async view => {
+      const panel = view.locator(selector);
+      await panel.waitFor({ state: 'attached', timeout: 5000 });
+      assert.equal(await panel.evaluate(node => getComputedStyle(node).getPropertyValue('--overlay-blur')), expected);
+    }));
+  }
+  await checkBlur('.overlay-panel.low-power', '0px');
+  const changed = await desktop.request.post(`${fixture.origin}/api/settings`, {
+    headers: { Authorization: `Bearer ${fixture.token}` }, data: { overlayLowPowerMode: 'false' },
+  });
+  assert.equal(changed.status(), 200);
+  await checkBlur('.overlay-panel.has-backdrop-blur:not(.low-power)', '9px');
+});
+
 test('canvas library saves variant layouts and shared parameters and renders real output at saved sizes', { timeout: 120000 }, async (t) => {
-  const data = Object.fromEntries(['songlist', 'lyrics', 'games', 'wheel', 'interactions', 'gift-feed', 'blindbox', 'gift-wishes']
+  const data = Object.fromEntries(['songlist', 'lyrics', 'games', 'gift-feed', 'blindbox', 'gift-wishes']
     .map((type) => [type, sceneExtraPreviewData(type)]));
+  data.wheel = { entries: [{ label: '钢琴返场', weight: 3 }, { label: '即兴合唱', weight: 1 }], spin: null, lastResult: { index: 1 } };
   data['gift-wishes'] = { items: [{ id: 'synthetic-wish', period: 'day', giftName: '小花花',
     target: 100, count: 36, todayCount: 36, remaining: 64, progress: 36, completed: false,
     displayStyle: 'card', textTemplate: '{礼物} {已收}/{目标}', textImagePosition: 'none' }] };
   const activeGame = data.games.sessions['number-bomb'];
-  data.songlist.songs[0].name = '实时歌曲';
+  data.songlist.songs = [{ id: 1, name: '实时歌曲', artist: '测试歌手', category_name: '流行', language: '国语', name_initial: 'S' }];
   const avatarUrl = 'https://i0.hdslb.com/bfs/face/canvas-test.webp';
   data['gift-feed'].items.forEach((item) => { item.gift.avatarUrl = avatarUrl; });
   const extraContext = {
     songs: { list: () => data.songlist.songs },
     games: { getSession: () => activeGame }, wheel: { getState: () => data.wheel },
-    interactions: { getState: () => ({ runtimeId: 'live', revision: 1, session: data.interactions.sessions.poll }) },
+    interactions: { getState: () => ({ runtimeId: 'live', revision: 1, session: { sessionId: 'library-poll',
+      kind: 'poll', phase: 'finished', participants: 3, options: [{ text: '返场', votes: 3, percentage: 100 }] } }) },
     gifts: { getViewRevision: () => 'synthetic-gifts', getBlindBoxStats: () => data.blindbox,
       getHistory: () => ({ items: data['gift-feed'].items, viewRevision: 'synthetic-gifts', nextCursor: null, partial: false }) },
     giftWishes: { getSnapshot: async () => data['gift-wishes'] },
@@ -76,6 +129,7 @@ test('canvas library saves variant layouts and shared parameters and renders rea
     await page.locator(`[data-picker-style="${variant}"]`).click();
     await page.waitForFunction(() => document.querySelector('.scene-editor-item.is-selected .component-preview-load-state')?.hidden);
     const preview = page.frameLocator('.scene-editor-item.is-selected iframe');
+    if (type === 'wheel') await preview.locator('#wheelMessage').filter({ hasText: '抽中：即兴合唱' }).waitFor();
     await preview.locator(previews[variant] || previews[type]).first().waitFor({ state: 'visible' });
     if (type === 'gift-feed') {
       await page.locator('[data-component-parameter="tailStyle"]').selectOption('ribbon');
@@ -193,6 +247,8 @@ test('canvas games follow the live session and clear stopped games', { timeout: 
   session.state = { min: 1, max: 100, lastGuess: null, turn: 'host', winner: null };
   await notifySession();
   await bomb.locator('#bombNumbers button.is-safe').last().waitFor();
+  assert.equal(await page.locator('[data-component-parameter="showTitle"]').isChecked(), false);
+  assert.equal(await bomb.locator('.bomb-title').isHidden(), true);
   session.state = { min: 51, max: 100, lastGuess: 50, turn: 'viewer', winner: null };
   await notifySession();
   await bomb.locator('#bombNumbers .is-picked').filter({ hasText: /^50$/ }).waitFor();

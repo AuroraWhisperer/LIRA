@@ -48,12 +48,43 @@
   padding: 0;
 }
 
-.license-fields:has(#licenseAccountChoice:not([hidden]) + #licenseAccountField:not([hidden])) {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+.license-identity:has(#licenseAccountChoice:not([hidden]) + #licenseAccountField:not([hidden])) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) min(50%, 14rem);
+  align-items: center;
+  gap: 6px 12px;
 
-  #licensePasswordField,
-  .license-codes {
+  #licenseAccountChoice {
+    grid-area: 1 / 2;
+  }
+  .license-choice-heading {
+    display: none;
+  }
+  #licenseAccountField {
+    display: contents;
+  }
+  .license-field-label {
+    grid-area: 1 / 1;
+  }
+  #licenseAccountName,
+  #licenseAccountNameHelp {
     grid-column: 1 / -1;
+  }
+  .lira-select-trigger {
+    height: auto;
+    min-height: 28px;
+    padding: 2px 6px;
+    gap: 6px;
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+    color: var(--license-muted);
+    font-size: inherit;
+    text-align: end;
+  }
+  .lira-select-trigger:is(:hover, :focus-visible, [aria-expanded='true']) {
+    background: var(--license-bg);
+    color: var(--license-text);
   }
 }
 

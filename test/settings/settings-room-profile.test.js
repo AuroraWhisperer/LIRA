@@ -16,6 +16,7 @@ async function fixture(loadProfile) {
       id,
       {
         value: '123',
+        dataset: {},
         textContent: '',
         title: '',
         src: '',
@@ -130,6 +131,38 @@ test('a late response cannot replace the newly saved room identity', async () =>
   await oldRequest;
   assert.equal(elements.bilibiliRoomName.textContent, '新房主');
   assert.equal(elements.bilibiliRoomStatus.textContent, savedStatus);
+});
+
+test('a saved room acknowledgement keeps a newer draft private until it matches the saved room', async () => {
+  const fetched = [];
+  let saved = '101';
+  const { view, elements, module } = await fixture(() => {
+    fetched.push(saved);
+    return { data: { roomId: saved, name: `owner-${saved}` } };
+  });
+  const input = elements.roomId;
+  function edit(value) {
+    input.value = value;
+    input.dataset.dirty = 'true';
+    input.listeners.input();
+  }
+  input.value = saved;
+  await view.refresh(saved);
+  edit('202');
+  edit('303');
+  saved = '202';
+  await view.refresh(saved, true);
+  assert.equal(elements.bilibiliRoomOverview.hidden, true);
+  assert.equal(module.getBilibiliRoomProfileSnapshot(saved), null);
+  assert.deepEqual(fetched, ['101']);
+  edit('202');
+  await new Promise(setImmediate);
+  assert.equal(elements.bilibiliRoomName.textContent, 'owner-202', 'reverting uses the acknowledged room');
+  edit('303');
+  saved = '303';
+  input.dataset.dirty = 'false';
+  await view.refresh(saved, true);
+  assert.equal(elements.bilibiliRoomName.textContent, 'owner-303');
 });
 
 test('an empty room skips lookup and a failed lookup can be retried on save', async () => {

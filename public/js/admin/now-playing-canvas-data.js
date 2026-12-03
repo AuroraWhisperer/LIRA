@@ -1,25 +1,37 @@
 import { stateService } from './state.js';
 
-export function startNowPlayingCanvasData(controller, emit) {
-  let active = false;
-  const publish = nowPlaying => emit({ previewData: {
-    'now-playing': nowPlaying?.trackTitle ? { nowPlaying } : null,
-  } });
-  const receive = event => publish(event.detail);
-  const stop = controller.subscribe(({ draft }) => {
-    const needed = draft.document.items.some(item => item.type === 'now-playing');
-    if (needed === active) return;
-    active = needed;
-    if (active) {
-      window.addEventListener('app:now-playing', receive);
-      publish(stateService.getAppState()?.nowPlaying);
-    } else {
-      window.removeEventListener('app:now-playing', receive);
-      publish(null);
-    }
-  });
+export const NOW_PLAYING_PREVIEW_SAMPLE = { source: 'internal', trackTitle: '把此刻唱成一首歌', artists: ['示例歌手'], coverUrl: '', playing: true };
+export let nowPlayingPreviewMode = 'live';
+const listeners = new Set();
+
+function previewData() {
+  const nowPlaying = nowPlayingPreviewMode === 'sample' ? NOW_PLAYING_PREVIEW_SAMPLE : stateService.getAppState()?.nowPlaying;
+  return { mode: nowPlayingPreviewMode, nowPlaying: nowPlaying?.trackTitle ? nowPlaying : null };
+}
+
+function publish() {
+  const data = previewData();
+  for (const receive of listeners) receive(data);
+}
+
+export function setNowPlayingPreviewMode(value) {
+  if (nowPlayingPreviewMode === value) return;
+  nowPlayingPreviewMode = value;
+  syncTrackListener();
+  publish();
+}
+
+function syncTrackListener() {
+  if (listeners.size && nowPlayingPreviewMode === 'live') window.addEventListener('app:now-playing', publish);
+  else window.removeEventListener('app:now-playing', publish);
+}
+
+export function subscribeNowPlayingPreview(emit) {
+  listeners.add(emit);
+  syncTrackListener();
+  emit(previewData());
   return () => {
-    stop();
-    window.removeEventListener('app:now-playing', receive);
+    listeners.delete(emit);
+    syncTrackListener();
   };
 }

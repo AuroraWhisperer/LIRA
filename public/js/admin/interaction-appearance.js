@@ -143,7 +143,7 @@ export function initInteractionAppearance() {
     fill(state.draft);
   };
   window.addEventListener('app:settings-state', receive);
-  const autosave = bindComponentAutosave(controller, { root: form, saveButton: apply, status });
+  const autosave = bindComponentAutosave(controller, { root: form, draftLabel: '互动组件外观', saveButton: apply, status });
   eventBus.once(
     'app:shutdown',
     () => {

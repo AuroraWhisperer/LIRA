@@ -298,6 +298,33 @@ test('drag order survives ticking and reload; new cities append and can also mov
   assert.deepEqual((await savedOrder(page)).ids, ['london', 'shanghai', 'new-york', 'beijing', 'tokyo']);
 });
 
+test('a failed map preference write keeps the city usable until the next successful save', async t => {
+  const page = await openClock(t, { ids: ['beijing'] });
+  await page.evaluate(() => {
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (this === localStorage && key === 'admin.worldClock') {
+        Storage.prototype.setItem = setItem;
+        throw new DOMException('Storage full', 'QuotaExceededError');
+      }
+      return setItem.call(this, key, value);
+    };
+  });
+  await page.locator('[data-world-clock="add"]').click();
+  await page.locator('[data-world-clock="search"]').fill('首尔');
+  await page.getByRole('button', { name: '添加首尔', exact: true }).click();
+  const warning = page.getByRole('status').filter({ hasText: '未保存' });
+  assert.ok(await warning.isVisible());
+  assert.ok(await card(page, 'seoul').isVisible());
+  assert.deepEqual((await savedOrder(page)).ids, ['beijing']);
+
+  await page.getByRole('button', { name: '12 小时', exact: true }).click();
+  assert.equal(await warning.isVisible(), false);
+  await page.reload();
+  await card(page, 'seoul').waitFor();
+  assert.equal((await savedOrder(page)).format, '12');
+});
+
 test('city search paginates, ticks with the page clock and resets after adding a city', async t => {
   const page = await openClock(t, { ids: ['beijing'], selectedId: 'beijing', format: '12' });
   const add = page.locator('[data-world-clock="add"]');

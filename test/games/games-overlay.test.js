@@ -36,8 +36,10 @@ async function createGameOverlayFixture(fetchResult) {
       removeEventListener(type, listener) {
         this.handlers.set(type, (this.handlers.get(type) || []).filter(item => item !== listener));
       },
-      replaceChildren() { this.children = []; },
-      append(child) { this.children.push(child); },
+      replaceChildren(...children) { this.children = children; },
+      get lastElementChild() { return this.children.at(-1); },
+      removeChild(child) { this.children.splice(this.children.indexOf(child), 1); },
+      append(...children) { this.children.push(...children); },
       getBoundingClientRect() { return { top: 0, left: 0, width: 100, height: 100 }; },
     };
   }
@@ -58,8 +60,7 @@ async function createGameOverlayFixture(fetchResult) {
   let revision = 0;
   const receive = (game, state, fields = {}) => {
     context.incoming = { type: 'game:update', session: state ? {
-      ...fields,
-      sessionId: 'synthetic-game', eventRevision: ++revision, game, state: structuredClone(state),
+      sessionId: 'synthetic-game', ...fields, eventRevision: ++revision, game, state: structuredClone(state),
     } : null };
     evaluate('gameStream.receive(incoming)');
   };
@@ -104,11 +105,15 @@ test('game snapshots retain unchanged boards and refresh moves, turns, results a
     const reset = root.children[0];
     assert.equal(reset.disabled, false);
     assert.equal(reset.handlers.get('click').length, 1);
-    await reset.handlers.get('click')[0]();
-    assert.deepEqual(requests.at(-1), { value: game === 'number-bomb' ? 1 : 'A1' });
     receive(game, null);
     receive(game, state);
     assert.equal(root.children[0], reset, 'returning from an empty session reuses the intact board');
+    const firstClick = reset.handlers.get('click')[0]();
+    receive(game, state, { sessionId: 'replacement' });
+    await firstClick;
+    await root.children[0].handlers.get('click')[0]();
+    const value = game === 'number-bomb' ? 1 : 'A1';
+    assert.deepEqual(requests.slice(-2), [{ value, sessionId: 'synthetic-game' }, { value, sessionId: 'replacement' }]);
     if (game === 'gomoku') {
       receive(game, { ...state, size: 9, board: Array.from({ length: 9 }, () => Array(9).fill(null)) });
       assert.equal(root.children.length, 81);
@@ -116,7 +121,7 @@ test('game snapshots retain unchanged boards and refresh moves, turns, results a
       assert.equal(nodes.get('gomokuRowLabels').children.length, 9);
     }
   }
-  assert.equal(requests.length, 2, 'each click sends exactly one move');
+  assert.equal(requests.length, 4, 'each click sends exactly one move');
   receive('draw-guess', { phase: 'finished', round: 7, totalRounds: 7,
     correct: [], scores: [], answerRevealed: true, revealedAnswer: '苹果' });
   assert.match(nodes.get('gameTurn').textContent, /7/);
@@ -196,8 +201,29 @@ test('drawing updates retain the lists and revealing chat renders the latest sna
   context.patch = { type: 'game:patch', eventRevision: 4, state, item: { message: 'answer' } };
   evaluate('applyGameDelta(patch)');
   assert.deepEqual(chats, ['latest', 'latest,answer']);
-  assert.notEqual(nodes.get('drawScoreboard').children[0], score);
+  assert.equal(nodes.get('drawScoreboard').children[0].children[2].textContent, `${state.scores[0].score} 分`);
   assert.equal(nodes.get('drawCorrectFeed').children[0], correct);
+});
+
+test('the final drawing scoreboard and correct-answer list include the last scorer past six', async () => {
+  const { nodes, receive } = await createGameOverlayFixture();
+  const scores = [10, 7, 5, 3, 3, 3, 3].map((score, index) => ({ name: `观众${index + 1}`, score }));
+  const firstRows = new Map();
+  for (const count of [6, 7, 3]) {
+    const players = scores.slice(0, count);
+    receive('draw-guess', {
+      phase: 'finished', round: 1, totalRounds: 1, answerRevealed: true, scores: players,
+      correct: players.map(({ name, score }, index) => ({ name, rank: index + 1, points: score })),
+    });
+    const lastScore = players.at(-1).score;
+    for (const [list, points] of [['drawScoreboard', `${lastScore} 分`], ['drawCorrectFeed', `+${lastScore}`]]) {
+      const rows = nodes.get(list).children;
+      assert.equal(rows.length, count);
+      if (firstRows.has(list)) assert.equal(rows[0], firstRows.get(list), 'updating the tail retains existing rows');
+      else firstRows.set(list, rows[0]);
+      assert.deepEqual(rows.at(-1).children.map(cell => cell.textContent), [`#${count}`, `观众${count}`, points]);
+    }
+  }
 });
 
 test('result actions and late winner profiles follow the current game session', async () => {

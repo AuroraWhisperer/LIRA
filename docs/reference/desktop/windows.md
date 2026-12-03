@@ -17,7 +17,7 @@
 
 **导航白名单**：[login-window.js](../../../src/electron/login-window.js) 的 `setWindowOpenHandler`、`will-navigate` 与主框架 `will-redirect` 共用 `isAllowedLoginNavigation(url, config.allowedHosts)`，仅允许对应音乐平台的 HTTPS 域名及其子域。允许的弹窗目标在当前窗口调用 `loadURL` 打开；显式外部链接仅在通过 `isAllowedExternal` 校验时交由系统浏览器打开。主框架越界重定向一律阻止，不自动打开系统浏览器；子框架重定向不套用顶层页面规则。`setWindowOpenHandler` 始终返回 `{action:'deny'}`，不新建 Electron 窗口。
 
-酷狗使用同一个窗口显示官方二维码。该窗口限制主框架导航到扫码入口及其固定成功回调，禁止打开弹窗、下载和访问设备。关闭父窗口会同时关闭扫码窗口。[酷狗窗口策略](../../../src/electron/kugou-music-auth.js)
+酷狗在同一官方登录页提供扫码和手机号登录。主框架仅允许固定登录入口及其成功回调。手机号登录需要人机验证时，只有该登录页发起的直接子框架可以打开腾讯验证模板 `https://turing.captcha.gtimg.com/1/template/drag_ele.html` 或备用地址 `https://turing.captcha.qcloud.com/template/drag_ele.html`。窗口禁止弹窗、下载和访问设备，并随父窗口关闭。[酷狗窗口策略](../../../src/electron/kugou-music-auth.js)
 
 **关闭与登录检测联动**：窗口监听 Cookie 变更并按 1.5s 轮询兜底，检测到登录成功后自动 `close()`；窗口 `closed` 时清理定时器与监听器、执行最终强制落盘并返回 `{platform, snapshot, state}`（防抖落盘、轮询与防重入细则见 [auth.md](auth.md) §9）。
 

@@ -6,6 +6,7 @@ const { getClockConfig } = require('./clock-contract');
 const { getOpeningConfig } = require('./opening-service');
 const { NOW_PLAYING_SETTING, readNowPlayingConfig } = require('./now-playing-settings');
 const { GIFT_DISPLAY_SETTING, readGiftDisplaySettings } = require('../bilibili/gift/display-settings');
+const { SHARED_SCENE_SETTING_FIELDS } = require('../../public/js/shared/scene-appearance-settings-reader.js');
 const { routes: bilibiliRoutes } = require('./routes/bilibili-routes');
 const { routes: danmakuDisplayRoutes } = require('./routes/danmaku-display-routes');
 const { readComponentSize } = require('./routes/scene-routes');
@@ -49,7 +50,9 @@ async function handleOverlayApi(context, principal, request, res) {
         }
         try {
           if (pathName === '/api/gifts/wishes') {
-            return reply(await context.giftWishes.getSnapshot({ includeSession: query.get('includeSession') !== '0' }));
+            const data = await context.giftWishes.getSnapshot({ includeSession: query.get('includeSession') !== '0' });
+            return reply(query.get('includeAppearance') === '1'
+              ? { ...data, settings: context.settings.get(Object.values(SHARED_SCENE_SETTING_FIELDS['gift-wishes'])) } : data);
           }
           return reply(await context.heartBoxCollection.getSnapshot());
         } catch (error) {
@@ -136,7 +139,7 @@ async function handleOverlayApi(context, principal, request, res) {
         // Draw-guess host controls also enter move() through value.action.
         // Overlay moves are only the existing number/coordinate inputs.
         if (!['string', 'number'].includes(typeof body.value)) return forbidden(res);
-        const result = context.games.move({ value: body.value }, 'host');
+        const result = context.games.move({ value: body.value, sessionId: body.sessionId ?? null }, 'host');
         return result.accepted
           ? reply(result.session)
           : sendJson(res, 400, { ok: false, error: result.reason || '落子无效。' });

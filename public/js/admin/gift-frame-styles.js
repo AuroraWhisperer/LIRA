@@ -5,6 +5,7 @@ import { requestComponentStyles } from './component-style-api.js';
 import { previewElement as element } from './component-preview-elements.js';
 import { mountMedallionAppearance } from './gift-medallion-settings.js';
 import { createComponentConfigController } from './component-config-controller.js';
+import { trackUnsavedItem } from '../shared/unsaved-changes.js';
 import { confirmComponentSettings } from './component-settings-save.js';
 import { giftFrameLayoutKey } from '../shared/component-media-style.js';
 import { componentStyleMedia } from '../shared/component-resource-style.js';
@@ -118,7 +119,7 @@ function createView(style, card) {
   mountTrigger(view, headActions, fields, actions);
   if (style.config.mediaStyle.giftCaption) {
     const host = element('div', 'gift-effect-appearance'); fields.append(host);
-    view.appearance = mountMedallionAppearance(host, style.config.mediaStyle, requestComponentStyles);
+    view.appearance = mountMedallionAppearance(host, style.config.mediaStyle, requestComponentStyles, style.name);
   }
   return view;
 }
@@ -176,6 +177,7 @@ function mountTrigger(view, headActions, fields, actions) {
     persist: async (_draft, patch) => triggerValues(await requestComponentStyles('gift-trigger', { id, patch })),
     confirm: async () => triggerValues(readGiftFrameStyleTrigger(await confirmComponentSettings(), id)),
   });
+  trackUnsavedItem(save, `礼物特效触发设置 · ${view.style.name}`, () => controller.getStatus().dirty);
   view.trigger = { threshold, controller, preview, sample: { user, gift, num, amount } };
   controller.subscribe(({ draft, dirty, saving }) => {
     enabled.checked = draft.enabled;

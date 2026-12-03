@@ -106,13 +106,15 @@ function pruneLocalGiftBatch(db, sourceId, limit = 25) {
   });
 }
 
-function readLocalBlindArchives(db, { sourceScope, from, to, boxName, includeUnknownProfit }) {
+function readLocalBlindArchives(db, { sourceScope, from, to, boxName, includeBoxId, includeUnknownProfit }) {
   if (sourceScope?.kind !== 'source') return [];
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return db.prepare('SELECT * FROM gift_local_archives WHERE source_id=? AND day_start>=? AND day_start<?')
     .all(sourceScope.sourceId,calendarDay(from,timeZone),calendarDay(to,timeZone)).flatMap((row) => {
       const dimensions = JSON.parse(row.dimensions_json);
-      if ((!includeUnknownProfit && row.cost_cents === null) || (boxName && dimensions.blind_box_name !== boxName)) return [];
+      if (!includeUnknownProfit && row.cost_cents === null) return [];
+      const matchesId = includeBoxId != null && dimensions.blind_box_id === includeBoxId;
+      if (boxName && dimensions.blind_box_name !== boxName && !matchesId) return [];
       return [{ ...dimensions, archived: true, archivedDate: row.day_start, archiveTimeZone: row.archive_timezone,
         archivedTimezoneMismatch: row.archive_timezone !== timeZone,
         id: null, num: row.item_count, total_price: row.value_cents / 100,

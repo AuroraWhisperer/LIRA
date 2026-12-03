@@ -108,6 +108,29 @@ test('a failed style write blocks surviving twins but expires with its last laye
   assert.equal(f.provider.getState(f.item).draft.songBoardTitle, 'desktop');
 });
 
+test('a same-field desktop change pauses canvas autosave and publishing until the user chooses a value', async t => {
+  const f = await fixture(t);
+  await f.tick(0);
+  f.provider.edit(f.item, { songBoardTitle: 'canvas' });
+  f.values.songBoardTitle = 'new desktop title';
+  await f.provider.reload();
+  assert.equal(f.provider.getState(f.twin).conflict, true);
+  await f.tick(180);
+  await assert.rejects(f.provider.flush());
+  assert.equal(f.writes.length, 0);
+  assert.equal(f.provider.getState(f.item).draft.songBoardTitle, 'canvas');
+
+  await f.provider.save(f.twin);
+  assert.equal(f.values.songBoardTitle, 'canvas');
+  f.provider.edit(f.item, { songBoardTitle: 'later canvas title' });
+  f.values.songBoardTitle = 'later desktop title';
+  await f.provider.reload();
+  f.provider.discard(f.twin);
+  await f.provider.flush();
+  assert.equal(f.provider.getState(f.item).draft.songBoardTitle, 'later desktop title');
+  assert.equal(f.writes.length, 1);
+});
+
 test('deleting the last layer preserves its pending autosave and reuses it when the style returns', async t => {
   const f = await fixture(t);
   await f.tick(0);

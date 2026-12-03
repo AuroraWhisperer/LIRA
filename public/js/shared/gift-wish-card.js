@@ -1,6 +1,7 @@
 import { setGiftArtwork } from './gift-image.js';
 import { mountMoonlitGiftWish, updateMoonlitGiftWish } from './gift-wish-moonlit.js';
 import { mountRibbonGiftWish, updateRibbonGiftWish } from './gift-wish-ribbon.js';
+import { GIFT_WISH_RIBBON_FIELDS } from './gift-wish-ribbon-appearance.js';
 import { applyTextStyle } from './text-style.js';
 import { WISH_TEXT_DEFAULTS } from './gift-wish-text.js';
 
@@ -11,6 +12,16 @@ export const WISH_PERIODS = {
 };
 export const DEFAULT_WISH_TEXT = '许愿{礼物}（{已收}/{目标}）';
 export const DEFAULT_WISH_TEXT_COLORS = { pending: '#3b6ea8', received: '#21815c' };
+
+export function applyGiftWishAppearance(wish, config, style = 'original') {
+  const displayStyle = style === 'original' ? wish.displayStyle : style;
+  if (displayStyle !== 'ribbon') return displayStyle === wish.displayStyle ? wish : { ...wish, displayStyle };
+  const result = { ...wish, displayStyle };
+  for (const key of Object.keys(GIFT_WISH_RIBBON_FIELDS)) {
+    if (config[key] !== undefined) result[key] = config[key];
+  }
+  return result;
+}
 
 export function getGiftWishTextTemplate(wish) {
   const template = wish.textTemplate?.trim() || DEFAULT_WISH_TEXT;

@@ -6,6 +6,25 @@ if (process.versions.electron) run().catch((error) => {
   require('electron').app.exit(1);
 });
 
+function createWishFixture(databases) {
+  const { createGiftSyncStore } = require('../../src/storage/gift-sync-store');
+  const { createGiftWishStore } = require('../../src/storage/gift-wish-store');
+  const { createGiftWishService } = require('../../src/bilibili/gift/wish-service');
+  const sourceId = createGiftSyncStore({ giftDb: databases.giftDb }).resolveSource('e'.repeat(64)).id;
+  const gifts = { getActiveSource: () => ({ sourceId, partial: false }), getViewRevision: () => 'canvas-wishes' };
+  const store = createGiftWishStore(databases.giftDb);
+  const giftWishes = createGiftWishService({
+    // Received quantities stand in for Bilibili history. Wish definitions use the normal SQLite store.
+    store: { ...store, countMany: (_source, requests) => requests.map(() => 3) },
+    gifts, getRoomId: () => '',
+    catalog: { getSnapshot: () => ({ gifts: [{ id: '42', variantId: 'fixture-flower', name: '合成小花', giftCategory: 'directGift',
+      imagePath: '/img/overlays/gift-feed/flower.webp' }] }) },
+  });
+  if (!store.list(sourceId).length) giftWishes.save({ viewRevision: gifts.getViewRevision(),
+    period: 'long', giftKey: 'fixture-flower', target: 12, label: '' });
+  return { gifts, giftWishes };
+}
+
 async function run() {
   const path = require('node:path');
   const fs = require('node:fs');
@@ -24,13 +43,17 @@ async function run() {
   const { createOvertimeService } = require('../../src/overtime');
   const { DEFAULT_SETTINGS } = require('../../src/storage/settings-defaults');
   const { migrateTestSongDb } = require('../helpers/song-database');
+  const { createSongStore } = require('../../src/storage/song-store');
+  const { listSongs } = require('../../src/music/song-service');
   const { createSceneStore } = require('../../src/storage/scene-store');
   const { createSceneService } = require('../../src/scenes/scene-service');
+  const { createSceneOutputEvents } = require('../../src/server/scene-output-events');
   const { createCloudDisplayBuffer } = require('../../src/scenes/cloud-display-buffer');
   const { readSceneSharedAppearances } = require('../../src/server/scene-shared-appearance');
   const { readNowPlayingConfig } = require('../../src/server/now-playing-settings');
   const { createSceneComponentPorts } = require('../../src/server/scene-components');
   const { createSceneExtraDisplay } = require('../../src/server/scene-extra-display');
+  const { createHeartBoxCollectionService } = require('../../src/bilibili/gift/heart-box-collection');
   const { createDanmakuAppearance } = require('../../src/server/danmaku-appearance');
   const { createDanmakuAppearanceStore } = require('../../src/storage/danmaku-appearance-store');
   const { getComponentPreviewOwner } = require('../../src/electron/scene-cloud-controller');
@@ -59,21 +82,33 @@ async function run() {
   await manager.bootstrap();
   const token = 'synthetic-canvas-parent-secret';
   const root = path.resolve(__dirname, '../..');
-  const serveEditorPage = createDesktopEditorPage(directory, `
-    <section id="liveComponentsPage" class="live-components-page">
-      ${readAdminFragmentHtml('pages/admin/live-components/danmaku.html')}
-    </section>
+  const wishDatabases = process.argv.includes('--gift-wishes') ? createDatabases({ dataDir: path.join(directory, 'wishes') }) : null;
+  const wishPorts = wishDatabases ? createWishFixture(wishDatabases) : null;
+  const gifts = wishPorts?.gifts || { getActiveSource: () => ({ sourceId: 1, partial: false }), getViewRevision: () => 'canvas-heart-box' };
+  const heartBoxCollection = createHeartBoxCollectionService({
+    gifts, store: { countMany: () => [53] }, adjustments: { getAdjustment: () => 0 },
+    catalog: { getArtworkResolver: () => () => '' }, now: () => Date.parse('2026-12-02T12:00:00+08:00'),
+  });
+  const liveComponents = wishPorts ? readAdminFragmentHtml('pages/admin/live-components/page.html')
+    : `<section id="liveComponentsPage" class="live-components-page">${readAdminFragmentHtml('pages/admin/live-components/danmaku.html')}</section>`;
+  const serveEditorPage = createDesktopEditorPage(directory, `${liveComponents}
     <button type="button" data-tab="overlayPage">浏览器源</button>
     ${readAdminFragmentHtml('pages/admin/song/overlay-addresses.html')}`, [
     'admin/live-components', 'admin/component-preview', 'admin/component-styles',
     'admin/gift-guard-thanks', 'shared/gift-wish-card', 'admin/gift-wishes', 'admin/heart-box-collection',
     'admin/text-box', 'admin/toolbox/clock', 'admin/overtime', 'admin/desktop-lyric-preview',
   ]);
+  const settingsStore = wishDatabases ? require('../../src/storage/settings-store').createSettingsStore(wishDatabases.songDb) : null;
   const openingSettings = {};
+  const getSettings = settingsStore?.getSettings || (() => openingSettings);
   let overtime;
-  const getState = () => ({ settings: { ...DEFAULT_SETTINGS, ...openingSettings }, nowPlayingConfig: readNowPlayingConfig(openingSettings),
-    nowPlaying: global.canvasTest?.nowPlaying,
-    ...(overtime ? { overtime: overtime.getSnapshot() } : {}) });
+  const getState = () => {
+    const settings = getSettings();
+    return { settings: { ...DEFAULT_SETTINGS, ...settings }, nowPlayingConfig: readNowPlayingConfig(settings),
+      nowPlaying: global.canvasTest?.nowPlaying,
+      gifts: { viewRevision: gifts.getViewRevision() },
+      ...(overtime ? { overtime: overtime.getSnapshot() } : {}) };
+  };
   const hub = createWebSocketHub({ closeTimeoutMs: 20 });
   const overtimeDatabases = process.argv.includes('--overtime') ? createDatabases({ dataDir: path.join(directory, 'overtime') }) : null;
   if (overtimeDatabases) overtime = createOvertimeService({ store: createOvertimeStore(overtimeDatabases.giftDb),
@@ -82,6 +117,8 @@ async function run() {
     overlayUrl: 'https://canvas.example.test/overlay/syntheticKey_123' };
   const db = new DatabaseSync(path.join(directory, 'canvas-test.db'));
   migrateTestSongDb(db);
+  const songStore = createSongStore(db);
+  const songs = { list: options => listSongs(songStore, options), getChangeToken: songStore.getChangeToken };
   const appearance = createDanmakuAppearance({ store: createDanmakuAppearanceStore(db),
     getOwner: () => getComponentPreviewOwner(manager), loadLegacy: async () => saved });
   const danmakuAppearance = { read: appearance.read, save(input) {
@@ -91,15 +128,19 @@ async function run() {
     global.canvasTest.writes.push(input.config);
     return result;
   } };
-  const display = createCloudDisplayBuffer({ getOwner: () => ({ scope: 'canvas-test', epoch: 1 }) });
-  const musicDisplay = createSceneExtraDisplay({ displayPorts: {} });
-  const scenes = createSceneService({ store: createSceneStore(db), getOwner: () => ({ scope: 'canvas-test', epoch: 1 }),
-    getSharedAppearances: items => readSceneSharedAppearances({ settings: { get: () => openingSettings },
+  const getOwner = () => ({ scope: 'canvas-test', epoch: 1 });
+  const display = createCloudDisplayBuffer({ getOwner });
+  const extraDisplay = createSceneExtraDisplay({ displayPorts: { ...wishPorts, gifts, heartBoxCollection, songs }, getOwner });
+  const sceneEvents = createSceneOutputEvents({ getAccess: input => scenes.getOutputAccess(input) });
+  const scenes = createSceneService({ store: createSceneStore(db), getOwner,
+    onOutputChanged: sceneEvents.notify,
+    getSharedAppearances: items => readSceneSharedAppearances({ settings: { get: getSettings },
       system: { dataDir: directory, getState }, readDanmakuDisplay: () => ({ config: appearance.getSettings() }) }, items),
     secretCodec: { isAvailable: () => true, encrypt: value => Buffer.from(value).toString('base64'),
       decrypt: value => Buffer.from(value, 'base64').toString() },
     ...createSceneComponentPorts({ getState, cloud: display, getDanmakuConfig: appearance.getSettings,
-      getExtraDisplay: (type, readState, request) => type === 'now-playing' ? musicDisplay(type, readState, request) : null }) });
+      getExtraDisplay: (type, readState, request) => type === 'songlist' || type === 'now-playing' || type === 'heart-box-collection' || (wishPorts && type === 'gift-wishes')
+        ? extraDisplay(type, readState, request) : null }) });
   global.canvasTest = { writes: [], attempts: 0, requests: [], externalUrls: [], failNext: false,
     display,
     openingSettings,
@@ -120,14 +161,14 @@ async function run() {
     host: '127.0.0.1', startPort: 0, dataDir: directory, getPhase: () => 'ready',
     getStartedPort: () => server.address().port, isLicenseAuthorized: () => manager.isAuthorized(),
     getPreviewOwner: () => getComponentPreviewOwner(manager),
-    inflightTracker: { run: (fn) => fn() }, getSettings: () => openingSettings,
+    inflightTracker: { run: (fn) => fn() }, getSettings,
     getWebSocketHub: () => hub,
     getWebSocketContext: base => ({ sessionToken: token, allowedOrigins: [base], getState }),
-    createApiContext: () => ({ sessionToken: token, scenes, danmakuAppearance,
+    createApiContext: () => ({ sessionToken: token, scenes, sceneEvents, songs, danmakuAppearance, ...wishPorts, heartBoxCollection,
       ...(overtime ? { overtime: { ...overtime, getGiftCatalog: () => ({ gifts: [] }), getGlobalGiftCatalog: () => ({ gifts: [] }) } } : {}),
-      settings: { get: () => openingSettings, defaults: DEFAULT_SETTINGS,
-      set(key, value) { openingSettings[key] = value; },
-      setMany(patch) { Object.assign(openingSettings, patch); return Object.keys(patch); } },
+      settings: { get: getSettings, defaults: DEFAULT_SETTINGS,
+        set: settingsStore?.setSetting || ((key, value) => { openingSettings[key] = value; }),
+        setMany: settingsStore?.setSettings || (patch => { Object.assign(openingSettings, patch); return Object.keys(patch); }) },
       bilibili: { configure() {} }, broadcastSnapshot(reason) { hub.broadcastSnapshot({ getState }, reason); },
       system: { dataDir: directory, pickComponentWebFile, getState } }),
     servePageOrAsset(req, res, url) {
@@ -182,8 +223,9 @@ async function run() {
     },
   });
   app.once('before-quit', () => {
-    manager.dispose(); auth.dispose(); overtime?.dispose(); hub.stop(); server.closeAllConnections(); server.close(); db.close();
+    manager.dispose(); auth.dispose(); overtime?.dispose(); sceneEvents.dispose(); hub.stop(); server.closeAllConnections(); server.close(); db.close();
     if (overtimeDatabases) closeDatabases(overtimeDatabases);
+    if (wishDatabases) closeDatabases(wishDatabases);
   });
   app.on('window-all-closed', () => app.quit());
   await window.loadURL(`${origin}/admin`);

@@ -1,6 +1,6 @@
 {
   "name": "lira",
-  "version": "6.4.6",
+  "version": "6.4.7",
   "private": true,
   "license": "UNLICENSED",
   "description": "LIRA - Live Interactive Room Assistant",
@@ -122,6 +122,7 @@
       "!node_modules/@jixun/qmweb-sign/src/**/*",
       "!node_modules/@jixun/qmweb-sign/tsconfig.json",
       "!node_modules/@jixun/qmweb-sign/dist/web.{cjs,mjs}",
+      "!node_modules/debug/src/browser.js",
       "!node_modules/pend/test.js",
       "!node_modules/**/*.d.{cts,mts}",
       "!node_modules/semver/range.bnf",

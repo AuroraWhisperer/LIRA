@@ -232,6 +232,9 @@ test('wish overlay HTTP reads projected counts and rejects writes and source sel
   f.context.giftWishes.getSnapshot = ({ includeSession }) => ({ session: includeSession ? { state: 'live' } : null, guards: [SECRET] });
   const compact = await f.request(cards, token);
   assert.deepEqual((await compact.json()).data, { session: null });
+  f.context.settings.get = () => ({ giftWishShowCompleted: 'false', aiApiKey: SECRET });
+  const initial = await f.request(`${cards}&includeAppearance=1`, token);
+  assert.deepEqual((await initial.json()).data.settings, { giftWishShowCompleted: 'false' });
   assert.equal((await f.request(`${cards}&sourceId=1`, token)).status, 400);
   assert.equal((await f.request(cards, createOverlayToken(ADMIN, 'gift-feed'))).status, 403);
   for (const path of ['/api/gifts/wishes/save', '/api/gifts/wishes/delete']) {
@@ -485,6 +488,31 @@ test('admin and overlay result commands target the observed session even after r
   }
 });
 
+test('board moves from either HTTP entry apply only to the observed viewer session', async t => {
+  const f = await fixture(t);
+  const games = createGameSessionService();
+  f.context.games = games;
+  t.after(() => games.dispose());
+  for (const token of [ADMIN, createOverlayToken(ADMIN, 'games')]) {
+    for (const [game, value] of [['gomoku', 'A1'], ['number-bomb', 1]]) {
+      const post = body => f.request('/api/games/session/move', token, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      });
+      const first = games.start({ game, targetUid: '101' });
+      const firstMove = { sessionId: first.sessionId, value };
+      games.stop(first.sessionId);
+      const next = games.start({ game, targetUid: '202' });
+      assert.equal((await post(firstMove)).status, 400);
+      assert.equal((await post({ value })).status, 400);
+      assert.equal(games.getSession().state.history.length, 0);
+      assert.equal(games.getSession().state.turn, 'host');
+      assert.equal((await post({ sessionId: next.sessionId, value })).status, 200);
+      assert.equal(games.getSession().state.history.length, 1);
+      games.stop(next.sessionId);
+    }
+  }
+});
+
 test('game and wheel display controls cannot start/configure games or invoke host answer actions', async (t) => {
   const f = await fixture(t);
   const token = createOverlayToken(ADMIN, 'games');
@@ -499,7 +527,7 @@ test('game and wheel display controls cannot start/configure games or invoke hos
     assert.equal((await post('/api/games/session', { action, game: 'number-bomb' })).status, 403);
   }
   for (const value of [42, 'H8'])
-    assert.equal((await post('/api/games/session/move', { value, role: 'admin' })).status, 200);
+    assert.equal((await post('/api/games/session/move', { sessionId: 'one', value, role: 'admin' })).status, 200);
   for (const action of ['choose-word', 'finish-round', 'reveal-answer', 'next-round']) {
     assert.equal((await post('/api/games/session/move', { value: { action } })).status, 403);
     assert.equal((await post('/api/games/session/draw', { action })).status, 403);

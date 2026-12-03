@@ -24,12 +24,12 @@ function getWeSingCacheCandidates(environment = process.env, roots = []) {
   return [...profilePaths, ...roots.map(root => path.join(root, 'WeSingCache'))];
 }
 
-async function discoverWeSingCachePath({ cachePath, title = '', includeDriveRoots = true, candidates,
+async function discoverWeSingCachePath({ cachePath, title = '', includeDriveRoots = true, candidates, hintedPaths = [],
   readCache = createWeSingCacheReader().read } = {}) {
   candidates ??= getWeSingCacheCandidates(process.env, includeDriveRoots ? await getFixedDriveRoots() : []);
   const savedPath = safeInitialCachePath(cachePath);
   const uniquePaths = new Map();
-  for (const candidate of [savedPath, ...candidates]) {
+  for (const candidate of [...hintedPaths, savedPath, ...candidates]) {
     const normalized = safeInitialCachePath(candidate);
     if (normalized) uniquePaths.set(normalized.toLowerCase(), normalized);
   }

@@ -8,6 +8,41 @@ const { useSharedBrowser } = require('../helpers/shared-browser');
 
 const openBrowserSession = useSharedBrowser();
 
+test('each revoked canvas tab shows the last preset it received', { timeout: 30000 }, async t => {
+  const fixture = await startCanvasOutputFixture();
+  const browser = openBrowserSession();
+  t.after(async () => { await browser.close(); await fixture.close(); });
+  const desktop = await browser.newPage();
+  const tabA = await browser.newPage();
+  const tabB = await tabA.context().newPage();
+  const url = await openCanvasDesktop(desktop, fixture);
+  assert.equal((await fetch(url)).status, 200);
+  async function rename(tab, title) {
+    await tab.getByRole('button', { name: '画布设置', exact: true }).click();
+    const name = tab.getByRole('textbox', { name: '场景名称', exact: true });
+    await name.fill(title);
+    await name.press('Tab');
+    await desktop.waitForFunction(title => window.controllers.canvas.getState().draft.document.title === title, title);
+  }
+  await tabA.goto(url);
+  await rename(tabA, '甲的草稿');
+  await tabB.goto(url);
+  await tabB.getByRole('button', { name: '场景', exact: true }).filter({ hasText: '甲的草稿' }).waitFor();
+  await tabA.locator('.preview-canvas-status').filter({ hasText: '编辑已在其他页面继续' }).waitFor();
+  await tabB.getByRole('button', { name: '场景操作', exact: true }).click();
+  await tabB.getByRole('menuitem', { name: '新建场景', exact: true }).click();
+  await tabB.getByRole('button', { name: '场景', exact: true }).filter({ hasText: '场景 2' }).waitFor();
+  await rename(tabB, '乙的草稿');
+  await desktop.evaluate(() => window.previewHandle.close());
+  await tabB.locator('.preview-canvas-status').filter({ hasText: '预览连接已结束' }).waitFor();
+  for (const [tab, title] of [[tabB, '乙的草稿'], [tabA, '甲的草稿']]) {
+    await tab.reload();
+    await tab.locator('.preview-canvas-status').filter({ hasText: '已找回上次编辑进度' }).waitFor();
+    assert.equal(await tab.locator('input[aria-label="场景名称"]').inputValue(), title);
+    assert.equal(await tab.getByRole('button', { name: '保存并应用', exact: true }).isDisabled(), true);
+  }
+});
+
 test('expired mixed recovery renders every component with no live provider or complete owner cache', { timeout: 45000 }, async t => {
   const fixture = await startCanvasOutputFixture();
   const browser = openBrowserSession();

@@ -12,8 +12,9 @@ function buildSearchIndex(panel) {
     const sectionTitleLower = sectionTitle.toLowerCase();
     const targets = [
       section,
-      ...Array.from(section.querySelectorAll(':scope > p, :scope > h4, article, details, .usage-guide-steps > li'))
-        .filter(target => !target.parentElement.closest('article, details, .usage-guide-steps > li')),
+      ...Array.from(section.querySelectorAll(
+        ':scope > p, :scope > .usage-guide-feature-list > p, :scope > h4, article, details, .usage-guide-steps > li',
+      )).filter(target => !target.parentElement.closest('article, details, .usage-guide-steps > li')),
     ];
     return targets.map((target) => {
       const heading =

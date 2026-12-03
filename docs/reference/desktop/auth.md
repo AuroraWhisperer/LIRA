@@ -25,7 +25,7 @@
 | --- | --- | --- |
 | QQ 音乐 | `https://y.qq.com/` | [music-auth-manager.js:13](../../../src/electron/music-auth-manager.js#L13) |
 | 网易云音乐 | `https://music.163.com/` | [music-auth-manager.js:22](../../../src/electron/music-auth-manager.js#L22) |
-| 酷狗音乐 | `https://login-user.kugou.com/login/`，参数使用酷狗官网的扫码入口及固定成功回调 | [kugou-music-auth.js](../../../src/electron/kugou-music-auth.js) |
+| 酷狗音乐 | `https://login-user.kugou.com/login/`，扫码与手机号登录共用官网入口及固定成功回调 | [kugou-music-auth.js](../../../src/electron/kugou-music-auth.js) |
 | Bilibili | `https://live.bilibili.com/` | [bilibili-auth.js:13](../../../src/electron/bilibili-auth.js#L13) |
 
 > 历史文档曾把 Bilibili 登录 URL 误写为 passport 子域下的 `/login` 页面，已纠正。`passport` 子域仍在**允许导航域名**清单内（§3），登录窗口内的实际跳转不受影响。
@@ -51,7 +51,7 @@
 | --- | --- |
 | QQ 音乐 | `y.qq.com`、`i.y.qq.com`、`graph.qq.com`、`ssl.ptlogin2.qq.com`、`xui.ptlogin2.qq.com`、`ui.ptlogin2.qq.com`、`ptlogin2.qq.com`、`qq.com` |
 | 网易云 | `music.163.com`、`interface.music.163.com`、`interface3.music.163.com`、`passport.163.com`、`reg.163.com`、`163.com` |
-| 酷狗 | `login-user.kugou.com` 的扫码入口与 `staticssl.kugou.com` 的固定成功回调，具体导航限制见 [windows.md](windows.md) §1 |
+| 酷狗 | `login-user.kugou.com` 的登录入口与 `staticssl.kugou.com` 的固定成功回调，手机号验证子框架的限制见 [windows.md](windows.md) §1 |
 | Bilibili | `bilibili.com`、`www.bilibili.com`、`live.bilibili.com`，以及 `passport`、`api.bilibili.com`、`api.live.bilibili.com`、`space.bilibili.com`、`message.bilibili.com`、`member.bilibili.com`、`account.bilibili.com` 子域（完整清单见 [bilibili-auth.js:14-19](../../../src/electron/bilibili-auth.js#L14-L19)） |
 
 匹配方式为 `host === allowed || host.endsWith('.' + allowed)`，仅接受 `https:`；音乐与 B 站登录窗口共用 [external-url-policy.js](../../../src/electron/external-url-policy.js) 的 `isAllowedLoginNavigation` 域名及协议校验。
@@ -262,6 +262,8 @@ IPC 与返回字段在 [preload.md](preload.md) §2.3 登记。百宝箱已接�
 首次覆盖升级从等待登录的工作区读取旧设备根的 `license-state.json`。若一次重绑丢失回包，服务端可能已接受 `device-key.pending.bin` 中的私钥。主进程先用这把待定钥签署原设备的挑战。待定钥不可读，或服务端明确返回 `401 SIGNATURE_INVALID` 时，才尝试与原公钥匹配的 `device-key.bin`。主进程核对会话的 `streamerId`、`deviceId`、`licenseId` 及受保护 `/profile` 的主播 ID 和用户名。验回后把有效钥存入原账号槽，保留两份旧文件。`readVerifiedLegacyIdentity()` 在取得证据前返回 `null`，验回后可读取 `safeStorage` 加密的历史归属。若管理员恢复可能替换服务器上的原钥，主进程先保存已验回的身份。退出或忘记账号后仍可读取这份迁移证据。[账号登记表](../../../src/electron/license/desktop-accounts.js)
 
 如果甲暂时离线而先登录乙，登记表会保留甲的原身份和密钥位置，选择器显示甲为需要密码的账号。再次选甲时，主进程先通过服务端验证密码，再完成上述原钥验证。乙仍在线或已经退出均可走这条路径。乙使用自己的端口，验回的甲保留原浏览器源端口 3000。完成升级后，甲再次主动登录使用登记表中已验回的设备凭据。主动退出会阻止启动、唤醒和「重试」自动登录。网络中断时的自动重连受退避、次数及服务端 `Retry-After` 约束。[授权管理器](../../../src/electron/license/license-manager.js) · [账号端口分配](../../../src/electron/account-workspace-ports.js)
+
+在切换账号页手动登录当前账号时，主进程在工作区就绪后返回管理页。切到其他账号仍通过对应工作区就绪流程。
 
 原电脑退出或切换后，密码登录调用 `/api/device/login/start`。有已保存的软件设备钥时附原 `deviceId` 和公钥摘要，核对挑战中的三个归属 ID，再签名提交 `/api/device/login/verify`。服务器验回原钥和登记指纹后核发原设备的新会话。指纹不匹配或原钥丢失则提示领码。旧服务明确拒绝新字段时，用原请求格式验密。硬件绑定沿用原硬件挑战，快捷凭据仅由硬件验证签发。硬件登记使用 `key-enrollment/start` 的证明挑战，`activate` 复核证明及管理员码。新电脑和重装均填同一个验证码框，管理台为该账号发码，由服务端匹配设备。旧接口的 `recover_device` 仍按原码授权。软件候选密钥按服务器与提交账号隔离暂存。每次候选认证分别核对返回会话的三个 ID、到期时间和提交代次。[设备登录流程](../../../src/electron/license/desktop-account-login.js)
 

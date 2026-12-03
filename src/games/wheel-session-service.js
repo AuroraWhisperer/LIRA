@@ -95,6 +95,14 @@ function createWheelSessionService(options = {}) {
       throw createPublicError('转盘正在转动，请稍候再修改。', 409);
     }
     const normalized = normalizeWheelEntries(input);
+    if (
+      normalized.entries.length === entries.length &&
+      normalized.entries.every(
+        ({ label, weight }, index) => label === entries[index].label && weight === entries[index].weight,
+      )
+    ) {
+      return getState();
+    }
     entries = normalized.entries;
     totalWeight = normalized.totalWeight;
     lastResult = null;

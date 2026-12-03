@@ -38,7 +38,7 @@ export const theme = (() => {
     const getQueuePreview = () => createQueuePreview({ controller });
     registerComponentPreview('queue', getQueuePreview);
     document.getElementById('queueThemePreview').addEventListener('click', () => openComponentPreview(getQueuePreview()));
-    bindComponentAutosave(controller, { root: form, saveButton: document.getElementById('queueThemeSave'),
+    bindComponentAutosave(controller, { root: form, draftLabel: '点歌板样式', saveButton: document.getElementById('queueThemeSave'),
       discardButton: document.getElementById('queueThemeDiscard'), status: document.getElementById('queueThemeSaveState') });
     return controller;
   }

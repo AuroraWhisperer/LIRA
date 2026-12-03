@@ -57,11 +57,12 @@ async function editorFixture(t, category = 'replies', library = false) {
         return structuredClone(window.queryState);
       },
       async updateFixedReplySettings(patch) {
+        const remote = window.remote;
         window.writes.push(structuredClone(patch));
         if (window.holdSave) await new Promise((resolve) => { window.finishSave = resolve; });
         if (window.failSave) return { ok: false, error: 'INVALID_FIXED_REPLY_SETTINGS' };
-        Object.assign(window.remote, structuredClone(patch));
-        return structuredClone(window.remote);
+        Object.assign(remote, structuredClone(patch));
+        return structuredClone(remote);
       },
     };
     const { initDanmakuCloudReplies } = await import('/js/admin/danmaku-cloud-replies.js');
@@ -89,6 +90,83 @@ async function saveEdits(page, selector) {
   if (await button.isVisible()) await button.click();
   else await page.clock.runFor(600);
 }
+
+async function likeThanksEditor(t) {
+  const page = await editorFixture(t, 'welcome');
+  await page.evaluate(async () => {
+    Object.assign(window.remote, { likeThanksEnabled: false, likeThanksMessages: ['original'] });
+    await window.fixed.refresh();
+  });
+  const open = page.getByRole('button', { name: '编辑点赞感谢词库' });
+  await open.click();
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 1000)));
+  return { page, open, input: page.locator('#danmakulikeThanksLibraryList input').first(),
+    toggle: page.locator('#danmakulikeThanksToggle') };
+}
+
+for (const delay of [900, 400]) {
+  test(`a ${delay} ms interaction switch saves the edited library once`, async t => {
+    const { page, input, toggle } = await likeThanksEditor(t);
+    await input.fill('edited');
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => { window.holdSave = true; });
+    await toggle.click();
+    await page.clock.runFor(delay);
+    await page.evaluate(() => { window.holdSave = false; window.finishSave(); });
+    await page.clock.runFor(2000);
+    const { writes, remote } = await page.evaluate(() => ({ writes: window.writes, remote: window.remote }));
+    assert.deepEqual(writes, [{ likeThanksEnabled: true }, { likeThanksMessages: ['edited'] }]);
+    assert.deepEqual(remote.likeThanksMessages, ['edited']);
+  });
+}
+
+test('changing account drops the library waiting for an old switch reply', async t => {
+  const { page, input, toggle, open } = await likeThanksEditor(t);
+  await input.fill('abandoned');
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => { window.holdSave = true; });
+  await toggle.click();
+  await page.clock.runFor(900);
+  await page.evaluate(() => {
+    window.remote = { ...window.remote, likeThanksMessages: ['other account'] };
+    window.changeAccount({ state: 'authorized', streamer: { accountName: 'two' } });
+    window.holdSave = false;
+    window.finishSave();
+  });
+  await page.clock.runFor(2000);
+  assert.deepEqual(await page.evaluate(() => window.writes), [{ likeThanksEnabled: true }]);
+  assert.equal(await toggle.isChecked(), false);
+  await open.click();
+  assert.equal(await input.inputValue(), 'other account');
+});
+
+test('a late interaction library reply cannot revive its draft or release the next account’s switch', async t => {
+  const { page, input, toggle, open } = await likeThanksEditor(t);
+  await page.evaluate(() => { window.holdSave = true; });
+  await input.fill('first account');
+  await page.clock.runFor(650);
+  await input.fill('abandoned edit');
+  await page.evaluate(() => {
+    window.finishFirst = window.finishSave;
+    window.remote = { ...window.remote, likeThanksMessages: ['other account'] };
+    window.changeAccount({ state: 'authorized', streamer: { accountName: 'two' } });
+  });
+  assert.equal(await input.inputValue(), 'other account');
+  await input.fill('second account');
+  await page.keyboard.press('Escape');
+  await toggle.click();
+  await page.clock.runFor(900);
+  await page.evaluate(() => window.finishFirst());
+  await page.clock.runFor(900);
+  assert.equal(await page.evaluate(() => window.writes.length), 2);
+  await page.evaluate(() => { window.holdSave = false; window.finishSave(); });
+  await page.clock.runFor(2000);
+  assert.deepEqual(await page.evaluate(() => window.writes), [
+    { likeThanksMessages: ['first account'] }, { likeThanksEnabled: true }, { likeThanksMessages: ['second account'] },
+  ]);
+  await open.click();
+  assert.equal(await input.inputValue(), 'second account');
+});
 
 test('the shared editor saves only full-match rules and keeps built-in commands read-only', async (t) => {
   const page = await editorFixture(t);

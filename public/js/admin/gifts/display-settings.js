@@ -208,7 +208,7 @@ export function createGiftDisplaySettings() {
     if (wasSaving && !state.saving && !state.dirty) fill(state.draft);
     wasSaving = state.saving;
   });
-  bindComponentAutosave(controller, { root: get('giftDisplayForm'),
+  bindComponentAutosave(controller, { root: get('giftDisplayForm'), draftLabel: '礼物姬滚动与样式',
     saveButton: get('giftDisplayForm').querySelector('button[type="submit"]'),
     discardButton: get('giftDisplayCancel'), status: get('giftDisplayError') });
   window.addEventListener('pagehide', () => window.removeEventListener('app:settings-state', receiveSettings), { once: true });

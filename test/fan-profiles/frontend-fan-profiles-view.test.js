@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const test = require('node:test');
 const { loadModuleExports } = require('../helpers/frontend-modules');
-const { fanFixture } = require('../helpers/fan-profile-fixture');
+const { fanFixture, SCOPE } = require('../helpers/fan-profile-fixture');
 
 const ROOT = path.join(__dirname, '../..');
 
@@ -440,7 +440,7 @@ test('switching membership mode excludes the hidden invalid count from native va
   assert.equal(await page.locator('[name=totalDays]').inputValue(), '1.5');
 });
 
-test('profile lookup respects excluded former names while unbinding requires a surviving name', async t => {
+async function openProfileForm(t, profile, names) {
   const { chromium } = require('playwright');
   const { startComponentPreviewServer } = require('../helpers/component-preview-server');
   const server = await startComponentPreviewServer({ parentHtml: '<!doctype html><dialog open><form></form></dialog>' });
@@ -451,17 +451,22 @@ test('profile lookup respects excluded former names while unbinding requires a s
   const url = `${server.origin}/preview-test-host`;
   assert.equal((await fetch(url)).status, 200);
   await page.goto(url);
+  await page.evaluate(async ({ profile, names }) => {
+    const { profileForm } = await import('/js/admin/fans/forms.js');
+    const form = document.querySelector('form');
+    window.editor = profileForm(profile, { lookupFormerNames: async () => ({ names }) });
+    form.innerHTML = window.editor.fields;
+    window.editor.bind(form);
+  }, { profile, names });
+  return page;
+}
+
+test('profile lookup respects excluded former names while unbinding requires a surviving name', async t => {
   const f = fanFixture(t);
   const p = f.create({ formerNames: ['人工排除', '原来名字'] });
   f.consume([{ name: '平台昵称' }]);
   const profile = f.run('save', { id: p.id, revision: f.detail(p.id).revision, alias: '', formerNames: ['原来名字'] });
-  await page.evaluate(async profile => {
-    const { profileForm } = await import('/js/admin/fans/forms.js');
-    const form = document.querySelector('form');
-    window.editor = profileForm(profile, { lookupFormerNames: async () => ({ names: ['人工排除', '原来名字', '新名字'] }) });
-    form.innerHTML = window.editor.fields;
-    window.editor.bind(form);
-  }, profile);
+  const page = await openProfileForm(t, profile, ['人工排除', '原来名字', '新名字']);
   await page.locator('[data-former-fetch]').click();
   await page.waitForFunction(() => document.querySelector('[name=formerNames]').value.includes('新名字'));
   assert.equal(await page.locator('[name=formerNames]').inputValue(), '原来名字\n新名字');
@@ -474,6 +479,41 @@ test('profile lookup respects excluded former names while unbinding requires a s
   assert.equal(await page.locator('form').evaluate(form => form.checkValidity()), true);
   const unbound = await page.evaluate(() => window.editor.read(document.querySelector('form')));
   assert.equal(f.run('save', { ...unbound, revision: saved.revision }).alias, '保留的称呼');
+});
+
+test('rebinding before or after former-name lookup respects manual removal until the name is explicitly restored', async t => {
+  const names = ['人工排除', '平台昵称'];
+  const uid = '900000002';
+  const setup = () => {
+    const f = fanFixture(t);
+    const p = f.create({ formerNames: ['人工排除', '保留名字'] });
+    f.consume([{ name: '平台昵称' }]);
+    const profile = f.run('save', { id: p.id, revision: f.detail(p.id).revision, formerNames: ['保留名字'] });
+    return { f, profile };
+  };
+  const draft = setup();
+  const page = await openProfileForm(t, draft.profile, names);
+  await page.locator('[name=identityValue]').fill(uid);
+  await page.locator('[data-former-fetch]').click();
+  await page.waitForFunction(() => document.querySelector('[name=formerNames]').value.includes('平台昵称'));
+  const payload = await page.evaluate(() => window.editor.read(document.querySelector('form')));
+  const fromForm = draft.f.run('save', payload);
+
+  const detail = setup();
+  const { id, revision, formerNames } = detail.profile;
+  const rebound = detail.f.run('save', { id, revision, formerNames, identity: { ...detail.profile.identity, value: uid } });
+  const fromDetail = detail.f.service.supplementFormerNames(SCOPE, { id, identity: rebound.identity, names }).profile;
+  for (const [f, profile] of [[draft.f, fromForm], [detail.f, fromDetail]]) {
+    assert.deepEqual(profile.formerNames, ['保留名字', '平台昵称']);
+    assert.deepEqual(profile.excludedFormerNames, ['人工排除']);
+    assert.equal(f.run('list', { query: '人工排除' }).profiles.length, 0);
+  }
+  const reopened = await openProfileForm(t, fromForm, names);
+  await reopened.locator('[name=formerNames]').fill([...fromForm.formerNames, '人工排除'].join('\n'));
+  const manual = await reopened.evaluate(() => window.editor.read(document.querySelector('form')));
+  const restored = draft.f.run('save', manual);
+  assert.deepEqual(restored.excludedFormerNames, []);
+  assert.equal(draft.f.run('list', { query: '人工排除' }).profiles.length, 1);
 });
 
 test('editing a zero-day baseline preserves zero and keeps the other metric unknown', async t => {

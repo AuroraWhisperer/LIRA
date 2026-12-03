@@ -18,9 +18,12 @@ test('wheel drafts block spins, survive broadcasts and can retry a failed save',
       limits: { minEntries: 2, maxEntries: 10, minWeight: 1, maxWeight: 100, maxLabelLength: 20 },
       totalWeight: 3, spin: null, lastResult: null,
     };
-    window.fetch = async () => ({ json: async () => ({ ok: true, data: window.wheelData }) });
-    const { initWheelAdmin } = await import('/js/admin/games-wheel.js');
-    await initWheelAdmin();
+    window.wheelReadCount = 0;
+    window.fetch = async () => { window.wheelReadCount++; return { json: async () => ({ ok: true, data: window.wheelData }) }; };
+    const { initWheelAdmin, subscribeWheelPreview } = await import('/js/admin/games-wheel.js');
+    const ready = initWheelAdmin();
+    window.stopWheelPreview = subscribeWheelPreview(data => { window.wheelPreview = data; });
+    await ready;
   });
   await page.locator('#wheelCardTrigger').click();
   assert.equal(await page.locator('#wheelSpinBtn').isEnabled(), true);
@@ -28,6 +31,8 @@ test('wheel drafts block spins, survive broadcasts and can retry a failed save',
   assert.equal(await page.locator('.wheel-label-input').first().evaluate(input => input === document.activeElement), true);
   await page.locator('.wheel-label-input').first().fill('新的选项');
   await page.locator('.wheel-weight-input').first().fill('5');
+  assert.deepEqual(await page.evaluate(() => [window.wheelReadCount, window.wheelPreview.entries[0]]),
+    [1, { label: '唱歌', weight: 1 }], 'the editor and preview share a read and only saved entries reach the preview');
   assert.equal(await page.locator('#wheelSpinBtn').isDisabled(), true);
   assert.match(await page.locator('#wheelStatus').textContent(), /未保存/);
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('app:wheel-update', { detail: window.wheelData })));

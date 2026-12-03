@@ -11,6 +11,7 @@ import { enhanceColorControls } from '../../shared/color-control.js';
 import { showConfirmationDialog } from '../../shared/confirmation-dialog.js';
 import { toast } from '../../shared/toast.js';
 import { renderSaveStatus } from '../../shared/save-status.js';
+import { draftSaveDecision, trackUnsavedItem } from '../../shared/unsaved-changes.js';
 
 export async function createWeeklyScheduleEditor(root, { storage = createWeeklyScheduleStorage(), bridge = window.weeklySchedule } = {}) {
   const fields = root.querySelector('[data-weekly-fields]');
@@ -30,6 +31,7 @@ export async function createWeeklyScheduleEditor(root, { storage = createWeeklyS
   let disposed = false;
   let revision = 0;
   let savedRevision = -1;
+  let savedValues;
   let savingRevision = -1;
   let saveTimer;
   let savePending = Promise.resolve();
@@ -46,6 +48,16 @@ export async function createWeeklyScheduleEditor(root, { storage = createWeeklyS
   const uploadGenerations = new Map();
   const pendingUploads = new Map();
   const current = () => state.templates.find(template => template.id === state.activeId);
+  // Compare image strings by reference/value without serializing large uploaded assets.
+  const draftValues = () => [state.activeId, ...state.templates.flatMap(({ assets, ...settings }) =>
+    [JSON.stringify(settings), ...ASSET_KEYS.map(key => assets[key])])];
+  trackUnsavedItem(root, '直播周表', () => {
+    if (!state) return false;
+    if (pendingUploads.size || nameInput.value.trim() !== current().name) return true;
+    if (!revision || revision <= savedRevision) return false;
+    const values = draftValues();
+    return values.length !== savedValues.length || values.some((value, index) => value !== savedValues[index]);
+  });
   const imageInteraction = createWeeklyImageInteraction(viewport, {
     getTemplate: () => state && current(),
     onSelect: key => selectImage(key, { fromCanvas: true }),
@@ -107,15 +119,21 @@ export async function createWeeklyScheduleEditor(root, { storage = createWeeklyS
     if (frame) return;
     frame = requestAnimationFrame(() => { frame = null; updatePreview(); });
   }
-  function persist() {
+  async function persist() {
     clearTimeout(saveTimer);
-    if (!state || disposed) return Promise.resolve(false);
+    const decision = draftSaveDecision(root.ownerDocument);
+    if (decision && !await decision) return false;
+    if (!state || disposed) return false;
     const requestedRevision = revision;
     if (savingRevision === requestedRevision) return savePending;
     savingRevision = requestedRevision;
     status('saving');
+    const submitted = draftValues();
     const pending = storage.save(state).then(() => {
-      savedRevision = Math.max(savedRevision, requestedRevision);
+      if (requestedRevision >= savedRevision) {
+        savedRevision = requestedRevision;
+        savedValues = submitted;
+      }
       if (savedRevision === revision) {
         status('saved', '已保存到本机');
         if (lastSaveError && errorLine.textContent === lastSaveError.message) showError(null);
@@ -257,6 +275,7 @@ export async function createWeeklyScheduleEditor(root, { storage = createWeeklyS
     try {
       state = await storage.load();
       if (disposed) return;
+      savedValues = draftValues();
       root.querySelectorAll('[data-weekly-action], [data-weekly-template], [data-weekly-template-name]').forEach(input => { input.disabled = false; });
       exportButton.disabled = !bridge?.exportPng;
       if (!bridge?.exportPng) exportButton.title = '请在 LIRA 桌面应用中导出图片';
