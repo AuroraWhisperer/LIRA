@@ -50,6 +50,20 @@ test('KuGou keeps the accessible track, time pair and transport action together'
   assert.equal(playing.positionMs, 70000);
 });
 
+test('KuGou uses session credits with a bar clock when the window caption confirms the recording', (t) => {
+  const { send } = fixture(t);
+  const smtc = { appId: 'kugou', title: 'Side A - Live', artist: 'Singer', playbackStatus: 'Paused', durationMs: 0 };
+  const bar = { action: '播放', timeText: '00:51/03:31', sampledAt: 12345 };
+  const windowTitle = 'Singer - Side A - Live - 酷狗音乐 ';
+  const sample = send({ windowTitle, smtc, bar });
+  assert.equal(sample.title, smtc.title);
+  assert.equal(sample.artist, smtc.artist);
+  assert.equal(sample.positionMs, 51000);
+
+  const stale = send({ windowTitle, smtc: { ...smtc, artist: 'Previous singer' }, bar });
+  assert.equal(stale.artist, '');
+});
+
 test('KuGou keeps metadata and explicit state when no usable time is exposed', (t) => {
   const { send } = fixture(t);
   const caption = send({ windowTitle: 'Caption track - 酷狗音乐' });

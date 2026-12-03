@@ -61,6 +61,32 @@ test('daily request counter migration preserves prior schema and counters on rep
   } finally { db.close(); }
 });
 
+test('upgrading a workspace keeps its current custom avatar available after switching to a preset', t => {
+  const { getMigrationPlan } = require('../../src/storage/database-migrations');
+  const { runMigrations, SONG_SCHEMA } = require('../../src/storage/schema');
+  const { createSettingsStore } = require('../../src/storage/settings-store');
+  const directory = createScratchDirectory('account-avatar-upgrade-');
+  const file = path.join(directory, DB_FILE_NAMES.songDb);
+  let db = new DatabaseSync(file);
+  t.after(() => {
+    if (db.isOpen) db.close();
+    removeScratchDirectory(directory);
+  });
+  db.exec(SONG_SCHEMA);
+  const { key, steps } = getMigrationPlan().find(plan => plan.name === 'songDb');
+  runMigrations(db, key, steps.slice(0, 23));
+  const thumbnail = require('../fixtures/account-avatar-thumbnail.json');
+  db.prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)').run('accountAvatar', thumbnail, 'original');
+  runMigrations(db, key, steps);
+  steps[23](db);
+  const store = createSettingsStore(db);
+  assert.equal(store.getSettings().accountAvatar, thumbnail);
+  store.setSetting('accountAvatar', 'fox');
+  db.close();
+  db = new DatabaseSync(file);
+  assert.deepEqual(createSettingsStore(db).listAccountAvatarUploads().map(upload => upload.thumbnail), [thumbnail]);
+});
+
 function createPreV1SongDatabase(filePath) {
   const db = new DatabaseSync(filePath);
   try {
@@ -193,7 +219,7 @@ test('createDatabases upgrades genuine pre-v1 song and gift databases idempotent
       databases = createDatabases({ dataDir });
 
       assert.deepEqual(getSchemaVersions(databases), {
-        songDb: 23,
+        songDb: 24,
         superChatDb: 3,
         giftDb: 27,
         musicDb: 1,

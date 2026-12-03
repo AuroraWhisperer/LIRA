@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | [客户端双审 35 项修复](2026-12-02-client-audit-repair.md) | Awaiting Verification | 35 项已实现。剩真实音频端点、隔离 Windows 自然结束会话及实体高 DPI 鼠标验收。 |
 | [两仓工作区审查修复](2026-12-02-workspace-review-fixes.md) | Awaiting Verification | 两仓专项修复及双模型复核追加的 9 项已处理。待专用包的实体 TPM 验收及真实平台账号和直播采集验收。 |
-| [酷狗播放与桌面歌词](2026-12-01-kugou-playback-lyrics.md) | Awaiting Verification | 共用播放页、整曲与试听、推荐与公开歌单、Windows 客户端歌词及短信验证框主备地址已实测。待本人验证真实短信登录，并核对私人歌单、账号推荐及会员音源。 |
+| [酷狗播放与桌面歌词](2026-12-01-kugou-playback-lyrics.md) | Awaiting Verification | 共用播放页、整曲与试听、推荐与公开歌单、Windows 客户端歌词及短信验证框主备地址已实测。已对照用户电脑版核实公开红心和默认收藏。私密歌单、短信登录、账号推荐和会员音源仍待验证。 |
 | [桌面和服务端短时断线恢复核查](2026-12-01-network-recovery-audit.md) | Awaiting Verification | 源码回归与同版双评审通过，待两个版本发布后复核原用户线路。 |
 | [礼物补拉遇到短时断线](2026-12-01-gift-cursor-network-retry.md) | Awaiting Verification | 75 项定向回归通过，待客户端发布后复核原线路体验。 |
 | [桌面多账号与原机登录](2026-12-01-desktop-account-workspaces.md) | Awaiting Verification | 原机免码登录、重装和换机共用验证码已通过两仓联调及相关回归。硬件登记另待部署信任根及实体双机验收。 |

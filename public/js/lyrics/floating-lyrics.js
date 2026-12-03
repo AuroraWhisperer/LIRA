@@ -117,7 +117,7 @@ function style(value) {
     '--family': withMultilingualFallback(a.fontFamily === 'system' ? '"Microsoft YaHei UI"' : a.fontFamily),
     '--size': `${a.fontSize}px`, '--weight': a.fontWeight, '--sung': a.sungColor,
     '--unsung': a.unsungColor, '--stroke': a.strokeColor, '--stroke-width': `${a.strokeWidth}px`,
-    '--opacity': a.opacity,
+    '--opacity': a.opacity, '--base-length': `${a.orientation === 'vertical' ? a.height : a.width}px`,
   };
   for (const [name, value] of Object.entries(properties)) sheet.style.setProperty(name, value);
 }
@@ -141,8 +141,10 @@ const unsubscribe = bridge.onUpdate(({ kind, value }) => {
     renderer.setState({ ...value, discontinuity: forceSync });
   } else if (kind === 'timeline') playback.setTimeline(value);
   else if (kind === 'appearance') style(value);
-  else if (kind === 'status') open = value.open === true;
-  else return;
+  else if (kind === 'status') {
+    open = value.open === true;
+    document.body.dataset.locked = String(value.locked === true);
+  } else return;
   refresh();
 });
 

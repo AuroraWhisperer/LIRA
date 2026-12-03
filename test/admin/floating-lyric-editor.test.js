@@ -56,6 +56,7 @@ test('keyboard entry seeds one floating window and forwards only live changes th
         window.opens++;
         return new Promise(resolve => { window.finishOpen = () => resolve(report(true, false)); });
       },
+      onScaleChanged(cb) { window.reportScale = cb; return () => { window.reportScale = null; }; },
       close: async () => report(false, false),
       setLocked: async locked => report(true, locked),
       publish(kind, value) { window.sent.push({ kind, value }); },
@@ -77,6 +78,11 @@ test('keyboard entry seeds one floating window and forwards only live changes th
   assert.equal(seed.find(item => item.kind === 'state').value.currentMs, 1234);
   assert.equal(seed.find(item => item.kind === 'timeline').value.lines[0].text, '合成歌词');
   assert.equal(seed.filter(item => item.kind === 'appearance').length, 1);
+  await page.evaluate(() => window.reportScale(125));
+  const scale = page.getByRole('spinbutton', { name: '整体缩放（百分比）' });
+  assert.equal(await scale.inputValue(), '125');
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('admin.floatingLyrics.appearance:v1')).scalePercent), 125);
+  assert.equal(await page.evaluate(() => window.sent.filter(item => item.kind === 'appearance').length), 1);
   const livePreview = page.locator('#desktopLyricLivePreview');
   const browserSource = page.locator('#desktopLyricCopyUrlBtn');
   assert.equal(await livePreview.isVisible(), true);
@@ -110,6 +116,7 @@ test('keyboard entry seeds one floating window and forwards only live changes th
   await page.locator('#floatingLyricWindowToggle').click();
   await page.evaluate(() => window.finishOpen());
   assert.equal(await page.evaluate(() => window.sent.at(-1).value.currentMs), 3456);
+  assert.equal(await page.evaluate(() => window.sent.filter(item => item.kind === 'appearance').at(-1).value.scalePercent), 125);
   const afterHide = await page.evaluate(() => {
     window.dispatchEvent(new Event('pagehide'));
     const before = window.sent.length;
@@ -132,10 +139,10 @@ test('floating appearance survives reload and cannot commit an unfinished broadc
   const size = page.getByRole('spinbutton', { name: '字号（像素）', exact: true });
   await size.fill('61');
   await size.press('Tab');
-  const width = page.getByRole('spinbutton', { name: '窗口宽度（像素）' });
+  const width = page.getByRole('spinbutton', { name: '基准宽度（像素）' });
   await width.fill('850');
   await page.getByRole('radio', { name: '竖排', exact: true }).check();
-  const height = page.getByRole('spinbutton', { name: '窗口高度（像素）' });
+  const height = page.getByRole('spinbutton', { name: '基准高度（像素）' });
   await height.fill('550');
   await page.clock.runFor(600);
   assert.equal(writes.length, 0);

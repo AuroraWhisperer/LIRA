@@ -53,6 +53,7 @@ export class Drawer {
 
     if (this.titleEl) this.titleEl.textContent = title || '浏览内容';
     if (this.subtitleEl) this.subtitleEl.textContent = subtitle || '';
+    this.showingPublicProfile = false;
 
     if (this.backBtn) {
       this.backBtn.style.display = 'none';
@@ -113,13 +114,30 @@ export class Drawer {
    * @param {string} action - 操作类型
    * @param {string} title - 标题（可选）
    * @param {boolean} canGoBack - 是否可以返回上一层
+   * @param {boolean} canRemove - 是否可以移除曲目
+   * @param {string} [libraryScope] - 当前列表的可见范围
    */
-  renderContent(items, itemType, action = '', title = '', canGoBack = false, canRemove = false) {
+  renderContent(items, itemType, action = '', title = '', canGoBack = false, canRemove = false, libraryScope = '') {
     if (this.backBtn) this.backBtn.style.display = canGoBack ? '' : 'none';
     if (!this.bodyEl) return;
 
-    if (!items || !items.length) {
-      this.bodyEl.innerHTML = '<p class="playback-drawer-state playback-drawer-empty ui-caption">暂无内容</p>';
+    const publicProfile = libraryScope === 'public-profile';
+    const count = items?.length || 0;
+    // 空详情或云目录也要替换上一份公开结果的数量和范围。
+    if (this.subtitleEl && (count || publicProfile || this.showingPublicProfile)) {
+      const quantity = `${count} ${itemType === 'playlist' ? '个歌单' : '首'}`;
+      this.subtitleEl.textContent = publicProfile ? `${quantity} · 酷狗公开主页` : quantity;
+    }
+    this.showingPublicProfile = publicProfile;
+
+    if (!count) {
+      let message = '暂无内容';
+      if (publicProfile && action === 'liked') {
+        message = '酷狗公开主页没有可显示的红心歌曲';
+      } else if (publicProfile && action === 'created-playlists') {
+        message = '酷狗公开主页没有可显示的自建歌单';
+      }
+      this.bodyEl.innerHTML = `<p class="playback-drawer-state playback-drawer-empty ui-caption">${message}</p>`;
       this.updateActions(false, action);
       return;
     }
@@ -127,11 +145,6 @@ export class Drawer {
     // 更新标题
     const heading = title || PlaybackUtils.getHomeActionTitle(action);
     if (this.titleEl) this.titleEl.textContent = heading;
-
-    // 更新副标题
-    if (this.subtitleEl) {
-      this.subtitleEl.textContent = itemType === 'playlist' ? `${items.length} 个歌单` : `${items.length} 首`;
-    }
 
     // 渲染内容
     if (itemType === 'playlist') {

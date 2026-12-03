@@ -7,6 +7,9 @@ const { applySettingsPatch } = require('../settings-service');
 
 const prefixes = ['/api/settings'];
 const routes = {
+  'GET /api/settings/account-avatar-uploads'(context, request, res) {
+    sendJson(res, 200, { ok: true, data: { uploads: context.settings.listAccountAvatarUploads() } });
+  },
   async 'POST /api/settings'(context, request, res) {
     const body = await request.body();
     const result = await applySettingsPatch({

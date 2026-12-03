@@ -45,7 +45,7 @@ function rememberPage(seen, offset, rows) {
   seen.set(signature, offset);
 }
 
-function createHomeLibrary(client) {
+function createHomeLibrary(client, readProfileDirectory) {
   async function* directory(scope) {
     requireAccount(scope);
     const { userid, token } = scope;
@@ -84,12 +84,12 @@ function createHomeLibrary(client) {
     throw createPublicError('酷狗音乐歌单目录超过单次读取上限。', 502);
   }
 
-  async function playlists(type, { limit } = {}) {
-    const scope = await client.session();
+  async function playlists(scope, type, limit) {
     const items = [];
     const max = trackLimit(limit);
     for await (const row of directory(scope)) {
-      if (directoryType(row, scope.userid) !== type || Number(row.is_def) > 0 || (type === 1 && row.authors)) continue;
+      // KuGou shows the system default collection (is_def=1) under the user's created playlists.
+      if (directoryType(row, scope.userid) !== type || Number(row.is_def) > (type === 0 ? 1 : 0) || (type === 1 && row.authors)) continue;
       // Collected lists point at the original publication. Private lists use the account's own cloud row.
       const original = type === 1 && publicPlaylistId(row.list_create_gid);
       const item = homePlaylist(row, original || `cloud:${scope.userid}:${type}:${row.listid}`);
@@ -100,23 +100,69 @@ function createHomeLibrary(client) {
     return items;
   }
 
-  async function findLiked(scope) {
-    for await (const row of directory(scope)) {
-      if (directoryType(row, scope.userid) === 0 && Number(row.is_def) === 2) return String(row.listid);
+  async function profileDirectory(scope) {
+    requireAccount(scope);
+    await client.assertCurrent(scope);
+    try {
+      return await readProfileDirectory(scope.userid);
+    } finally {
+      await client.assertCurrent(scope);
     }
-    throw createPublicError('酷狗音乐未返回此账号的系统「我喜欢」歌单。', 404);
+  }
+
+  function webSessionRejected(error) {
+    return error.kugouCode === 20017 || error.kugouCode === 20018;
+  }
+
+  async function getCreatedPlaylistPage({ limit } = {}) {
+    const scope = await client.session();
+    try {
+      return { playlists: await playlists(scope, 0, limit) };
+    } catch (error) {
+      if (!webSessionRejected(error)) throw error;
+    }
+    const rows = await profileDirectory(scope);
+    const created = rows.filter(row => row.def === 0 || row.def === 1).slice(0, trackLimit(limit));
+    return {
+      libraryScope: 'public-profile',
+      playlists: created.map(row => homePlaylist({
+        name: row.title, play_count: row.playCount, pic: row.coverUrl, list_create_userid: scope.userid,
+      }, `profile:${scope.userid}:${row.id}`)),
+    };
+  }
+
+  async function findLiked(scope) {
+    try {
+      for await (const row of directory(scope)) {
+        if (directoryType(row, scope.userid) === 0 && Number(row.is_def) === 2) return { listid: String(row.listid), type: 0 };
+      }
+      throw createPublicError('酷狗音乐未返回此账号的系统「我喜欢」歌单。', 404);
+    } catch (error) {
+      if (!webSessionRejected(error)) throw error;
+    }
+    const likes = (await profileDirectory(scope)).filter(row => row.def === 2);
+    if (likes.length > 1) throw invalidResponse();
+    // KuGou omits empty and hidden hearts from its public profile. The drawer labels this scope.
+    return likes.length ? { publicId: likes[0].id, profileDef: 2 } : null;
   }
 
   async function trackPage(scope, list, offset, size) {
     let data, rows;
     let start = offset;
     if (list.publicId) {
-      data = await client.request(scope, '/pubsongs/v2/get_other_list_file_nofilt', {
+      const publicScope = list.profileDef == null ? scope : client.publicScope(scope);
+      data = await client.request(publicScope, '/pubsongs/v2/get_other_list_file_nofilt', {
         method: 'GET', query: {
           global_collection_id: list.publicId, begin_idx: offset, pagesize: size,
           area_code: 1, plat: 1, type: 1, mode: 1, personal_switch: 1,
         },
       });
+      if (list.profileDef != null) {
+        const info = data?.list_info;
+        if (info?.global_collection_id !== list.publicId || String(info.list_create_userid) !== scope.userid ||
+            String(info.is_def) !== String(list.profileDef)) throw invalidResponse();
+        if (String(info.is_pri) !== '0') throw createPublicError('此酷狗歌单未公开。', 403);
+      }
       rows = data?.songs;
       if (data?.begin_idx != null && Number(data.begin_idx) !== offset) throw invalidResponse();
       if (data?.list_info?.global_collection_id && data.list_info.global_collection_id !== list.publicId) throw invalidResponse();
@@ -150,8 +196,16 @@ function createHomeLibrary(client) {
   async function getPlaylistTracks(id, { limit } = {}) {
     const scope = await client.session();
     const cloud = /^cloud:(\d+):([01]):([1-9]\d*)$/.exec(id);
+    const profile = /^profile:(\d+):(collection_[a-z0-9_]{1,160})$/i.exec(id);
     let list;
-    if (cloud) {
+    if (profile) {
+      requireAccount(scope);
+      if (scope.userid !== profile[1]) throw accountChanged();
+      const rows = await profileDirectory(scope);
+      const row = rows.find(item => item.id === profile[2] && (item.def === 0 || item.def === 1));
+      if (!row) throw createPublicError('该歌单已从酷狗公开主页移除。', 403);
+      list = { publicId: row.id, profileDef: row.def };
+    } else if (cloud) {
       requireAccount(scope);
       if (scope.userid !== cloud[1]) throw accountChanged();
       list = { listid: cloud[3], type: Number(cloud[2]) };
@@ -182,26 +236,28 @@ function createHomeLibrary(client) {
     if (position > MAX_LIKED_OFFSET) throw createPublicError('酷狗音乐收藏分页超出读取范围。', 400);
     if (cached && position > 0 && !cached.playlist) throw accountChanged();
     const lookup = cached ? (cached.playlist ||= findLiked(scope)) : findLiked(scope);
-    let listid;
-    try { listid = await lookup; } catch (error) {
+    let list;
+    try { list = await lookup; } catch (error) {
       if (cached?.playlist === lookup) delete cached.playlist;
       throw error;
     }
+    if (!list) return { tracks: [], nextOffset: null, libraryScope: 'public-profile' };
     const size = Math.min(cached?.pageSize ?? TRACK_PAGE_SIZE, trackLimit(limit));
-    const { raw, nextOffset, pageSize } = await trackPage(scope, { listid, type: 0 }, position, size);
+    const { raw, nextOffset, pageSize } = await trackPage(scope, list, position, size);
     if (nextOffset > MAX_LIKED_OFFSET) throw createPublicError('酷狗音乐收藏列表超过读取上限。', 502);
     if (cached) {
       if (pageSize < size) cached.pageSize = pageSize;
       rememberPage(cached.pages ||= new Map(), position, raw);
     }
-    return { tracks: raw.map(homeTrack).filter(Boolean), nextOffset };
+    return { tracks: raw.map(homeTrack).filter(Boolean), nextOffset, ...(list.profileDef === 2 && { libraryScope: 'public-profile' }) };
   }
 
   const library = {
     getPlaylistTracks, getLikedTrackPage,
     getLikedTracks: async options => (await getLikedTrackPage(options)).tracks,
-    getCreatedPlaylists: options => playlists(0, options),
-    getCollectedPlaylists: options => playlists(1, options),
+    getCreatedPlaylistPage,
+    getCreatedPlaylists: async options => (await getCreatedPlaylistPage(options)).playlists,
+    getCollectedPlaylists: async ({ limit } = {}) => playlists(await client.session(), 1, limit),
   };
   return library;
 }

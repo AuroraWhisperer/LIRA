@@ -102,10 +102,10 @@ test('catalog private actions separate system likes, similarly named created lis
     throw new Error('unexpected list');
   });
   const created = await f.read('created-playlists');
-  assert.deepEqual(created.playlists.map(p => p.title), ['我喜欢']);
+  assert.deepEqual(created.playlists.map(p => p.title), ['默认收藏', '我喜欢']);
   const collected = await f.read('collected-playlists');
   assert.deepEqual(collected.playlists.map(p => p.id), [gid]);
-  const createdDetail = await f.read('playlist-tracks', { playlistId: created.playlists[0].id });
+  const createdDetail = await f.read('playlist-tracks', { playlistId: created.playlists[1].id });
   assert.equal(createdDetail.tracks[0].durationMs, 153007);
   assert.equal(createdDetail.tracks[0].playable, true);
   const collectedDetail = await f.read('playlist-tracks', { playlistId: collected.playlists[0].id });
@@ -216,7 +216,7 @@ test('a logout observed during a private detail read invalidates it even after t
   assert.equal(f.calls.filter(call => call.path === cloudPath).length, 1);
 });
 
-test('account mismatch, an upstream permission denial and additional verification stop a private read', async () => {
+test('account mismatch, permission denial and verification stop a private read', async () => {
   for (const [data, statusCode] of [
     [{ userid: '48', info: [] }, 409],
     [Response.json({ status: 0, error_code: 20010 }), 403],
@@ -227,6 +227,77 @@ test('account mismatch, an upstream permission denial and additional verificatio
     await assert.rejects(f.read('liked'), { statusCode });
     assert.equal(f.calls.length, 1);
   }
+});
+
+test('rejected web login opens the current account’s public likes and created playlists without forwarding credentials', async () => {
+  const heartId = 'collection_3_37_8_0';
+  const createdId = 'collection_3_37_17_0';
+  const defaultId = 'collection_3_37_1_0';
+  const lists = [
+    { name: '红心', def: 2, globalCollectionId: heartId },
+    { name: '默认收藏', def: 1, globalCollectionId: defaultId },
+    { name: '我喜欢', def: 0, globalCollectionId: createdId },
+  ].map(row => ({ ...row, listCreateGid: row.globalCollectionId, listCreateUserId: 37, visible: false }));
+  const f = fixture(({ path, query, headers }) => {
+    if (path === directoryPath) return Response.json({ status: 0, error_code: 20017 });
+    assert.equal(query.token, undefined);
+    assert.equal(headers?.Cookie, undefined);
+    if (path.endsWith('/getMyUserPageTabInfo/')) return Response.json({ status: 1, data: { userId: 71 } });
+    if (path.endsWith('/getUserStatus')) return Response.json({ code: 0, data: { accountStatus: 0, roomStatus: 0 } });
+    if (path.endsWith('/checkCanAcess')) return Response.json({ code: 0, data: true });
+    if (path.endsWith('/works/list')) return Response.json({ code: 0, data: { list: lists, total: lists.length } });
+    assert.equal(path, publicPath);
+    assert.equal(query.userid, undefined);
+    const liked = query.global_collection_id === heartId;
+    return { count: liked ? 2 : 1, begin_idx: Number(query.begin_idx), list_info: {
+      global_collection_id: query.global_collection_id, list_create_userid: 37, is_def: lists.find(row => row.globalCollectionId === query.global_collection_id).def, is_pri: 0,
+    }, songs: [song(liked ? 1 + Number(query.begin_idx) : 21)] };
+  });
+  const options = { limit: 1, loadingSession: 'public-likes' };
+  const first = await f.read('liked', options);
+  assert.equal(first.libraryScope, 'public-profile');
+  const last = await f.read('liked', { ...options, offset: first.nextOffset });
+  assert.equal(last.tracks[0].sourceSongId, 502);
+  assert.equal(last.nextOffset, null);
+  assert.equal(f.calls.filter(c => c.path.endsWith('/works/list')).length, 1);
+  const created = await f.read('created-playlists');
+  assert.equal(created.libraryScope, 'public-profile');
+  assert.deepEqual(created.playlists.map(p => p.title), ['默认收藏', '我喜欢']);
+  const playlistId = created.playlists[0].id;
+  const detail = await f.read('playlist-tracks', { playlistId });
+  assert.equal(detail.tracks[0].sourceSongId, 521);
+  lists.shift(); // Empty or hidden hearts are omitted by the public directory, even when a default collection exists.
+  const missingHeart = await f.read('liked', { loadingSession: 'reopened' });
+  assert.equal(missingHeart.libraryScope, 'public-profile');
+  assert.equal(missingHeart.tracks.length, 0);
+  assert.equal(missingHeart.nextOffset, null);
+  assert.ok(f.calls.at(-1).path.endsWith('/works/list'));
+  f.switchTo(bob);
+  const before = f.calls.length;
+  await assert.rejects(f.read('playlist-tracks', { playlistId }), { statusCode: 409 });
+  await assert.rejects(f.read('liked', { ...options, offset: 1 }), { statusCode: 409 });
+  assert.equal(f.calls.length, before);
+});
+
+test('a rejected private library does not turn an inaccessible profile or a private detail into an empty collection', async () => {
+  const id = 'collection_3_37_8_0';
+  let allowed = false;
+  const f = fixture(({ path }) => {
+    if (path === directoryPath) return Response.json({ status: 0, error_code: 20018 });
+    if (path.endsWith('/getMyUserPageTabInfo/')) return Response.json({ status: 1, data: { userId: 71 } });
+    if (path.endsWith('/getUserStatus')) return Response.json({ code: 0, data: { accountStatus: 0, roomStatus: 0 } });
+    if (path.endsWith('/checkCanAcess')) return Response.json({ code: 0, data: allowed });
+    if (path.endsWith('/works/list')) return Response.json({ code: 0, data: { total: 1, list: [{
+      listCreateUserId: 37, globalCollectionId: id, listCreateGid: id, name: '心动', visible: false, def: 2,
+    }] } });
+    return { songs: [], count: 0, list_info: { global_collection_id: id, list_create_userid: 37, is_def: 2, is_pri: 1 } };
+  });
+  await assert.rejects(f.read('created-playlists'), { statusCode: 403 });
+  assert.ok(!f.calls.some(c => c.path.endsWith('/works/list')));
+  allowed = true;
+  await assert.rejects(f.read('liked'), { statusCode: 403 });
+  await assert.rejects(f.read('collected-playlists'), { statusCode: 401 });
+  assert.equal(f.calls.at(-1).path, directoryPath);
 });
 
 test('capped private pages retain raw positions and detect repeated likes without another directory request', async () => {

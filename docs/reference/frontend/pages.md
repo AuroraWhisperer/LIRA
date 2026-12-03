@@ -201,7 +201,7 @@ bindCopyUrl(button);
 | 礼物特效叠加层 | [pages/overlays/gift-effects.html](../../../public/pages/overlays/gift-effects.html) | ES Module（`js/overlays/gift-effects.js`） | 礼物掉落/摇摇乐、林间花信边框、官方特效及大航海感谢（见 [Overlay 模块边界](overlays.md#overlay-模块边界)） |
 | 礼物冲刺/许愿/心动收集 | `overlays/gift-sprint.html` / `gift-wishes.html` / `heart-box-collection.html` | ES Module | 月底冲刺横幅、三周期礼物许愿（含月渡花汀与文字版）及每周心动盲盒收集任务 |
 | 直播歌词页 | [pages/overlays/lyric-window.html](../../../public/pages/overlays/lyric-window.html) | ES Module（`js/overlays/lyric-window.js`） | 完整时间轴、当前行高亮、逐字进度、翻译/罗马音与自动跟随 |
-| 桌面悬浮歌词 | [pages/desktop/floating-lyrics.html](../../../public/pages/desktop/floating-lyrics.html) | ES Module（`js/lyrics/floating-lyrics.js`） | 透明窗口支持横排或竖排，可显示单句或双句轮唱。桌面上直接拖动，客户端负责设置、锁定与关闭 |
+| 桌面悬浮歌词 | [pages/desktop/floating-lyrics.html](../../../public/pages/desktop/floating-lyrics.html) | ES Module（`js/lyrics/floating-lyrics.js`） | 透明窗口支持横排或竖排，可显示单句或双句轮唱。框内拖动可移动，拖动四角可整体缩放。客户端负责设置、锁定与关闭 |
 | 弹幕姬叠加层 | [pages/overlays/danmaku.html](../../../public/pages/overlays/danmaku.html) | ES Module（`js/overlays/danmaku.js`） | 多样式弹幕叠加层，固定/随机/横栏样式与 B 站表情渲染 |
 | 投票与评分叠加层 | [pages/overlays/interactions.html](../../../public/pages/overlays/interactions.html) | ES Module（`js/overlays/interactions.js`） | 弹幕投票与观众评分只读叠加层 |
 | 游戏叠加层 | [pages/overlays/games.html](../../../public/pages/overlays/games.html) | ES Module（`js/overlays/games.js`） | 数字炸弹/五子棋/你画我猜共享会话与绘画弹幕气泡 |

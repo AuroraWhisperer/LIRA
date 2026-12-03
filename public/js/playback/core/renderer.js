@@ -187,7 +187,7 @@ export function createRenderer(deps) {
   function renderPlaybackHomeResults(action = '', title = '') {
     const homeState = homeService.getHomeState();
     uiRenderer.getDrawer().renderContent(homeState.items, homeState.itemType, action, title, homeService.canGoBack(),
-      Boolean(homeService.getPlaylistRemovalTarget(action)));
+      Boolean(homeService.getPlaylistRemovalTarget(action)), homeState.libraryScope);
   }
 
   function renderPlaybackMatchResults(data) {

@@ -41,8 +41,13 @@ function selectSample(raw) {
     }
   }
 
-  const bar = raw.bar;
-  const ui = { ...empty, title: bar?.title || windowTitle(raw.windowTitle), artist: bar?.artist || '' };
+  let bar = raw.bar;
+  const caption = windowTitle(raw.windowTitle);
+  // Some layouts expose only the transport. The stable player caption can confirm the session credits.
+  if (bar && !bar.title && smtc?.artist && smtc.title && caption === `${smtc.artist} - ${smtc.title}`) {
+    bar = { ...bar, title: smtc.title, artist: smtc.artist };
+  }
+  const ui = { ...empty, title: bar?.title || caption, artist: bar?.artist || '' };
   if (bar?.action === '暂停') ui.playbackStatus = 'Playing';
   if (bar?.action === '播放') ui.playbackStatus = 'Paused';
   const time = TIME_PAIR.exec(bar?.timeText || '');

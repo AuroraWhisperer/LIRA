@@ -277,7 +277,8 @@ export class PlaybackBar {
     const sourceStatus = document.getElementById('playbackSourceStatus');
     if (sourceStatus) {
       sourceStatus.hidden = !loggedIn;
-      sourceStatus.textContent = loggedIn ? '已登录' : '';
+      const statusLabel = selectedSource === 'kugou' ? '网页已登录' : '已登录';
+      sourceStatus.textContent = loggedIn ? statusLabel : '';
       sourceStatus.title = loggedIn ? `${sourceName}已检测到登录` : '';
     }
 

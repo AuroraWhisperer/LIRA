@@ -382,7 +382,8 @@ test('KuGou liked waits for each authorized read, including after a cached accou
   const storage = new Map([[key, old], ['playbackCache:v2:netease:liked', old]]);
   let reply = Promise.withResolvers();
   const app = await createPlaybackApp({ selectedSource: 'kugou', mode: 'sequence', volume: 0.75 }, {
-    storage, homeAction: 'liked', authState: { platform: 'kugou', loggedIn: true }, loadHome: () => reply.promise,
+    storage, homeAction: 'liked', authState: { platform: 'kugou', loggedIn: true },
+    loadHome: ({ offset }) => offset === 0 ? reply.promise : { tracks: [{ id: 'second', source: 'kugou' }], nextOffset: null },
   });
   await app.init();
   await flushAsyncWork();
@@ -390,9 +391,13 @@ test('KuGou liked waits for each authorized read, including after a cached accou
   await flushAsyncWork();
   const body = app.element('playbackDrawerBody');
   assert.doesNotMatch(body.innerHTML, /Old favorite/);
-  reply.resolve({ tracks: [{ id: 'favorite', title: 'Current favorite', source: 'kugou' }], nextOffset: null });
+  reply.resolve({
+    tracks: [{ id: 'favorite', title: 'Current favorite', source: 'kugou' }], nextOffset: 1, libraryScope: 'public-profile',
+  });
   await flushAsyncWork();
   assert.match(body.innerHTML, /Current favorite/);
+  const subtitle = app.element('playbackDrawerSubtitle');
+  assert.match(subtitle.textContent, /2 首.*酷狗公开主页/);
   assert.equal(storage.has(key), false);
   assert.equal(storage.get('playbackCache:v2:netease:liked'), old);
 
@@ -404,6 +409,48 @@ test('KuGou liked waits for each authorized read, including after a cached accou
   await flushAsyncWork();
   assert.match(body.innerHTML, /Session expired/);
   assert.doesNotMatch(body.innerHTML, /favorite/);
+  assert.doesNotMatch(subtitle.textContent, /公开主页/);
+
+  reply = Promise.withResolvers();
+  await app.emitHomeAction();
+  reply.resolve({ tracks: [], nextOffset: null, libraryScope: 'public-profile' });
+  await flushAsyncWork();
+  assert.match(body.innerHTML, /酷狗公开主页没有可显示的红心歌曲/);
+  assert.equal(subtitle.textContent, '0 首 · 酷狗公开主页');
+});
+
+test('KuGou created playlists show the scope of the current directory on back and refresh', async () => {
+  const playlists = [{ id: 'visible', title: 'Visible playlist' }];
+  let directory = { playlists, libraryScope: 'public-profile' };
+  const app = await createPlaybackApp({ selectedSource: 'kugou', mode: 'sequence', volume: 0.75 }, {
+    homeAction: 'created-playlists', authState: { platform: 'kugou', loggedIn: true },
+    loadHome: ({ action }) => action === 'playlist-tracks' ? { tracks: [] } : directory,
+  });
+  await app.init();
+  await flushAsyncWork();
+  await app.emitHomeAction();
+  await flushAsyncWork();
+  const subtitle = app.element('playbackDrawerSubtitle');
+  const body = app.element('playbackDrawerBody');
+  assert.match(subtitle.textContent, /1 个歌单.*酷狗公开主页/);
+
+  await app.emit('playbackDrawerBody', 'click', {
+    target: closestTarget({ playbackPlaylistIndex: '0' }, 'playback-playlist-index'),
+  });
+  await flushAsyncWork();
+  assert.doesNotMatch(subtitle.textContent, /公开主页/);
+
+  directory = { playlists: [], libraryScope: 'public-profile' };
+  await app.emit('playbackDrawerBack', 'click');
+  await flushAsyncWork();
+  assert.match(body.innerHTML, /酷狗公开主页.*没有.*自建歌单/);
+  assert.match(subtitle.textContent, /0 个歌单.*酷狗公开主页/);
+
+  directory = { playlists };
+  await app.emit('playbackDrawerRefresh', 'click');
+  await flushAsyncWork();
+  assert.equal(subtitle.textContent, '1 个歌单');
+  assert.match(body.innerHTML, /Visible playlist/);
 });
 
 test('returning from a KuGou detail rereads the directory and a denied refresh removes private drawer metadata', async () => {

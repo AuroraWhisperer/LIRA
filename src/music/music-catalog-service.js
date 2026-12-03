@@ -127,10 +127,11 @@ async function getMusicHomeContent(registry, body, apiCacheDir = '', pendingHome
     return { source: platform, action, ...batch };
   }
   if (action === 'created-playlists') {
-    const playlists = await provider.getCreatedPlaylists({ limit });
+    const result = provider.getCreatedPlaylistPage
+      ? await provider.getCreatedPlaylistPage({ limit }) : { playlists: await provider.getCreatedPlaylists({ limit }) };
+    const { playlists } = result;
     return {
-      source: platform,
-      action,
+      source: platform, action, ...result,
       playlists: input.track ? await annotatePlaylistMembership(provider, platform, playlists, input.track) : playlists,
     };
   }

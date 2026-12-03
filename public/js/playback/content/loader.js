@@ -10,6 +10,10 @@ import { getHomeActionTitle } from '../utils.js';
 export const CACHEABLE_ACTIONS = new Set(['liked', 'created-playlists', 'collected-playlists', 'playlist-tracks']);
 export const FEED_ACTIONS = new Set(['personalized', 'daily', 'radio']);
 
+function publicProfileScope(platform, data) {
+  return platform === 'kugou' && data?.libraryScope === 'public-profile' ? data.libraryScope : undefined;
+}
+
 /**
  * 内容加载器
  */
@@ -191,6 +195,7 @@ export class ContentLoader {
     const { title, platform, cacheKey } = request;
     const BATCH_SIZE = 100;
     let offset = 0;
+    let libraryScope;
     const allTracks = [];
     const seenPages = new Set();
     const loadingSession = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -216,6 +221,7 @@ export class ContentLoader {
 
       assertApiResponse(response, payload, '加载我喜欢失败');
 
+      libraryScope ??= publicProfileScope(platform, payload.data);
       const tracks = Array.isArray(payload.data && payload.data.tracks) ? payload.data.tracks : [];
 
       let nextOffset = payload.data?.nextOffset;
@@ -238,6 +244,7 @@ export class ContentLoader {
       itemType: 'track',
       action: 'liked',
       title: title,
+      ...(libraryScope && { libraryScope }),
     };
   }
 
@@ -307,10 +314,12 @@ export class ContentLoader {
       itemType = 'playlist';
     }
 
+    const libraryScope = action === 'created-playlists' && publicProfileScope(platform, data);
     return {
       items,
       itemType,
       action,
+      ...(libraryScope && { libraryScope }),
       page: options.page ?? 1,
       title: title,
       ...(data.nextPage !== undefined && { nextPage: data.nextPage }),

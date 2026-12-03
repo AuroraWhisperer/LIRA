@@ -18,8 +18,8 @@ test('song information follows the desktop preview choice on an open canvas and 
   t.after(async () => { await browser.close(); await app?.close(); removeScratchDirectory(directory); });
   app = await launchElectron({ cwd: path.resolve(__dirname, '../..'), args: ['test/fixtures/danmaku-canvas-editor.cjs', directory] });
   const desktop = await app.firstWindow();
+  await desktop.waitForURL('**/admin', { waitUntil: 'load', timeout: 15000 });
   desktop.setDefaultTimeout(5000);
-  await desktop.locator('#danmakuParameterFields > .danmaku-parameter-section').first().waitFor({ state: 'attached' });
   await desktop.evaluate(async () => {
     const { stateService } = await import('/js/admin/state.js');
     const { eventBus, Events } = await import('/js/shared/event-bus.js');

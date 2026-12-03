@@ -86,6 +86,13 @@
   gap: 8px;
 }
 
+.account-avatar-options--uploads {
+  max-height: 12rem;
+  overflow-y: auto;
+  margin: -4px;
+  padding: 4px;
+}
+
 .account-avatar-option {
   position: relative;
   padding: 5px;

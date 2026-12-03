@@ -294,6 +294,8 @@ Electron 主进程经 [remote-license-client.js](../../../src/electron/license/r
 | --- | --- | --- | --- |
 | `POST /api/settings` | 设置键值 patch，只处理 `settings.defaults` 白名单键，未知键静默忽略。查询参数 `return=minimal` 可请求仅确认保存。下表说明特殊归一化 | 默认返回 `system.getState()` 业务快照。选择 `return=minimal` 时返回 `{ok:true}` | 字段无效 400 `设置 <key> 的值无效。`；WeSing prepare 失败为 400；账号切换后云设置尚未恢复时修改同步字段返回 503 `CLOUD_SETTINGS_NOT_READY`，不落盘；其他未捕获异常走顶层错误映射 |
 
+打开头像选择器时，管理端调用 `GET /api/settings/account-avatar-uploads`，读取当前账号工作区的 `{uploads:[{id,thumbnail}]}`（响应的 `data` 字段）。每项含本地数字 ID 和 WebP 缩略图 data URL，按首次保存时间从新到旧排列。
+
 单独保存 `enableAutoUpdate` 时，桌面页可附 `X-Lira-Update-Edit: <页面 UUID>/<序号>`。UUID 用小写十六进制，序号为页面内递增的正整数（最多 15 位，无前导零）。每个设置存储在内存中保留最近 32 个页面各自成功写入的最大序号。同页重复或更小的序号跳过写入，仍按请求的响应格式返回成功。缺少此头、格式无效或同时写入其他设置时，沿用普通写入流程。
 
 共享外观的桌面保存可在根键值 patch 中附可选 `base` 对象，例如 `{giftWishRibbonHeight:'92',base:{giftWishRibbonHeight:'81'}}`；设置仍位于根层，不使用请求包裹层。不带 `base` 的旧请求保持原行为。`base` 必须且只能覆盖本次归一化后接受的设置键，值为此前读取的存储字符串（包含未设置标记 `'null'`）或尚未读到值的 JSON `null`；格式不符返回 400。服务在异步 prepare 完成并复核授权后、同步写入前逐字段比较：只有当前值既不等于原值也不等于拟保存值时，整批返回 409 `SETTINGS_CONFLICT`，不落盘、不 apply、不广播，`data` 返回与成功响应同范围的 `system.getState()` 快照供用户选择。异字段更新不冲突，目标值已一致可成功确认。该元数据不进入存储，不扩展 `settings.defaults` 白名单，不改变身份验证；`return=minimal` 不省略冲突结果。
@@ -466,7 +468,7 @@ Electron 主进程经 [remote-license-client.js](../../../src/electron/license/r
 > 模块文件:[src/server/routes/music-routes.js](../../../src/server/routes/music-routes.js)
 > 前缀:`/api/music/`(不含 `/api/music/wesing/`,见 §3)
 
-桌面播放页支持 `qq`、`netease` 和 `kugou`。酷狗支持搜索、首页和歌单读取、歌词、按录音哈希解析音源。歌单添加和移除适用于 QQ 与网易云。桌面各平台的「最近播放」都从当前工作区的播放历史读取。[音乐服务](music/services.md#33-酷狗桌面音源)
+桌面播放页支持 `qq`、`netease` 和 `kugou`。酷狗支持搜索、首页和歌单读取、歌词、按录音哈希解析音源。 酷狗 `liked` 和 `created-playlists` 在读取公开主页时额外返回 `libraryScope: "public-profile"`。歌单添加和移除适用于 QQ 与网易云。桌面各平台的「最近播放」都从当前工作区的播放历史读取。[音乐服务](music/services.md#33-酷狗桌面音源)
 
 无效音乐平台由归属模块标记为 **400**，登录、参数、播放权益及 Provider 已知业务失败保留 **501** `{ok:false,error}`（仅返回可公开提示）；QQ 加密媒体 URL 或重定向不符合 CDN 白名单时返回 **502**（不回传上游地址）；其余异常走 §0 通用错误映射。`GET /api/music/health` 仍要求 token。
 
@@ -477,7 +479,7 @@ Electron 主进程经 [remote-license-client.js](../../../src/electron/license/r
 | `POST /api/music/resolve-stream`          | `{track, forceRefresh?}`(`forceRefresh: true` 跳过缓存)                                                                                                                                                                                                                       | 解析后播放流信息                                                                          | 400/501 |
 | `GET /api/music/qq-encrypted-stream`      | `id` + session token;支持浏览器 `Range`                                                                                                                                                                                                                                       | 服务端短期 QMC2 解密的 FLAC/Ogg 播放流                                                    | 404/416/502                                           |
 | `POST /api/music/search` | `{platform?`（默认 `netease`）, `keyword \| query \| songName`（必填，截断 120 字符）, `limit`（1–30，默认 20）} | `{source, keyword, tracks}` | 400（无效平台）/501（缺关键词等业务失败） |
-| `POST /api/music/home`                    | `{platform?`, `action?`(`personalized`(默认)/`playlist-tracks`/`daily`/`radio`/`liked`/`created-playlists`/`collected-playlists`/`recent`), `limit`(1–5000,默认 100), `offset`, `page`(1–50), `playlistId?`, `refresh?`, `loadingSession?`(仅 liked，同次分页复用，最长100字符), `track?`(仅 `created-playlists` 附带时标注歌单归属)} | 首页/歌单内容(`personalized` 走 5 分钟 API 缓存；歌单详情直接读取 Provider；liked 会话内复用见 [音乐服务](music/services.md)) | 501、400                                              |
+| `POST /api/music/home`                    | `{platform?`, `action?`(`personalized`(默认)/`playlist-tracks`/`daily`/`radio`/`liked`/`created-playlists`/`collected-playlists`/`recent`), `limit`(1–5000,默认 100), `offset`, `page`(1–50), `playlistId?`, `refresh?`, `loadingSession?`(仅 liked，同次分页复用，最长100字符), `track?`(仅 `created-playlists` 附带时标注歌单归属)} | 首页/歌单内容(`personalized` 走 5 分钟 API 缓存；歌单详情直接读取 Provider；liked 会话内复用见 [音乐服务](music/services.md)) | 400、501。酷狗目录可返回 401（登录信息失效）、403（读取受限）、409（账号变化）或 502（上游错误） |
 | `POST /api/music/playlists/tracks/add` | `{platform \| source?`（默认 `qq`）, `playlist: {id \| tid, dirId?, title \| dirName?`（截断 200）}, `tracks[]`（**≤100 条**，空数组报错）} | `{source, operation:'add', playlist, result}` | 400（无效平台）/501（含空曲目列表） |
 | `POST /api/music/playlists/tracks/remove` | 同上(`tracks` ≤ 100)                                                                                                                                                                                                                                                          | `{source, operation:'remove', playlist, result}`                                          | 501、400                                              |
 | `POST /api/music/lyrics`                  | `{track}`(经 `normalizeMusicTrackForProvider` 归一化;命中 30 天歌词缓存时附 `cached: true`)                                                                                                                                                                                   | 歌词数据                                                                                  | 400（含 `LYRIC_EXPANSION_LIMIT`）/501 |

@@ -9,6 +9,9 @@ const { recordingHash, artistNames, recordingHints, matchesRecording, catalogueR
 const CATALOGUE = 'https://songsearch.kugou.com/song_search_v2';
 const LYRIC_SEARCH = 'https://lyrics.kugou.com/search';
 const LYRIC_DOWNLOAD = 'https://lyrics.kugou.com/download';
+const DEFAULT_PAGE_SIZE = 20;
+const EXTERNAL_CATALOGUE_LIMIT = 400;
+const EXTERNAL_CATALOGUE_BYTES = 1536 * 1024;
 const TIMEOUT_MS = 8000;
 const RESPONSE_BYTES = 1024 * 1024;
 const RECENT_LYRIC_MS = 5 * 60 * 1000;
@@ -39,13 +42,13 @@ function createKugouLyricsAdapter({ fetchImpl = fetch } = {}) {
   let recent;
   let currentRecording;
 
-  async function requestJson(endpoint, params, signal) {
+  async function requestJson(endpoint, params, signal, maxBytes = RESPONSE_BYTES) {
     signal.throwIfAborted();
     const url = new URL(endpoint);
     url.search = new URLSearchParams(params).toString();
     const response = await fetchImpl(url, { credentials: 'omit', redirect: 'error', signal });
     signal.throwIfAborted();
-    const text = await readResponseText(response, RESPONSE_BYTES, () =>
+    const text = await readResponseText(response, maxBytes, () =>
       Object.assign(createPublicError('酷狗音乐响应过大，无法处理。', 502), { code: 'MUSIC_RESPONSE_TOO_LARGE' }));
     signal.throwIfAborted();
     if (!response.ok) throw createPublicError(`酷狗音乐请求失败（HTTP ${response.status}）。`, 502);
@@ -57,18 +60,20 @@ function createKugouLyricsAdapter({ fetchImpl = fetch } = {}) {
     if (!query) throw createPublicError('缺少搜索关键词。');
     const data = await requestJson(CATALOGUE, {
       keyword: query, platform: 'WebFilter', format: 'json', page: 1, pagesize: pageSize,
-    }, requestDeadline(signal));
+    }, requestDeadline(signal), hints ? EXTERNAL_CATALOGUE_BYTES : RESPONSE_BYTES);
     signal?.throwIfAborted();
     if (data?.status !== 1 || data.error_code !== 0 || !Array.isArray(data.data?.lists)) throw responseError();
     const { lists, total } = data.data;
     // Only the raw catalogue rows count towards pagination. Grp entries expand recordings within a row.
     const count = typeof total === 'string' && /^\d+$/.test(total) ? Number(total) : total;
-    const complete = total == null ? lists.length < pageSize : Number.isSafeInteger(count) && count === lists.length;
+    // Without a total, a full default page might have been truncated upstream.
+    const complete = total == null ? lists.length < Math.min(pageSize, DEFAULT_PAGE_SIZE) :
+      Number.isSafeInteger(count) && count === lists.length && count <= pageSize;
     return { tracks: catalogueRecordings(lists, hints), complete };
   }
 
-  async function searchTracks(keyword, { limit = 20, signal } = {}) {
-    const pageSize = Math.max(1, Math.min(30, Math.trunc(limit) || 20));
+  async function searchTracks(keyword, { limit = DEFAULT_PAGE_SIZE, signal } = {}) {
+    const pageSize = Math.max(1, Math.min(30, Math.trunc(limit) || DEFAULT_PAGE_SIZE));
     const { tracks } = await readCatalogue(keyword, pageSize, signal);
     signal?.throwIfAborted();
     return tracks.slice(0, pageSize);
@@ -133,7 +138,7 @@ function createKugouLyricsAdapter({ fetchImpl = fetch } = {}) {
     } else {
       if (!title || !artists.length) return null;
       const hints = recordingHints({ title, artists, durationMs });
-      const { tracks: matches, complete } = await readCatalogue(`${title} - ${artists.join('、')}`, 20, signal, hints);
+      const { tracks: matches, complete } = await readCatalogue(`${title} - ${artists.join('、')}`, EXTERNAL_CATALOGUE_LIMIT, signal, hints);
       signal?.throwIfAborted();
       if (!complete || matches.length !== 1) return null;
       track = { ...matches[0], durationMs: durationMs || matches[0].durationMs };

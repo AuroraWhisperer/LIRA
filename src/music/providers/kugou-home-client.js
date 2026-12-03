@@ -12,7 +12,7 @@ const CLIENT_SALT = 'OIlwieks28dk2k092lksi2UIkp';
 const md5 = value => createHash('md5').update(value).digest('hex');
 const clientKey = time => md5(`${APP_ID}${CLIENT_SALT}${CLIENT_VERSION}${time}`);
 const invalidResponse = () => createPublicError('酷狗音乐返回的目录数据无效，请稍后重试。', 502);
-const loginRequired = () => createPublicError('请先扫码登录酷狗音乐再读取账号歌单。', 401);
+const loginRequired = () => createPublicError('请先在酷狗音乐页签登录，再读取账号歌单。', 401);
 const accountChanged = () => createPublicError('酷狗音乐账号已切换，请刷新后重试。', 409);
 
 function readCookies(header) {
@@ -26,6 +26,7 @@ function readCookies(header) {
 
 function createHomeClient(getSession, fetchImpl) {
   const deviceSeed = randomBytes(16).toString('hex');
+  const guestMid = BigInt(`0x${md5(deviceSeed + 'guest')}`).toString();
   let lastIdentity;
   let revision = 0;
 
@@ -93,7 +94,10 @@ function createHomeClient(getSession, fetchImpl) {
     await assertCurrent(scope);
     if (data?.status !== 1 || data.error_code !== 0) {
       const code = data?.error_code;
-      if (code === 20010 || code === 20017) {
+      if (code === 20017 || code === 20018) {
+        throw Object.assign(createPublicError(`酷狗未接受当前网页登录信息（${code}）。请重新登录后读取私人歌单。`, 401), { kugouCode: code });
+      }
+      if (code === 20010) {
         throw createPublicError(`酷狗音乐拒绝读取此目录，请检查扫码会话和账号权限（${code}）。`, 403);
       }
       if (!Number.isSafeInteger(code) || !code) throw invalidResponse();
@@ -102,7 +106,12 @@ function createHomeClient(getSession, fetchImpl) {
     return data.data;
   }
 
-  return { session, assertCurrent, request };
+  // Public profile reads keep the active workspace guard but use the guest catalog identity.
+  function publicScope(scope) {
+    return { revision: scope.revision, mid: guestMid, dfid: '-' };
+  }
+
+  return { session, assertCurrent, request, publicScope };
 }
 
 module.exports = { createHomeClient, APP_ID, CLIENT_VERSION, clientKey, loginRequired, accountChanged, invalidResponse };

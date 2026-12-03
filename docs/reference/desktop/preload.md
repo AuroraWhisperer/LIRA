@@ -265,6 +265,7 @@
 | --- | --- | --- |
 | `floating-lyrics:control` | 管理页 `invoke`，`open()`、`close()`、`setLocked(boolean)`、`getStatus()` | action 依次为 `open`、`close`、`set-locked`、`get-status`，仅 `set-locked` 接受一个布尔参数。成功返回 `{open,locked}`，关闭时两项均为 `false` |
 | `floating-lyrics:status` | 主进程 → 拥有窗口的管理页，`onStatus(cb)` | `{open,locked}`。悬浮页加载就绪后发送一次打开状态，供管理页交付当前快照。重复打开、读取状态或重复设置同一锁定状态均不触发新事件 |
+| `floating-lyrics:scale-changed` | 主进程 → 所属管理页，`onScaleChanged(cb)` | 拖角完成且比例发生变化时发送整数百分比（50–200）。管理页更新本机外观和控件，订阅方法返回取消订阅函数 |
 | `floating-lyrics:publish` | 管理页单向 `publish(kind,value)` | 允许 `appearance`、`state`、`timeline`。仅向当前已就绪窗口转发 |
 | `floating-lyrics:update` | 主进程 → 悬浮窗，`onUpdate(cb)` | `{kind,value}`。除三类展示数据外，`kind: 'status'` 携带窗口状态。订阅前每类保留最近一项 |
 

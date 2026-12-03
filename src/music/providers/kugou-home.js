@@ -2,6 +2,7 @@
 
 const { createHomeClient, APP_ID, CLIENT_VERSION, clientKey, invalidResponse } = require('./kugou-home-client');
 const { createHomeLibrary } = require('./kugou-home-library');
+const { readKugouProfileDirectory } = require('./kugou-profile-library');
 const { homePlaylist, homeTrack, publicPlaylistId } = require('./kugou-home-mappers');
 
 function feedLimit(value, max) {
@@ -55,7 +56,7 @@ function createKugouHome({ getSession, fetchImpl = fetch }) {
     return data.song_list.slice(0, feedLimit(limit, 100)).map(homeTrack).filter(Boolean);
   }
 
-  return { getPersonalizedPlaylists, getDailyTracks, getRadioTracks, ...createHomeLibrary(client) };
+  return { getPersonalizedPlaylists, getDailyTracks, getRadioTracks, ...createHomeLibrary(client, userid => readKugouProfileDirectory(userid, fetchImpl)) };
 }
 
 module.exports = { createKugouHome };

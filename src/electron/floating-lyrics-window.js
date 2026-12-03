@@ -47,15 +47,16 @@ function clamp(value, min, max) {
 }
 
 function lyricThickness({ fontSize, layout, showTranslation }) {
-  const size = Number.isFinite(fontSize) ? clamp(fontSize, 24, 72) : 48;
+  const size = Number.isFinite(fontSize) ? clamp(fontSize, 24, 72) : 34;
   const row = Math.ceil(size * 1.2) + 4;
   const translation = showTranslation === false ? 0 : Math.ceil(size * 0.48) + 2;
   return 10 + (layout === 'single' ? 1 : 2) * (row + translation);
 }
 
-function fitBounds(bounds, area) {
-  const width = Math.min(bounds.width, area.width);
-  const height = Math.min(bounds.height, area.height);
+function fitBounds(bounds, area, scalePercent = 100) {
+  const scale = Math.min(scalePercent / 100, area.width / bounds.width, area.height / bounds.height);
+  const width = Math.round(bounds.width * scale);
+  const height = Math.round(bounds.height * scale);
   return {
     width, height,
     x: clamp(bounds.x, area.x, area.x + area.width - width),
@@ -63,10 +64,21 @@ function fitBounds(bounds, area) {
   };
 }
 
-function createFloatingLyricsWindow({ BrowserWindow, screen, partition, fontStylesheet, owner }) {
+// The four corner targets match .edit-grip in floating-lyrics.css, in window DIPs.
+function gripDirection(position, length) {
+  const reach = Math.min(20, length / 2);
+  if (position < reach) return -1;
+  if (position >= length - reach) return 1;
+  return 0;
+}
+
+function createFloatingLyricsWindow({ BrowserWindow, screen, partition, fontStylesheet, owner, onScaleChanged }) {
   const area = screen.getDisplayMatching(owner.getBounds()).workArea;
-  let horizontalWidth = 960;
-  let verticalHeight = 640;
+  let horizontalWidth = 680;
+  let verticalHeight = 440;
+  let scalePercent = 100;
+  let gesture = null;
+  let locked = false;
   let size = { width: horizontalWidth, height: lyricThickness({}) };
   const view = new BrowserWindow({
     ...fitBounds({ ...size, x: area.x + (area.width - size.width) / 2, y: area.y + area.height - size.height - 32 }, area),
@@ -88,40 +100,104 @@ function createFloatingLyricsWindow({ BrowserWindow, screen, partition, fontStyl
   contents.on('will-redirect', blockNavigation);
   view.on('system-context-menu', event => event.preventDefault());
 
+  function applyBounds(next) {
+    const bounds = view.getBounds();
+    if (bounds.x === next.x && bounds.y === next.y && bounds.width === next.width && bounds.height === next.height) return;
+    view.setBounds(next);
+    // Windows rounds the physical edges outward at fractional display scales.
+    const actual = view.getBounds();
+    if (actual.width > next.width || actual.height > next.height) {
+      view.setBounds({ ...next, width: next.width - Math.max(0, actual.width - next.width),
+        height: next.height - Math.max(0, actual.height - next.height) });
+    }
+  }
+
   function fit(appearance) {
     if (appearance) {
+      gesture = null;
       if (Number.isFinite(appearance.width)) horizontalWidth = clamp(appearance.width, 480, 1600);
       if (Number.isFinite(appearance.height)) verticalHeight = clamp(appearance.height, 320, 1600);
+      if (Number.isFinite(appearance.scalePercent)) scalePercent = clamp(appearance.scalePercent, 50, 200);
       const thickness = lyricThickness(appearance);
       size = appearance.orientation === 'vertical'
         ? { width: thickness, height: verticalHeight }
         : { width: horizontalWidth, height: thickness };
     }
     const bounds = view.getBounds();
-    const next = fitBounds({ ...bounds, ...size }, screen.getDisplayMatching(bounds).workArea);
-    if (bounds.x !== next.x || bounds.y !== next.y || bounds.width !== next.width || bounds.height !== next.height) {
-      view.setBounds(next);
-      // Windows rounds the physical edges outward at fractional display scales.
-      const actual = view.getBounds();
-      if (actual.width > next.width || actual.height > next.height) {
-        view.setBounds({ ...next, width: next.width - Math.max(0, actual.width - next.width),
-          height: next.height - Math.max(0, actual.height - next.height) });
-      }
-    }
+    applyBounds(fitBounds({ ...bounds, ...size }, screen.getDisplayMatching(bounds).workArea, scalePercent));
     if (typeof appearance?.alwaysOnTop === 'boolean' && appearance.alwaysOnTop !== view.isAlwaysOnTop()) {
       view.setAlwaysOnTop(appearance.alwaysOnTop);
     }
   }
-  const refit = () => fit();
-  refit();
-  view.on('moved', refit);
+  function finishGesture() {
+    if (!gesture) return;
+    const changed = scalePercent !== gesture.startPercent;
+    gesture = null;
+    fit();
+    if (changed) onScaleChanged(scalePercent);
+  }
+
+  function handleMouse(_event, mouse) {
+    if (locked) return;
+    if (mouse.type === 'mouseDown' && mouse.button === 'left') {
+      finishGesture();
+      const bounds = view.getBounds();
+      gesture = { bounds, area: screen.getDisplayMatching(bounds).workArea, startPercent: scalePercent,
+        x: mouse.globalX, y: mouse.globalY, lastX: mouse.globalX, lastY: mouse.globalY,
+        horizontal: gripDirection(mouse.x, bounds.width),
+        vertical: gripDirection(mouse.y, bounds.height) };
+      return;
+    }
+    if (!gesture) return;
+    if (mouse.type === 'mouseUp' && mouse.button === 'left') return finishGesture();
+    if (mouse.type !== 'mouseMove') return;
+    // Resizing a HWND also generates hover events with no button held.
+    if (mouse.button !== 'left' && !mouse.modifiers?.includes('leftButtonDown')) return;
+    if (gesture.lastX === mouse.globalX && gesture.lastY === mouse.globalY) return;
+    gesture.lastX = mouse.globalX;
+    gesture.lastY = mouse.globalY;
+    const { bounds, area, horizontal, vertical } = gesture;
+    const dx = mouse.globalX - gesture.x;
+    const dy = mouse.globalY - gesture.y;
+    if (!horizontal || !vertical) {
+      view.setPosition(Math.round(bounds.x + dx), Math.round(bounds.y + dy));
+      return;
+    }
+
+    const right = bounds.x + bounds.width;
+    const bottom = bounds.y + bounds.height;
+    const widthLimit = horizontal < 0 ? right - area.x : area.x + area.width - bounds.x;
+    const heightLimit = vertical < 0 ? bottom - area.y : area.y + area.height - bounds.y;
+    // Project the pointer onto the diagonal, keeping the opposite corner fixed.
+    const width = bounds.width + horizontal * dx;
+    const height = bounds.height + vertical * dy;
+    const ratio = (width * size.width + height * size.height) / (size.width ** 2 + size.height ** 2);
+    const maxPercent = Math.floor(100 * Math.min(2, widthLimit / size.width, heightLimit / size.height));
+    const percent = clamp(ratio * 100, 50, Math.max(50, maxPercent));
+    const next = fitBounds({ ...bounds, ...size }, area, percent);
+    if (horizontal < 0) next.x = right - next.width;
+    if (vertical < 0) next.y = bottom - next.height;
+    scalePercent = percent;
+    applyBounds(next);
+  }
+
+  function setLocked(value) {
+    finishGesture();
+    locked = value;
+    view.setIgnoreMouseEvents(value);
+  }
+
+  contents.on('before-mouse-event', handleMouse);
+  const refit = () => { if (gesture) finishGesture(); else fit(); };
+  fit();
+  view.on('moved', () => { if (!gesture) fit(); });
   screen.on('display-removed', refit);
   screen.on('display-metrics-changed', refit);
   view.once('closed', () => {
     screen.removeListener('display-removed', refit);
     screen.removeListener('display-metrics-changed', refit);
   });
-  return { view, fit };
+  return { view, fit, setLocked };
 }
 
 module.exports = { PAGE, PAGE_URL, createFloatingLyricsSession, createFloatingLyricsWindow };

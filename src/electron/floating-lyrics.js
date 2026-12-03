@@ -6,6 +6,7 @@ const { PAGE, PAGE_URL, createFloatingLyricsSession, createFloatingLyricsWindow 
 const CONTROL = 'floating-lyrics:control';
 const PUBLISH = 'floating-lyrics:publish';
 const STATUS = 'floating-lyrics:status';
+const SCALE_CHANGED = 'floating-lyrics:scale-changed';
 const UPDATE = 'floating-lyrics:update';
 const KINDS = new Set(['appearance', 'state', 'timeline']);
 const CLOSED = Object.freeze({ open: false, locked: false });
@@ -58,8 +59,12 @@ function registerFloatingLyrics({ ipcMain, BrowserWindow, screen, session, getMa
     const owner = getMainWindow();
     const source = { sender: event.sender, senderFrame: event.senderFrame };
     viewSession ??= createFloatingLyricsSession(session, getDesktopBaseUrl());
-    const { view, fit } = createFloatingLyricsWindow({ BrowserWindow, screen, ...viewSession, owner });
-    const entry = { view, fit, source, identity, ready: false, locked: false };
+    const { view, fit, setLocked } = createFloatingLyricsWindow({ BrowserWindow, screen, ...viewSession, owner,
+      onScaleChanged(percent) {
+        if (active === entry && entry.ready && owns(entry)) source.senderFrame.send(SCALE_CHANGED, percent);
+      },
+    });
+    const entry = { view, fit, setLocked, source, identity, ready: false, locked: false };
     active = entry;
     const ownerGone = () => close(entry, false);
     const viewGone = () => close(entry, true);
@@ -103,7 +108,7 @@ function registerFloatingLyrics({ ipcMain, BrowserWindow, screen, session, getMa
 
   function setLocked(locked) {
     if (active?.ready && active.locked !== locked) {
-      active.view.setIgnoreMouseEvents(locked);
+      active.setLocked(locked);
       active.locked = locked;
       announce(active);
     }

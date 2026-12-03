@@ -178,6 +178,7 @@ function createApiContext(options) {
     settings: {
       defaults: settings.defaults,
       get: settings.store.getSettings,
+      listAccountAvatarUploads: settings.store.listAccountAvatarUploads,
       set: settings.store.setSetting,
       setMany: settings.store.setSettings,
     },

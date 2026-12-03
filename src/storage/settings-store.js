@@ -6,6 +6,7 @@
 const { now } = require('../shared/utils');
 const { DEFAULT_SETTINGS } = require('./settings-defaults');
 const settingsMigrations = require('./settings-migrations');
+const { listAccountAvatarUploads, rememberAccountAvatarUpload } = require('./account-avatar-uploads');
 const { CLOUD_SONG_ACCOUNT_KEY, CLOUD_SONG_SYNC_PENDING_PREFIX, createCloudSongSyncStore } = require('./cloud-song-sync-store');
 const { CLOUD_SETTINGS_ACCOUNT_KEY, CLOUD_SETTINGS_SYNC_PENDING_PREFIX, createCloudSettingsSyncStore } = require('./cloud-settings-sync-store');
 const { CLOUD_BILIBILI_LOGOUT_PENDING_PREFIX, createCloudBilibiliSyncStore } = require('./cloud-bilibili-sync-store');
@@ -152,6 +153,7 @@ function createSettingsStore(db, { onAccountAvatarCommitted } = {}) {
     db.exec('BEGIN IMMEDIATE');
     try {
       for (const [key, value] of changes) writeSetting.run(key, value, now());
+      if (changedKeys.includes('accountAvatar')) rememberAccountAvatarUpload(db, values.accountAvatar);
       if (accountKey) cloudSync.acceptAccount(accountKey);
       if (cloudChanged) {
         cloudSync.capturePending({ ...previous, ...Object.fromEntries(changes) });
@@ -174,6 +176,7 @@ function createSettingsStore(db, { onAccountAvatarCommitted } = {}) {
     },
 
     getSettings,
+    listAccountAvatarUploads: () => listAccountAvatarUploads(db),
     getRoomRevision: () => roomRevision,
     getPendingCloudSettings: cloudSync.readPending,
     mergePendingCloudDraftIds(accountKey, mutationId, assigned) {

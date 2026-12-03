@@ -146,6 +146,26 @@ test('external identity requires a complete catalogue page before accepting its 
   assert.equal((await adapter.resolveExternalLyrics(metadata)).sourceTrackId, HASH);
 });
 
+test('external resolution reads a complete catalogue over 1 MiB and checks its last recording for ambiguity', async () => {
+  const rowMetadata = 'x'.repeat(3 * 1024);
+  const rows = Array.from({ length: 401 }, (_, i) => song({
+    FileHash: i.toString(16).padStart(32, '0'), SongName: 'Meter Fixture (Remix)', TagContent: rowMetadata,
+  }));
+  rows[0] = song();
+  const { fetchImpl } = upstream(lyricSearch(candidate()), download());
+  const adapter = createKugouLyricsAdapter({ fetchImpl(url, options) {
+    if (url.pathname !== '/song_search_v2') return fetchImpl(url, options);
+    const pageSize = Number(url.searchParams.get('pagesize'));
+    return Response.json({ status: 1, error_code: 0, data: { total: rows.length, lists: rows.slice(0, pageSize) } });
+  } });
+  const resolve = () => adapter.resolveExternalLyrics({ title, artists, durationMs: 181000 });
+  assert.equal(await resolve(), null);
+  rows.length = 363;
+  assert.equal((await resolve())?.sourceTrackId, HASH);
+  rows[rows.length - 1] = song({ FileHash: OTHER });
+  assert.equal(await resolve(), null);
+});
+
 test('internal and external hash reads share a positive result and retry an empty result', async () => {
   const { fetchImpl, calls } = upstream(lyricSearch(), lyricSearch(candidate()), download(), lyricSearch(candidate()));
   const adapter = createKugouLyricsAdapter({ fetchImpl });

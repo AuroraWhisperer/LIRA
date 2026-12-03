@@ -68,8 +68,9 @@ export function initUsageGuide({ showGuide } = {}) {
 
   function setTocOpen(open) {
     window.clearTimeout(tocTimer);
-    const expanded = (open || tocAtTop) && compactToc && !panel.hidden;
-    if (expanded) updateTocAvailableHeight();
+    // 页首目录随面板一起显示，其他面板上的点击只关闭临时浮出的目录。
+    const expanded = compactToc && (tocAtTop || (open && !panel.hidden));
+    if (expanded && !panel.hidden) updateTocAvailableHeight();
     if (!expanded && compactToc && tocMenu.contains(document.activeElement)) {
       tocToggle.focus({ preventScroll: true });
     }

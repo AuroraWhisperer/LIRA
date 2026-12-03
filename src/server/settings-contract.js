@@ -1,7 +1,7 @@
 'use strict';
 
 const { cleanText } = require('../shared/utils');
-const { isAccountAvatar } = require('../../public/js/shared/account-avatar.js');
+const { isAccountAvatar } = require('../shared/account-avatar');
 const { normalizeRoomInput } = require('../bilibili/room-input');
 const {
   INTERACTION_APPEARANCE_DEFAULTS,

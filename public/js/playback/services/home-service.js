@@ -53,12 +53,13 @@ export class HomeService {
     throw error;
   }
 
-  _setContent({ items, itemType, action, page = 1, nextPage }) {
+  _setContent({ items, itemType, action, page = 1, nextPage, libraryScope }) {
     this.homeItems = items;
     this.homeItemType = itemType;
     this.homeAction = action;
     this.homePage = page;
     this.nextDailyPage = nextPage;
+    this.libraryScope = libraryScope;
   }
 
   async _trackOpening(action, playlistId, ready) {
@@ -130,6 +131,7 @@ export class HomeService {
     this.homeItemType = 'track';
     this.homeAction = 'recent';
     this.homePage = 1;
+    this.libraryScope = undefined;
 
     return this.getHomeState();
   }
@@ -337,6 +339,7 @@ export class HomeService {
       itemType: this.homeItemType,
       action: this.homeAction,
       page: this.homePage,
+      ...(this.libraryScope && { libraryScope: this.libraryScope }),
     };
   }
 

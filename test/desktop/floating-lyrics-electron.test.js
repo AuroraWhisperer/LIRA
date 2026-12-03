@@ -97,6 +97,46 @@ test('one native lyric window receives the ready snapshot, bounds, and click-thr
   assert.deepEqual(await page.evaluate(() => floatingLyrics.close()), closed);
 });
 
+test('the empty hit surface moves the window and a corner scales its contents about the opposite corner', windows, async t => {
+  const { app, page } = await fixture(t);
+  const opened = app.waitForEvent('window');
+  await page.evaluate(() => floatingLyrics.open());
+  const view = await opened;
+  const native = await app.browserWindow(view);
+  await page.evaluate(() => {
+    window.scales = [];
+    floatingLyrics.onScaleChanged(value => window.scales.push(value));
+    floatingLyrics.publish('appearance', { width: 640 });
+  });
+  await view.waitForFunction(() => innerWidth === 640);
+  const bounds = () => native.evaluate(win => win.getBounds());
+  const textWidth = () => view.locator('.notice').evaluate(node => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    return range.getBoundingClientRect().width;
+  });
+  const start = await bounds();
+  const text = await textWidth();
+  await view.mouse.move(56, 32);
+  await view.mouse.down();
+  await view.mouse.move(80, 20);
+  await view.mouse.up();
+  const moved = await bounds();
+  assert.ok(Math.abs(moved.x - start.x - 24) <= 1 && Math.abs(moved.y - start.y + 12) <= 1);
+  await view.mouse.move(6, 6);
+  await view.mouse.down();
+  await view.mouse.move(134, 6 + Math.round(moved.height * .2));
+  await view.waitForFunction(() => innerWidth < 530);
+  assert.equal(await page.evaluate(() => window.scales.length), 0);
+  await view.mouse.up();
+  await page.waitForFunction(() => window.scales.length === 1);
+  const resized = await bounds();
+  assert.ok(Math.abs(resized.x + resized.width - moved.x - moved.width) <= 1);
+  assert.ok(Math.abs(resized.y + resized.height - moved.y - moved.height) <= 1);
+  assert.ok(Math.abs(await textWidth() / text - resized.width / moved.width) < .03);
+  assert.ok(Math.abs(await page.evaluate(() => window.scales[0]) - 80) <= 1);
+});
+
 test('the lyric view loads only public font resources and rejects misrouted IPC', windows, async t => {
   const { app, page } = await fixture(t);
   const opened = app.waitForEvent('window');

@@ -51,7 +51,7 @@ export function createFloatingLyricEditor(root, state) {
     alignment.value = single && appearance.alignment === 'stagger' ? 'center' : appearance.alignment;
   }
 
-  function edit(key, value) {
+  function edit(key, value, notifyWindow = true) {
     if (value === appearance[key]) return;
     const next = normalizeFloatingLyricAppearance({ ...appearance, [key]: value });
     if (next[key] === appearance[key]) return;
@@ -63,7 +63,7 @@ export function createFloatingLyricEditor(root, state) {
     } catch {
       storageError.hidden = false;
     }
-    publish('appearance', appearance);
+    if (notifyWindow) publish('appearance', appearance);
   }
 
   ensureSavedFontOption(font, appearance.fontFamily);
@@ -113,7 +113,7 @@ export function createFloatingLyricEditor(root, state) {
     if (!bridge) statusLabel.textContent = '请在桌面客户端打开';
     else if (windowError) statusLabel.textContent = windowError;
     else if (!status.open) statusLabel.textContent = '已关闭';
-    else statusLabel.textContent = status.locked ? '鼠标穿透' : '可拖动';
+    else statusLabel.textContent = status.locked ? '鼠标穿透' : '拖动空白处移动，拖动四角缩放';
   }
 
   function receiveStatus(next) {
@@ -155,6 +155,13 @@ export function createFloatingLyricEditor(root, state) {
   }
 
   const unsubscribe = bridge?.onStatus(receiveStatus);
+  const unsubscribeScale = bridge?.onScaleChanged?.(percent => {
+    edit('scalePercent', percent, false);
+    const range = root.querySelector('[data-floating-field="scalePercent"]');
+    range.value = appearance.scalePercent;
+    range.closest('.range-row').querySelector('input[type="number"]').value = range.value;
+    refreshParameterRange(range);
+  });
   if (bridge) {
     for (const kind of ['state', 'timeline']) {
       window.addEventListener(`app:lyric-${kind}`, event => publish(kind, event.detail), { signal });
@@ -174,6 +181,7 @@ export function createFloatingLyricEditor(root, state) {
     dispose() {
       events.abort();
       unsubscribe?.();
+      unsubscribeScale?.();
       releaseFont();
       for (const release of releaseRanges) release();
       disposeParameterRanges(root);

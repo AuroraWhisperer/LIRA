@@ -44,7 +44,7 @@ class KugouMusicProvider {
       await this.searchTracks('晴天', { limit: 1 });
       return {
         source: this.source, name: this.name, auth, ok: true, status: auth.loggedIn ? 'logged-in' : 'public-ok',
-        message: auth.loggedIn ? '酷狗音乐搜索可用，已读取工作区登录状态。' : '酷狗音乐公开搜索可用。',
+        message: auth.loggedIn ? '酷狗音乐公开搜索可用。个人歌单会在打开时验证当前登录信息。' : '酷狗音乐公开搜索可用。',
       };
     } catch (error) {
       return {

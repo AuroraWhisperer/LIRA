@@ -21,6 +21,7 @@ const { migrateFanRosterObservations } = require('./fan-roster-observation-migra
 const { migrateSuperChatReceipts } = require('./superchat-receipt-migration');
 const { migrateScenes, migrateComponentOutputSizes, migrateCanvasPresets, migrateSceneDeletion, migrateSceneBodyTokens } = require('./scene-migration');
 const { migrateDanmakuAppearance } = require('./danmaku-appearance-store');
+const { migrateAccountAvatarUploads } = require('./account-avatar-uploads');
 
 // ── 迁移注册表 ──
 // 数组下标 + 1 即版本号。只能往末尾追加，不能改动已发布的步骤。
@@ -154,6 +155,8 @@ function getMigrationPlan(options = {}) {
           db.exec("ALTER TABLE component_scenes ADD COLUMN published_shared_ids TEXT NOT NULL DEFAULT '[]'");
         }
       },
+      // v24：将当前自定义头像纳入本工作区的已上传头像。
+      migrateAccountAvatarUploads,
     ] },
 
     // 醒目留言库此前完全没有迁移入口，v1 建立基线以便后续加列

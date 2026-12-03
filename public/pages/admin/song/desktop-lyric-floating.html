@@ -106,18 +106,25 @@
     <details class="desktop-lyric-settings-group" open>
       <summary><strong>窗口外观</strong></summary>
       <div class="desktop-lyric-group-body">
+        <label class="desktop-lyric-control desktop-lyric-range-control" for="floatingLyricScale">
+          <span class="desktop-lyric-control-copy"><strong>整体缩放</strong></span>
+          <span class="range-row">
+            <input id="floatingLyricScale" class="parameter-range" data-floating-field="scalePercent" type="range" min="50" max="200" step="1" />
+            <span class="lira-number-field"><input aria-label="整体缩放（百分比）" type="number" min="50" max="200" step="1" /><span class="lira-number-field-unit" aria-hidden="true">%</span></span>
+          </span>
+        </label>
         <label class="desktop-lyric-control desktop-lyric-range-control" for="floatingLyricWidth" data-floating-orientation="horizontal">
-          <span class="desktop-lyric-control-copy"><strong>窗口宽度</strong></span>
+          <span class="desktop-lyric-control-copy"><strong>基准宽度</strong></span>
           <span class="range-row">
             <input id="floatingLyricWidth" class="parameter-range" data-floating-field="width" type="range" min="480" max="1600" step="1" />
-            <span class="lira-number-field"><input aria-label="窗口宽度（像素）" type="number" min="480" max="1600" step="1" /><span class="lira-number-field-unit" aria-hidden="true">px</span></span>
+            <span class="lira-number-field"><input aria-label="基准宽度（像素）" type="number" min="480" max="1600" step="1" /><span class="lira-number-field-unit" aria-hidden="true">px</span></span>
           </span>
         </label>
         <label class="desktop-lyric-control desktop-lyric-range-control" for="floatingLyricHeight" data-floating-orientation="vertical" hidden>
-          <span class="desktop-lyric-control-copy"><strong>窗口高度</strong></span>
+          <span class="desktop-lyric-control-copy"><strong>基准高度</strong></span>
           <span class="range-row">
             <input id="floatingLyricHeight" class="parameter-range" data-floating-field="height" type="range" min="320" max="1600" step="1" />
-            <span class="lira-number-field"><input aria-label="窗口高度（像素）" type="number" min="320" max="1600" step="1" /><span class="lira-number-field-unit" aria-hidden="true">px</span></span>
+            <span class="lira-number-field"><input aria-label="基准高度（像素）" type="number" min="320" max="1600" step="1" /><span class="lira-number-field-unit" aria-hidden="true">px</span></span>
           </span>
         </label>
         <label class="desktop-lyric-control desktop-lyric-range-control" for="floatingLyricOpacity">

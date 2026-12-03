@@ -18,13 +18,14 @@ const { buildAuthPayload } = require('../../src/electron/license/license-protoco
 const { RemoteLicenseError } = require('../../src/electron/license/remote-license-error');
 const { createRemoteLicenseClient } = require('../../src/electron/license/remote-license-client');
 const { createLicenseIpcFixture } = require('../helpers/license-ipc-fixture');
+const { migrateTestSongDb } = require('../helpers/song-database');
 const { workspacePort } = require('../../src/electron/account-workspace-ports');
 
 const origin = 'https://auth.example.test';
 const first = { accountName: 'alpha', streamerId: 11, deviceId: 'device-a', licenseId: 'license-a' };
 const second = { accountName: 'beta', streamerId: 12, deviceId: 'device-b', licenseId: 'license-b' };
 const owner = ({ streamerId }) => ({ origin, streamerId });
-const thumbnail = 'data:image/webp;base64,UklGRiQAAABXRUJQVlA4TBcAAAAvf8AfAAdQoiIWsf9hABLC//9KRP9T/wA=';
+const thumbnail = require('../fixtures/account-avatar-thumbnail.json');
 
 function fixture(t) {
   const scratch = path.resolve(__dirname, '../../tmp');
@@ -208,7 +209,7 @@ test('a failed registry replace repairs the saved thumbnail only while its works
       isShuttingDown: () => quitting, onError });
     const db = new DatabaseSync(':memory:');
     t.after(() => db.close());
-    db.exec('CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)');
+    migrateTestSongDb(db);
     let avatarReads = 0;
     const store = createSettingsStore(db, {
       onAccountAvatarCommitted: read => project(() => { avatarReads++; return read(); }),

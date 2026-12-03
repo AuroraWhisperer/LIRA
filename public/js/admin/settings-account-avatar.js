@@ -2,6 +2,7 @@
 
 import { ACCOUNT_AVATAR_PRESETS, DEFAULT_ACCOUNT_AVATAR, isAccountAvatar } from '../shared/account-avatar.js';
 import { api, toast } from '../shared/utils.js';
+import { requestApiData } from '../shared/json-request.js';
 import { prepareAccountAvatar } from './account-avatar-image.js';
 import { trackUnsavedItem } from '../shared/unsaved-changes.js';
 
@@ -9,22 +10,22 @@ function avatarSource(value) {
   return Object.hasOwn(ACCOUNT_AVATAR_PRESETS, value) ? `/img/account-avatars/${value}.webp` : value;
 }
 
-function createPresets(documentRef, options) {
-  for (const [key, name] of Object.entries(ACCOUNT_AVATAR_PRESETS)) {
-    const label = documentRef.createElement('label');
-    label.className = 'account-avatar-option';
-    label.title = name;
-    const radio = documentRef.createElement('input');
-    radio.type = 'radio';
-    radio.name = 'accountAvatarPreset';
-    radio.value = key;
-    radio.setAttribute('aria-label', name);
-    const image = documentRef.createElement('img');
-    image.alt = '';
-    image.src = avatarSource(key);
-    label.append(radio, image);
-    options.append(label);
-  }
+function createAvatarOption(documentRef, value, name, selected) {
+  const label = documentRef.createElement('label');
+  label.className = 'account-avatar-option';
+  label.title = name;
+  const radio = documentRef.createElement('input');
+  radio.type = 'radio';
+  radio.name = 'accountAvatarPreset';
+  radio.value = value;
+  radio.checked = value === selected;
+  radio.setAttribute('aria-label', name);
+  const image = documentRef.createElement('img');
+  image.alt = '';
+  image.loading = 'lazy';
+  image.src = avatarSource(value);
+  label.append(radio, image);
+  return label;
 }
 
 export function initSettingsAccountAvatar({ documentRef, getSettings }) {
@@ -37,6 +38,9 @@ export function initSettingsAccountAvatar({ documentRef, getSettings }) {
   const preview = get('accountAvatarPreview');
   const options = get('accountAvatarOptions');
   const presets = get('accountAvatarPresets');
+  const uploads = get('accountAvatarUploads');
+  const uploadOptions = get('accountAvatarUploadOptions');
+  const uploadsError = get('accountAvatarUploadsError');
   const upload = get('accountAvatarUpload');
   const file = get('accountAvatarFile');
   const save = get('accountAvatarSave');
@@ -47,6 +51,7 @@ export function initSettingsAccountAvatar({ documentRef, getSettings }) {
   let selection = 0;
   let decoding = false;
   let saving = false;
+  let uploadsRequest;
   trackUnsavedItem(dialog, '账号头像', () => dialog.open && (decoding || draft !== saved));
 
   function receive(settings) {
@@ -80,7 +85,7 @@ export function initSettingsAccountAvatar({ documentRef, getSettings }) {
 
   function updateControls() {
     save.disabled = saving || decoding || draft === saved;
-    presets.disabled = upload.disabled = cancel.disabled = saving;
+    presets.disabled = uploads.disabled = upload.disabled = cancel.disabled = saving;
   }
 
   function select(value) {
@@ -88,18 +93,39 @@ export function initSettingsAccountAvatar({ documentRef, getSettings }) {
     decoding = false;
     draft = value;
     preview.src = avatarSource(draft);
-    for (const radio of options.querySelectorAll('input')) radio.checked = radio.value === draft;
+    for (const radio of dialog.querySelectorAll('input[type="radio"]')) radio.checked = radio.value === draft;
     feedback();
     updateControls();
   }
 
-  trigger.addEventListener('click', () => {
-    if (!options.childElementCount) createPresets(documentRef, options);
+  trigger.addEventListener('click', async () => {
+    if (!options.childElementCount) {
+      for (const [value, name] of Object.entries(ACCOUNT_AVATAR_PRESETS)) {
+        options.append(createAvatarOption(documentRef, value, name));
+      }
+    }
+    uploadsRequest?.abort();
+    uploadsRequest = new AbortController();
+    const { signal } = uploadsRequest;
+    uploads.hidden = uploadsError.hidden = true;
+    uploadOptions.replaceChildren();
     select(saved);
     dialog.showModal();
     (options.querySelector(':checked') || upload).focus();
+    const openedSelection = selection;
+    try {
+      const data = await requestApiData('/api/settings/account-avatar-uploads', { signal, errorMessage: '读取已上传头像失败' });
+      if (signal.aborted || !dialog.open) return;
+      for (const { id, thumbnail } of data.uploads) {
+        uploadOptions.append(createAvatarOption(documentRef, thumbnail, `已上传头像 ${id}`, draft));
+      }
+      uploads.hidden = !uploadOptions.childElementCount;
+      if (selection === openedSelection && documentRef.activeElement === upload) uploadOptions.querySelector(':checked')?.focus();
+    } catch {
+      if (!signal.aborted && dialog.open) uploads.hidden = uploadsError.hidden = false;
+    }
   });
-  options.addEventListener('click', event => {
+  dialog.addEventListener('click', event => {
     if (event.target.type === 'radio') select(event.target.value);
   });
   upload.addEventListener('click', () => file.click());
@@ -115,7 +141,7 @@ export function initSettingsAccountAvatar({ documentRef, getSettings }) {
       const thumbnail = await prepareAccountAvatar(source);
       if (job !== selection || !dialog.open) return;
       select(thumbnail);
-      feedback('图片已裁剪，可以保存。');
+      feedback(thumbnail === saved ? '这张图片已是当前头像。' : '保存后可从「已上传头像」选回这张图。');
     } catch (error) {
       if (job !== selection || !dialog.open) return;
       decoding = false;
@@ -127,6 +153,7 @@ export function initSettingsAccountAvatar({ documentRef, getSettings }) {
   dialog.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
   dialog.addEventListener('close', () => {
     if (dialog.open) return;
+    uploadsRequest?.abort();
     selection++;
     draft = saved;
     preview.removeAttribute('src');

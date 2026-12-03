@@ -78,6 +78,11 @@ test('the saved avatar belongs to one local settings store and stays out of clou
   const { projectOverlayState } = require('../../src/server/overlay-projection');
   const first = fixture(t);
   const second = fixture(t);
+  const { migrateTestSongDb } = require('../helpers/song-database');
+  const thumbnail = require('../fixtures/account-avatar-thumbnail.json');
+  migrateTestSongDb(first.db);
+  migrateTestSongDb(second.db);
+  first.store.setSetting('accountAvatar', thumbnail);
   const configure = t.mock.method(first.context.bilibili, 'configure');
   const broadcast = t.mock.method(first.context, 'broadcastSnapshot');
   const compact = new URLSearchParams('return=minimal');
@@ -90,7 +95,13 @@ test('the saved avatar belongs to one local settings store and stays out of clou
   }
   const reopened = createSettingsStore(first.db).getSettings();
   assert.equal(reopened.accountAvatar, 'otter');
-  assert.equal(second.store.getSettings().accountAvatar, 'fox');
+  assert.deepEqual(first.store.listAccountAvatarUploads().map(upload => upload.thumbnail), [thumbnail]);
+  assert.ok(!JSON.stringify(reopened).includes(thumbnail), 'past uploads stay outside the settings snapshot');
+  assert.deepEqual(second.store.listAccountAvatarUploads(), []);
+  second.db.exec(`CREATE TRIGGER reject_upload BEFORE INSERT ON account_avatar_uploads
+    BEGIN SELECT RAISE(ABORT, 'synthetic collection failure'); END`);
+  await assert.rejects(second.post({ accountAvatar: thumbnail }), /synthetic collection failure/);
+  assert.equal(createSettingsStore(second.db).getSettings().accountAvatar, 'fox');
   assert.deepEqual(first.dirtyScopes, []);
   assert.equal(Object.hasOwn(serializeCloudSettings(reopened), 'accountAvatar'), false);
   assert.equal(Object.hasOwn(projectOverlayState('queue', { settings: reopened }).settings, 'accountAvatar'), false);

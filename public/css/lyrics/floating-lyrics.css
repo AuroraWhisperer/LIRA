@@ -12,15 +12,62 @@ html, body {
 body {
   font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
   user-select: none;
-  -webkit-app-region: drag;
+}
+
+.edit-frame {
+  --frame-line: #f3c39e;
+  position: absolute;
+  inset: 0;
+  /* Nonzero alpha lets Windows hit-test the blank part of a layered window. */
+  background: #2c211e02;
+  cursor: grab;
+}
+
+body[data-locked="true"] .edit-frame,
+.sheet[hidden] + .edit-frame { display: none; }
+
+.edit-frame:is(:hover, :active) { background: rgb(45 46 49 / 48%); }
+.edit-frame:active { cursor: grabbing; }
+.edit-frame:is(:hover, :active)::before {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border: 1px solid var(--frame-line);
+}
+
+.edit-grip {
+  position: absolute;
+  width: min(20px, 50%);
+  height: min(20px, 50%);
+  padding: 1px;
+  display: grid;
+  cursor: nwse-resize;
+}
+.edit-grip[data-corner$="w"] { left: 0; justify-items: start; }
+.edit-grip[data-corner$="e"] { right: 0; justify-items: end; }
+.edit-grip[data-corner^="n"] { top: 0; align-items: start; }
+.edit-grip[data-corner^="s"] { bottom: 0; align-items: end; }
+.edit-grip:is([data-corner="ne"], [data-corner="sw"]) { cursor: nesw-resize; }
+.edit-frame:is(:hover, :active) .edit-grip::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border: 1px solid var(--frame-line);
+  background: #fff5e9;
 }
 
 .sheet {
+  --inline-padding: clamp(24px, calc(var(--base-length) * .05), 48px);
+  --block-padding: clamp(6px, 10%, 16px);
   position: absolute;
-  inset: 5px clamp(12px, 2.4vw, 32px);
+  z-index: 1;
+  inset: var(--block-padding) var(--inline-padding);
+  pointer-events: none;
+  zoom: calc(100vw / var(--base-length));
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: repeat(2, minmax(0, 1fr));
+  row-gap: 4px;
   opacity: var(--opacity);
   font-family: var(--family);
   font-weight: var(--weight);
@@ -28,7 +75,8 @@ body {
 
 body[data-orientation="vertical"] .sheet {
   writing-mode: vertical-rl;
-  inset: clamp(12px, 2.4vh, 32px) 5px;
+  inset: var(--inline-padding) var(--block-padding);
+  zoom: calc(100vh / var(--base-length));
 }
 
 .lane {

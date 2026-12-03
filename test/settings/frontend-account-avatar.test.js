@@ -1,50 +1,56 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const path = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
 const test = require('node:test');
 const { useSharedBrowser } = require('../helpers/shared-browser');
 const { startComponentPreviewServer } = require('../helpers/component-preview-server');
 const { readAdminFragmentHtml } = require('../helpers/admin-html');
-const { DEFAULT_SETTINGS } = require('../../src/storage/settings-store');
+const { createSettingsStore, DEFAULT_SETTINGS } = require('../../src/storage/settings-store');
+const { migrateTestSongDb } = require('../helpers/song-database');
 
 const openBrowserSession = useSharedBrowser();
 
 async function openPicker(t) {
   let authorized = true;
-  const settings = { accountAvatar: DEFAULT_SETTINGS.accountAvatar };
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  migrateTestSongDb(db);
+  const store = createSettingsStore(db);
   const server = await startComponentPreviewServer({
     parentHtml: `<link rel="stylesheet" href="/css/admin/toolbox/settings.css">
       ${readAdminFragmentHtml('pages/admin/toolbox/settings.html')}`,
     isLicenseAuthorized: () => authorized,
-    getState: () => ({ settings }),
-    settings: { defaults: DEFAULT_SETTINGS, get: () => settings,
-      setMany(patch) { Object.assign(settings, patch); return Object.keys(patch); } },
+    getState: () => ({ settings: store.getSettings() }),
+    settings: { defaults: DEFAULT_SETTINGS, get: store.getSettings, setMany: store.setSettings,
+      listAccountAvatarUploads: store.listAccountAvatarUploads },
   });
   t.after(() => server.close());
   const session = openBrowserSession();
   t.after(() => session.close());
   const page = await session.newPage();
+  await page.setExtraHTTPHeaders({ Authorization: `Bearer ${server.token}` });
   page.setDefaultTimeout(5000);
   const url = `${server.origin}/preview-test-host`;
   assert.equal((await fetch(url)).status, 200);
   async function open() {
     await page.goto(url);
-    await page.evaluate(async token => {
+    await page.evaluate(async () => {
       const { initLicenseAccountDevice } = await import('/js/admin/settings-license.js');
-      const response = await fetch('/api/state', { headers: { Authorization: `Bearer ${token}` } });
+      const response = await fetch('/api/state');
       const { data } = await response.json();
-      window.__API_TOKEN__ = token;
       document.getElementById('otherSettingsFeature').hidden = document.getElementById('settingsAccountPanel').hidden = false;
       await initLicenseAccountDevice({ documentRef: document, getSettings: () => data.settings,
         licenseBridge: { getProfile: async () => ({ streamer: { accountName: 'Fixture' } }) } });
-    }, server.token);
+    });
   }
   await open();
-  return { page, open, settings, authorize(value) { authorized = value; } };
+  return { page, open, store, authorize(value) { authorized = value; } };
 }
 
 test('avatar previews can be discarded, a failed save preserves the draft, and a saved center crop reopens', async t => {
-  const { page, open, settings, authorize } = await openPicker(t);
+  const { page, open, store, authorize } = await openPicker(t);
   const trigger = page.getByRole('button', { name: '更换账号头像', exact: true });
   const card = page.locator('#licenseAccountAvatarImage');
   const dialog = page.locator('#accountAvatarDialog');
@@ -61,7 +67,7 @@ test('avatar previews can be discarded, a failed save preserves the draft, and a
   await otter.check();
   await save.click();
   await dialog.waitFor({ state: 'hidden' });
-  assert.equal(settings.accountAvatar, 'otter');
+  assert.equal(store.getSettings().accountAvatar, 'otter');
 
   const png = await page.evaluate(() => {
     const canvas = document.createElement('canvas');
@@ -98,6 +104,48 @@ test('avatar previews can be discarded, a failed save preserves the draft, and a
   await dialog.waitFor({ state: 'hidden' });
   await open();
   assert.equal(await card.getAttribute('src'), thumbnail);
+});
+
+test('saved uploads can be chosen again after another upload, a preset and a reload', async t => {
+  const { page, open } = await openPicker(t);
+  const trigger = page.locator('#licenseAccountAvatar');
+  const dialog = page.locator('#accountAvatarDialog');
+  const library = dialog.getByRole('group', { name: '已上传头像' });
+  const save = dialog.locator('#accountAvatarSave');
+  async function chooseFile(name) {
+    await dialog.locator('input[type=file]').setInputFiles(path.resolve(__dirname, '../../public/img/account-avatars', name));
+    await dialog.locator('#accountAvatarSave:enabled').waitFor();
+    return dialog.locator('#accountAvatarPreview').getAttribute('src');
+  }
+  async function saveAndReopen() {
+    await save.click();
+    await dialog.waitFor({ state: 'hidden' });
+    await trigger.click();
+  }
+  await trigger.click();
+  const first = await chooseFile('fox.webp');
+  await saveAndReopen();
+  const second = await chooseFile('cat.webp');
+  await dialog.getByRole('button', { name: '取消' }).click();
+  await trigger.click();
+  await library.waitFor();
+  assert.equal(await library.getByRole('radio').count(), 1, 'cancelling leaves the upload out of the collection');
+  await chooseFile('cat.webp');
+  await saveAndReopen();
+  await dialog.getByRole('radio', { name: '水獭' }).check();
+  await save.click();
+  await dialog.waitFor({ state: 'hidden' });
+  await open();
+  await trigger.click();
+  await library.waitFor();
+  const options = library.getByRole('radio');
+  assert.deepEqual(await options.evaluateAll(inputs => inputs.map(input => input.value)), [second, first]);
+  await options.last().check();
+  await saveAndReopen();
+  await library.waitFor();
+  assert.equal(await options.count(), 2, 'reusing an upload does not duplicate it');
+  assert.equal(await page.locator('#licenseAccountAvatarImage').getAttribute('src'), first);
+  assert.equal(await options.last().isChecked(), true);
 });
 
 test('avatar input limits apply before bitmap decode and mislabeled files cannot enter the preview', async t => {

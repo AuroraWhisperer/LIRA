@@ -6,7 +6,7 @@ export const FLOATING_LYRIC_DEFAULTS = Object.freeze({
   layout: 'double',
   alignment: 'stagger',
   fontFamily: 'system',
-  fontSize: 48,
+  fontSize: 34,
   fontWeight: '700',
   sungColor: '#ffd17a',
   unsungColor: '#f7f7f2',
@@ -18,8 +18,9 @@ export const FLOATING_LYRIC_DEFAULTS = Object.freeze({
   showTranslation: true,
   hideOnPause: false,
   alwaysOnTop: true,
-  width: 960,
-  height: 640,
+  scalePercent: 100,
+  width: 680,
+  height: 440,
 });
 
 export function normalizeFloatingLyricAppearance(input) {
@@ -56,6 +57,7 @@ export function normalizeFloatingLyricAppearance(input) {
     showTranslation: flag('showTranslation'),
     hideOnPause: flag('hideOnPause'),
     alwaysOnTop: flag('alwaysOnTop'),
+    scalePercent: Math.round(number('scalePercent', 50, 200)),
     width: Math.round(number('width', 480, 1600)),
     height: Math.round(number('height', 320, 1600)),
   };

@@ -104,8 +104,8 @@ test('nested steps produce one search result and open their containing details',
   assert.equal(await page.evaluate(() => window.guideSearchTarget.textContent), 'nested-match');
 });
 
-test('functional page guide links open the guide and reveal folded destinations', async t => {
-  const fragments = ['dynamic-lottery', 'danmaku', 'games', 'usage-guide']
+async function openGuideNavigation(t, featurePages) {
+  const fragments = [...featurePages, 'usage-guide']
     .map(name => readAdminFragmentHtml(`pages/admin/toolbox/${name}.html`)).join('\n');
   const fixture = await startComponentPreviewServer({ parentHtml: `<!doctype html><html><head>
     <link rel="stylesheet" href="/css/styles-base.css"><link rel="stylesheet" href="/css/styles-admin.css">
@@ -133,6 +133,27 @@ test('functional page guide links open the guide and reveal folded destinations'
   assert.equal((await fetch(url)).status, 200);
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await page.waitForFunction(() => window.guideReady);
+  return { page, errors };
+}
+
+test('reopening the guide at the top keeps the directory links visible', async t => {
+  const { page } = await openGuideNavigation(t, ['dynamic-lottery']);
+  const showGuide = () => page.evaluate(() => window.showPanel('otherUsageGuideFeature'));
+  const chapterLink = page.locator('.usage-guide-toc-group > a').first();
+  await showGuide();
+  await page.locator('.usage-guide-panel').evaluate(scroller => { scroller.scrollTop = 400; });
+  await chapterLink.waitFor({ state: 'hidden' });
+  await page.locator('.usage-guide-back-to-top').click();
+  await chapterLink.waitFor({ state: 'visible' });
+
+  await page.evaluate(() => window.showPanel('otherDynamicLotteryFeature'));
+  await page.locator('.other-feature-sidebar').click();
+  await showGuide();
+  await chapterLink.waitFor({ state: 'visible' });
+});
+
+test('functional page guide links open the guide and reveal folded destinations', async t => {
+  const { page, errors } = await openGuideNavigation(t, ['dynamic-lottery', 'danmaku', 'games']);
   const landings = [];
   async function checkLanding(hash) {
     await page.waitForFunction(hash => {

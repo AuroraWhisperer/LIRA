@@ -377,6 +377,11 @@
       <legend>预设头像</legend>
       <div id="accountAvatarOptions" class="account-avatar-options"></div>
     </fieldset>
+    <fieldset id="accountAvatarUploads" hidden>
+      <legend>已上传头像</legend>
+      <div id="accountAvatarUploadOptions" class="account-avatar-options account-avatar-options--uploads"></div>
+      <p id="accountAvatarUploadsError" class="account-avatar-status" role="status" data-error hidden>暂时无法读取已上传头像，请重新打开窗口再试。</p>
+    </fieldset>
     <div class="account-avatar-upload">
       <button id="accountAvatarUpload" type="button" class="secondary client-settings-action client-settings-action--compact" aria-describedby="accountAvatarFileHint">选择本机图片</button>
       <input id="accountAvatarFile" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" hidden>

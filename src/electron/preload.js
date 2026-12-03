@@ -101,6 +101,7 @@ contextBridge.exposeInMainWorld('floatingLyrics', {
   getStatus: () => floatingLyricsControl('get-status'),
   publish: (kind, value) => ipcRenderer.send('floating-lyrics:publish', kind, value),
   onStatus: subscribe('floating-lyrics:status'),
+  onScaleChanged: subscribe('floating-lyrics:scale-changed'),
 });
 
 contextBridge.exposeInMainWorld('songAssistantDesktop', {

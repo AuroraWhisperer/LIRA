@@ -74,6 +74,8 @@ data/
 
 桌面端在工作区获得授权或头像提交成功后，将这个头像同步到本机账号列表中相同服务器源、相同 `streamerId` 的活动记录。登录页通过受限的 `license:list-accounts` 读取记住的用户名和头像。旧记录在该账号下次获授权前使用默认狐狸。忘记账号时一起移除列表里的缩略图，工作区的头像仍可在重新登录后使用。[桌面账号记录](../../../src/electron/license/desktop-accounts.js) · [登录页 IPC](../desktop/preload.md)
 
+同一工作区的 `account_avatar_uploads` 保存已确认使用的自定义缩略图。保存当前头像与收藏共用一次事务，相同缩略图只留一份。切换到其他图片或预设后，收藏仍可通过头像选择器的管理接口读取。v24 升级会收录旧设置中仍在使用的有效自定义头像。[上传头像存储](../../../src/storage/account-avatar-uploads.js)
+
 如果 SQLite 已提交头像，但账号列表文件原子替换失败，桌面进程会在内存中保留已核实的头像。再次保存同一头像会重试。查询名单或正常关闭应用时，桌面端会核对原工作区的当前授权和活动记录，再用该值补写。退出账号或切换账号时，补写并入账号变更的同一次原子替换。若进程在补写前中断，下次授权该工作区时从 SQLite 重新同步。
 
 ### 本机通知偏好
@@ -165,13 +167,14 @@ data/
 
 业务表见下表，各库另有一张 `schema_version`。文件常量 `DB_FILE_NAMES`、原五库 DDL 与抽奖库 DDL 分别位于 [database.js](../../../src/storage/database.js)、[schema.js](../../../src/storage/schema.js) 和 [dynamic-lottery-schema.js](../../../src/storage/dynamic-lottery-schema.js)。
 
-### 3.1 `song-request-data.db`（点歌库，27 表）
+### 3.1 `song-request-data.db`（点歌库，28 表）
 
-包含下方 20 张表与下文“粉丝档案”专列的 7 张表（含 v14 名单模板表）。
+包含下方 21 张表与下文“粉丝档案”专列的 7 张表（含 v14 名单模板表）。
 
 | 表 | 用途 | 关键列/索引 |
 | --- | --- | --- |
 | `settings` | 全部设置键值（`key`/`value`/`updated_at`），见 §7 | `key` PK |
+| `account_avatar_uploads` | 当前账号在本机保存过的头像缩略图 | `id` PK、`thumbnail` UNIQUE |
 | `ai_configuration` | AI 配置、凭据及角色包（与 `settings` 隔离） | `key` PK、`is_secret` 标记；`personaPacks`、`personaId`、`providerPersonaIds`、`systemPrompt` 等，详见 [ai.md](ai.md) §7 |
 | `ai_request_logs` | AI 请求审计日志 | `uid`/`user_name`/`category`/`status`/`latency_ms`/`input_tokens`/`output_tokens`/`tool_calls`/`error_code`；`idx created_at` |
 | `ai_api_usage` | 第三方 API 月度配额计数 | `PK(category, month_key)`、`request_count`（回收生命周期见 §5） |
@@ -324,7 +327,7 @@ v2 的 [superchat-receipt-migration.js](../../../src/storage/superchat-receipt-m
 
 | 库 | key | 版本 | 步骤内容 |
 | --- | --- | --- | --- |
-| `songDb` | `song_db` | v1–v23 | v1 列补全（`tags`/`language`/`source_platform`/`original_group`、`pinned_at`、`requester_*`）；v2 `seedThemePresets`；v3 清理重复 `(name, artist)` 后建唯一索引；v4 补 `songs.request_price`；v5 补 `songs.song_clip`；v6 建六张粉丝档案表及 `requests` 稳定标识/归属列；v7 建 `idx_requests_queue_id`；v8 建 `component_scenes`；v9 建 `component_output_sizes`；v10 建 `component_canvas`；v11 加 `is_preset` 且 `active_scene_id` 可空；v12 建账号隔离 `song_cooldowns`；v13 汇总粉丝歌曲与恢复点、加 `requests.fan_recorded` 与 `random_request_history` 并清旧终态队列/流水；v14 建 `fan_roster_templates` 无损去重自动名单；v15 建粉丝记录/提醒 `profile_id` 索引；v16 加 `queue.is_live` 及单 LIVE 部分唯一索引；v17 建 `danmaku_appearances`；v18 修正 F–L 拼音界标重算 `name_pinyin`/`name_initial`（不触发云同步）；v19 建 `song_request_daily_counts`。v20 为点歌汇总和两张 AI 过期表添加清理索引。v21 为 `component_scenes.published_json` 和 `danmaku_appearances.config_json` 增加行级 `body_token`。SQLite 触发器在插入、重插和正文改写时更新标识，迁移给已有行补齐标识。v22 校正旧 H 拼音界标下被分入 G 的歌曲，保留业务字段与修改时间。v23 为 `component_scenes` 增加 `published_shared_ids`，与发布快照在同一事务写入。旧记录初值为 `[]`，下次发布时记录共享图层 ID |
+| `songDb` | `song_db` | v1–v24 | v1 列补全（`tags`/`language`/`source_platform`/`original_group`、`pinned_at`、`requester_*`）；v2 `seedThemePresets`；v3 清理重复 `(name, artist)` 后建唯一索引；v4 补 `songs.request_price`；v5 补 `songs.song_clip`；v6 建六张粉丝档案表及 `requests` 稳定标识/归属列；v7 建 `idx_requests_queue_id`；v8 建 `component_scenes`；v9 建 `component_output_sizes`；v10 建 `component_canvas`；v11 加 `is_preset` 且 `active_scene_id` 可空；v12 建账号隔离 `song_cooldowns`；v13 汇总粉丝歌曲与恢复点、加 `requests.fan_recorded` 与 `random_request_history` 并清旧终态队列/流水；v14 建 `fan_roster_templates` 无损去重自动名单；v15 建粉丝记录/提醒 `profile_id` 索引；v16 加 `queue.is_live` 及单 LIVE 部分唯一索引；v17 建 `danmaku_appearances`；v18 修正 F–L 拼音界标重算 `name_pinyin`/`name_initial`（不触发云同步）；v19 建 `song_request_daily_counts`。v20 为点歌汇总和两张 AI 过期表添加清理索引。v21 为 `component_scenes.published_json` 和 `danmaku_appearances.config_json` 增加行级 `body_token`。SQLite 触发器在插入、重插和正文改写时更新标识，迁移给已有行补齐标识。v22 校正旧 H 拼音界标下被分入 G 的歌曲，保留业务字段与修改时间。v23 为 `component_scenes` 增加 `published_shared_ids`，与发布快照在同一事务写入。旧记录初值为 `[]`，下次发布时记录共享图层 ID。v24 建立本机上传头像表，并收录当前自定义头像 |
 | `superChatDb` | `super_chat_db` | v1–v3 | v1 基线；v2 建最小防重 ID 表 `super_chat_receipts`，转换旧 `deleted` 行并覆盖后续删除路径。v3 给有效记录的 `platform_id` 添加查重索引 |
 | `giftDb` | `gift_db` | v1–v26 | v1 `ensureGiftColumns`；v2 `platform_id` 索引；v3 `collapseDuplicateGiftIdentities` + 唯一索引 `(platform_id, uid)`；v4 **检测账本升级**（`ensureGiftDetectionColumns`）；v5 插加班机单例行（`id=1`）；v6 扩加班机时长上限；v7 放开 `display` 规则模式；v8 增来源分区、同步状态与远程约束索引；v9 补可空 `gift_events.blind_box_id`；v10 **礼物身份升级**（[ADR-0014](../../architecture/adr/0014-gift-identity-bound-overtime.md)：`gift_events` 增可空 `gift_variant_id`/`blind_box_variant_id`，`overtime_gift_rules` 增 `gift_identity_key`/`gift_identity_json` 并将主键升级为 `(gift_id, gift_identity_key)`，旧无身份规则保留等待重选，`settlements` 不迁移不回放，图片索引升级 schema 2 按 `variantId` 回退）；v11 补可空 `avatar_url`/`guard_level`（0–3）；v12 建 `source_recent` 与 `source_time_asc` 索引；v13 建 `gift_wishes`/`gift_wish_sessions`；v14–v16 补许愿样式、文字模板、图片位置/格式与颜色；v17 建礼物保留快照/日汇总/去重键/本机归档/冲刺结转（见 §9）；v18 建保留快照双状态时间索引；v19 补许愿 `text_runs`；v20 建 `gift_wish_contributions`；v21 补本机盲盒归档可空 `occurred_at` 及索引；v22 建立一年礼物保留分层并执行一次性旧投影重置（见 §9）；v23 建 `heart_box_collection_adjustments`；v24 建远端最近记录 `idx_gift_events_remote_recent` 表达式部分索引（仅加索引，不改写数据）。v25 为当前轮次的终态加班礼物及仍含原始 JSON 的记录添加部分索引。v26 在迁移事务中重建 `idx_gift_events_source_recent` 和 `idx_gift_events_remote_recent`，按 UTC 毫秒排序 |
 | `musicDb` | `music_db` | v1 | 基线 |
