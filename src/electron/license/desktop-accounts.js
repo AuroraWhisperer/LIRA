@@ -12,6 +12,8 @@ const { createReceiptProtection } = require('./desktop-receipt-protection');
 const { displayAccountAvatar } = require('./account-avatar-projection');
 const { DEFAULT_ACCOUNT_AVATAR, isAccountAvatar } = require('../../../public/js/shared/account-avatar.js');
 
+const PASSWORD_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+
 function createDesktopAccountRegistry({ deviceDataDir, safeStorage, baseUrl, receiptProtection } = {}) {
   const origin = normalizeRemoteRootOrigin(resolveConfiguredBaseUrl(baseUrl));
   if (!origin || !deviceDataDir) throw Error('ACCOUNT_REGISTRY_CONFIG_INVALID');
@@ -43,9 +45,22 @@ function createDesktopAccountRegistry({ deviceDataDir, safeStorage, baseUrl, rec
     return data;
   }
 
+  function passwordExpired(entry) {
+    return entry.savedPassword && !(entry.savedPassword.expiresAt > Date.now());
+  }
+
   function write(data) {
+    for (const entry of data.accounts) {
+      if (passwordExpired(entry)) delete entry.savedPassword;
+    }
     fs.mkdirSync(directory, { recursive: true });
     writeAtomicFile(filename, JSON.stringify(data));
+  }
+
+  function readForPicker() {
+    const data = read();
+    if (data.accounts.some(passwordExpired)) write(data);
+    return data;
   }
 
   function readStartup() {
@@ -94,6 +109,41 @@ function createDesktopAccountRegistry({ deviceDataDir, safeStorage, baseUrl, rec
 
   function byName(data, name) {
     return data.accounts.find(entry => entry.origin === origin && entry.listed && entry.identity.accountName === name);
+  }
+
+  function openSavedPassword(entry) {
+    const saved = entry?.savedPassword;
+    if (!saved || saved.expiresAt <= Date.now()) return null;
+    try {
+      const value = JSON.parse(open(saved.sealed));
+      if (value?.origin !== origin || value.streamerId !== entry.identity.streamerId ||
+        value.accountName !== entry.identity.accountName || value.expiresAt !== saved.expiresAt ||
+        typeof value.password !== 'string' || !value.password) return null;
+      return { password: value.password, expiresAt: value.expiresAt };
+    } catch {
+      return null;
+    }
+  }
+
+  function updateSavedPassword(entry, password) {
+    if (password === undefined || (password && openSavedPassword(entry)?.password === password)) return;
+    delete entry.savedPassword;
+    if (!password || !canProtect()) return;
+    const { streamerId, accountName } = entry.identity;
+    const expiresAt = Date.now() + PASSWORD_RETENTION_MS;
+    try {
+      entry.savedPassword = { expiresAt, sealed: seal(JSON.stringify({ origin, streamerId, accountName, expiresAt, password })) };
+    } catch {
+      process.emitWarning('Could not save the account password.', { code: 'LIRA_PASSWORD_STORAGE_UNAVAILABLE' });
+    }
+  }
+
+  function clearRejectedPassword(name, password) {
+    const data = read();
+    const entry = byName(data, name);
+    if (openSavedPassword(entry)?.password !== password) return;
+    delete entry.savedPassword;
+    write(data);
   }
 
   function pendingLegacyIdentity(data = read()) {
@@ -150,13 +200,14 @@ function createDesktopAccountRegistry({ deviceDataDir, safeStorage, baseUrl, rec
   }
 
   function list() {
-    const data = read();
+    const data = readForPicker();
     flushPendingAvatar(data);
     const accounts = data.accounts.filter(entry => entry.origin === origin && entry.listed).map(entry => ({
       accountName: entry.identity.accountName,
       accountAvatar: displayAccountAvatar(entry.accountAvatar),
       current: entry.identity.streamerId === activeEntry(data)?.identity.streamerId,
       remembered: Boolean(entry.remembered?.expiresAt > Date.now() && open(entry.remembered.secret)),
+      ...(entry.savedPassword && canProtect() && { passwordSaved: true }),
     }));
     const pending = pendingLegacyIdentity(data);
     if (pending && !data.pendingLegacy.hidden && !byName(data, pending.accountName)) {
@@ -207,7 +258,7 @@ function createDesktopAccountRegistry({ deviceDataDir, safeStorage, baseUrl, rec
     return secret ? { identity: entry.identity, grantId: entry.remembered.grantId, secret, expiresAt: entry.remembered.expiresAt } : null;
   }
 
-  function commit(identity, result, { privateKeyPem, keyAccountName, legacy, remembered, replaceRemembered } = {}) {
+  function commit(identity, result, { privateKeyPem, keyAccountName, legacy, remembered, replaceRemembered, passwordToSave } = {}) {
     const data = read();
     mergePendingAvatar(data);
     clearStaged(data, identity.accountName);
@@ -219,6 +270,7 @@ function createDesktopAccountRegistry({ deviceDataDir, safeStorage, baseUrl, rec
     if (sameName && sameName !== entry) {
       sameName.listed = false;
       delete sameName.accountAvatar;
+      delete sameName.savedPassword;
       retireRemembered(data, sameName);
     }
     if (entry) data.accounts.splice(data.accounts.indexOf(entry), 1);
@@ -242,7 +294,9 @@ function createDesktopAccountRegistry({ deviceDataDir, safeStorage, baseUrl, rec
     } else if (result.rememberedGrant?.revokeReceipt) {
       queue(data, sealReceipt(result.rememberedGrant.revokeReceipt));
     }
+    if (entry.identity?.accountName !== identity.accountName) delete entry.savedPassword;
     entry.identity = pickSafeFields(identity);
+    updateSavedPassword(entry, passwordToSave);
     entry.listed = true;
     data.accounts.unshift(entry);
     data.active = { origin, streamerId: identity.streamerId };
@@ -340,7 +394,8 @@ function createDesktopAccountRegistry({ deviceDataDir, safeStorage, baseUrl, rec
 
   return {
     origin, readStartup, canProtect, prepareReceipts, list, projectActiveAvatar, flushPendingAvatar,
-    commit, getRemembered, signOut, forget, clearRemembered,
+    commit, getRemembered, signOut, forget, clearRemembered, clearRejectedPassword,
+    getSavedPassword: name => openSavedPassword(byName(readForPicker(), name)),
     revocations, acknowledge, discardIssued, recordRenewal, sawAccountLogin, noteAccountLogin, stageSoftware, stagedSoftware,
     preserveVerifiedLegacy,
     keyAccountName: name => byName(read(), name)?.keyAccountName || name,

@@ -59,6 +59,7 @@ test('quality options survive background updates and still reflect a successful 
     stopPropagation() {}, target: closestTarget({ playbackQuality: 'lossless' }, 'data-playback-quality'),
   });
   assert.equal(app.savedState().qualityPreferences.qq, 'lossless');
+  assert.equal(app.element('playbackQqQuality').value, 'lossless');
   assert.deepEqual(app.errors(), []);
 });
 
@@ -87,9 +88,15 @@ for (const [source, failure] of [['netease', 'fallback'], ['netease', 'lower fal
     let loads = 0;
     audio.load = () => { loads++; audio.currentTime = 0; };
 
-    await app.emit('playbackQualityPanel', 'click', {
-      stopPropagation() {}, target: closestTarget({ playbackQuality: requestedQuality }, 'data-playback-quality'),
-    });
+    const setting = source === 'qq' ? 'playbackQqQuality' : 'playbackNeteaseQuality';
+    if (failure === 'lower fallback') {
+      app.element(setting).value = requestedQuality;
+      await app.emit(setting, 'change');
+    } else {
+      await app.emit('playbackQualityPanel', 'click', {
+        stopPropagation() {}, target: closestTarget({ playbackQuality: requestedQuality }, 'data-playback-quality'),
+      });
+    }
     await app.emit('music-player', 'loadedmetadata');
     await app.emitWindow('pagehide');
 
@@ -100,6 +107,7 @@ for (const [source, failure] of [['netease', 'fallback'], ['netease', 'lower fal
     assert.equal(app.audioPlayCalls(), 1);
     assert.equal(app.resolveStreamRequestCount(), 2);
     assert.equal(app.ipcSavedState().qualityPreferences[source], previousQuality);
+    assert.equal(app.element(setting).value, previousQuality);
   });
 }
 
@@ -193,22 +201,74 @@ for (const [action, scenario] of [
   });
 }
 
-test('WeSing stops online audio and refuses both import entry points', async () => {
-  let queueReads = 0;
-  const app = await createPlaybackApp({ current: track('song', '歌曲'), selectedSource: 'netease', mode: 'sequence', volume: 0.75 }, {
+test('both import entries can prepare the internal queue in WeSing using the restored platform preference', async () => {
+  const searched = [];
+  let request = 0;
+  const options = {
     sourceTabs: ['qq', 'netease', 'wesing'],
-    songQueue: () => { queueReads++; return { current: null, waiting: [] }; },
-  });
+    songQueue: () => ({ current: { id: ++request, song_name: '点歌' }, waiting: [] }),
+    searchTracks: ({ platform }) => { searched.push(platform); return [track('match', '点歌')]; },
+  };
+  const app = await createPlaybackApp({ current: track('song', '歌曲'), selectedSource: 'netease', mode: 'sequence', volume: 0.75 }, options);
   await app.init();
   await flushAsyncWork();
   await app.emit('playbackPlayPause', 'click');
   await app.emit('source-tab-wesing', 'click');
-  assert.equal(app.savedState().selectedSource, 'wesing');
-  assert.equal(app.element('music-player').paused, true);
+  assert.equal(app.element('songQueueImportPlayback').disabled, false);
   await app.emit('songQueueImportPlayback', 'click');
+  assert.deepEqual(searched, ['netease'], 'auto uses the last online tab even with a suspended QQ track');
+  assert.equal(app.element('playbackQueueBtn').disabled, false);
+  await app.emit('playbackQueueBtn', 'click');
+  assert.equal(app.element('playbackImportSongQueue').disabled, false);
+  app.element('playbackImportPlatform').value = 'kugou';
+  await app.emit('playbackImportPlatform', 'change');
   await app.emit('playbackImportSongQueue', 'click');
-  assert.equal(queueReads, 0, 'WeSing refuses both import entry points');
-  assert.equal(app.savedState().selectedSource, 'wesing');
+  assert.deepEqual(searched, ['netease', 'kugou']);
+  assert.equal(app.element('music-player').paused, true);
+  assert.equal(app.element('playbackPlayPause').disabled, true);
+  assert.equal(app.audioPlayCalls(), 1);
+  const saved = app.savedState();
+  assert.equal(saved.selectedSource, 'wesing');
+  assert.equal(saved.current.id, 'song');
+  assert.equal(saved.normalQueue.length, 2);
+  const reopened = await createPlaybackApp(saved, options);
+  await reopened.init();
+  await flushAsyncWork();
+  assert.equal(reopened.element('playbackImportPlatform').value, 'kugou');
+  await reopened.emit('songQueueImportPlayback', 'click');
+  reopened.element('playbackImportPlatform').value = 'auto';
+  await reopened.emit('playbackImportPlatform', 'change');
+  await reopened.emit('songQueueImportPlayback', 'click');
+  assert.deepEqual(searched.slice(2), ['kugou', 'netease']);
+});
+
+test('quality settings only resolve a stream for the active internal provider', async () => {
+  const app = await createPlaybackApp({ current: track('song', '歌曲'), selectedSource: 'qq', mode: 'sequence', volume: 0.75 }, {
+    sourceTabs: ['qq', 'wesing'],
+    resolveStream: (_count, request) => ({ url: `https://example.test/${request.quality}.mp3`, quality: request.quality }),
+  });
+  await app.init();
+  await flushAsyncWork();
+  await app.emit('playbackPlayPause', 'click');
+  app.element('playbackNeteaseQuality').value = 'hires';
+  await app.emit('playbackNeteaseQuality', 'change');
+  assert.equal(app.resolveStreamRequestCount(), 1);
+  app.element('playbackQqQuality').value = 'high';
+  await app.emit('playbackQqQuality', 'change');
+  assert.equal(app.element('playbackQualityLabel').textContent, 'HQ');
+  const audio = app.element('music-player');
+  const activeUrl = audio.src;
+  await app.emit('source-tab-wesing', 'click');
+  app.element('playbackQqQuality').value = 'lossless';
+  await app.emit('playbackQqQuality', 'change');
+  assert.equal(app.resolveStreamRequestCount(), 2);
+  assert.equal(audio.src, activeUrl);
+  assert.equal(audio.paused, true);
+  const reopened = await createPlaybackApp(app.savedState());
+  await reopened.init();
+  await flushAsyncWork();
+  assert.equal(reopened.element('playbackNeteaseQuality').value, 'hires');
+  assert.equal(reopened.element('playbackQqQuality').value, 'lossless');
 });
 
 for (const source of ['qq-client', 'netease-client']) {

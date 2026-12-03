@@ -12,6 +12,7 @@ test('account IPC confines credentials to the license main frame and forwards on
   const privateFields = { path: 'D:/private-test-data', password: input.password, rememberedGrant: { token: 'secret' },
     sessionRevokeReceipt: 'private-receipt' };
   let calls = 0;
+  const passwordReads = [];
   let result = { ok: false, error: 'WORKSPACE_PORT_UNAVAILABLE', ...privateFields };
   const ipc = createLicenseIpcFixture({ framePath: '/license', licenseManager: {
     login: async () => { calls++; return result; },
@@ -20,6 +21,7 @@ test('account IPC confines credentials to the license main frame and forwards on
       { accountName: 'invalid', accountAvatar: 'https://images.invalid/private.webp' },
     ] }),
     forgetAccount: async () => ({ ok: true, step: 'relaunch', ...privateFields }),
+    getSavedPassword(name) { passwordReads.push(name); return { ...privateFields, expiresAt: 2000 }; },
     isAuthorized: () => false,
   } });
   const login = ipc.handlers.get('license:login');
@@ -29,9 +31,18 @@ test('account IPC confines credentials to the license main frame and forwards on
   frame.url = new URL('/admin', licenseUrl).href;
   assert.equal((await ipc.invoke('license:login', input)).error, 'IPC_SOURCE_INVALID');
   assert.equal((await ipc.invoke('license:list-accounts')).error, 'IPC_SOURCE_INVALID');
+  assert.equal((await ipc.invoke('license:get-selected-account-password', 'fixture')).error, 'IPC_SOURCE_INVALID');
   assert.equal((await ipc.invoke('license:open-account-switcher')).error, 'LICENSE_NOT_AUTHORIZED');
   assert.equal((await ipc.invoke('license:logout')).error, 'LICENSE_NOT_AUTHORIZED');
   frame.url = licenseUrl;
+  const readPassword = ipc.handlers.get('license:get-selected-account-password');
+  assert.equal((await readPassword(ipc.eventFrom(licenseUrl), 'fixture')).error, 'IPC_SOURCE_INVALID');
+  assert.equal((await ipc.invoke('license:get-selected-account-password', ['fixture'])).error, 'LOGIN_INPUT_INVALID');
+  assert.equal((await ipc.invoke('license:get-selected-account-password', 'fixture', 'extra')).error, 'IPC_ARGUMENTS_INVALID');
+  assert.deepEqual(await ipc.invoke('license:get-selected-account-password', 'fixture'), {
+    ok: true, password: input.password, expiresAt: 2000,
+  });
+  assert.deepEqual(passwordReads, ['fixture']);
   assert.equal((await ipc.invoke('license:logout')).error, 'LICENSE_NOT_AUTHORIZED');
   assert.equal((await ipc.invoke('license:logout', { current: true })).error, 'IPC_ARGUMENTS_INVALID');
   assert.equal((await ipc.invoke('license:resume-connection', { allowTakeover: true })).error, 'IPC_ARGUMENTS_INVALID');

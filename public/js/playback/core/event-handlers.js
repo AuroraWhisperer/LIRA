@@ -7,6 +7,7 @@ import { createPlaybackStateActions } from '../state/actions.js';
 import * as PlaybackUtils from '../utils.js';
 import * as PlaybackComponents from '../ui/components.js';
 import { dangerConfirm } from '../../shared/confirmation-dialog.js';
+import { bindMusicSettings } from '../ui/music-settings.js';
 
 function menuNavigationIndex(key, currentIndex, itemCount) {
   if (key === 'Home') return 0;
@@ -78,6 +79,7 @@ export function createEventHandlers(deps) {
     setupQueueListEvents();
     setupModeButton();
     setupQualityControls();
+    bindMusicSettings(stateActions, changePlaybackQuality);
     setupVolumeControls();
     setupSeekControl();
   }
@@ -319,6 +321,7 @@ export function createEventHandlers(deps) {
         return;
       }
 
+      if (playbackState.selectedSource === 'wesing') return;
       const playlistJumpBtn = event.target.closest('[data-playback-playlist-jump]');
       if (playlistJumpBtn) {
         jumpToPlaylistTrack(Number(playlistJumpBtn.dataset.playbackPlaylistJump));

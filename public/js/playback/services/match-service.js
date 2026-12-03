@@ -139,7 +139,7 @@ export class MatchService {
     }
 
     const attempts = [];
-    const platforms = PlaybackUtils.preferredPlatforms(this.state?.current?.source, this.state?.selectedSource || 'qq');
+    const platforms = PlaybackUtils.preferredPlatforms(this.state || {});
     const matched = await this.matchQueueItem({ songName, artist, durationMs }, platforms,
       (match, data, platform) => attempts.push({ match, data, platform }), options);
     const selected = matched && attempts.find((attempt) => attempt.match === matched);

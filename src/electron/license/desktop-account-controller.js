@@ -267,10 +267,12 @@ function createDesktopAccountController({ registry, remote, hardware, timers, wo
         throw Error('LOGIN_CONTEXT_CHANGED');
       }
       if (candidate.step === 'code_required') return candidate;
+      if (validated.savePassword !== undefined) candidate.passwordToSave = validated.savePassword ? validated.password : null;
       return await commit(candidate, isActive);
     } catch (error) {
       if (!isActive()) return { ok: false, error: 'LOGIN_CONTEXT_CHANGED' };
       const code = getErrorCode(error);
+      if (validated.password && code === 'INVALID_CREDENTIALS') registry.clearRejectedPassword(validated.accountName, validated.password);
       if (!validated.password && code === 'REMEMBERED_LOGIN_INVALID') {
         registry.clearRemembered(validated.accountName);
         flushRevocations();
@@ -311,7 +313,9 @@ function createDesktopAccountController({ registry, remote, hardware, timers, wo
 
   return {
     restoreSource, restore, signer, flushRevocations, discard, login, logout: () => logout(), forgetAccount,
-    listAccounts: () => ({ ok: true, accounts: registry.list(), switching, canRememberLogin: accountLogin.canRememberLogin() }),
+    listAccounts: () => ({ ok: true, accounts: registry.list(), switching,
+      canRememberLogin: accountLogin.canRememberLogin(), canSavePassword: registry.canProtect() }),
+    getSavedPassword: name => disposed || handedOff ? null : registry.getSavedPassword(name),
     openAccountSwitcher() {
       if (disposed || handedOff || !isAuthorized()) return { ok: false, error: 'LICENSE_NOT_AUTHORIZED' };
       switching = true;

@@ -21,7 +21,7 @@ export function createImportHandler(deps) {
       if (!button) continue;
       if (importing) button.dataset.importing = 'true';
       else delete button.dataset.importing;
-      button.disabled = importing || !PlaybackUtils.isAccountMusicSource(playbackState.selectedSource);
+      button.disabled = importing;
     }
   }
 
@@ -40,7 +40,7 @@ export function createImportHandler(deps) {
    * @param {Function} callbacks.renderPlayback - 重新渲染
    */
   async function importSongQueueToPlayback(callbacks) {
-    if (activeImport || !PlaybackUtils.isAccountMusicSource(playbackState.selectedSource)) return;
+    if (activeImport) return;
     const controller = new AbortController();
     activeImport = controller;
     const isCurrent = () => activeImport === controller;
@@ -48,11 +48,9 @@ export function createImportHandler(deps) {
 
     try {
       callbacks.renderPlayback();
-      const currentSource = playbackState.current && playbackState.current.source;
-      const platforms = PlaybackUtils.preferredPlatforms(currentSource, playbackState.selectedSource);
       const result = await importService.importFromSongQueue({
         maxItems: 30,
-        platforms: platforms,
+        platforms: PlaybackUtils.preferredPlatforms(playbackState),
         importedRequestKeys: playbackState.importedSongRequestKeys,
         isCurrent,
         signal: controller.signal,

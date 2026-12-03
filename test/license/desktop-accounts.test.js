@@ -598,7 +598,7 @@ test('the ordinary build resumes an authorized software login without overwritin
   const a = f.manager(f.registry());
   await a.bootstrap();
   const originalKey = fs.readFileSync(f.registry().legacyKeyStore.keyPath);
-  const password = { accountName: 'beta', password: 'fixture', remember: true };
+  const password = { accountName: 'beta', password: 'fixture', remember: true, savePassword: true };
   f.remote.loginStart = async input => {
     assert.equal(input.keyId, null);
     assert.equal(input.remember, false);
@@ -613,6 +613,7 @@ test('the ordinary build resumes an authorized software login without overwritin
   };
   f.remote.verify = async () => { throw new RemoteLicenseError('NETWORK_UNAVAILABLE'); };
   assert.equal((await a.login({ ...password, activationCode: 'CODE' })).error, 'NETWORK_UNAVAILABLE');
+  assert.equal(f.registry().getSavedPassword('beta'), null);
   assert.equal(a.getAccessToken(), 'token-alpha');
   a.dispose();
   const restart = f.manager(f.registry());
@@ -632,8 +633,75 @@ test('the ordinary build resumes an authorized software login without overwritin
   cleanup.mock.restore();
   assert.ok(fs.existsSync(pendingPath));
   assert.deepEqual(f.registry().readStartup().active, owner(second));
+  assert.equal(f.registry().getSavedPassword('beta').password, password.password);
   assert.equal(f.registry().stagedSoftware('beta'), undefined);
   assert.deepEqual(fs.readFileSync(f.registry().legacyKeyStore.keyPath), originalKey);
+});
+
+test('saved passwords belong to one account and origin and expire at their original deadline after logout', t => {
+  const now = Date.now();
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const f = fixture(t);
+  const registry = f.registry();
+  const passwordA = '  密码 A!  ';
+  const passwordB = '另一个 B! ';
+  registry.commit(first, session(first), { passwordToSave: passwordA });
+  registry.commit(second, session(second), { passwordToSave: passwordB });
+  registry.signOut();
+  const reopened = f.registry();
+  assert.equal(reopened.getSavedPassword('alpha').password, passwordA);
+  assert.equal(reopened.getSavedPassword('beta').password, passwordB);
+  const filename = path.join(f.deviceDataDir, 'license/desktop-accounts.json');
+  const stored = fs.readFileSync(filename, 'utf8');
+  for (const value of [passwordA, passwordB]) assert.ok(!stored.includes(value));
+  const otherServer = createDesktopAccountRegistry({ deviceDataDir: f.deviceDataDir, safeStorage: f.safeStorage,
+    baseUrl: 'https://another.example.test' });
+  assert.equal(otherServer.getSavedPassword('alpha'), null);
+  const index = JSON.parse(stored);
+  const [beta, alpha] = index.accounts;
+  beta.savedPassword = alpha.savedPassword;
+  fs.writeFileSync(filename, JSON.stringify(index));
+  assert.equal(reopened.getSavedPassword('beta'), null);
+  reopened.forget('beta');
+  t.mock.timers.tick(29 * 86400000);
+  reopened.commit(first, session(first), { passwordToSave: passwordA });
+  assert.equal(reopened.getSavedPassword('alpha').password, passwordA);
+  t.mock.timers.tick(86400000);
+  assert.equal(reopened.getSavedPassword('alpha'), null);
+  assert.equal(JSON.parse(fs.readFileSync(filename)).accounts[0].savedPassword, undefined);
+});
+
+test('registration saves the verified password and later password logins honor rejection and opt-out', async t => {
+  const f = fixture(t);
+  const client = f.manager(f.registry(), { workspaceOwner: owner(second), hardwareProvider: null });
+  const page = createLicenseIpcFixture({ framePath: '/license', licenseManager: client });
+  t.after(page.dispose);
+  let validPassword = ' first fixture ';
+  const checkPassword = input => {
+    if (input.password !== validPassword) throw new RemoteLicenseError('INVALID_CREDENTIALS');
+  };
+  f.remote.activate = async input => {
+    checkPassword(input);
+    return { ...second, protocolVersion: 2, streamer: { id: second.streamerId, accountName: second.accountName } };
+  };
+  f.remote.verify = async () => session(second);
+  f.remote.loginStart = async input => {
+    checkPassword(input);
+    return { step: 'code_required', reason: 'unregistered_key' };
+  };
+  const input = { accountName: second.accountName, password: validPassword, activationCode: 'CODE', savePassword: true };
+  assert.equal((await page.invoke('license:activate', input)).ok, true);
+  const readPassword = () => client.getSavedPassword(second.accountName)?.password;
+  assert.equal(readPassword(), validPassword);
+  assert.equal((await client.login({ ...input, password: 'typo' })).error, 'INVALID_CREDENTIALS');
+  assert.equal(readPassword(), validPassword);
+  validPassword = ' second fixture ';
+  assert.equal((await client.login(input)).error, 'INVALID_CREDENTIALS');
+  assert.equal(readPassword(), undefined);
+  assert.equal((await client.login({ ...input, password: validPassword })).ok, true);
+  assert.equal(readPassword(), validPassword);
+  assert.equal((await client.login({ ...input, password: validPassword, savePassword: false })).ok, true);
+  assert.equal(readPassword(), undefined);
 });
 
 test('the ordinary build requires the original component for an already hardware-bound account', async t => {
@@ -774,10 +842,11 @@ test('Windows replays exact protected receipts after an offline logout and proce
   };
   f.remote.revokeDesktopCredential = () => { throw new RemoteLicenseError('NETWORK_UNAVAILABLE', '', { retryable: true }); };
   const neutral = f.manager(f.registry(), { hardwareProvider });
-  assert.equal((await neutral.login({ accountName: 'beta', password: 'fixture-password', remember: true })).step, 'relaunch');
+  assert.equal((await neutral.login({ accountName: 'beta', password: 'fixture-password', remember: true, savePassword: true })).step, 'relaunch');
   neutral.dispose();
   assert.equal(f.registry().getRemembered('beta'), null);
   const stored = fs.readFileSync(path.join(f.deviceDataDir, 'license/desktop-accounts.json'), 'utf8');
+  assert.equal(JSON.parse(stored).accounts[0].savedPassword, undefined);
   assert.doesNotMatch(stored, /fixture-exact|unrequested-fixture-grant|fixture-password|token-beta|BEGIN PRIVATE KEY/u);
   const next = f.manager(f.registry(), { hardwareProvider });
   f.remote.challenge = () => { throw new RemoteLicenseError('NETWORK_UNAVAILABLE', '', { retryable: true }); };

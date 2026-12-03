@@ -23,7 +23,7 @@ function currentPlaylistIndex(state) {
 }
 
 function readQueueViewValues(state, tracks, fullPlaylist) {
-  const values = [state.queueType, state.queueTitle, fullPlaylist, tracks.length];
+  const values = [state.queueType, state.queueTitle, fullPlaylist, tracks.length, state.selectedSource === 'wesing'];
   if (!fullPlaylist) {
     values.push(state.currentOrigin, Boolean(state.current), state.current ? getQueueTrackKey(state.current) : '');
   }
@@ -121,7 +121,7 @@ export class QueuePopup {
           if (index < 0) continue;
           const button = this.listContainer.querySelector(`[data-playback-playlist-jump="${index}"]`);
           const row = button.closest('.playback-queue-row');
-          row.outerHTML = UIComponents.renderPlaylistRow(tracks[index], index, index === currentIndex).trim();
+          row.outerHTML = UIComponents.renderPlaylistRow(tracks[index], index, index === currentIndex, state.selectedSource === 'wesing').trim();
         }
         for (const [artwork, coverUrl] of this.failedCovers) {
           if (this.listContainer.contains(artwork)) artwork.outerHTML = renderArtwork({ coverUrl }).trim();
@@ -248,7 +248,7 @@ export class QueuePopup {
     const rows = tracks
       .map((track, index) => {
         const isCurrent = index === currentIndex;
-        return UIComponents.renderPlaylistRow(track, index, isCurrent);
+        return UIComponents.renderPlaylistRow(track, index, isCurrent, state.selectedSource === 'wesing');
       })
       .join('');
 
@@ -273,7 +273,7 @@ export class QueuePopup {
 
     const rows = queue
       .map((track, index) =>
-        UIComponents.renderQueueRow(track, origin, index, false, state.current, state.currentOrigin),
+        UIComponents.renderQueueRow(track, origin, index, state.selectedSource === 'wesing', state.current, state.currentOrigin),
       )
       .join('');
 

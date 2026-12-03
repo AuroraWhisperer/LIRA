@@ -48,6 +48,8 @@ export class StorageManager {
         mode: state.mode,
         volume: state.volume,
         selectedSource: state.selectedSource,
+        importPlatform: state.importPlatform,
+        lastOnlineSource: state.lastOnlineSource,
         qualityPreferences: state.qualityPreferences,
         shuffleOrder: state.shuffleOrder,
         shuffleCursor: state.shuffleCursor,

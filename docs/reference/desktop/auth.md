@@ -255,7 +255,9 @@ IPC 与返回字段在 [preload.md](preload.md) §2.3 登记。百宝箱已接�
 
 ## 15. DeviceBearer 请求的主体与生命周期
 
-桌面主进程在 `ready` 前同步读取 `deviceDataDir/license/desktop-accounts.json`。`readStartup()` 返回 `{active, signedOut}`，`active` 是 `{origin, streamerId}` 或 `null`。登记表原子保存活动槽、退出标记、按服务器与主播 ID 隔离的设备身份及待撤销回执。快捷凭据与软件私钥使用当前 Windows 用户的 `safeStorage` 加密，密码只随本次请求传递。[账号登记表](../../../src/electron/license/desktop-accounts.js)
+桌面主进程在 `ready` 前同步读取 `deviceDataDir/license/desktop-accounts.json`。`readStartup()` 返回 `{active, signedOut}`，`active` 是 `{origin, streamerId}` 或 `null`。登记表原子保存活动槽、退出标记、按服务器与主播 ID 隔离的设备身份及待撤销回执。快捷凭据与软件私钥使用当前 Windows 用户的 `safeStorage` 加密。[账号登记表](../../../src/electron/license/desktop-accounts.js)
+
+普通版和硬件登录版都支持本机密码回填。勾选保留密码并成功注册或登录后，登记表在该账号的可选 `savedPassword` 字段保存截止时间和 `safeStorage` 密文。密文内含授权服务器、主播 ID、用户名、密码与截止时间，解密时核对归属及有效期。首次保存或成功更换密码后有效 30 天，重复使用同一已保存密码、重启及续期沿用原期限。过期后停止回填，在读取选择器或下次写登记表时删除密文。退出保留有效密码，忘记账号、取消勾选后成功登录或服务器明确拒绝已保存的密码时清除对应记录。系统加密不可用时可手动填写。[账号登记表](../../../src/electron/license/desktop-accounts.js)
 
 首次覆盖升级从等待登录的工作区读取旧设备根的 `license-state.json`。若一次重绑丢失回包，服务端可能已接受 `device-key.pending.bin` 中的私钥。主进程先用这把待定钥签署原设备的挑战。待定钥不可读，或服务端明确返回 `401 SIGNATURE_INVALID` 时，才尝试与原公钥匹配的 `device-key.bin`。主进程核对会话的 `streamerId`、`deviceId`、`licenseId` 及受保护 `/profile` 的主播 ID 和用户名。验回后把有效钥存入原账号槽，保留两份旧文件。`readVerifiedLegacyIdentity()` 在取得证据前返回 `null`，验回后可读取 `safeStorage` 加密的历史归属。若管理员恢复可能替换服务器上的原钥，主进程先保存已验回的身份。退出或忘记账号后仍可读取这份迁移证据。[账号登记表](../../../src/electron/license/desktop-accounts.js)
 

@@ -181,6 +181,8 @@ contextBridge.exposeInMainWorld('liraLicense', {
   onGiftInteractionStateChanged: subscribe('license:gift-interaction-state-changed'),
   getState: () => ipcRenderer.invoke('license:get-state'),
   listAccounts: () => ipcRenderer.invoke('license:list-accounts'),
+  getSelectedAccountPassword: () => ipcRenderer.invoke('license:get-selected-account-password',
+    document.getElementById('licenseAccountSelect')?.value),
   login: (payload) => ipcRenderer.invoke('license:login', payload),
   forgetAccount: (payload) => ipcRenderer.invoke('license:forget-account', payload),
   logout: () => ipcRenderer.invoke('license:logout'),

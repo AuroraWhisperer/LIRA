@@ -94,11 +94,20 @@ function registerLicenseIpc(options = {}) {
   }
   const navigate = path => getMainWindow().loadURL(getDesktopBaseUrl() + path);
   accountHandle('license:list-accounts', loginPage, 0, () => {
-    const { accounts, switching, canRememberLogin } = licenseManager.listAccounts();
-    return { ok: true, switching: switching === true, canRememberLogin: canRememberLogin === true, accounts: accounts.map(entry => ({
+    const { accounts, switching, canRememberLogin, canSavePassword } = licenseManager.listAccounts();
+    return { ok: true, switching: switching === true, canRememberLogin: canRememberLogin === true,
+      canSavePassword: canSavePassword === true, accounts: accounts.map(entry => ({
       accountName: safeString(entry.accountName, 32), current: entry.current === true, remembered: entry.remembered === true,
       accountAvatar: displayAccountAvatar(entry.accountAvatar),
+      ...(entry.passwordSaved === true && { passwordSaved: true }),
     })) };
+  });
+  accountHandle('license:get-selected-account-password', loginPage, 1, accountName => {
+    const checked = validateLoginInput({ accountName });
+    if (!checked.ok) return checked;
+    const saved = licenseManager.getSavedPassword(checked.accountName);
+    if (!saved) return { ok: true };
+    return { ok: true, password: saved.password, expiresAt: saved.expiresAt };
   });
   accountHandle('license:login', loginPage, 1, async payload => {
     const input = validateLoginInput(payload);
@@ -319,6 +328,8 @@ function validateActivationPayload(payload) {
   const accountName = safeString(payload.accountName, 65);
   const password = safeString(payload.password, 257);
   const activationCode = safeString(payload.activationCode, 257);
+  if (payload.savePassword !== undefined && typeof payload.savePassword !== 'boolean')
+    return { ok: false, state: 'needs_activation', error: 'ACTIVATION_INPUT_INVALID' };
   if (accountName.length > 64)
     return {
       ok: false,
@@ -338,7 +349,7 @@ function validateActivationPayload(payload) {
       state: 'needs_activation',
       error: 'ACTIVATION_INPUT_INVALID',
     };
-  return { ok: true, accountName, password, activationCode };
+  return { ok: true, accountName, password, activationCode, ...(payload.savePassword !== undefined && { savePassword: payload.savePassword }) };
 }
 
 module.exports = { registerLicenseIpc, validateActivationPayload };

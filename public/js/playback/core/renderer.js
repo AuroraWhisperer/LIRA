@@ -4,6 +4,7 @@
 
 import * as PlaybackUtils from '../utils.js';
 import { renderTrackRowMain } from '../ui/components.js';
+import { renderMusicSettings } from '../ui/music-settings.js';
 
 const ONLINE_CONTROL_TITLES = {
   playbackPrev: '上一首',
@@ -28,6 +29,7 @@ export function createRenderer(deps) {
 
     // 使用 UI 渲染器渲染所有界面
     uiRenderer.renderAll(playbackState, audio);
+    renderMusicSettings(playbackState);
     renderSourceView();
 
     // 渲染音乐源状态
@@ -83,14 +85,15 @@ export function createRenderer(deps) {
       if (source === 'kugou' && id === 'playbackQualityBtn') return;
       const importing = control.dataset.importing === 'true';
       const isImportControl = Object.hasOwn(IMPORT_CONTROL_LABELS, id);
-      control.disabled = isWeSing || importing || (isImportControl && !hasAccountLibrary);
       if (isImportControl) {
+        control.disabled = importing;
         control.textContent = importing ? '导入中…' : IMPORT_CONTROL_LABELS[id];
         control.setAttribute('aria-busy', String(importing));
-        control.title = importing ? '正在读取点歌队列并匹配歌曲，请稍候'
-          : !hasAccountLibrary ? '请切换到在线音乐平台导入点歌'
-            : ONLINE_CONTROL_TITLES[id];
-      } else if (isWeSing) {
+        control.title = importing ? '正在读取点歌队列并匹配歌曲，请稍候' : ONLINE_CONTROL_TITLES[id];
+        return;
+      }
+      control.disabled = isWeSing && id !== 'playbackQueueBtn';
+      if (control.disabled) {
         control.title = '全民 K 歌播放请在全民 K 歌客户端中控制';
       } else if (Object.hasOwn(ONLINE_CONTROL_TITLES, id)) {
         // Play and mode titles are dynamic and have already been restored by renderAll().

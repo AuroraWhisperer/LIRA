@@ -43,11 +43,18 @@ body.player-dock-expanded .other-workspace {
 }
 
 @media (min-width: 901px) {
-  .other-feature-sidebar,
-  .other-feature-panel {
+  .other-feature-sidebar {
     border-bottom: 0;
     border-bottom-left-radius: 0;
     border-bottom-right-radius: 0;
+  }
+
+  .other-feature-content {
+    margin-bottom: 4px;
+  }
+
+  .other-feature-panel {
+    border-radius: 8px;
   }
 }
 
@@ -812,8 +819,6 @@ body.player-dock-expanded .other-workspace {
 
   .other-page:not(.live-components-page) .other-feature-panel {
     border-color: transparent;
-    border-top-left-radius: var(--radius-xl);
-    border-top-right-radius: var(--radius-xl);
     box-shadow:
       0 0 0 1px light-dark(color-mix(in srgb, var(--text) 6%, transparent), rgba(255, 255, 255, 0.06)),
       0 10px 30px light-dark(color-mix(in srgb, var(--text) 6%, transparent), rgba(0, 0, 0, 0.4));

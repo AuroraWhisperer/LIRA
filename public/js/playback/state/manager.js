@@ -2,6 +2,8 @@
 // 播放状态管理器
 'use strict';
 
+import { isAccountMusicSource, normalizeQuality } from '../utils.js';
+
 const PLAYBACK_SOURCES = ['qq', 'netease', 'wesing', 'kugou'];
 
 /**
@@ -28,6 +30,8 @@ export function createInitialState() {
     mode: 'sequence',
     volume: 0.3,
     selectedSource: 'qq',
+    importPlatform: 'auto',
+    lastOnlineSource: 'qq',
     qualityPreferences: { qq: 'standard', netease: 'standard', kugou: 'standard' },
     shuffleOrder: [],
     shuffleCursor: 0,
@@ -132,18 +136,14 @@ export function normalizeState(state) {
   if (!PLAYBACK_SOURCES.includes(normalized.selectedSource)) {
     normalized.selectedSource = 'qq';
   }
+  if (!isAccountMusicSource(normalized.importPlatform)) normalized.importPlatform = 'auto';
+  if (isAccountMusicSource(normalized.selectedSource)) normalized.lastOnlineSource = normalized.selectedSource;
+  else if (!isAccountMusicSource(normalized.lastOnlineSource)) normalized.lastOnlineSource = 'qq';
 
-  const qualityPreferences =
-    normalized.qualityPreferences && typeof normalized.qualityPreferences === 'object'
-      ? normalized.qualityPreferences
-      : {};
+  const qualityPreferences = normalized.qualityPreferences;
   normalized.qualityPreferences = {
-    qq: ['standard', 'high', 'lossless', 'premium', 'immersive'].includes(qualityPreferences.qq)
-      ? qualityPreferences.qq
-      : 'standard',
-    netease: ['standard', 'higher', 'exhigh', 'lossless', 'hires'].includes(qualityPreferences.netease)
-      ? qualityPreferences.netease
-      : 'standard',
+    qq: normalizeQuality('qq', qualityPreferences?.qq),
+    netease: normalizeQuality('netease', qualityPreferences?.netease),
     kugou: 'standard',
   };
 

@@ -17,6 +17,9 @@ test('match diagnosis uses import platform priority and fallback without scoring
     { title: 'failed first platform continues to fallback', selected: 'qq', qq: 'error', netease: 95, searched: ['qq', 'netease'], chosen: 'netease' },
     { title: 'selecting KuGou keeps a tentative match on KuGou', current: 'qq', selected: 'kugou', kugou: 60, searched: ['kugou'], chosen: 'kugou' },
     { title: 'a current KuGou song keeps an empty search on KuGou', current: 'kugou', selected: 'netease', searched: ['kugou'] },
+    { title: 'explicit NetEase overrides a KuGou song and still falls back to QQ', current: 'kugou', selected: 'kugou', importPlatform: 'netease', qq: 95, searched: ['netease', 'qq'], chosen: 'qq' },
+    { title: 'explicit KuGou only searches KuGou', current: 'qq', selected: 'netease', importPlatform: 'kugou', searched: ['kugou'] },
+    { title: 'WeSing with no online selection yet starts on QQ', selected: 'wesing', qq: 95, searched: ['qq'], chosen: 'qq' },
   ]) await t.test(scenario.title, async () => {
     const calls = [];
     const { MatchService } = await loadModuleExports(path.join(ROOT_DIR, 'public/js/playback/services/match-service.js'), {
@@ -31,7 +34,8 @@ test('match diagnosis uses import platform priority and fallback without scoring
           : { results: [{ track: body.candidates[0], score, autoAccept: score >= 90, reasons: ['歌手一致'] }] } });
       },
     });
-    const service = new MatchService({ state: { current: { source: scenario.current }, selectedSource: scenario.selected }, readJsonResponse: (r) => r.payload });
+    const service = new MatchService({ state: { current: { source: scenario.current }, selectedSource: scenario.selected,
+      importPlatform: scenario.importPlatform }, readJsonResponse: (r) => r.payload });
     const diagnosis = await service.testMatch('歌名', '歌手', 180000);
     assert.deepEqual(calls.filter(({ url }) => url.endsWith('/search')).map(({ body }) => body.platform), scenario.searched);
     if (scenario.searched.includes('kugou')) assert.match(diagnosis.searchSummary, /酷狗音乐/);

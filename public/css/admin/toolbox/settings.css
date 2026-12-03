@@ -156,6 +156,15 @@
   margin-top: 24px;
 }
 
+.client-settings-music .client-settings-section + .client-settings-section {
+  margin-top: 32px;
+}
+
+.client-settings-music .client-settings-row > :is(select, .lira-select) {
+  flex: 0 0 auto;
+  width: 148px;
+}
+
 .client-settings-section-head {
   display: flex;
   flex-wrap: wrap;
@@ -737,6 +746,10 @@
 
   .client-settings-panel {
     padding: 18px 16px 24px;
+  }
+
+  .client-settings-music .client-settings-section + .client-settings-section {
+    margin-top: 24px;
   }
 
   .playback-output-controls {

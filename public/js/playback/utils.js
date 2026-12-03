@@ -171,16 +171,16 @@ export function getPlaybackMediaLimit(track) {
   return Number.isFinite(end) && end > start ? (end - start) / 1000 : Infinity;
 }
 
-/**
- * 获取优先搜索的音乐平台列表
- * @param {string} currentSource - 当前播放歌曲的音乐源
- * @param {string} selectedSource - 用户选择的音乐源
- * @returns {Array<string>} 平台列表，优先级从高到低
- */
-export function preferredPlatforms(currentSource, selectedSource) {
-  if (selectedSource === 'kugou' || currentSource === 'kugou') return ['kugou'];
-  const preferred = currentSource === 'qq' || currentSource === 'netease' ? currentSource : selectedSource;
-  return preferred === 'qq' ? ['qq', 'netease'] : ['netease', 'qq'];
+// 点歌导入与匹配诊断共用。酷狗只查询本站录音，QQ 与网易云互为备选。
+export function preferredPlatforms({ importPlatform, current, selectedSource, lastOnlineSource } = {}) {
+  let preferred = importPlatform;
+  if (!isAccountMusicSource(preferred)) {
+    if (selectedSource === 'wesing') preferred = lastOnlineSource;
+    else if (selectedSource === 'kugou') preferred = 'kugou';
+    else preferred = isAccountMusicSource(current?.source) ? current.source : selectedSource;
+  }
+  if (preferred === 'kugou') return ['kugou'];
+  return preferred === 'netease' ? ['netease', 'qq'] : ['qq', 'netease'];
 }
 
 /**

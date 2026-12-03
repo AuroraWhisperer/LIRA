@@ -120,6 +120,8 @@ export function createStatePersistence(deps) {
       volume: playbackState.volume,
       mode: playbackState.mode,
       selectedSource: playbackState.selectedSource,
+      importPlatform: playbackState.importPlatform,
+      lastOnlineSource: playbackState.lastOnlineSource,
       qualityPreferences: playbackState.qualityPreferences,
       shuffleOrder: playbackState.shuffleOrder,
       shuffleCursor: playbackState.shuffleCursor,

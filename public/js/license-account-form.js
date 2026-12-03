@@ -10,13 +10,21 @@ export function createLicenseAccountForm({ api, onEdit, onReturnCurrent }) {
   const recoveryButton = get('licenseRecoveryMode');
   const codeHelp = get('licenseCodeHelp');
   const remember = get('licenseRemember');
+  const savePassword = get('licenseSavePassword');
   const supportsLogin = typeof api?.login === 'function';
   let accounts = [];
   let canRememberLogin = false;
+  let canSavePassword = false;
   let switching = false;
   let registration = true;
   let needsCode = false;
   let recovery = false;
+  let passwordEdited = false;
+  let fillRequested = false;
+  let fillVersion = 0;
+  let pendingFill = null;
+  let filledUntil = 0;
+  let expiryTimer = null;
 
   function selected() {
     return registration ? undefined : accounts.find(account => account.accountName === select.value);
@@ -36,7 +44,64 @@ export function createLicenseAccountForm({ api, onEdit, onReturnCurrent }) {
     get('licensePasswordIcon').setAttribute('href', `/img/shared/password-visibility.svg#${visible ? 'eye-off' : 'eye'}`);
   }
 
+  function cancelFill() {
+    fillVersion++;
+    fillRequested = false;
+    pendingFill = null;
+    filledUntil = 0;
+    clearTimeout(expiryTimer);
+  }
+
+  function clearFilledPassword() {
+    if (filledUntil) {
+      password.value = '';
+      setPasswordVisible(false);
+    }
+    cancelFill();
+  }
+
+  function checkFillExpiry() {
+    if (!filledUntil) return;
+    const remaining = filledUntil - Date.now();
+    if (remaining <= 0) clearFilledPassword();
+    else {
+      clearTimeout(expiryTimer);
+      expiryTimer = setTimeout(checkFillExpiry, Math.min(remaining, 2_147_483_647));
+    }
+  }
+
+  async function fillPassword(version) {
+    let saved;
+    try { saved = await api.getSelectedAccountPassword(); }
+    catch { return; }
+    if (version !== fillVersion || password.value || !saved?.ok || !saved.password || !(saved.expiresAt > Date.now())) return;
+    setPasswordVisible(false);
+    password.value = saved.password;
+    filledUntil = saved.expiresAt;
+    checkFillExpiry();
+  }
+
+  function syncPasswordFill(visible) {
+    if (!visible) {
+      if (fillRequested) clearFilledPassword();
+      return;
+    }
+    if (fillRequested || passwordEdited || password.disabled || !selected()?.passwordSaved || !api.getSelectedAccountPassword) return;
+    const version = fillVersion;
+    fillRequested = true;
+    pendingFill = fillPassword(version).finally(() => {
+      if (version === fillVersion) pendingFill = null;
+    });
+  }
+
+  function quickLogin() {
+    const account = selected();
+    return supportsLogin && account?.remembered && !passwordEdited && (!account.passwordSaved || savePassword.checked);
+  }
+
   function clearSecrets() {
+    cancelFill();
+    passwordEdited = false;
     password.value = '';
     code.value = '';
     remember.checked = false;
@@ -47,7 +112,7 @@ export function createLicenseAccountForm({ api, onEdit, onReturnCurrent }) {
   function sync() {
     const account = selected();
     const current = switching && account?.current;
-    const quick = supportsLogin && account?.remembered && !current;
+    const quick = quickLogin() && !current;
     const credentials = !current && !quick;
     const loginOptions = credentials && !registration && supportsLogin;
     const required = registration || needsCode || recovery || !supportsLogin;
@@ -59,8 +124,9 @@ export function createLicenseAccountForm({ api, onEdit, onReturnCurrent }) {
     get('licenseRememberedNote').hidden = !quick;
     get('licenseAccountField').hidden = Boolean(account);
     username.disabled = Boolean(account);
-    get('licensePasswordField').hidden = !credentials;
-    password.disabled = !credentials;
+    password.disabled = Boolean(current || (quick && !account.passwordSaved));
+    get('licensePasswordField').hidden = password.disabled;
+    get('licenseSavePasswordField').hidden = password.disabled || !canSavePassword;
     password.setAttribute('autocomplete', registration ? 'new-password' : 'current-password');
     get('licenseRememberField').hidden = !loginOptions || !canRememberLogin;
     get('licenseCodes').hidden = !credentials;
@@ -71,7 +137,7 @@ export function createLicenseAccountForm({ api, onEdit, onReturnCurrent }) {
     code.required = credentials && required;
     codeHelp.hidden = !required;
     codeHelp.textContent = registration ? '向管理员领取注册激活码，每个码只能用一次。'
-      : recovery ? '需要找回这台电脑原有的授权时，请向管理员领取恢复码。'
+      : recovery ? '原电脑重装或设备密钥丢失时，请管理员核对原设备并发放恢复码。仍需填写账号密码。'
       : required ? '向管理员领取这个账号的登录码。' : optionalHint;
     recoveryButton.hidden = !loginOptions;
     recoveryButton.setAttribute('aria-pressed', String(recovery));
@@ -90,6 +156,7 @@ export function createLicenseAccountForm({ api, onEdit, onReturnCurrent }) {
   function setAccounts(list, recoveryName = '') {
     accounts = list.accounts;
     canRememberLogin = list.canRememberLogin === true;
+    canSavePassword = list.canSavePassword === true;
     switching = list.switching;
     const options = accounts.map(account => {
       const option = document.createElement('option');
@@ -104,7 +171,7 @@ export function createLicenseAccountForm({ api, onEdit, onReturnCurrent }) {
     select.replaceChildren(...options, other);
     const current = accounts.find(account => account.current);
     // Logout retains the username but clears both the current slot and its remembered grant.
-    const savedLogin = (!current && accounts.length > 0) || accounts.some(account => account.remembered);
+    const savedLogin = (!current && accounts.length > 0) || accounts.some(account => account.remembered || account.passwordSaved);
     const initialName = switching ? current?.accountName : recoveryName || accounts[0]?.accountName;
     setMode(!switching && !recoveryName && !savedLogin, initialName || '');
   }
@@ -117,6 +184,7 @@ export function createLicenseAccountForm({ api, onEdit, onReturnCurrent }) {
       username.value = listed ? '' : accountName;
     }
     clearSecrets();
+    savePassword.checked = canSavePassword;
     sync();
   }
 
@@ -129,11 +197,14 @@ export function createLicenseAccountForm({ api, onEdit, onReturnCurrent }) {
       return { error: licenseErrorMessage('ACCOUNT_NAME_LENGTH'), field: username };
     if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(accountName))
       return { error: licenseErrorMessage('ACCOUNT_NAME_INVALID'), field: username };
-    if (supportsLogin && account?.remembered) return { input: { accountName }, quick: true };
+    if (quickLogin()) return { input: { accountName }, quick: true };
+    checkFillExpiry();
     if (!password.value) return { error: '请输入密码。', field: password };
     const activationCode = code.disabled ? '' : code.value.trim();
     if (code.required && !activationCode) return { error: `请输入${codeName()}。`, field: code };
     const input = { accountName, password: password.value };
+    // A login with the saved value must not start a new retention period, even if verification crosses its deadline.
+    if (canSavePassword && (!filledUntil || !savePassword.checked)) input.savePassword = savePassword.checked;
     if (activationCode) input.activationCode = activationCode;
     if (canRememberLogin && remember.checked && !registration && supportsLogin) input.remember = true;
     if (recovery) input.intent = 'recover_device';
@@ -162,6 +233,7 @@ export function createLicenseAccountForm({ api, onEdit, onReturnCurrent }) {
   select.addEventListener('change', () => {
     username.value = '';
     clearSecrets();
+    savePassword.checked = canSavePassword;
     sync();
     onEdit();
     if (switching && selected()?.current) return onReturnCurrent();
@@ -181,7 +253,16 @@ export function createLicenseAccountForm({ api, onEdit, onReturnCurrent }) {
       focusEntry();
     });
   }
-  passwordToggle.addEventListener('click', () => setPasswordVisible(password.type === 'password'));
+  password.addEventListener('input', () => {
+    cancelFill();
+    passwordEdited = true;
+    sync();
+  });
+  savePassword.addEventListener('change', sync);
+  passwordToggle.addEventListener('click', () => {
+    checkFillExpiry();
+    setPasswordVisible(password.type === 'password');
+  });
   recoveryButton.addEventListener('click', () => {
     recovery = !recovery;
     code.value = '';
@@ -191,7 +272,8 @@ export function createLicenseAccountForm({ api, onEdit, onReturnCurrent }) {
   });
   sync();
   return {
-    selected, submission, requireCode, requirePassword, clearSecrets, focusEntry, setMode, setAccounts, codeName,
+    selected, submission, requireCode, requirePassword, clearSecrets, clearFilledPassword, syncPasswordFill, focusEntry, setMode, setAccounts, codeName,
+    get pendingFill() { return pendingFill; },
     get registration() { return registration; },
     get currentSelected() { return switching && selected()?.current; },
   };

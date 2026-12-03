@@ -82,6 +82,10 @@ function canLeaveRecovery() {
     accounts.accounts.some(account => account.current && account.accountName === activeName());
 }
 
+function preparingWorkspace() {
+  return snapshot.state === 'authorized' && !accounts.switching && !choosingFromRecovery && !returnedToLogin;
+}
+
 function syncControls() {
   const recovering = recoveryView();
   const updateRequired = blockedByClientBuild();
@@ -98,6 +102,7 @@ function syncControls() {
   get('licenseLoginMode').disabled = get('licenseRegisterMode').disabled = locked;
   get('licenseFields').hidden = hideFields;
   get('licenseFields').disabled = locked || updateRequired || returnFailed;
+  form.syncPasswordFill(!hideFields && !preparingWorkspace() && activity !== 'cancel' && activity !== 'forget');
   const canSubmit = form.registration ? api?.activate : api?.login || (!accounts.switching && api?.activate);
   submitButton.hidden = hideFields || form.currentSelected;
   submitButton.disabled = locked || loginWait.until > Date.now() || !canSubmit;
@@ -132,7 +137,7 @@ function respectRetryAfter(wait, ms) {
 
 function presentState() {
   syncControls();
-  const preparing = snapshot.state === 'authorized' && !accounts.switching && !choosingFromRecovery && !returnedToLogin;
+  const preparing = preparingWorkspace();
   loginCard.hidden = preparing;
   if (preparing) {
     form.clearSecrets();
@@ -236,6 +241,11 @@ function waitForNavigation(message) {
 
 async function submit(event) {
   event.preventDefault();
+  if (form.pendingFill) {
+    const selection = revision;
+    await form.pendingFill;
+    if (selection !== revision) return;
+  }
   if (activity || submitButton.hidden || submitButton.disabled) return;
   const { input, quick, error, field } = form.submission();
   if (error) {
@@ -291,9 +301,12 @@ async function submit(event) {
   const grantRejected = ['PASSWORD_REQUIRED', 'REMEMBERED_LOGIN_INVALID', 'INVALID_CREDENTIALS'].includes(reason);
   if (quick && (grantRejected || ['DEVICE_KEY_MISSING', 'DEVICE_KEY_MISMATCH', 'DEVICE_HARDWARE_UNSUPPORTED'].includes(reason))) {
     form.requirePassword();
-    if (grantRejected) message = '快捷登录已失效，请输入此账号的密码。';
+    if (grantRejected) message = '快捷登录已失效，请用此账号的密码登录。';
     get('licensePassword').focus();
-  } else if (reason === 'INVALID_CREDENTIALS') get('licensePassword').focus();
+  } else if (reason === 'INVALID_CREDENTIALS') {
+    form.clearFilledPassword();
+    get('licensePassword').focus();
+  }
   setStatus(message, 'error', reason);
   loginWait.message = message;
   loginWait.code = reason;
@@ -386,7 +399,7 @@ async function logoutFromRecovery() {
   try {
     const confirmed = await showConfirmationDialog({
       title: `退出此电脑上的 LIRA 账号「${activeName()}」？`,
-      description: '退出后，本机会等待你重新输入密码，恢复联网时也会停在账号选择页。用户名、已保存的数据和设备授权会保留。',
+      description: '恢复联网后会停在账号选择页。用户名、有效期内已保存的密码、账号资料和设备授权会保留。',
       confirmLabel: '退出登录',
       cancelLabel: '取消',
       variant: 'caution',
@@ -419,8 +432,8 @@ async function forgetAccount() {
   const confirmed = await showConfirmationDialog({
     title: `忘记此电脑上的「${account.accountName}」？`,
     description: account.current
-      ? '这也会退出当前账号，停止其本机直播组件输出。已保存的数据和设备授权会保留。'
-      : '将移除此电脑上记住的用户名和快捷登录。重新输入账号和密码后，可打开已保存的数据。',
+      ? '将清除本机记住的用户名、密码和快捷登录，同时退出当前账号并停止其直播组件输出。账号资料和设备授权会保留。'
+      : '将清除本机记住的用户名、密码和快捷登录。重新输入账号和密码后，可打开已保存的数据。',
     confirmLabel: account.current ? '退出并忘记' : '忘记此账号',
     variant: 'caution',
   });

@@ -284,7 +284,7 @@ body {
   font-size: clamp(13px, 1.25cqw, 15px);
   font-weight: 500;
 }
-.license-field input,
+.license-field input:where(:not([type='checkbox'])),
 .license-field select {
   width: 100%;
   padding: 8px 14px;
@@ -299,7 +299,7 @@ body {
     border-color 140ms ease,
     box-shadow 140ms ease;
 }
-.license-field input,
+.license-field input:where(:not([type='checkbox'])),
 .license-field select,
 .license-field .lira-select-trigger {
   height: var(--license-field-height);
@@ -315,11 +315,11 @@ body {
   appearance: auto;
   background-image: none;
 }
-.license-field input:hover:not(:focus),
+.license-field input:where(:not([type='checkbox'])):hover:not(:focus),
 .license-field select:hover:not(:focus) {
   border-color: var(--license-muted);
 }
-.license-field input:focus,
+.license-field input:where(:not([type='checkbox'])):focus,
 .license-field select:focus {
   border-color: var(--license-primary);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--license-primary) 12%, transparent);

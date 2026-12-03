@@ -102,20 +102,21 @@
 
 除礼物互动外，统一注册与来源检查由 [license-ipc.js](../../../src/electron/ipc/license-ipc.js) 负责；弹幕、欢迎和 PK 设置处理器位于 [license-overlay-ipc.js](../../../src/electron/ipc/license-overlay-ipc.js)，歌单与背景处理器位于 [license-songs-ipc.js](../../../src/electron/ipc/license-songs-ipc.js)，公共返回值过滤位于 [license-public-values.js](../../../src/electron/ipc/license-public-values.js)。子模块仅通过统一 `safeHandle` 注册。失败一般返回 `{ok:false,state,error,index?,fieldErrors?}`：`error` 匹配 `^[A-Z][A-Z0-9_]{0,63}$`（其余收敛为 `LICENSE_ERROR`），`index` 为非负安全整数，`fieldErrors` 仅保留欢迎设置白名单字段与原因。远端请求的凭据与授权代次由 `LicenseManager` 维护（见 [auth.md](auth.md) §15）。
 
-账号处理器检查参数个数。`login` 仅接受表中五个输入字段。`intent` 只支持 `recover_device`，须同时提供密码和管理员恢复码。`code_required.reason` 可为 `unregistered_key`、`hardware_unsupported` 或 `legacy_server`。`codeError` 表示本次填入的码被拒，用户可以换码重试。目标端口被占用时返回 `WORKSPACE_PORT_UNAVAILABLE`，工作区准备失败时返回 `ACCOUNT_WORKSPACE_UNAVAILABLE`。错误仅包含公开代码与可选的 `retryAfterMs`，内部路径、签名、令牌和回执保留在主进程。`relaunch` 表示选择已经落盘，由主进程完成切换。[账号控制器](../../../src/electron/license/desktop-account-controller.js)
+账号处理器检查参数个数。`login` 仅接受表中列出的输入字段。`savePassword` 是注册或密码登录时提交的本机布尔选项。`intent` 只支持 `recover_device`，须同时提供密码和管理员恢复码。`code_required.reason` 可为 `unregistered_key`、`hardware_unsupported` 或 `legacy_server`。`codeError` 表示本次填入的码被拒，用户可以换码重试。目标端口被占用时返回 `WORKSPACE_PORT_UNAVAILABLE`，工作区准备失败时返回 `ACCOUNT_WORKSPACE_UNAVAILABLE`。错误仅包含公开代码与可选的 `retryAfterMs`，内部路径、签名、令牌和回执保留在主进程。`relaunch` 表示选择已经落盘，由主进程完成切换。[账号控制器](../../../src/electron/license/desktop-account-controller.js)
 
 登录页按公开错误给出下一步。`DEVICE_KEY_BUSY` 可稍后重试，`DEVICE_KEY_ACCESS_DENIED` 需检查当前 Windows 用户，`DEVICE_KEY_ALREADY_REGISTERED` 可返回原机登录。`DEVICE_TPM_HELPER_UNAVAILABLE` 和 `DEVICE_TPM_HELPER_UNTRUSTED` 指向本机组件，`DEVICE_ATTESTATION_REQUIRED`、`DEVICE_ATTESTATION_INVALID` 和 `DEVICE_ATTESTATION_UNAVAILABLE` 指向设备证明。`DEVICE_ENROLLMENT_PAUSED`、`DEVICE_RECOVERY_PAUSED` 分别表示服务端暂停登记和定向恢复。`RECEIPT_STORAGE_UNAVAILABLE` 表示本机需要恢复回执保护。未知账号错误统一映射为 `LICENSE_ERROR`。[受限 IPC](../../../src/electron/ipc/license-ipc.js)
 
 | 通道 | 桥方法与输入 | 成功 DTO / 特有公开错误 | 直接调用方 |
 | --- | --- | --- | --- |
 | `license:get-state` | `getState()` | `{ok:true,...LicenseSnapshot}` | [license.js](../../../public/js/license.js)、`settings-auth` |
-| `license:list-accounts` | `listAccounts()` | `{ok,accounts:[{accountName,current,remembered,accountAvatar}],switching,canRememberLogin}`，最近使用项优先。`canRememberLogin` 控制是否提供记住登录选项。`accountAvatar` 是本机保存的预设 ID 或经校验的 WebP 缩略图，旧记录默认 `fox` | 登录页 |
-| `license:login` | `login({accountName,password?,activationCode?,remember?,intent?})` | `{ok:true,step:'authorized',state:'authorized'}`、`{ok:true,step:'relaunch'}`、`{ok:true,step:'code_required',reason,codeError?}` 或 `{ok:false,error,retryAfterMs?}` | 登录页 |
+| `license:list-accounts` | `listAccounts()` | `{ok,accounts:[{accountName,current,remembered,accountAvatar,passwordSaved?}],switching,canRememberLogin,canSavePassword}`，最近使用项优先。`canRememberLogin` 对应硬件快捷登录，`canSavePassword` 对应本机加密保存。`accountAvatar` 是预设 ID 或经校验的 WebP 缩略图，旧记录默认 `fox` | 登录页 |
+| `license:get-selected-account-password` | `getSelectedAccountPassword()`，preload 从账号选择器取用户名 | 仅同源主窗口 `/license` 的主框架可取。匹配且可解密时返回 `{ok:true,password,expiresAt}`，`expiresAt` 为毫秒时间戳。无有效记录时返回 `{ok:true}` | 登录页密码框 |
+| `license:login` | `login({accountName,password?,activationCode?,remember?,savePassword?,intent?})` | `{ok:true,step:'authorized',state:'authorized'}`、`{ok:true,step:'relaunch'}`、`{ok:true,step:'code_required',reason,codeError?}` 或 `{ok:false,error,retryAfterMs?}` | 登录页 |
 | `license:forget-account` | `forgetAccount({accountName})` | `{ok,error?,step?}`，忘记活动项时同时退出，可返回 `step:'relaunch'` | 登录页 |
 | `license:open-account-switcher` | `openAccountSwitcher()` | `{ok,error?}`，从授权主窗口导航到账号选择页 | 账号设置 |
 | `license:cancel-account-switch` | `cancelAccountSwitch()` | `{ok,error?}`，取消候选验证，按当前授权状态导航。取消成功后打开目标页失败时返回 `ACCOUNT_RETURN_PAGE_UNAVAILABLE` | 登录页 |
 | `license:logout` | `logout()` | `{ok,error?,step?}`，持久退出并保留用户名，交接时返回 `step:'relaunch'` | 已授权账号设置，或主窗口 `/license` 处于 `needs_connection` 且主进程确认有活动槽时 |
-| `license:activate` | `activate({accountName,password,activationCode})` | `{ok,state,error?,streamer?,step?}`，`step:'relaunch'` 表示已交接给新工作区。输入错误包括 `ACTIVATION_INPUT_INVALID`、`ACCOUNT_NAME_LENGTH`、`PASSWORD_TOO_LONG`、`ACTIVATION_CODE_INVALID` | `license.js` |
+| `license:activate` | `activate({accountName,password,activationCode,savePassword?})` | `{ok,state,error?,streamer?,step?}`，`step:'relaunch'` 表示已交接给新工作区。输入错误包括 `ACTIVATION_INPUT_INVALID`、`ACCOUNT_NAME_LENGTH`、`PASSWORD_TOO_LONG`、`ACTIVATION_CODE_INVALID` | `license.js` |
 | `license:retry` | `retry()` | `{ok,...LicenseSnapshot}`，由用户主动重试，可接管当前设备会话 | 登录页重试按钮 |
 | `license:resume-connection` | `resumeConnection()` | `{ok,...LicenseSnapshot}`，自动恢复携带本进程上次会话条件并遵守等待期 | 主窗口 `/license` 的联网事件 |
 | `license:get-font-library-state` | `getFontLibraryState()` | `{ok:true,...FontLibrarySnapshot}` | `license.js`、`font-library-toast`、`font-library-loader` |

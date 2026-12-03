@@ -10,7 +10,8 @@
     <div class="client-settings-header">
       <div class="client-settings-tabs" role="tablist" aria-label="设置分类">
         <button id="settingsAppearanceTab" type="button" role="tab" aria-selected="true" aria-controls="settingsAppearancePanel" data-client-settings-tab><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.8 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4c0-4.4-4-8-9-8z"/><circle cx="7.5" cy="11" r="1" fill="currentColor"/><circle cx="10.5" cy="7.2" r="1" fill="currentColor"/><circle cx="15" cy="7.8" r="1" fill="currentColor"/></svg>外观主题</button>
-        <button id="settingsNotificationsTab" type="button" role="tab" aria-selected="false" aria-controls="settingsNotificationsPanel" tabindex="-1" data-client-settings-tab><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4"/></svg>声音与通知</button>
+        <button id="settingsMusicTab" type="button" role="tab" aria-selected="false" aria-controls="settingsMusicPanel" tabindex="-1" data-client-settings-tab><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13M9 9l11-2"/><ellipse cx="6" cy="18" rx="3" ry="2.5"/><ellipse cx="17" cy="16" rx="3" ry="2.5"/></svg>音乐播放</button>
+        <button id="settingsNotificationsTab" type="button" role="tab" aria-selected="false" aria-controls="settingsNotificationsPanel" tabindex="-1" data-client-settings-tab><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 6-2 7-3 9h18c-1-2-3-3-3-9ZM10 20a2.2 2.2 0 0 0 4 0"/></svg>桌面通知</button>
         <button id="settingsAccountTab" type="button" role="tab" aria-selected="false" aria-controls="settingsAccountPanel" tabindex="-1" data-client-settings-tab><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20c1.4-3.3 4.2-5 7.5-5s6.1 1.7 7.5 5"/></svg>账号与连接</button>
         <button id="settingsAboutTab" type="button" role="tab" aria-selected="false" aria-controls="otherDesktopUpdateFeature" tabindex="-1" data-client-settings-tab><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2 2 7l10 5 10-5-10-5z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>系统与关于</button>
       </div>
@@ -151,10 +152,51 @@
         </section>
       </section>
 
-      <section id="settingsNotificationsPanel" class="client-settings-panel client-settings-panel--narrow" role="tabpanel" aria-labelledby="settingsNotificationsTab" hidden>
+      <section id="settingsMusicPanel" class="client-settings-panel client-settings-panel--narrow client-settings-music" role="tabpanel" aria-labelledby="settingsMusicTab" hidden>
+        <section class="client-settings-section" aria-labelledby="playbackImportTitle">
+          <div class="client-settings-section-head">
+            <h3 id="playbackImportTitle" class="client-settings-section-label">点歌导入</h3>
+          </div>
+          <div class="client-settings-card">
+            <div class="client-settings-row">
+              <div class="client-settings-row-copy">
+                <label for="playbackImportPlatform">首选搜歌平台</label>
+                <p id="playbackImportPlatformHint"></p>
+              </div>
+              <select id="playbackImportPlatform" aria-describedby="playbackImportPlatformHint" disabled>
+                <option value="auto">自动（推荐）</option>
+                <option value="qq">QQ 音乐</option>
+                <option value="netease">网易云音乐</option>
+                <option value="kugou">酷狗音乐</option>
+              </select>
+            </div>
+          </div>
+        </section>
+
+        <section class="client-settings-section" aria-labelledby="playbackSettingsQualityTitle">
+          <div class="client-settings-section-head">
+            <h3 id="playbackSettingsQualityTitle" class="client-settings-section-label">播放音质</h3>
+            <span class="client-settings-section-note">可用音质取决于曲目和账号权益</span>
+          </div>
+          <div class="client-settings-card">
+            <div class="client-settings-row">
+              <div class="client-settings-row-copy"><label for="playbackQqQuality">QQ 音乐</label></div>
+              <select id="playbackQqQuality" disabled></select>
+            </div>
+            <div class="client-settings-row">
+              <div class="client-settings-row-copy"><label for="playbackNeteaseQuality">网易云音乐</label></div>
+              <select id="playbackNeteaseQuality" disabled></select>
+            </div>
+            <div class="client-settings-row">
+              <div class="client-settings-row-copy"><h4>酷狗音乐</h4></div>
+              <span class="client-settings-section-note">标准</span>
+            </div>
+          </div>
+        </section>
+
         <section class="client-settings-section playback-output-settings" aria-labelledby="playbackOutputTitle">
           <div class="client-settings-section-head">
-            <h3 id="playbackOutputTitle" class="client-settings-section-label">内置播放器输出</h3>
+            <h3 id="playbackOutputTitle" class="client-settings-section-label">音频输出</h3>
             <span id="playbackOutputFeedback" class="client-settings-section-meta" role="status" aria-live="polite"></span>
             <span class="client-settings-section-note">仅作用于 LIRA 内置播放器</span>
           </div>
@@ -183,6 +225,9 @@
           </div>
         </section>
 
+      </section>
+
+      <section id="settingsNotificationsPanel" class="client-settings-panel client-settings-panel--narrow" role="tabpanel" aria-labelledby="settingsNotificationsTab" hidden>
         <section class="client-settings-section" aria-labelledby="desktopNotificationsTitle">
           <div class="client-settings-section-head">
             <h3 id="desktopNotificationsTitle" class="client-settings-section-label">系统通知</h3>

@@ -49,7 +49,7 @@ export async function initLicenseAccountDevice({ documentRef, licenseBridge, get
         variant: 'caution',
       } : {
         title: `退出此电脑上的 LIRA 账号${target}？`,
-        description: '本机会停止此账号的直播组件输出，并停用快捷登录。下次登录需要输入密码。已保存的数据和设备授权会保留。',
+        description: '本机会停止此账号的直播组件输出，并停用快捷登录。下次选中账号时，有效期内已保存的密码会自动填入。账号资料和设备授权会保留。',
         confirmLabel: '退出登录',
         cancelLabel: '取消',
         variant: 'caution',

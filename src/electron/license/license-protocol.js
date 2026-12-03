@@ -46,11 +46,12 @@ function validateActivationInput(input = {}) {
 
 function validateLoginInput(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input) ||
-    Object.keys(input).some(key => !['accountName', 'password', 'activationCode', 'remember', 'intent'].includes(key)) ||
+    Object.keys(input).some(key => !['accountName', 'password', 'activationCode', 'remember', 'savePassword', 'intent'].includes(key)) ||
     typeof input.accountName !== 'string' || input.accountName.length > 64 ||
     (input.password !== undefined && typeof input.password !== 'string') ||
     (input.activationCode !== undefined && typeof input.activationCode !== 'string') ||
     (input.remember !== undefined && typeof input.remember !== 'boolean') ||
+    (input.savePassword !== undefined && typeof input.savePassword !== 'boolean') ||
     (input.intent !== undefined && input.intent !== 'recover_device')) return { ok: false, error: 'LOGIN_INPUT_INVALID' };
   const accountName = normalizeAccountName(input.accountName);
   const password = input.password || '';
@@ -60,8 +61,9 @@ function validateLoginInput(input) {
   const nameError = accountNameError(accountName);
   if (nameError) return { ok: false, error: nameError };
   if (input.intent && (!password || !activationCode)) return { ok: false, error: 'LOGIN_INPUT_INVALID' };
-  if (!password && (activationCode || input.remember)) return { ok: false, error: 'LOGIN_INPUT_INVALID' };
-  return { ok: true, accountName, password, activationCode, remember: input.remember === true, intent: input.intent };
+  if (!password && (activationCode || input.remember || input.savePassword !== undefined)) return { ok: false, error: 'LOGIN_INPUT_INVALID' };
+  return { ok: true, accountName, password, activationCode, remember: input.remember === true,
+    savePassword: input.savePassword, intent: input.intent };
 }
 
 function normalizeFingerprint(fingerprint = {}) {

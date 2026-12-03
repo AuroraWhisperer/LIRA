@@ -243,7 +243,7 @@ export function renderQueueRow(track, origin, index, readonly, currentTrack, cur
  * @param {boolean} isCurrent - 是否为当前播放
  * @returns {string} HTML 字符串
  */
-export function renderPlaylistRow(track, index, isCurrent) {
+export function renderPlaylistRow(track, index, isCurrent, readonly = false) {
   const stateClass = isCurrent ? ' playlist-current' : '';
   const btnLabel = isCurrent ? '重播' : '播放';
   const songPrefix = isCurrent ? '<span class="playlist-now-icon" aria-hidden="true">▶</span> ' : '';
@@ -252,7 +252,7 @@ export function renderPlaylistRow(track, index, isCurrent) {
     <div class="queue-row playback-queue-row${stateClass}">
       ${renderTrackRowMain(track, { meta: trackRowMeta(track), songPrefix })}
       <div class="queue-actions">
-        <button type="button" data-playback-playlist-jump="${index}">${btnLabel}</button>
+        <button type="button" data-playback-playlist-jump="${index}"${readonly ? ' disabled' : ''}>${btnLabel}</button>
       </div>
     </div>
   `;

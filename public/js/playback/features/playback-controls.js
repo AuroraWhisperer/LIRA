@@ -296,15 +296,15 @@ export function createPlaybackControls(deps) {
     }
   }
 
-  async function changePlaybackQuality(quality) {
+  async function changePlaybackQuality(quality, platform) {
     const audio = getPlaybackAudio();
     const currentSource = playbackState.current?.source;
-    const source = PlaybackUtils.isAccountMusicSource(currentSource) ? currentSource : playbackState.selectedSource;
+    const source = platform ?? (PlaybackUtils.isAccountMusicSource(currentSource) ? currentSource : playbackState.selectedSource);
     const normalizedQuality = PlaybackUtils.normalizeQuality(source, quality);
     if (!PlaybackUtils.getQualityOptions(source).some((item) => item.id === quality)) return;
 
     const track = playbackState.current;
-    if (!audio || !track || track.source !== source) {
+    if (!audio || !track || track.source !== source || playbackState.selectedSource === 'wesing') {
       stateActions.setQuality(source, normalizedQuality);
       stateActions.commit();
       return;

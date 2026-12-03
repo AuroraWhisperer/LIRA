@@ -249,7 +249,7 @@ function createLicenseManager(options = {}) {
     if (disposed) return { ok: false, state, error: 'LICENSE_MANAGER_DISPOSED' };
     if (accounts) {
       const result = await accounts.login({ accountName: input.accountName, password: input.password,
-        activationCode: input.activationCode }, true);
+        activationCode: input.activationCode, savePassword: input.savePassword }, true);
       return { ...result, state };
     }
     if (busy && busyOperation === 'bootstrap') {
@@ -708,6 +708,7 @@ function createLicenseManager(options = {}) {
     ...(accounts && {
       login: accounts.login,
       listAccounts: accounts.listAccounts,
+      getSavedPassword: accounts.getSavedPassword,
       forgetAccount: accounts.forgetAccount,
       logout: accounts.logout,
       canLogoutOffline: () => getState() === LicenseState.NEEDS_CONNECTION && Boolean(options.accountRegistry.activeEntry()),

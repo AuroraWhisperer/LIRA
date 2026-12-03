@@ -1,7 +1,7 @@
 'use strict';
 
 import { PlaybackConfig } from '../config.js';
-import { getQueueTrackKey } from '../utils.js';
+import { getQueueTrackKey, isAccountMusicSource } from '../utils.js';
 import { samePlaylistEntry } from '../queue/playlist-entries.js';
 
 // One owner for current track, history, preferences and pending requests.
@@ -18,6 +18,10 @@ export function createPlaybackStateActions(state, { save = () => {}, render = ()
     },
     selectSource(source) {
       state.selectedSource = source;
+      if (isAccountMusicSource(source)) state.lastOnlineSource = source;
+    },
+    setImportPlatform(platform) {
+      state.importPlatform = isAccountMusicSource(platform) ? platform : 'auto';
     },
     setMode(mode) {
       state.mode = mode;
