@@ -293,7 +293,7 @@ async function submit(event) {
     snapshot = result;
     syncControls();
   }
-  let message = licenseErrorMessage(reason, form.registration ? '注册' : '登录', form.codeName());
+  let message = licenseErrorMessage(reason, form.registration ? '注册' : '登录');
   if (reason === 'LOGIN_CONTEXT_CHANGED' || reason === 'DEVICE_KEY_ALREADY_REGISTERED') {
     form.setMode(false, input.accountName);
     form.focusEntry();

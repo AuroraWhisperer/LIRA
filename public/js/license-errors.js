@@ -1,13 +1,13 @@
 const messages = {
-  ACTIVATION_CODE_INVALID: label => `${label}无效，请检查是否复制完整。`,
-  ACTIVATION_CODE_NOT_USABLE: label => `${label}已使用或已撤销，请联系管理员核对。`,
-  ACTIVATION_CODE_EXPIRED: label => `${label}已过期，请联系管理员重新发码。`,
-  ACCOUNT_NAME_MISMATCH: label => `此${label}不属于当前 LIRA 账号，请核对账号。`,
-  ACTIVATION_ACCOUNT_MISMATCH: label => `此${label}不属于当前 LIRA 账号，请核对账号。`,
-  LOGIN_CODE_ACCOUNT_MISMATCH: '此登录码不属于当前 LIRA 账号，请核对账号。',
-  LOGIN_CODE_EXPIRED: '登录码已过期，请联系管理员重新发码。',
-  LOGIN_CODE_USED: '登录码已使用，请联系管理员核对设备记录。',
-  LOGIN_CODE_REVOKED: '登录码已撤销，请联系管理员重新发码。',
+  ACTIVATION_CODE_INVALID: '验证码无效，请检查是否复制完整。',
+  ACTIVATION_CODE_NOT_USABLE: '验证码已使用或已撤销，请联系管理员核对。',
+  ACTIVATION_CODE_EXPIRED: '验证码已过期，请联系管理员重新发码。',
+  ACCOUNT_NAME_MISMATCH: '请核对用户名，并使用管理员发给此账号的验证码。',
+  ACTIVATION_ACCOUNT_MISMATCH: '请核对用户名，并使用管理员发给此账号的验证码。',
+  LOGIN_CODE_ACCOUNT_MISMATCH: '此验证码不属于当前 LIRA 账号，请核对账号。',
+  LOGIN_CODE_EXPIRED: '验证码已过期，请联系管理员重新发码。',
+  LOGIN_CODE_USED: '验证码已使用，请联系管理员核对设备记录。',
+  LOGIN_CODE_REVOKED: '验证码已撤销，请联系管理员重新发码。',
   ACCOUNT_NAME_LENGTH: '用户名长度应为 2–32 个字符。',
   ACCOUNT_NAME_INVALID: '用户名只能用英文字母、数字和中划线（-）。开头和结尾请用字母或数字。',
   ACCOUNT_NAME_RESERVED: '此用户名为系统保留名称，请更换。',
@@ -43,9 +43,9 @@ const messages = {
   DEVICE_ATTESTATION_INVALID: '设备的硬件证明未通过验证，请联系管理员核对设备和安装版本。',
   DEVICE_ENROLLMENT_INVALID: '本次设备登记验证失败，请联系管理员核对登记记录。',
   DEVICE_ENROLLMENT_PAUSED: '授权服务器已暂停新设备登记。请联系管理员，待登记恢复后重试。',
-  DEVICE_RECOVERY_PAUSED: '授权服务器已暂停原设备的定向恢复。请联系管理员，待定向恢复重新开放后再试。',
+  DEVICE_RECOVERY_PAUSED: '服务器暂时无法恢复这台电脑的授权，请联系管理员后再试。',
   RECEIPT_STORAGE_UNAVAILABLE: '当前 Windows 用户的受保护存储不可用，无法安全保存撤销回执。请联系管理员修复此用户的受保护存储后重试。',
-  ACTIVATION_CODE_PURPOSE_MISMATCH: '此码的用途与当前操作不符。请与管理员核对是新增设备还是恢复原设备。',
+  ACTIVATION_CODE_PURPOSE_MISMATCH: '这个验证码无法用于本次操作，请联系管理员重新发码。',
   ACCOUNT_REGISTRY_UNAVAILABLE: '暂时无法读取本机账号记录。请保留原文件，联系管理员核对数据目录。',
   WORKSPACE_PORT_UNAVAILABLE: '此账号的本机端口暂时不可用。请检查是否有其他程序占用这个端口，再重试。',
   ACCOUNT_WORKSPACE_UNAVAILABLE: '无法打开此账号的本机工作区。请检查数据目录的读写权限和磁盘剩余空间。若旧资料待核对，请保留原文件并联系管理员，处理后重试。',
@@ -66,8 +66,8 @@ const messages = {
   DEVICE_ORIGINAL_KEY_REQUIRED: '这份许可证需要原设备密钥。如果密钥已丢失，请联系管理员办理新设备授权。',
   DEVICE_RECOVERY_TARGET_CHANGED: '原设备授权已变更，请管理员核对后重新发码。',
   DEVICE_BINDING_INCOMPLETE: '原设备的绑定记录不完整，请联系管理员核对。',
-  DEVICE_RECOVERY_REQUIRED: '请联系管理员核对原设备，再选择「使用管理员恢复码」。',
-  PAIRING_CODE_ADMIN_ONLY: '请联系管理员下发新的登录码。',
+  DEVICE_RECOVERY_REQUIRED: '请联系管理员核对这台电脑，并为此账号生成新的验证码。',
+  PAIRING_CODE_ADMIN_ONLY: '请向管理员领取新的验证码。',
   DEVICE_TOKEN_INVALID: '当前授权会话无效，请重新验证。',
   DEVICE_TOKEN_EXPIRED: '当前会话已到期，请联网重新验证。',
   DEVICE_AUTH_EPOCH_CHANGED: '当前设备授权状态已变更，请重新验证。',
@@ -81,22 +81,22 @@ const messages = {
   CHALLENGE_ALREADY_USED: '验证请求已被使用，请重试。',
   CHALLENGE_MISMATCH: '验证请求不匹配，请重试。',
   CHALLENGE_PROTOCOL_MISMATCH: '本次验证使用的协议与服务器不一致。请重新验证，若仍然失败，请联系管理员核对版本。',
-  TOO_MANY_PAIRING_CODE_REQUESTS: '登录码生成过于频繁，请稍后再试。',
-  TOO_MANY_ACTIVE_PAIRING_CODES: '当前已有多张仍有效的登录码，请先使用、撤销或等待过期。',
-  PAIRING_CODE_NOT_FOUND: '找不到这张登录码。',
-  PAIRING_CODE_ALREADY_CONSUMED: '这张登录码已使用或已撤销。',
+  TOO_MANY_PAIRING_CODE_REQUESTS: '验证码生成过于频繁，请稍后再试。',
+  TOO_MANY_ACTIVE_PAIRING_CODES: '当前已有多个有效的验证码，请先使用、撤销或等待过期。',
+  PAIRING_CODE_NOT_FOUND: '找不到这个验证码。',
+  PAIRING_CODE_ALREADY_CONSUMED: '这个验证码已使用或已撤销。',
 };
 
 export function isClientBuildError(code) {
   return code === 'BUILD_NOT_ALLOWED' || code === 'BUILD_ID_REQUIRED';
 }
 
-export function licenseErrorMessage(code, operation = '', codeLabel = '登录码') {
+export function licenseErrorMessage(code, operation = '') {
   if (/^HTTP_5\d\d$/.test(code)) return '授权服务器暂时繁忙，请稍后重试。';
   if (['TOO_MANY_LOGIN_ATTEMPTS', 'TOO_MANY_ACTIVATION_ATTEMPTS', 'TOO_MANY_CHALLENGE_ATTEMPTS'].includes(code))
     return messages.RATE_LIMITED;
   const message = Object.hasOwn(messages, code) && messages[code];
-  if (message) return typeof message === 'function' ? message(codeLabel) : message;
+  if (message) return message;
   if (operation === '忘记此账号' || operation === '退出登录')
     return `未能确认是否已${operation}。请重新打开 LIRA，查看账号列表。`;
   return operation ? `未能${operation}。请再试一次，若仍然失败，请重新打开 LIRA。`

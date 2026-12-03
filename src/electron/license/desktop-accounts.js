@@ -161,8 +161,8 @@ function createDesktopAccountRegistry({ deviceDataDir, safeStorage, baseUrl, rec
     write(data);
   }
 
-  function stagedSoftware(name) {
-    return read().stagedSoftware?.find(item => item.origin === origin && item.identity.accountName === name)?.identity;
+  function stagedSoftware(name, data = read()) {
+    return data.stagedSoftware?.find(item => item.origin === origin && item.identity.accountName === name)?.identity;
   }
 
   function clearStaged(data, name) {
@@ -398,6 +398,13 @@ function createDesktopAccountRegistry({ deviceDataDir, safeStorage, baseUrl, rec
     getSavedPassword: name => openSavedPassword(byName(readForPicker(), name)),
     revocations, acknowledge, discardIssued, recordRenewal, sawAccountLogin, noteAccountLogin, stageSoftware, stagedSoftware,
     preserveVerifiedLegacy,
+    softwareEntry(name) {
+      const data = read();
+      if (stagedSoftware(name, data)) return null;
+      const entry = byName(data, name);
+      const identity = entry?.identity;
+      return identity?.publicKeyPem && (!identity.keyProtection || identity.keyProtection === 'dpapi') ? entry : null;
+    },
     keyAccountName: name => byName(read(), name)?.keyAccountName || name,
     hasHardwareBinding: name => byName(read(), name)?.identity.keyProtection === 'tpm',
     pendingLegacyIdentity: () => pendingLegacyIdentity(),

@@ -242,7 +242,7 @@ function sanitizeLoginResponse(result) {
   }
   if (result.step === 'authorized') return { ok: true, step: 'authorized', state: 'authorized' };
   if (result.step === 'relaunch') return { ok: true, step: 'relaunch' };
-  if (result.step === 'code_required' && ['hardware_unsupported', 'unregistered_key', 'legacy_server'].includes(result.reason)) {
+  if (result.step === 'code_required' && ['device_changed', 'hardware_unsupported', 'unregistered_key', 'legacy_server'].includes(result.reason)) {
     const response = { ok: true, step: result.step, reason: result.reason };
     if (result.codeError) response.codeError = accountError({ code: result.codeError });
     return response;

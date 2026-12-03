@@ -7,7 +7,6 @@ export function createLicenseAccountForm({ api, onEdit, onReturnCurrent }) {
   const password = get('licensePassword');
   const passwordToggle = get('licensePasswordToggle');
   const code = get('licenseActivationCode');
-  const recoveryButton = get('licenseRecoveryMode');
   const codeHelp = get('licenseCodeHelp');
   const remember = get('licenseRemember');
   const savePassword = get('licenseSavePassword');
@@ -18,7 +17,6 @@ export function createLicenseAccountForm({ api, onEdit, onReturnCurrent }) {
   let switching = false;
   let registration = true;
   let needsCode = false;
-  let recovery = false;
   let passwordEdited = false;
   let fillRequested = false;
   let fillVersion = 0;
@@ -28,11 +26,6 @@ export function createLicenseAccountForm({ api, onEdit, onReturnCurrent }) {
 
   function selected() {
     return registration ? undefined : accounts.find(account => account.accountName === select.value);
-  }
-
-  function codeName() {
-    if (registration) return '注册激活码';
-    return recovery ? '管理员恢复码' : '登录码';
   }
 
   function setPasswordVisible(visible) {
@@ -105,7 +98,7 @@ export function createLicenseAccountForm({ api, onEdit, onReturnCurrent }) {
     password.value = '';
     code.value = '';
     remember.checked = false;
-    needsCode = recovery = false;
+    needsCode = false;
     setPasswordVisible(false);
   }
 
@@ -115,8 +108,7 @@ export function createLicenseAccountForm({ api, onEdit, onReturnCurrent }) {
     const quick = quickLogin() && !current;
     const credentials = !current && !quick;
     const loginOptions = credentials && !registration && supportsLogin;
-    const required = registration || needsCode || recovery || !supportsLogin;
-    const label = codeName();
+    const required = registration || needsCode || !supportsLogin;
     get('licenseLoginMode').setAttribute('aria-pressed', String(!registration));
     get('licenseRegisterMode').setAttribute('aria-pressed', String(registration));
     get('licenseAccountChoice').hidden = registration || !accounts.length;
@@ -130,18 +122,13 @@ export function createLicenseAccountForm({ api, onEdit, onReturnCurrent }) {
     password.setAttribute('autocomplete', registration ? 'new-password' : 'current-password');
     get('licenseRememberField').hidden = !loginOptions || !canRememberLogin;
     get('licenseCodes').hidden = !credentials;
-    get('licenseCodeLabel').textContent = registration || recovery ? label : `${label}（${required ? '本次必填' : '可选'}）`;
+    get('licenseCodeLabel').textContent = registration ? '验证码' : `验证码（${required ? '本次必填' : '可选'}）`;
     const optionalHint = '已授权的电脑可留空';
-    code.placeholder = registration ? 'XXXX-XXXX-XXXX-XXXX' : required ? `请输入${label}` : optionalHint;
+    code.placeholder = registration ? 'XXXX-XXXX-XXXX-XXXX' : required ? '请输入验证码' : optionalHint;
     code.disabled = !credentials;
     code.required = credentials && required;
     codeHelp.hidden = !required;
-    codeHelp.textContent = registration ? '向管理员领取注册激活码，每个码只能用一次。'
-      : recovery ? '原电脑重装或设备密钥丢失时，请管理员核对原设备并发放恢复码。仍需填写账号密码。'
-      : required ? '向管理员领取这个账号的登录码。' : optionalHint;
-    recoveryButton.hidden = !loginOptions;
-    recoveryButton.setAttribute('aria-pressed', String(recovery));
-    recoveryButton.textContent = recovery ? '返回普通登录' : '使用管理员恢复码';
+    codeHelp.textContent = registration ? '向管理员领取验证码，每个码只能用一次。' : '向管理员领取这个账号的验证码。';
     get('licenseSubmitLabel').textContent = registration ? '注册并进入' : quick ? '进入' : '登录并进入';
   }
 
@@ -201,13 +188,12 @@ export function createLicenseAccountForm({ api, onEdit, onReturnCurrent }) {
     checkFillExpiry();
     if (!password.value) return { error: '请输入密码。', field: password };
     const activationCode = code.disabled ? '' : code.value.trim();
-    if (code.required && !activationCode) return { error: `请输入${codeName()}。`, field: code };
+    if (code.required && !activationCode) return { error: '请输入验证码。', field: code };
     const input = { accountName, password: password.value };
     // A login with the saved value must not start a new retention period, even if verification crosses its deadline.
     if (canSavePassword && (!filledUntil || !savePassword.checked)) input.savePassword = savePassword.checked;
     if (activationCode) input.activationCode = activationCode;
     if (canRememberLogin && remember.checked && !registration && supportsLogin) input.remember = true;
-    if (recovery) input.intent = 'recover_device';
     return { input };
   }
 
@@ -223,11 +209,8 @@ export function createLicenseAccountForm({ api, onEdit, onReturnCurrent }) {
     if (result.codeError) code.value = '';
     sync();
     code.focus();
-    if (result.codeError) return licenseErrorMessage(result.codeError, '登录', codeName());
-    if (result.reason === 'hardware_unsupported')
-      return '这台电脑暂不支持免码验证，请联系管理员。已有授权可使用管理员为原设备发放的恢复码。';
-    if (result.reason === 'legacy_server') return '此授权服务器需要登录码。请填写管理员为此账号发放的登录码。';
-    return '此账号需要验证这台电脑。请输入管理员提供的登录码，已有授权可联系管理员核对。';
+    if (result.codeError) return licenseErrorMessage(result.codeError, '登录');
+    return '这次登录需要验证这台电脑。请输入管理员发给此账号的验证码。';
   }
 
   select.addEventListener('change', () => {
@@ -263,16 +246,9 @@ export function createLicenseAccountForm({ api, onEdit, onReturnCurrent }) {
     checkFillExpiry();
     setPasswordVisible(password.type === 'password');
   });
-  recoveryButton.addEventListener('click', () => {
-    recovery = !recovery;
-    code.value = '';
-    sync();
-    onEdit();
-    code.focus();
-  });
   sync();
   return {
-    selected, submission, requireCode, requirePassword, clearSecrets, clearFilledPassword, syncPasswordFill, focusEntry, setMode, setAccounts, codeName,
+    selected, submission, requireCode, requirePassword, clearSecrets, clearFilledPassword, syncPasswordFill, focusEntry, setMode, setAccounts,
     get pendingFill() { return pendingFill; },
     get registration() { return registration; },
     get currentSelected() { return switching && selected()?.current; },

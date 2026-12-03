@@ -241,7 +241,9 @@ function createDesktopAccountController({ registry, remote, hardware, timers, wo
       checkCurrent(isActive);
       return legacyOnly ? accountLogin.legacyCodeLogin(input, isActive, original) : accountLogin.login(input, isActive, registration);
     }
-    if (registry.stagedSoftware(input.accountName) && registry.readVerifiedLegacyIdentity()) {
+    const staged = registry.stagedSoftware(input.accountName);
+    if ((staged && registry.readVerifiedLegacyIdentity()) ||
+        registry.softwareEntry(input.accountName) || registry.hasHardwareBinding(input.accountName)) {
       return accountLogin.login(input, isActive, registration);
     }
     // Complete the pre-upgrade installation's deferred reconnect. The password is checked by the
@@ -250,7 +252,17 @@ function createDesktopAccountController({ registry, remote, hardware, timers, wo
     checkCurrent(isActive);
     if (start.step !== 'code_required' || start.reason !== 'unregistered_key') throw Error('INVALID_RESPONSE');
     registry.noteAccountLogin();
-    return verifyStoredDevice({ identity: legacy, legacy: true }, isActive, undefined, input.accountName);
+    try {
+      return await verifyStoredDevice({ identity: legacy, legacy: true }, isActive, undefined, input.accountName);
+    } catch (error) {
+      const missingDevice = ['DEVICE_KEY_UNAVAILABLE', 'DEVICE_KEY_CORRUPT', 'DEVICE_NOT_FOUND',
+        'SIGNATURE_INVALID', 'DEVICE_FINGERPRINT_MISMATCH'];
+      if (!missingDevice.includes(getErrorCode(error))) throw error;
+      checkCurrent(isActive);
+      if (staged) return recoverStaged(staged, isActive);
+      // No verified legacy identity: a fresh code may authorize the device, never the old workspace.
+      return accountLogin.codeRequired(input, isActive, null, 'device_changed');
+    }
   }
 
   async function login(input, registration = false) {

@@ -13,7 +13,7 @@
 | [酷狗播放与桌面歌词](2026-12-01-kugou-playback-lyrics.md) | Awaiting Verification | 共用播放页、整曲与试听、推荐与公开歌单、Windows 客户端歌词已实测。待本人扫码核对私人歌单、账号推荐及会员音源。 |
 | [桌面和服务端短时断线恢复核查](2026-12-01-network-recovery-audit.md) | Awaiting Verification | 源码回归与同版双评审通过，待两个版本发布后复核原用户线路。 |
 | [礼物补拉遇到短时断线](2026-12-01-gift-cursor-network-retry.md) | Awaiting Verification | 75 项定向回归通过，待客户端发布后复核原线路体验。 |
-| [桌面多账号与原机登录](2026-12-01-desktop-account-workspaces.md) | Awaiting Verification | 两端设备协议、账号隔离、旧版迁移和降级阻断已接入。硬件登录专用包待部署信任根及实体双机验收。 |
+| [桌面多账号与原机登录](2026-12-01-desktop-account-workspaces.md) | Awaiting Verification | 原机免码登录、重装和换机共用验证码已通过两仓联调及相关回归。硬件登记另待部署信任根及实体双机验收。 |
 | [2026-11-24-performance-followup](2026-11-24-performance-followup.md) | Awaiting Verification | 画布通知、快照范围、资料与队列恢复已复测，追加审计的 20 项已按调用次数、字节或实际播放复验。真实直播账号、播放器与外接声卡，以及 OBS 和哔哩哔哩直播姬的整场性能待现场验收。 |
 | [2026-11-19-gift-export-avatars](2026-11-19-gift-export-avatars.md) | Awaiting Verification | 已核实两笔历史订单的头像在服务端为空，B 站可返回当前头像。服务端补查及回归通过，待部署后在 6.3.4 重新导出同一批流水。 |
 | [2026-11-12-gift-restore-validation](2026-11-12-gift-restore-validation.md) | Awaiting Verification | 已修历史页重复 wire 校验、恢复后的首页展示和刷新；64 项相关回归、文档与语法检查通过。当前运行安装版未替换，待新安装版及原账号恢复验收。 |

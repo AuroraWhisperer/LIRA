@@ -74,7 +74,6 @@
 }
 
 .license-choice-heading,
-.license-code-heading,
 .license-code-meta,
 .license-remember {
   display: flex;
@@ -83,24 +82,15 @@
 }
 
 .license-choice-heading,
-.license-code-heading,
 .license-code-meta {
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 4px 12px;
 }
 
-.license-code-heading {
-  min-height: 26px;
-}
-
 .license-choice-heading,
 .license-field-label {
   min-height: 22px;
-}
-
-.license-code-heading label {
-  color: inherit;
 }
 
 .license-remember {
@@ -119,22 +109,6 @@
 .license-codes {
   display: grid;
   gap: 6px;
-}
-
-.license-text-action {
-  min-height: 26px;
-  padding: 2px 0;
-  border: 0;
-  background: transparent;
-  color: var(--license-muted);
-  font-size: 13px;
-  text-align: start;
-}
-
-.license-text-action:hover,
-.license-text-action:focus-visible {
-  color: var(--license-text);
-  text-decoration: underline;
 }
 
 .license-forget-account {

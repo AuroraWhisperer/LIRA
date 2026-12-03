@@ -592,6 +592,40 @@ test('admin recovery preserves proof with the original software key before the s
   assert.deepEqual(f.registry().readVerifiedLegacyIdentity(), evidence);
 });
 
+test('a legacy computer that lost its proof uses the same code field and resumes without claiming old files', async t => {
+  const f = fixture(t);
+  const account = { ...first, deviceId: 'new-device', licenseId: 'new-license' };
+  const credentials = { accountName: account.accountName, password: 'fixture' };
+  let redemptions = 0;
+  const registry = f.registry();
+  const client = f.manager(registry, { hardwareProvider: null, prepareWorkspace: (_, historical) => {
+    assert.equal(historical, null);
+  } });
+  f.remote.loginStart = async ({ password }) => {
+    if (password !== credentials.password) throw new RemoteLicenseError('INVALID_CREDENTIALS');
+    return { step: 'code_required', reason: 'unregistered_key' };
+  };
+  f.remote.activate = async () => {
+    redemptions++;
+    return { ...session(account), streamer: { id: account.streamerId, accountName: account.accountName } };
+  };
+  let reconnect = false;
+  f.remote.verify = async ({ deviceId }) => {
+    if (deviceId === first.deviceId) throw new RemoteLicenseError('DEVICE_FINGERPRINT_MISMATCH');
+    if (!reconnect) throw new RemoteLicenseError('NETWORK_UNAVAILABLE');
+    return session(account);
+  };
+  assert.equal((await client.login(credentials)).step, 'code_required');
+  assert.equal((await client.login({ ...credentials, activationCode: 'CODE' })).error, 'NETWORK_UNAVAILABLE');
+  assert.equal(registry.stagedSoftware(account.accountName).deviceId, account.deviceId);
+  reconnect = true;
+  assert.equal((await client.login({ ...credentials, password: 'wrong' })).error, 'INVALID_CREDENTIALS');
+  assert.equal((await client.login(credentials)).step, 'relaunch');
+  assert.equal(registry.activeEntry().identity.deviceId, account.deviceId);
+  assert.equal(registry.readVerifiedLegacyIdentity(), null);
+  assert.equal(redemptions, 1);
+});
+
 test('the ordinary build resumes an authorized software login without overwriting the installed key or reusing the code', async t => {
   const f = fixture(t);
   await f.manager(f.registry()).bootstrap();
@@ -636,6 +670,57 @@ test('the ordinary build resumes an authorized software login without overwritin
   assert.equal(f.registry().getSavedPassword('beta').password, password.password);
   assert.equal(f.registry().stagedSoftware('beta'), undefined);
   assert.deepEqual(fs.readFileSync(f.registry().legacyKeyStore.keyPath), originalKey);
+});
+
+test('a signed-out account uses its original software key on the same computer and asks for a code on a changed computer', async t => {
+  const f = fixture(t);
+  const registry = f.registry();
+  const { keyPair } = f.oldKey;
+  registry.commit({ ...second, publicKeyPem: keyPair.publicKeyPem, keyProtection: 'dpapi' }, session(second), keyPair);
+  registry.signOut();
+  const client = f.manager(f.registry(), { hardwareProvider: null });
+  const credentials = { accountName: second.accountName, password: 'fixture' };
+  let changed = true;
+  f.remote.loginStart = async body => {
+    assert.equal(body.deviceId, second.deviceId);
+    assert.equal(body.keyId, crypto.hash('sha256', crypto.createPublicKey(keyPair.publicKeyPem).export({ type: 'spki', format: 'der' })));
+    return { step: 'challenge', ...second, challenge: { protocolVersion: 2, challengeId: 'login-challenge', nonce: 'login-nonce' } };
+  };
+  f.remote.loginVerify = async body => {
+    assert.ok(crypto.verify('sha256', Buffer.from(buildAuthPayload(body)), keyPair.publicKeyPem, Buffer.from(body.signature, 'base64url')));
+    if (changed) throw new RemoteLicenseError('DEVICE_FINGERPRINT_MISMATCH', '', { status: 403 });
+    return session(second);
+  };
+  assert.equal((await client.login(credentials)).step, 'code_required');
+  assert.equal(registry.readStartup().signedOut, true);
+  changed = false;
+  assert.equal((await client.login(credentials)).step, 'relaunch');
+  assert.equal(registry.activeEntry().identity.deviceId, second.deviceId);
+  assert.equal(registry.openKey(registry.activeEntry()), keyPair.privateKeyPem);
+});
+
+test('only an older login endpoint rejecting the stored-device field retries with the previous password request', async t => {
+  const f = fixture(t);
+  const registry = f.registry();
+  const { keyPair } = f.oldKey;
+  registry.commit({ ...second, publicKeyPem: keyPair.publicKeyPem, keyProtection: 'dpapi' }, session(second), keyPair);
+  registry.signOut();
+  const client = f.manager(registry, { hardwareProvider: null });
+  const credentials = { accountName: second.accountName, password: 'fixture' };
+  const attempts = [];
+  let error = new RemoteLicenseError('INVALID_LOGIN_REQUEST', '', { status: 400 });
+  f.remote.loginStart = async body => {
+    attempts.push(body);
+    if (body.deviceId) throw error;
+    return { step: 'code_required', reason: 'unregistered_key' };
+  };
+  assert.equal((await client.login(credentials)).step, 'code_required');
+  assert.equal(attempts.length, 2);
+  assert.equal(attempts[1].password, credentials.password);
+  assert.equal(attempts[1].keyId, null);
+  error = new RemoteLicenseError('DEVICE_REVOKED', '', { status: 403 });
+  assert.equal((await client.login(credentials)).error, 'DEVICE_REVOKED');
+  assert.equal(attempts.length, 3);
 });
 
 test('saved passwords belong to one account and origin and expire at their original deadline after logout', t => {

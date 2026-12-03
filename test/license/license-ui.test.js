@@ -286,16 +286,15 @@ test('a switch verifies the candidate through the login bridge and keeps the ori
   await page.submit();
   assert.equal(get('licenseActivationCode').value, '');
   assert.equal(get('licenseActivationCode').disabled, false);
-  page.click('licenseRecoveryMode');
-  get('licenseActivationCode').value = 'targeted';
+  get('licenseActivationCode').value = 'fresh-code';
   assert.equal(get('licenseRememberField').hidden, false);
   get('licenseRemember').checked = true;
   response = { ok: true, step: 'authorized' };
   await page.submit();
   assert.equal(logins.at(-1).password, ' Test-password-123 ');
   assert.equal(logins.at(-1).accountName, candidate.accountName);
-  assert.equal(logins.at(-1).activationCode, 'targeted');
-  assert.equal(logins.at(-1).intent, 'recover_device');
+  assert.equal(logins.at(-1).activationCode, 'fresh-code');
+  assert.equal(Object.hasOwn(logins.at(-1), 'intent'), false);
   assert.equal(logins.at(-1).remember, true);
   assert.equal(get('licensePassword').value, '');
   assert.match(get('giftCatalogInitializationHeading').textContent, /studio-b/);
@@ -440,7 +439,7 @@ test('remembered entry is explicit and an expired grant falls back to a password
   assert.equal(calls.length, 2);
 });
 
-test('a missing original key reveals password and explicit administrator recovery for the selected remembered user', async () => {
+test('a missing original key reveals password and the code field for the selected remembered user', async () => {
   const page = await createLicensePage(undefined, { bridge: {
     listAccounts: () => ({ accounts: [{ ...candidate, remembered: true }], switching: false }),
     login: () => ({ ok: false, error: 'DEVICE_KEY_MISSING' }),
@@ -448,7 +447,7 @@ test('a missing original key reveals password and explicit administrator recover
   await page.submit();
   const get = page.getElementById;
   assert.equal(get('licensePasswordField').hidden, false);
-  assert.equal(get('licenseRecoveryMode').hidden, false);
+  assert.equal(get('licenseCodes').hidden, false);
   assert.equal(get('licenseAccountSelect').value, candidate.accountName);
   assert.equal(get('licenseActivationCode').required, false);
 });

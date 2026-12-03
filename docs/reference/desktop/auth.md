@@ -261,9 +261,9 @@ IPC 与返回字段在 [preload.md](preload.md) §2.3 登记。百宝箱已接�
 
 首次覆盖升级从等待登录的工作区读取旧设备根的 `license-state.json`。若一次重绑丢失回包，服务端可能已接受 `device-key.pending.bin` 中的私钥。主进程先用这把待定钥签署原设备的挑战。待定钥不可读，或服务端明确返回 `401 SIGNATURE_INVALID` 时，才尝试与原公钥匹配的 `device-key.bin`。主进程核对会话的 `streamerId`、`deviceId`、`licenseId` 及受保护 `/profile` 的主播 ID 和用户名。验回后把有效钥存入原账号槽，保留两份旧文件。`readVerifiedLegacyIdentity()` 在取得证据前返回 `null`，验回后可读取 `safeStorage` 加密的历史归属。若管理员恢复可能替换服务器上的原钥，主进程先保存已验回的身份。退出或忘记账号后仍可读取这份迁移证据。[账号登记表](../../../src/electron/license/desktop-accounts.js)
 
-如果甲暂时离线而先登录乙，登记表会保留甲的原身份和密钥位置，选择器显示甲为需要密码的账号。再次选甲时，主进程先通过服务端验证密码，再完成上述原钥验证。乙仍在线或已经退出均可走这条路径。乙使用自己的端口，验回的甲保留原浏览器源端口 3000。完成升级后，甲再次主动登录遵循所登记设备的正常凭码或硬件规则。主动退出会阻止启动、唤醒和「重试」自动登录。网络中断时的自动重连受退避、次数及服务端 `Retry-After` 约束。[授权管理器](../../../src/electron/license/license-manager.js) · [账号端口分配](../../../src/electron/account-workspace-ports.js)
+如果甲暂时离线而先登录乙，登记表会保留甲的原身份和密钥位置，选择器显示甲为需要密码的账号。再次选甲时，主进程先通过服务端验证密码，再完成上述原钥验证。乙仍在线或已经退出均可走这条路径。乙使用自己的端口，验回的甲保留原浏览器源端口 3000。完成升级后，甲再次主动登录使用登记表中已验回的设备凭据。主动退出会阻止启动、唤醒和「重试」自动登录。网络中断时的自动重连受退避、次数及服务端 `Retry-After` 约束。[授权管理器](../../../src/electron/license/license-manager.js) · [账号端口分配](../../../src/electron/account-workspace-ports.js)
 
-选中另一账号后，密码登录先调用 `/api/device/login/start`。普通安装包按服务端返回的 `code_required` 提示提交管理员码，使用本机加密保存的软件设备密钥。硬件登录专用包使用已登记的硬件密钥签署挑战，由 `/api/device/login/verify` 核发会话。硬件登记使用 `key-enrollment/start` 的证明挑战，`activate` 复核证明及管理员码。用户显式选择 `recover_device` 时直接提交管理员恢复码。软件候选密钥按服务器与提交账号隔离暂存。每次候选认证分别核对返回会话的三个 ID、到期时间和提交代次。[设备登录流程](../../../src/electron/license/desktop-account-login.js)
+原电脑退出或切换后，密码登录调用 `/api/device/login/start`。有已保存的软件设备钥时附原 `deviceId` 和公钥摘要，核对挑战中的三个归属 ID，再签名提交 `/api/device/login/verify`。服务器验回原钥和登记指纹后核发原设备的新会话。指纹不匹配或原钥丢失则提示领码。旧服务明确拒绝新字段时，用原请求格式验密。硬件绑定沿用原硬件挑战，快捷凭据仅由硬件验证签发。硬件登记使用 `key-enrollment/start` 的证明挑战，`activate` 复核证明及管理员码。新电脑和重装均填同一个验证码框，管理台为该账号发码，由服务端匹配设备。旧接口的 `recover_device` 仍按原码授权。软件候选密钥按服务器与提交账号隔离暂存。每次候选认证分别核对返回会话的三个 ID、到期时间和提交代次。[设备登录流程](../../../src/electron/license/desktop-account-login.js)
 
 主进程等待 `prepareWorkspace({origin,streamerId,accountName}, legacyIdentity)` 完成目标工作区准备。跨工作区交接先在本机短暂监听并关闭目标端口，同一工作区可直接准备资料。等待结束后，控制器再次检查提交或恢复代次和会话有效期。取消、导航离开或准备失败时，控制器丢弃候选会话并排队撤销其回执，原账号继续工作。成功时先持久化选择，再关闭原工作区授权并调用 `onWorkspaceSelected({origin,streamerId})`。主进程重启后，新工作区重新验证设备并开放访问。[账号控制器](../../../src/electron/license/desktop-account-controller.js)
 

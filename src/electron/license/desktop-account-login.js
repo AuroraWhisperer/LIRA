@@ -209,45 +209,67 @@ function createDesktopAccountLogin({ registry, remote, hardware = liraWindowsTpm
     return codeRequired(input, isActive, { unsupported: true }, 'legacy_server', original);
   }
 
+  async function startPasswordLogin(request, software, isActive) {
+    if (!software) return remote.loginStart(request);
+    try {
+      return await remote.loginStart({ ...request, deviceId: software.identity.deviceId });
+    } catch (error) {
+      // Previous servers reject the new device selector before checking credentials.
+      if (error.status !== 400 || getErrorCode(error) !== 'INVALID_LOGIN_REQUEST') throw error;
+      check(isActive);
+      const start = await remote.loginStart({ ...request, keyId: null });
+      if (start?.step !== 'code_required' || start.reason !== 'unregistered_key') fail('INVALID_RESPONSE');
+      return start;
+    }
+  }
+
   async function login(input, isActive, registration, enrolledIdentity) {
     if (registration || input.intent === 'recover_device') return activate(input, isActive);
     const { accountName, password } = input;
     const remembered = password ? null : registry.getRemembered(accountName);
     if (!password && !remembered) fail('PASSWORD_REQUIRED');
+    const software = password && !enrolledIdentity ? registry.softwareEntry(accountName) : null;
     const keyAccountName = enrolledIdentity ? accountName : registry.keyAccountName(accountName);
-    const opened = await openHardware(keyAccountName, Boolean(remembered) || registry.hasHardwareBinding(accountName));
+    const opened = software ? null : await openHardware(keyAccountName, Boolean(remembered) || registry.hasHardwareBinding(accountName));
     check(isActive);
-    const key = opened.key;
-    const keyId = key ? publicKeyId(key.publicKeyPem) : null;
+    const key = opened?.key;
+    const publicKeyPem = software?.identity.publicKeyPem || key?.publicKeyPem;
+    const keyId = publicKeyPem ? publicKeyId(publicKeyPem) : null;
     if (remembered && !key) fail(opened.unsupported ? 'DEVICE_HARDWARE_UNSUPPORTED' : 'DEVICE_KEY_MISSING');
     if (remembered && keyId !== publicKeyId(remembered.identity.publicKeyPem)) fail('DEVICE_KEY_MISMATCH');
-    const remember = input.remember && canRememberLogin();
+    const remember = !software && input.remember && canRememberLogin();
     for (let attempt = 0; ; attempt++) {
       const start = remembered
         ? await remote.rememberedStart({ accountName, keyId, grantId: remembered.grantId, token: remembered.secret })
-        : await remote.loginStart({ accountName, password, keyId, remember });
+        : await startPasswordLogin({ accountName, password, keyId, remember }, software, isActive);
       check(isActive);
       if (!remembered && start.step === 'code_required' && start.reason === 'unregistered_key') {
         if (enrolledIdentity) fail('LOGIN_CONTEXT_CHANGED');
         registry.noteAccountLogin();
         const staged = registry.stagedSoftware(accountName);
         if (staged) return recoverStaged(staged, isActive);
-        return codeRequired(input, isActive, opened, opened.unsupported ? 'hardware_unsupported' : start.reason);
+        return codeRequired(input, isActive, opened, opened?.unsupported ? 'hardware_unsupported' : start.reason);
       }
-      if (!key || start.step !== 'challenge' || !hasPrincipal(start) ||
+      if (!publicKeyPem || start.step !== 'challenge' || !hasPrincipal(start) ||
         start.challenge?.protocolVersion !== PROTOCOL_VERSION || typeof start.challenge.challengeId !== 'string' ||
         !start.challenge.challengeId || typeof start.challenge.nonce !== 'string' || !start.challenge.nonce) fail('INVALID_RESPONSE');
-      if (remembered || enrolledIdentity) assertPrincipal(remembered?.identity || enrolledIdentity, start);
+      const original = software?.identity || remembered?.identity || enrolledIdentity;
+      if (original) assertPrincipal(original, start);
       registry.noteAccountLogin();
       const { deviceId, licenseId, streamerId } = start;
-      const identity = { accountName, deviceId, licenseId, streamerId, keyProtection: 'tpm', publicKeyPem: key.publicKeyPem };
+      const identity = software?.identity || { accountName, deviceId, licenseId, streamerId, keyProtection: 'tpm', publicKeyPem };
       registry.prepareReceipts();
       let result;
       try {
-        result = await requestDeviceAuthentication({ ...proof, remote, identity, signCanonical: key.signCanonical,
+        const signer = software ? await signerFor(identity, registry.openKey(software)) : { signCanonical: key.signCanonical };
+        result = await requestDeviceAuthentication({ ...proof, remote, identity, ...signer,
           isActive, loginChallenge: start.challenge, verifyLogin: remembered ? remote.rememberedVerify : remote.loginVerify });
       } catch (error) {
         check(isActive);
+        if (!remembered && !enrolledIdentity && getErrorCode(error) === 'DEVICE_FINGERPRINT_MISMATCH')
+          return codeRequired(input, isActive, opened, 'device_changed');
+        if (software && getErrorCode(error) === 'DEVICE_KEY_UNAVAILABLE')
+          return codeRequired(input, isActive, opened, 'unregistered_key');
         if (attempt === 0 && ['CHALLENGE_EXPIRED', 'CHALLENGE_ALREADY_USED'].includes(getErrorCode(error))) continue;
         throw error;
       }
@@ -262,7 +284,7 @@ function createDesktopAccountLogin({ registry, remote, hardware = liraWindowsTpm
     }
   }
 
-  return { login, signerFor, legacyOnly, legacyCodeLogin, canRememberLogin, forgetPending: name => softwareEnrollments.delete(name) };
+  return { login, signerFor, legacyOnly, legacyCodeLogin, codeRequired, canRememberLogin, forgetPending: name => softwareEnrollments.delete(name) };
 }
 
 module.exports = { assertSession, createDesktopAccountLogin };
