@@ -5,7 +5,7 @@ const { createPublicError } = require('../../shared/public-error');
 const { readResponseText } = require('../../shared/response-body');
 const { recordingHash } = require('./kugou-recording');
 
-const PUBLIC_PLAY_INFO = 'https://gateway.kugou.com/v5/url';
+const TRACKER_PLAY_INFO = 'https://gateway.kugou.com/v5/url';
 const ACCOUNT_PLAY_INFO = 'https://wwwapi.kugou.com/play/songinfo';
 const STREAM_TTL_MS = 5 * 60 * 1000;
 const MEDIA_HOST = /^(?:fsandroid|webfs|sharefs|fs)(?:\.[a-z0-9-]+)*\.kugou\.com$/;
@@ -38,7 +38,7 @@ function recordingParams(track, hash) {
   return params;
 }
 
-function accountPlayUrl(recording, cookieHeader) {
+function accountCredentials(cookieHeader) {
   const cookies = new Map(cookieHeader.split(/;\s*/).map(pair => {
     const split = pair.indexOf('=');
     return [pair.slice(0, split), pair.slice(split + 1)];
@@ -47,11 +47,14 @@ function accountPlayUrl(recording, cookieHeader) {
   const token = cookies.get('token');
   if (!/^[1-9]\d*$/.test(userid) || !token || token === '0') throw createPublicError('请重新扫码登录酷狗音乐。', 501);
 
-  const mid = cookies.get('kg_mid') || '';
+  return { userid, token, mid: cookies.get('kg_mid') || '', dfid: cookies.get('kg_dfid') || '-' };
+}
+
+function accountPlayUrl(recording, { userid, token, mid, dfid }) {
   // Kugou's official player uses the same public checksum as infSign.min.js.
   return signedUrl(ACCOUNT_PLAY_INFO, {
     srcappid: 2919, clientver: 20000, clienttime: Date.now(), appid: 1014, platid: 4,
-    dfid: cookies.get('kg_dfid') || '-', mid, uuid: mid, userid, token, ...recording,
+    dfid, mid, uuid: mid, userid, token, ...recording,
   }, 'NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt');
 }
 
@@ -87,19 +90,19 @@ function accountStream(result, hash) {
   return { url: song.play_url, trial, offset };
 }
 
-async function publicStream(recording, mid, fetchImpl) {
+async function trackerStream(recording, { mid, dfid = '-', userid, token }, fetchImpl) {
   // KuGouMusicApi's song_url protocol. IsFreePart lets the tracker grant a clipped file.
   const hash = recording.hash.toLowerCase();
   const clienttime = Math.floor(Date.now() / 1000);
-  const url = signedUrl(PUBLIC_PLAY_INFO, {
+  const url = signedUrl(TRACKER_PLAY_INFO, {
     album_id: 0, album_audio_id: 0, ...recording, hash, appid: 1005, clientver: 11430, clienttime,
-    mid, uuid: '-', dfid: '-', quality: 128, behavior: 'play', IsFreePart: 1, cmd: 26,
+    mid, uuid: '-', dfid, ...(userid && { userid, token }), quality: 128, behavior: 'play', IsFreePart: 1, cmd: 26,
     version: 11430, pid: 2, pidversion: 3001, ssa_flag: 'is_fromtrack', area_code: 1,
     page_id: 151369488, ppage_id: '463467626,350369493,788954147', cdnBackup: 1, module: '',
-    key: md5(`${hash}57ae12eb6890223e355ccfcb74edf70d1005${mid}0`),
+    key: md5(`${hash}57ae12eb6890223e355ccfcb74edf70d1005${mid}${userid || 0}`),
   }, 'OIlwieks28dk2k092lksi2UIkp');
   const song = await fetchPlayInfo(url, fetchImpl, {
-    'User-Agent': 'LIRA', 'x-router': 'trackercdn.kugou.com', mid, dfid: '-', clienttime: String(clienttime),
+    'User-Agent': 'LIRA', 'x-router': 'trackercdn.kugou.com', mid, dfid, clienttime: String(clienttime),
   });
   if (song?.status === 3 || song?.status === 2) throw playbackDenied();
   if (song?.status !== 1) throw invalidResponse();
@@ -120,14 +123,19 @@ async function resolveKugouStream(track, { getSession, fetchImpl, guestMid }) {
   const { state, cookieHeader } = await getSession();
   let stream;
   if (state?.loggedIn) {
-    const result = await fetchPlayInfo(accountPlayUrl(recording, cookieHeader), fetchImpl);
+    const credentials = accountCredentials(cookieHeader);
+    // Client QR tokens belong to the tracker protocol, not the legacy web player.
+    const clientSession = state.authKind === 'client';
+    const result = clientSession
+      ? await trackerStream(recording, credentials, fetchImpl)
+      : await fetchPlayInfo(accountPlayUrl(recording, credentials), fetchImpl);
     const current = await getSession();
-    if (!current.state?.loggedIn || current.cookieHeader !== cookieHeader) {
+    if (!current.state?.loggedIn || current.state.authKind !== state.authKind || current.cookieHeader !== cookieHeader) {
       throw createPublicError('酷狗音乐账号已变化，请重新播放。', 409);
     }
-    stream = accountStream(result, hash);
+    stream = clientSession ? result : accountStream(result, hash);
   } else {
-    stream = await publicStream(recording, guestMid, fetchImpl);
+    stream = await trackerStream(recording, { mid: guestMid }, fetchImpl);
   }
   const media = URL.parse(stream.url);
   if (!media || !['http:', 'https:'].includes(media.protocol) || !MEDIA_HOST.test(media.hostname) ||

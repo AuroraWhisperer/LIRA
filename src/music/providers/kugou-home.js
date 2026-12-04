@@ -44,18 +44,32 @@ function createKugouHome({ getSession, fetchImpl = fetch }) {
 
   async function getRadioTracks({ limit } = {}) {
     const scope = await client.session();
-    const time = Date.now();
-    // FM returns a fresh batch per read. KuGou does not accept a page number here.
-    const data = await client.request(scope, '/v2/personal_recommend', {
-      router: 'persnfm.service.kugou.com', body: {
-        appid: APP_ID, clientver: CLIENT_VERSION, mid: scope.mid, clienttime: time, key: clientKey(time),
-        action: 'play', mode: 'normal', platform: 'ios', recommend_source_locked: 0,
-        song_pool_id: 0, callerid: 0, m_type: 1, area_code: 1, remain_songcnt: 0, is_overplay: 0,
-        ...(scope.userid && { userid: scope.userid, kguid: scope.userid, token: scope.token }),
-      },
-    });
-    if (!Array.isArray(data?.song_list)) throw invalidResponse();
-    return data.song_list.slice(0, feedLimit(limit, 100)).map(homeTrack).filter(Boolean);
+    const size = feedLimit(limit, 20);
+    const tracks = [];
+    const seen = new Set();
+    // FM returns about five fresh songs per read and has no page/size parameter.
+    for (let round = 0; round < 4 && tracks.length < size; round++) {
+      const time = Date.now();
+      const data = await client.request(scope, '/v2/personal_recommend', {
+        router: 'persnfm.service.kugou.com', body: {
+          appid: APP_ID, clientver: CLIENT_VERSION, mid: scope.mid, clienttime: time, key: clientKey(time),
+          action: 'play', mode: 'normal', platform: 'ios', recommend_source_locked: 0,
+          song_pool_id: 0, callerid: 0, m_type: 1, area_code: 1, remain_songcnt: 0, is_overplay: 0,
+          ...(scope.userid && { userid: scope.userid, kguid: scope.userid, token: scope.token }),
+        },
+      });
+      if (!Array.isArray(data?.song_list)) throw invalidResponse();
+      const previous = tracks.length;
+      for (const row of data.song_list) {
+        const track = homeTrack(row);
+        if (!track || seen.has(track.sourceTrackId)) continue;
+        seen.add(track.sourceTrackId);
+        tracks.push(track);
+        if (tracks.length >= size) break;
+      }
+      if (tracks.length === previous) break;
+    }
+    return tracks;
   }
 
   return { getPersonalizedPlaylists, getDailyTracks, getRadioTracks, ...createHomeLibrary(client, userid => readKugouProfileDirectory(userid, fetchImpl)) };

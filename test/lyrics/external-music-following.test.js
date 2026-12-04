@@ -382,6 +382,34 @@ test('KuGou follows the measured playback bar, clears a metadata-only track and 
   assert.equal(runtime.getLyricTimeline().lines[0].text, 'QQ line');
 });
 
+test('KuGou uses the client hash and cancels older same-title lyrics on a track switch', async (t) => {
+  let time = 100000;
+  t.mock.method(Date, 'now', () => time);
+  const requests = [];
+  const { runtime, samples } = await fixture(t, { kugouClientPlatform: 'win32',
+    kugouClientLyricResolver: (track, signal) => {
+      const pending = Promise.withResolvers();
+      requests.push({ ...pending, track, signal });
+      return pending.promise;
+    },
+  });
+  const send = (at, hash) => {
+    time = at;
+    samples.kugou({ detected: true, title: 'Same song', artist: 'Artist', clockSource: 'native',
+      positionMs: 10000, durationMs: 181000, playbackStatus: 'Paused', timelineUpdatedAt: at, sourceTrackId: hash });
+  };
+  send(100000, 'ab'.repeat(16)); send(100500, 'ab'.repeat(16));
+  assert.equal(requests[0].track.sourceTrackId, 'AB'.repeat(16));
+  send(101000, 'cd'.repeat(16)); send(102500, 'cd'.repeat(16));
+  assert.equal(requests[0].signal.aborted, true);
+  assert.equal(requests[1].track.sourceTrackId, 'CD'.repeat(16));
+  requests[1].resolve({ source: 'kugou', lines: [{ startMs: 0, text: 'Current' }] });
+  await new Promise(setImmediate);
+  requests[0].resolve({ source: 'kugou', lines: [{ startMs: 0, text: 'Previous' }] });
+  await new Promise(setImmediate);
+  assert.equal(runtime.getLyricState().lineText, 'Current');
+});
+
 test('KuGou invalidates in-flight lyrics when a revised duration makes the recording ambiguous', async (t) => {
   let time = 100000;
   t.mock.method(Date, 'now', () => time);

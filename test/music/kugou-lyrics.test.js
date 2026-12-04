@@ -89,7 +89,7 @@ test('server resolver identifies the version, checks hash-scoped credits and pre
           AlbumImage: 'http://imge.kugou.com/album/{size}/fixture.jpg' }), song(),
       ] }),
     ),
-    lyricSearch(candidate({ id: '12', hash: OTHER }), candidate({ id: '13', song: 'Meter Fixture' }),
+    lyricSearch(candidate({ id: '12', hash: OTHER }), candidate({ id: '13', song: 'Different Fixture' }),
       candidate({ id: '14', singer: artists[0] }), candidate({ id: '15', duration: 179100 }),
       candidate({ id: '16', accesskey: '' }), candidate(), candidate({ id: '18' })),
     download(),
@@ -118,6 +118,18 @@ test('server resolver identifies the version, checks hash-scoped credits and pre
   assert.equal(grant.get('id'), '17');
   assert.equal(grant.get('accesskey'), 'fixture-key');
   assert.equal(grant.get('fmt'), 'krc');
+});
+
+test('hash-scoped lyric credits may omit the recording version but cannot name a different version', async () => {
+  const { fetchImpl, calls } = upstream(lyricSearch(
+    candidate({ id: '12', song: 'Meter Fixture (Remix)' }),
+    candidate({ id: '13', song: 'Meter Fixture', hash: OTHER }),
+    candidate({ song: 'Meter Fixture' }),
+  ), download());
+  const result = await createKugouLyricsAdapter({ fetchImpl }).getLyrics(track);
+  assert.ok(result.lines.length);
+  assert.equal(calls[0].searchParams.get('hash'), HASH);
+  assert.equal(calls[1].searchParams.get('id'), '17');
 });
 
 test('a temporary KRC failure falls back to native LRC anchors and allows a fresh word lookup', async () => {
@@ -151,13 +163,17 @@ test('uncertain external identity stops before lyric lookup', async () => {
   const fillers = Array.from({ length: 21 }, (_, i) => song({ FileHash: i.toString(16).padStart(32, '0'), Duration: 150 }));
   const { fetchImpl, calls } = upstream(catalogue(song(),
     song({ FileHash: OTHER, Duration: 150, Grp: [...fillers, song({ FileHash: OTHER, Duration: 182 })] })),
-    catalogue(song({ Duration: 150 }), song({ FileHash: OTHER, SongName: 'Meter Fixture (Remix)' })));
+    catalogue(song({ Duration: 150 }), song({ FileHash: OTHER, SongName: 'Meter Fixture (Remix)' })),
+    lyricSearch(candidate()), download());
   const { resolveExternalLyrics: resolve } = createKugouLyricsAdapter({ fetchImpl });
   assert.equal(await resolve({ title, artists, durationMs: 181000 }), null);
   assert.equal(await resolve({ title, artists, durationMs: 181000 }), null);
   assert.equal(await resolve({ title }), null);
   assert.equal(await resolve({ title, artists, sourceTrackId: '123' }), null);
   assert.deepEqual(calls.map(url => url.pathname), ['/song_search_v2', '/song_search_v2']);
+  const exact = await resolve({ title, artists, durationMs: 181000, sourceTrackId: HASH });
+  assert.ok(exact.lines.length, 'the actual client hash resolves even when title-based catalogue matching is ambiguous');
+  assert.deepEqual(calls.slice(2).map(url => url.pathname), ['/search', '/download']);
 });
 
 test('external identity requires a complete catalogue page before accepting its one matching hash', async () => {
@@ -174,24 +190,80 @@ test('external identity requires a complete catalogue page before accepting its 
   assert.equal((await adapter.resolveExternalLyrics(metadata)).sourceTrackId, HASH);
 });
 
-test('external resolution reads a complete catalogue over 1 MiB and checks its last recording for ambiguity', async () => {
+test('the exact client hash survives preview duration and display-credit differences', async () => {
+  const result = lyricSearch(candidate({ id: 'other-track', hash: OTHER }), candidate({ hash: HASH, singer: 'Canonical artist' }));
+  const { fetchImpl, calls } = upstream(result, result, download());
+  const adapter = createKugouLyricsAdapter({ fetchImpl });
+  const lyrics = await adapter.resolveExternalLyrics({ ...track, artists: ['Display alias'], durationMs: 60000 });
+  assert.ok(lyrics.lines.length);
+  assert.deepEqual(calls.map(url => url.pathname), ['/search', '/search', '/download']);
+  assert.ok(calls.filter(url => url.pathname === '/search').every(url => url.searchParams.get('hash') === HASH));
+  assert.equal(calls.at(-1).searchParams.get('id'), '17');
+});
+
+test('external resolution completes a catalogue beyond 400 rows and checks its last recording for ambiguity', async () => {
   const rowMetadata = 'x'.repeat(3 * 1024);
-  const rows = Array.from({ length: 401 }, (_, i) => song({
+  const rows = Array.from({ length: 408 }, (_, i) => song({
     FileHash: i.toString(16).padStart(32, '0'), SongName: 'Meter Fixture (Remix)', TagContent: rowMetadata,
   }));
   rows[0] = song();
-  const { fetchImpl } = upstream(lyricSearch(candidate()), download());
+  const { fetchImpl, calls } = upstream(lyricSearch(candidate()), download());
+  const pages = [];
   const adapter = createKugouLyricsAdapter({ fetchImpl(url, options) {
     if (url.pathname !== '/song_search_v2') return fetchImpl(url, options);
     const pageSize = Number(url.searchParams.get('pagesize'));
-    return Response.json({ status: 1, error_code: 0, data: { total: rows.length, lists: rows.slice(0, pageSize) } });
+    const page = Number(url.searchParams.get('page'));
+    pages.push([page, pageSize]);
+    const offset = (page - 1) * pageSize;
+    return Response.json({ status: 1, error_code: 0, data: { total: rows.length, lists: rows.slice(offset, offset + pageSize) } });
   } });
   const resolve = () => adapter.resolveExternalLyrics({ title, artists, durationMs: 181000 });
-  assert.equal(await resolve(), null);
-  rows.length = 363;
   assert.equal((await resolve())?.sourceTrackId, HASH);
+  assert.deepEqual(pages, [[1, 400], [21, 20]]);
+  assert.equal((await resolve())?.sourceTrackId, HASH);
+  assert.equal(calls.length, 2, 'the warm recording reuses its lyrics');
   rows[rows.length - 1] = song({ FileHash: OTHER });
   assert.equal(await resolve(), null);
+  assert.equal(calls.length, 2, 'ambiguity on the last page prevents a lyric lookup');
+});
+
+test('external catalogue continuation rejects incomplete or changing totals and keeps a total byte budget', async () => {
+  const first = catalogue(...Array.from({ length: 400 }, () => song()));
+  first.data.total = 408;
+  const last = catalogue(...Array.from({ length: 8 }, () => song()));
+  last.data.total = 408;
+  const oversized = { ...last, padding: 'x'.repeat(1500 * 1024) };
+  const { fetchImpl, calls } = upstream(
+    first, { ...last, data: { ...last.data, total: 409 } },
+    first, { ...last, data: { ...last.data, lists: [song()] } },
+    first, oversized, { ...first, data: { ...first.data, total: 501 } },
+  );
+  const adapter = createKugouLyricsAdapter({ fetchImpl });
+  const resolve = () => adapter.resolveExternalLyrics({ title, artists, durationMs: 181000 });
+  assert.equal(await resolve(), null);
+  assert.equal(await resolve(), null);
+  await assert.rejects(resolve(), { code: 'MUSIC_RESPONSE_TOO_LARGE' });
+  assert.equal(await resolve(), null);
+  assert.equal(calls.length, 7, 'a catalogue above the row budget does not continue');
+});
+
+test('cancelling a catalogue continuation prevents further pages or lyrics and permits a clean retry', async () => {
+  const owner = new AbortController();
+  const first = { ...catalogue(), data: { total: 408, lists: Array.from({ length: 400 }, () => song()) } };
+  const calls = [];
+  const { fetchImpl } = upstream(first, catalogue(song()), lyricSearch(candidate()), download());
+  const adapter = createKugouLyricsAdapter({ fetchImpl(url, options) {
+    calls.push(url.pathname);
+    if (url.searchParams.get('page') === '21') {
+      owner.abort();
+      return Response.json(catalogue());
+    }
+    return fetchImpl(url, options);
+  } });
+  const metadata = { title, artists, durationMs: 181000 };
+  await assert.rejects(adapter.resolveExternalLyrics(metadata, owner.signal), { name: 'AbortError' });
+  assert.deepEqual(calls, ['/song_search_v2', '/song_search_v2']);
+  assert.equal((await adapter.resolveExternalLyrics(metadata)).sourceTrackId, HASH);
 });
 
 test('internal and external hash reads share a positive result and retry an empty result', async () => {
@@ -210,7 +282,7 @@ test('internal and external hash reads share a positive result and retry an empt
   assert.equal(calls.length, 4);
 });
 
-test('the music runtime reuses built-in lyrics after the external monitor confirms the same recording', async t => {
+test('the music runtime uses the client hash to reuse built-in lyrics without a catalogue search', async t => {
   const calls = [];
   const replies = { '/search': lyricSearch(candidate()), '/download': download(), '/song_search_v2': catalogue(song()) };
   const { runtime, sample, paused } = await runtimeCapture(t, url => {
@@ -221,13 +293,13 @@ test('the music runtime reuses built-in lyrics after the external monitor confir
   await read();
   const warm = await read();
 
-  sample(paused);
-  sample(paused);
+  sample({ ...paused, sourceTrackId: HASH });
+  sample({ ...paused, sourceTrackId: HASH });
   await new Promise(setImmediate);
   assert.equal(runtime.getLyricState().lineText, warm.lines[0].text);
   assert.equal(runtime.getLyricState().words[1].startMs, 750);
   assert.equal(runtime.getLyricTimeline().lines[1].words[2].endMs, 3160);
-  assert.deepEqual(calls, ['/search', '/download', '/song_search_v2']);
+  assert.deepEqual(calls, ['/search', '/download']);
 });
 
 test('an external retry reuses the concurrent built-in result after its own lookup was cancelled', async t => {

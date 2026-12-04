@@ -161,6 +161,7 @@ function buildMusicRuntime({ dataDir, runtimeOptions = {}, settingsStore, webSoc
     name: '酷狗',
     platform: runtimeOptions.kugouClientPlatform || process.platform,
     monitorFactory: runtimeOptions.kugouClientMonitorFactory || createKugouClientMonitor,
+    readTrackId: (sample) => /^[a-f\d]{32}$/i.test(sample.sourceTrackId || '') ? sample.sourceTrackId.toUpperCase() : '',
     resolveLyrics: (track, signal) => isAuthorized() ? resolveKugouLyrics(track, signal) : null,
     onState: (status, state) => acceptExternalState('kugou-client', status, state),
     onTimeline: (timeline) => acceptExternalTimeline('kugou-client', timeline),

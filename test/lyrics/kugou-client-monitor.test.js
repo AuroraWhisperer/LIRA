@@ -9,6 +9,16 @@ const test = require('node:test');
 const { createKugouClientMonitor } = require('../../src/music/kugou-client-monitor');
 const { createTimedClientCapture } = require('../../src/music/timed-client-capture');
 
+function runWindowsFixture(script) {
+  const source = String.raw`. ([scriptblock]::Create([IO.File]::ReadAllText((Join-Path $PWD 'src/music/kugou-client-monitor.ps1'))))`;
+  const result = spawnSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand',
+    Buffer.from(`${source}\n${script}`, 'utf16le').toString('base64')], {
+    cwd: path.resolve(__dirname, '../..'), windowsHide: true, encoding: 'utf8', timeout: 15000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+}
+
 function fixture(t) {
   const children = [];
   const samples = [];
@@ -84,6 +94,55 @@ test('KuGou keeps metadata and explicit state when no usable time is exposed', (
   assert.equal(send({ bar: { ...bar, timeText: '04:05/03:21' } }).clockSource, null);
 });
 
+test('KuGou native time loads and follows lyrics without an accessible playback bar', async (t) => {
+  const { send } = fixture(t);
+  let now = 100000;
+  let accept;
+  let requests = 0;
+  const capture = createTimedClientCapture({ name: '酷狗', platform: 'win32', now: () => now,
+    monitorFactory(callback) { accept = callback; return { start() {}, stop() {} }; },
+    async resolveLyrics() {
+      requests++;
+      return { lines: [{ startMs: 0, text: 'First' }, { startMs: 2000, text: 'Second' }] };
+    },
+  });
+  capture.setActive(true);
+  t.after(() => capture.stop());
+  const smtc = { appId: 'kugou', title: 'Song', artist: 'Artist', playbackStatus: 'Playing',
+    positionMs: 0, durationMs: 0, timelineUpdatedAt: -11644473600000 };
+  function observe(at, positionMs, playbackStatus = 'Playing') {
+    now = at;
+    const sample = send({ windowTitle: 'Artist - Song - 酷狗音乐 ', smtc: { ...smtc, playbackStatus },
+      native: { positionMs, durationMs: 180423.75, sampledAt: at,
+        sourceTrackId: 'ab'.repeat(16), trackCaption: 'Artist - Song' } });
+    accept(sample);
+    return sample;
+  }
+  observe(100000, 1250.25);
+  const sample = observe(100500, 1750.25);
+  assert.equal(sample.clockSource, 'native');
+  assert.equal(sample.positionMs, 1750.25);
+  assert.equal(sample.sourceTrackId, 'AB'.repeat(16));
+  await new Promise(setImmediate);
+  assert.equal(capture.getLyricState().lineText, 'First');
+  observe(101000, 2250.25);
+  assert.equal(capture.getLyricState().lineText, 'Second');
+  observe(101500, 2400, 'Paused');
+  observe(120000, 2400, 'Paused');
+  assert.equal(capture.getStatus().currentMs, 2400);
+  assert.equal(capture.getStatus().playing, false);
+  observe(120500, 500, 'Paused');
+  assert.equal(capture.getLyricState().lineText, 'First');
+  assert.equal(requests, 1, 'pause and seek retain the resolved recording');
+  const conflicting = send({ windowTitle: 'Artist - Next song - 酷狗音乐', smtc,
+    native: { positionMs: 500, durationMs: 180423.75, sampledAt: now } });
+  assert.equal(conflicting.clockSource, null, 'a new caption cannot lend its clock to stale session metadata');
+  const staleIdentity = send({ windowTitle: 'Artist - Song - 酷狗音乐', smtc,
+    native: { positionMs: 500, durationMs: 180423.75, sampledAt: now,
+      sourceTrackId: 'ab'.repeat(16), trackCaption: 'Artist - Previous song' } });
+  assert.equal(staleIdentity.sourceTrackId, undefined, 'the identity must also belong to the current caption');
+});
+
 test('KuGou preserves the SMTC anchor and never pairs anonymous UI times with an SMTC title', (t) => {
   const { send } = fixture(t);
   const smtc = { appId: 'kugou', title: 'Session track', artist: 'Singer', playbackStatus: 'Playing',
@@ -152,7 +211,6 @@ test('KuGou keeps the measured playhead and lyrics when the bar and SMTC change 
 
 test('Windows helper reads media properties only after matching the KuGou SMTC identity', { skip: process.platform !== 'win32' }, () => {
   const fixtureScript = String.raw`
-. ([scriptblock]::Create([IO.File]::ReadAllText((Join-Path $PWD 'src/music/kugou-client-monitor.ps1'))))
 $calls = [Collections.Generic.List[string]]::new()
 function Session($id) {
   $session = [pscustomobject]@{ SourceAppUserModelId = $id }
@@ -168,12 +226,51 @@ function Wait-MediaResult($operation) { return $operation }
 $sample = Read-KugouSession
 if ($calls.Count -ne 1 -or $calls[0] -ne 'kugou' -or $sample.title -ne 'Fixture track') { throw 'Incorrect SMTC selection' }
 `;
-  const result = spawnSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand',
-    Buffer.from(fixtureScript, 'utf16le').toString('base64')], {
-    cwd: path.resolve(__dirname, '../..'), windowsHide: true, encoding: 'utf8', timeout: 15000,
-  });
-  assert.ifError(result.error);
-  assert.equal(result.status, 0, result.stderr);
+  runWindowsFixture(fixtureScript);
+});
+
+test('KuGou mini mode retains the hidden current-track window without the main playback child', { skip: process.platform !== 'win32' }, () => {
+  runWindowsFixture(String.raw`
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class HiddenPlayerFixture {
+  public delegate IntPtr Callback(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+  [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] public struct WindowClass {
+    public uint Style; public Callback Procedure; public int ClassExtra, WindowExtra;
+    public IntPtr Instance, Icon, Cursor, Background; public string MenuName, ClassName;
+  }
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] private static extern IntPtr GetModuleHandle(string name);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern ushort RegisterClass(ref WindowClass value);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern bool UnregisterClass(string name, IntPtr instance);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern IntPtr DefWindowProc(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern IntPtr CreateWindowEx(uint extended, string name, string title, uint style,
+    int x, int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr parameter);
+  [DllImport("user32.dll")] public static extern bool DestroyWindow(IntPtr window);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern bool SetWindowText(IntPtr window, string title);
+  public static readonly IntPtr Instance = GetModuleHandle(null);
+  private static readonly Callback Procedure = DefWindowProc;
+  public static IntPtr Create() {
+    var cls = new WindowClass { Procedure = Procedure, Instance = Instance, ClassName = "kugou_ui" };
+    if (RegisterClass(ref cls) == 0) throw new Exception("Cannot register isolated player window");
+    return CreateWindowEx(0, cls.ClassName, "Fixture artist - Fixture track - 酷狗音乐 ", 0, 0, 0, 0, 0,
+      IntPtr.Zero, IntPtr.Zero, Instance, IntPtr.Zero);
+  }
+}
+'@
+$window = [HiddenPlayerFixture]::Create()
+try {
+  if ($window -eq [IntPtr]::Zero) { throw 'Cannot create isolated player window' }
+  $pids = [int[]]@($PID)
+  if ([KugouBarReader]::MainWindow($pids, 'Fixture artist - Fixture track') -ne $window) { throw 'Hidden current track was lost in mini mode' }
+  [HiddenPlayerFixture]::SetWindowText($window, 'Fixture artist - Next track - 酷狗音乐 ') | Out-Null
+  if ([KugouBarReader]::MainWindow($pids, 'Fixture artist - Fixture track') -ne [IntPtr]::Zero) { throw 'Stale session claimed the next track window' }
+  if ([KugouBarReader]::MainWindow($pids, 'Fixture artist - Next track') -ne $window) { throw 'Hidden window did not follow the next track' }
+} finally {
+  if ($window -ne [IntPtr]::Zero) { [HiddenPlayerFixture]::DestroyWindow($window) | Out-Null }
+  [HiddenPlayerFixture]::UnregisterClass('kugou_ui', [HiddenPlayerFixture]::Instance) | Out-Null
+}
+`);
 });
 
 test('KuGou retires hung helpers once and stop cancels pending sampling and restart', (t) => {

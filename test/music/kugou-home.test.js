@@ -68,7 +68,7 @@ test('catalog discovery actions read their own feeds and retain KuGou recording 
   assert.equal(daily.tracks[0].playable, false);
   assert.deepEqual(daily.tracks[0].artists, ['甲', '乙']);
   assert.equal(daily.tracks[0].durationMs, 200000);
-  const radio = await f.read('radio', { page: 5 });
+  const radio = await f.read('radio', { page: 5, limit: 1 });
   assert.equal(radio.tracks[0].sourceSongId, 1002);
   const refreshedDaily = await f.read('daily', { page: 2, limit: 100, refresh: true });
   assert.deepEqual(refreshedDaily.tracks.map(track => track.sourceTrackId), [radioSong.hash, dailySong.hash]);
@@ -126,6 +126,32 @@ test('catalog private actions separate system likes, similarly named created lis
   ]);
   assert.equal(f.calls.at(-1).body.userid, '37');
   assert.equal(f.calls.at(-1).body.token, 'test+37=');
+});
+
+test('cloud likes accept null rows for an explicitly empty first page without using the default collection', async () => {
+  const directory = { info: [
+    { listid: 1, type: 0, is_def: 1, count: 1 },
+    { listid: 2, type: 0, is_def: 2, count: 0 },
+  ] };
+  let detail = { page: 1, pagesize: 100, count: 0, info: null };
+  const f = fixture(({ path, body }) => {
+    if (path === directoryPath) return directory;
+    assert.equal(body.listid, '2');
+    return detail;
+  });
+  const empty = await f.read('liked');
+  assert.equal(empty.tracks.length, 0);
+  assert.equal(empty.nextOffset, null);
+
+  for (const data of [
+    { count: 1, info: null }, // A nonempty collection must supply its songs.
+    { count: 0, info: {} }, // A malformed collection is not an empty collection.
+  ]) {
+    detail = data;
+    await assert.rejects(f.read('liked'), { statusCode: 502 });
+  }
+  detail = { page: 2, count: 0, info: null };
+  await assert.rejects(f.read('liked', { offset: 100 }), { statusCode: 502 });
 });
 
 test('public detail follows raw offsets through withheld rows and honors the catalog limit', async () => {

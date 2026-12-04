@@ -12,6 +12,8 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Accessibility;
 
+/* NATIVE_PLAYER */
+
 public sealed class KugouBarReader {
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
   [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
@@ -25,7 +27,13 @@ public sealed class KugouBarReader {
     return text.ToString();
   }
 
-  public static IntPtr MainWindow(int[] pids) {
+  public static int ProcessId(IntPtr hwnd) {
+    int id;
+    GetWindowThreadProcessId(hwnd, out id);
+    return id;
+  }
+
+  public static IntPtr MainWindow(int[] pids, string trackCaption) {
     IntPtr window = IntPtr.Zero, fallback = IntPtr.Zero;
     while ((window = FindWindowEx(IntPtr.Zero, window, "kugou_ui", null)) != IntPtr.Zero) {
       int pid;
@@ -33,7 +41,10 @@ public sealed class KugouBarReader {
       if (Array.IndexOf(pids, pid) < 0) continue;
       // The main player owns this child even when minimized. The lyrics window and dialogs do not.
       if (FindWindowEx(window, IntPtr.Zero, "kugou_mv_win", null) != IntPtr.Zero) return window;
-      if (Caption(window) == "酷狗音乐") fallback = window;
+      var caption = Caption(window).Trim();
+      // Mini mode reparents the child, but the hidden main caption still follows the current track.
+      if (!String.IsNullOrEmpty(trackCaption) && caption == trackCaption + " - 酷狗音乐") return window;
+      if (caption == "酷狗音乐") fallback = window;
     }
     return fallback;
   }
@@ -237,23 +248,35 @@ try {
 } catch {} # MSAA works on its own when SMTC is unavailable.
 
 $reader = [KugouBarReader]::new()
+$nativePlayer = [KugouNativePlayer]::new()
 while ($true) {
   $processes = [Diagnostics.Process]::GetProcessesByName('KuGou')
   try {
     $sample = @{ detected = $processes.Length -gt 0 }
     if ($sample.detected) {
       try { $sample.smtc = Read-KugouSession } catch {}
-      $window = [KugouBarReader]::MainWindow([int[]]$processes.Id)
+      $trackCaption = ''
+      if ($sample.smtc.artist -and $sample.smtc.title) {
+        $trackCaption = $sample.smtc.artist.Trim() + ' - ' + $sample.smtc.title.Trim()
+      }
+      $window = [KugouBarReader]::MainWindow([int[]]$processes.Id, $trackCaption)
       if ($window -ne [IntPtr]::Zero) {
         $caption = [KugouBarReader]::Caption($window)
+        $native = $nativePlayer.Read([KugouBarReader]::ProcessId($window))
         try { $bar = $reader.Read($window) } catch { $bar = $null }
         $sample.windowTitle = [KugouBarReader]::Caption($window)
-        if ($bar -and $caption -ceq $sample.windowTitle) {
-          $sample.bar = @{ title = $bar.Title; artist = $bar.Artist; timeText = $bar.TimeText
-            action = $bar.Action; sampledAt = $bar.SampledAt }
+        if ($caption -ceq $sample.windowTitle) {
+          if ($bar) {
+            $sample.bar = @{ title = $bar.Title; artist = $bar.Artist; timeText = $bar.TimeText
+              action = $bar.Action; sampledAt = $bar.SampledAt }
+          }
+          if ($native) {
+            $sample.native = @{ positionMs = $native.PositionMs; durationMs = $native.DurationMs; sampledAt = $native.SampledAt
+              sourceTrackId = $native.SourceTrackId; trackCaption = $native.TrackCaption }
+          }
         }
-      }
-    }
+      } else { $nativePlayer.Dispose() }
+    } else { $nativePlayer.Dispose() }
   } catch { $sample = @{ error = $true } }
   finally { foreach ($process in $processes) { $process.Dispose() } }
   [Console]::WriteLine(($sample | ConvertTo-Json -Depth 3 -Compress))

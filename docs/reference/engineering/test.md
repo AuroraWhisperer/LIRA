@@ -142,7 +142,7 @@ npm run verify
 
 [verify-song-roundtrip.cjs](../../../scripts/verify-song-roundtrip.cjs) 使用两仓绝对路径，在本机随机端口运行真实歌曲事务、内存 SQLite 存储与 DTO，并由真实桌面 HTTP 客户端上传和回读。设备鉴权和路由接线使用测试适配器，JSON 请求体上限按对应版本的契约样例配置；真实设备路由的认证、解析器装配及 413 响应由服务端路由测试覆盖，本脚本不替代生产认证或线上容量验收。两仓需先安装各自锁文件依赖，且服务端的 `better-sqlite3` 须匹配当前 Node ABI。
 
-客户端完整验证使用发布指南要求的最新 Node.js 24 LTS 补丁版。歌库往返会在同一进程加载两仓代码，运行前请对照两份 `package.json` 的 `engines.node`。如果锁定服务端支持的补丁范围更窄，在当前 PowerShell 会话切换到两仓都支持的版本，沿用上节的 `LIRA_SERVER_ROOT`，然后运行：
+客户端完整验证使用符合[发布指南](../../../RELEASE_GUIDE.md)兼容要求的 Node.js 24 LTS。歌库往返会在同一进程加载两仓代码，运行前请对照当前客户端与锁定服务端两份 `package.json` 的 `engines.node`；现有运行时在两者交集内即可复用，只有不兼容时才在当前 PowerShell 会话切换到共同支持的版本。沿用上节的 `LIRA_SERVER_ROOT`，然后运行：
 
 ```powershell
 npm --prefix "$env:LIRA_SERVER_ROOT" ci --engine-strict

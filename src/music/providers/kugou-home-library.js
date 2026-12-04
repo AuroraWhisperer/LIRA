@@ -179,8 +179,10 @@ function createHomeLibrary(client, readProfileDirectory) {
       if (data?.page != null && Number(data.page) !== page) throw invalidResponse();
       if (data?.userid != null && String(data.userid) !== scope.userid) throw accountChanged();
     }
+    const total = totalCount(data?.total ?? data?.count ?? data?.list_info?.count);
+    // Empty cloud collections return info: null instead of an empty array.
+    if (!list.publicId && start === 0 && total === 0 && rows == null) rows = [];
     if (!Array.isArray(rows) || rows.length > size) throw invalidResponse();
-    const total = totalCount(data.total ?? data.count ?? data.list_info?.count);
     const end = start + rows.length;
     if (total !== null && rows.length && end > total) throw invalidResponse();
     // Some cloud responses cap page 1 without returning pagesize. Retain its effective size for page 2.

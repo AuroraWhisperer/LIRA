@@ -37,7 +37,7 @@
 
 用于构建的工作区（含独立 Git worktree）必须各自通过 `npm ci` 安装独立的 `node_modules`；可以共用 npm 全局下载缓存，但不要用目录联接（junction）或符号链接共享其他工作区的 `node_modules`。已复现 `electron-builder` 26.15.3 在共享依赖目录时仅收集 6 个包，遗漏 `pako`、`pend` 和更新器依赖，且其 `cannot find path for dependency` 警告不会自行终止打包。出现该警告时必须修复依赖并重建，不能接受残缺的 EXE，也不应把间接依赖提升到应用顶层掩盖问题。
 
-Windows 发布验证要求使用 Node.js 24 LTS 最新补丁版（至少 `24.16.0`）：`24.15.0` 及更早 24.x 的 TCP 连接存在可能无 JavaScript 错误输出的原生崩溃（修复见 [Node #62561](https://github.com/nodejs/node/pull/62561) 与 [24.16.0 发布记录](https://nodejs.org/en/blog/release/v24.16.0)）。可在 `tmp/` 使用经官方 SHA-256 校验的便携运行时并仅为当前命令设置 `PATH`，无需修改系统 Node，也不影响桌面内置的 Electron 版本。
+Windows 发布验证使用 Node.js 24 LTS，最低兼容版本为 `24.16.0`，版本复用与更新原则见[发布指南](../../../RELEASE_GUIDE.md)。最低版本用于避开 `24.15.0` 及更早 24.x 的 TCP 连接原生崩溃，该故障可能无 JavaScript 错误输出（修复见 [Node #62561](https://github.com/nodejs/node/pull/62561) 与 [24.16.0 发布记录](https://nodejs.org/en/blog/release/v24.16.0)）。确需临时切换时，可在 `tmp/` 使用经官方 SHA-256 校验的便携运行时并仅为当前命令设置 `PATH`；系统 Node 与 Electron 内置运行时独立，前者的更新不会改变桌面内置版本。
 
 `npm run verify` 按序执行契约锁校验（[server-contract.lock.json](../../../server-contract.lock.json)）、语法检查和 `npm test -- --require-full`（已含文档与架构测试），完整模式下拒绝筛选、跳过、待办、取消或结果缺失。验证期间不要重装或修改依赖；进度输出、日志位置、服务端检出目录解析顺序与真实 HTTP 往返说明见 [失败文件重跑与诊断记录](test.md#失败文件重跑与诊断记录) 和 [固定服务器契约输入](test.md#固定服务器契约输入)。
 

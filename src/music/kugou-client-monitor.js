@@ -1,13 +1,15 @@
 'use strict';
 
 const { spawn: spawnProcess } = require('node:child_process');
-const { createReadStream } = require('node:fs');
+const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const { createInterface } = require('node:readline');
-const { pipeline } = require('node:stream');
+const { pipeline, Readable } = require('node:stream');
 const { artistNames, recordingHints, matchesRecording } = require('./providers/kugou-recording');
+const { KUGOU_NATIVE_PLAYER_SOURCE } = require('./kugou-native-player-source');
 
 const SCRIPT = path.join(__dirname, 'kugou-client-monitor.ps1');
+const SCRIPT_SOURCE = readFileSync(SCRIPT, 'utf8').replace('/* NATIVE_PLAYER */', KUGOU_NATIVE_PLAYER_SOURCE);
 const READ_STDIN = '[Console]::InputEncoding = [Text.UTF8Encoding]::new($false); & ([ScriptBlock]::Create([Console]::In.ReadToEnd()))';
 const TIME_PAIR = /^(\d{1,3}):([0-5]\d)\s*\/\s*(\d{1,3}):([0-5]\d)$/;
 
@@ -43,6 +45,16 @@ function selectSample(raw) {
 
   let bar = raw.bar;
   const caption = windowTitle(raw.windowTitle);
+  const native = raw.native;
+  if (native && smtc?.title && smtc.artist && caption === `${smtc.artist} - ${smtc.title}` &&
+      Number.isFinite(native.positionMs) && native.positionMs >= 0 && Number.isFinite(native.durationMs) &&
+      native.durationMs > 0 && native.positionMs <= native.durationMs && Number.isFinite(native.sampledAt) &&
+      native.sampledAt > 0 && ['Playing', 'Paused'].includes(smtc.playbackStatus)) {
+    return { ...smtc, clockSource: 'native', positionMs: native.positionMs,
+      durationMs: native.durationMs, timelineUpdatedAt: native.sampledAt,
+      ...(native.trackCaption === caption && /^[a-f\d]{32}$/i.test(native.sourceTrackId || '')
+        ? { sourceTrackId: native.sourceTrackId.toUpperCase() } : {}) };
+  }
   // Some layouts expose only the transport. The stable player caption can confirm the session credits.
   if (bar && !bar.title && smtc?.artist && smtc.title && caption === `${smtc.artist} - ${smtc.title}`) {
     bar = { ...bar, title: smtc.title, artist: smtc.artist };
@@ -134,7 +146,7 @@ function createKugouClientMonitor(onSample, { spawn = spawnProcess } = {}) {
     });
     armWatchdog(running);
     // PowerShell cannot open a script path inside Electron's app.asar.
-    pipeline(createReadStream(SCRIPT), running.stdin, (error) => { if (error) fail(running); });
+    pipeline(Readable.from([SCRIPT_SOURCE]), running.stdin, (error) => { if (error) fail(running); });
   }
 
   return {

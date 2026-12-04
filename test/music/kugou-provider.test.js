@@ -16,6 +16,8 @@ const FILE = 'https://fsandroid.kugou.com/fixture.mp3';
 const FULL = { status: 1, hash: HASH, priv_status: 1, is_full_audio: 1, url: [FILE], hash_offset: { file_type: 1 } };
 const ACCOUNT = { state: { platform: 'kugou', loggedIn: true },
   cookieHeader: 'KuGoo=opaque-fixture; userid=123; token=fixture+t==; kg_mid=local-mid; kg_dfid=local-dfid' };
+const CLIENT_ACCOUNT = { state: { platform: 'kugou', loggedIn: true, authKind: 'client' },
+  cookieHeader: 'userid=123; token=fixture+t==; kg_mid=123456789; kg_dfid=client-dfid' };
 
 test('public search preserves the distinct recording, release, audio and album IDs through stream resolution', async () => {
   const urls = [];
@@ -122,6 +124,56 @@ test('account playback uses the normalized workspace pair verbatim and respects 
   data = { ...data, is_free_part: 0, has_privilege: true };
   assert.equal((await resolveMusicStream(registry, TRACK)).trial, false);
   assert.equal(calls.length, 3 + invalidOffsets.length);
+});
+
+test('client login uses its own tracker authorization rather than the web player session', async () => {
+  const calls = [];
+  const registry = createMusicProviderRegistry({
+    getRequestSession: () => CLIENT_ACCOUNT,
+    fetchImpl(url, options) {
+      calls.push(url);
+      assert.equal(url.origin + url.pathname, 'https://gateway.kugou.com/v5/url');
+      assert.equal(options.headers['x-router'], 'trackercdn.kugou.com');
+      assert.equal(options.headers.mid, '123456789');
+      assert.equal(options.headers.dfid, 'client-dfid');
+      assert.equal(options.headers.Cookie, undefined);
+      return Response.json(FULL);
+    },
+  });
+  const stream = await resolveMusicStream(registry, TRACK);
+  assert.equal(stream.url, FILE);
+  const params = calls[0].searchParams;
+  assert.equal(params.get('appid'), '1005');
+  assert.equal(params.get('userid'), '123');
+  assert.equal(params.get('token'), 'fixture+t==');
+  assert.equal(params.get('mid'), '123456789');
+  assert.equal(params.get('dfid'), 'client-dfid');
+  assert.equal(params.get('key'), '5f600568a40c5b4c1ea97bc205a24aed');
+  assert.equal(params.get('album_audio_id'), '555');
+  assert.equal(params.get('album_id'), '481');
+  assert.doesNotMatch(JSON.stringify(stream), /fixture\+t|client-dfid/);
+  assert.equal(calls.length, 1);
+});
+
+test('client playback stops on tracker denial or verification and discards a stream after logout', async () => {
+  let session = CLIENT_ACCOUNT;
+  let reply = () => Response.json({ status: 3, priv_status: 0, backupUrl: [FILE] });
+  let calls = 0;
+  const registry = createMusicProviderRegistry({
+    getRequestSession: () => session,
+    fetchImpl() { calls++; return reply(); },
+  });
+  await assert.rejects(resolveMusicStream(registry, TRACK), { statusCode: 501 });
+  assert.equal(calls, 1);
+  reply = () => Response.json(FULL, { headers: { 'ssa-code': 'challenge' } });
+  await assert.rejects(resolveMusicStream(registry, TRACK), { statusCode: 501 });
+  assert.equal(calls, 2);
+  reply = () => {
+    session = { state: { loggedIn: false }, cookieHeader: '' };
+    return Response.json(FULL);
+  };
+  await assert.rejects(resolveMusicStream(registry, TRACK), { statusCode: 409 });
+  assert.equal(calls, 3);
 });
 
 test('an account change or verification challenge cannot retry anonymously or publish the previous account stream', async () => {
