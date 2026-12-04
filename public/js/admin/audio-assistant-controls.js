@@ -413,11 +413,6 @@ export function initAudioAssistantControls({ enabled, signal, bridge = window.au
     }, { signal });
   }
   const unsubscribe = bridge?.onState(receive);
-  const unsubscribeComponent = bridge?.onComponentState?.(async ({ status }) => {
-    if (status !== 'ready') return;
-    if (loading) await loading;
-    if (enabled() || pageVisible() || panelVisible()) void load();
-  });
   function loadVisibleSettings() {
     render();
     if (pageVisible() || panelVisible()) void load();
@@ -440,7 +435,6 @@ export function initAudioAssistantControls({ enabled, signal, bridge = window.au
       clearTimeout(timer);
       observer.disconnect();
       unsubscribe?.();
-      unsubscribeComponent?.();
       feedback.dispose();
       for (const root of controls) {
         disposeParameterRanges(root);

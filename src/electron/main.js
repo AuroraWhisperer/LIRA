@@ -53,7 +53,6 @@ const { registerScreenColorPicker } = require('./screen-color-picker');
 const { registerFloatingLyrics } = require('./floating-lyrics');
 const { createAudioAssistant } = require('./audio-assistant');
 const { createAudioComponentManager } = require('./audio-component-manager');
-const audioComponentManifest = require('./audio-component-manifest.json');
 const { createAudioStateSender, registerAudioAssistantIpc } = require('./ipc/audio-assistant-ipc');
 const { createPlaybackOutput } = require('./playback-output');
 const { registerPlaybackOutputIpc } = require('./ipc/playback-output-ipc');
@@ -412,10 +411,6 @@ async function startDesktopApp() {
     bundledDirectory: path.join(app.isPackaged ? process.resourcesPath : path.join(ROOT_DIR, 'build'), 'audio-assistant'),
     canDownload: () => licenseManager?.getState() === LicenseState.AUTHORIZED,
     onState: state => {
-      if (state.status === 'ready') writeLog('audio-component', {
-        status: state.status, componentId: audioComponentManifest.id,
-        assemblySha256: audioComponentManifest.build?.assemblySha256,
-      });
       const window = desktopWindow.getWindow();
       if (window && !window.isDestroyed()) window.webContents.send('audio-component:state', state);
     },
@@ -433,7 +428,6 @@ async function startDesktopApp() {
   audioAssistant = createAudioAssistant({
     getExecutable: audioComponent.getExecutable,
     dataDir: paths.dataDir,
-    deviceDataDir: desktopUserDataPaths.dataDir,
     canStart: () => licenseManager?.isAuthorized() === true,
     getProcessIds: () => [process.pid, playbackOutput?.getProcessId(), ...app.getAppMetrics().map((item) => item.pid)],
     getPlaybackProcessId: () => playbackOutput?.getCaptureProcessId(),
@@ -885,7 +879,6 @@ function configureDesktopEnvironment() {
   writeLog('lifecycle', {
     event: 'START',
     appVersion: app.getVersion(),
-    audioComponentId: audioComponentManifest.id,
     dataDir: paths.dataDir,
     logDir: paths.logDir,
     isPackaged: app.isPackaged,

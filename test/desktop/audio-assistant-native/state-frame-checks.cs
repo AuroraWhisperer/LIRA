@@ -101,46 +101,10 @@ internal static class StateFrameChecks
       reply.GetProperty("id").GetInt32() == 23 && JsonElement.DeepEquals(notification, reply.GetProperty("state")), "Refresh reply and push diverged.");
     Console.WriteLine("PASS command: complete notification and reply include replacement and empty choices");
 
-    using var compactPipe = new Pipe();
-    var compactOutput = new AssistantStateOutput(session, compactPipe, meterFrames: true, compactReplies: true);
-    compactOutput.Reply(23);
-    var compactLines = compactPipe.Lines();
-    var compact = compactPipe.Last();
-    Check(compactLines.Length == 2 && compactLines[0] == replyLines[^2] && compact.GetProperty("id").GetInt32() == 23 &&
-      compact.GetProperty("ok").GetBoolean() && !compact.TryGetProperty("state", out _), "Compact reply lost its ordered state.");
-    int PairBytes(string[] lines) => lines.Sum(line => Encoding.UTF8.GetByteCount(line + pipe.NewLine));
-    Console.WriteLine($"PASS command pair: UTF8 pipeBytes legacy={PairBytes(replyLines[^2..])} compact={PairBytes(compactLines)} (includes newlines)");
-    compactOutput.Reply(24, "fixture");
-    output.Reply(24, "fixture");
-    var error = compactPipe.Last();
-    Check(!error.GetProperty("ok").GetBoolean() && error.GetProperty("error").GetString() == "fixture" &&
-      !error.TryGetProperty("state", out _) && compactPipe.Lines()[^2] == pipe.Lines()[^2] &&
-      JsonElement.DeepEquals(notification, pipe.Last().GetProperty("state")), "Failure lost the ordered state or legacy reply.");
-
     Set(session, "engine", null);
     int count = pipe.Lines().Length;
     await session.Tick(output.PublishLevels);
     Check(pipe.Lines().Length == count, "Idle tick published a frame.");
     Console.WriteLine("PASS idle: zero frames");
-
-    var previousDirectory = Environment.GetEnvironmentVariable("LIRA_AUDIO_DATA_DIR");
-    try
-    {
-      // Stop checks for a route journal. Use an empty synthetic location for this device-free session.
-      Environment.SetEnvironmentVariable("LIRA_AUDIO_DATA_DIR", Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N")));
-      foreach (var cause in new Exception?[] { new IOException("fixture stop"), null })
-      {
-        var stopped = Bare<AudioEngine>();
-        Set(session, "engine", stopped);
-        int before = pipe.Lines().Length;
-        session.HandleEngineStopped(stopped, cause);
-        var frames = pipe.Lines()[before..];
-        var state = pipe.Last().GetProperty("state");
-        Console.WriteLine($"Engine stopped: error={cause != null}, fullFrames={frames.Length}, distinct={frames.Distinct().Count()}");
-        Check(!state.GetProperty("running").GetBoolean() && (cause == null ? frames.Length == 1
-          : frames.Length == 2 && state.GetProperty("status").GetString()!.Contains(cause.Message)), "Stop notification lost or duplicated.");
-      }
-    }
-    finally { Environment.SetEnvironmentVariable("LIRA_AUDIO_DATA_DIR", previousDirectory); }
   }
 }

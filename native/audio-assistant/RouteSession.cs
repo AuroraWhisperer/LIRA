@@ -13,12 +13,13 @@ internal sealed class RouteSession : IDisposable
   bool disposed;
   public string EndpointId { get; }
   public bool PlayerExited => !IsSameProcess(playerPid, playerStarted);
-  static string DirectoryPath => RouteRecoveryPaths.DirectoryPath;
+  static string DirectoryPath => Path.Combine(Program.DataDirectory, "routes");
 
   public static (bool Pending, bool Deferred) ReadRecoveryState()
   {
+    if (!Directory.Exists(DirectoryPath)) return (false, false);
     bool pending = false, deferred = true;
-    foreach (string path in RouteRecoveryPaths.Records(_ => { pending = true; deferred = false; }))
+    foreach (string path in Directory.GetFiles(DirectoryPath, "*.json"))
     {
       try
       {
@@ -100,20 +101,6 @@ internal sealed class RouteSession : IDisposable
     finally { helper.Dispose(); }
   }
 
-  internal static void TakeOverAvailableEndpoint(int playerPid, IEnumerable<(int Pid, bool Active)> sessions, Action takeOver)
-  {
-    foreach (var session in sessions)
-    {
-      if (!session.Active || session.Pid == playerPid) continue;
-      string name;
-      try { using var owner = Process.GetProcessById(session.Pid); name = owner.ProcessName; }
-      catch (Exception error) when (error is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
-      { name = $"PID {session.Pid}"; }
-      throw new InvalidOperationException($"原声通道正被 {name} 使用，请选择一个空闲的独立通道。");
-    }
-    takeOver();
-  }
-
   public static void RunGuard(int pid, string endpointId, WaitHandle installationExit)
   {
     string? path = null;
@@ -126,32 +113,31 @@ internal sealed class RouteSession : IDisposable
       string executable = process.MainModule?.FileName ?? throw new InvalidOperationException("无法识别播放器，请以普通权限启动播放器和助手。");
       ownership = new Ownership(executable);
       endpointOwnership = new Ownership("endpoint:" + endpointId);
-      if (HasPending(executable) || HasPendingEndpoint(endpointId)) throw new InvalidOperationException("播放器或原声通道仍有待恢复状态，请先恢复原声。");
+      if (HasPendingEndpoint(endpointId)) throw new InvalidOperationException("原声通道仍有待恢复状态，请先恢复原声。");
+      var occupied = AudioDevices.Apps().FirstOrDefault(app => app.Pid != pid && app.ActiveEndpoints.Contains(endpointId));
+      if (occupied != null) throw new InvalidOperationException($"原声通道正被 {occupied.Name} 使用，请选择一个空闲的独立通道。");
       using var devices = new MMDeviceEnumerator();
       using var endpoint = devices.GetDevice(endpointId);
+      using var current = Process.GetCurrentProcess();
+      using var policy = new AppAudioRoute();
       if (installationExit.WaitOne(0)) return;
-      // Endpoint mute affects every shared stream, including helpers hidden from the player selector.
-      TakeOverAvailableEndpoint(pid, AudioDevices.EndpointSessions(endpoint), () => {
-        using var current = Process.GetCurrentProcess();
-        using var policy = new AppAudioRoute();
-        record = new RouteRecord {
-          Pid = pid, Started = process.StartTime.ToUniversalTime().Ticks, Executable = executable,
-          GuardPid = Environment.ProcessId, GuardStarted = current.StartTime.ToUniversalTime().Ticks,
-          Endpoint = AppAudioRoute.Encode(endpointId),
-          Previous = Enumerable.Range(0, 3).Select(role => policy.Get(pid, role)).ToArray(),
-          MutedEndpoint = endpointId, PreviousMute = endpoint.AudioEndpointVolume.Mute,
-        };
-        Directory.CreateDirectory(DirectoryPath);
-        path = Path.Combine(DirectoryPath, $"{Guid.NewGuid():N}.json");
-        Save(path, record); // Durable undo information must precede every Windows mutation.
-        // Process loopback is before endpoint master mute. Silence the raw endpoint,
-        // not the player's session, so virtual-device forwarding cannot bypass DSP.
-        endpoint.AudioEndpointVolume.Mute = true;
-        if (!endpoint.AudioEndpointVolume.Mute) throw new InvalidOperationException("无法关闭原声通道直通，已取消接管。");
-        for (int role = 0; role < 3; role++) policy.Set(pid, role, record.Endpoint);
-        for (int role = 0; role < 3; role++)
-          if (!Same(policy.Get(pid, role), record.Endpoint)) throw new InvalidOperationException("Windows 未应用播放器隔离路由。");
-      });
+      record = new RouteRecord {
+        Pid = pid, Started = process.StartTime.ToUniversalTime().Ticks, Executable = executable,
+        GuardPid = Environment.ProcessId, GuardStarted = current.StartTime.ToUniversalTime().Ticks,
+        Endpoint = AppAudioRoute.Encode(endpointId),
+        Previous = Enumerable.Range(0, 3).Select(role => policy.Get(pid, role)).ToArray(),
+        MutedEndpoint = endpointId, PreviousMute = endpoint.AudioEndpointVolume.Mute,
+      };
+      Directory.CreateDirectory(DirectoryPath);
+      path = Path.Combine(DirectoryPath, $"{Guid.NewGuid():N}.json");
+      Save(path, record); // Durable undo information must precede every Windows mutation.
+      // Process loopback is before endpoint master mute. Silence the raw endpoint,
+      // not the player's session, so virtual-device forwarding cannot bypass DSP.
+      endpoint.AudioEndpointVolume.Mute = true;
+      if (!endpoint.AudioEndpointVolume.Mute) throw new InvalidOperationException("无法关闭原声通道直通，已取消接管。");
+      for (int role = 0; role < 3; role++) policy.Set(pid, role, record.Endpoint);
+      for (int role = 0; role < 3; role++)
+        if (!Same(policy.Get(pid, role), record.Endpoint)) throw new InvalidOperationException("Windows 未应用播放器隔离路由。");
       Console.WriteLine("ready");
       Console.Out.Flush();
       // Restore even if the player exits before the UI notices. EOF also covers UI crashes.
@@ -174,8 +160,9 @@ internal sealed class RouteSession : IDisposable
 
   public static string[] RecoverPending()
   {
+    if (!Directory.Exists(DirectoryPath)) return Array.Empty<string>();
     var errors = new List<string>();
-    foreach (string path in RouteRecoveryPaths.Records(error => errors.Add("恢复目录读取失败：" + error.Message)))
+    foreach (string path in Directory.GetFiles(DirectoryPath, "*.json"))
     {
       try
       {
@@ -194,14 +181,7 @@ internal sealed class RouteSession : IDisposable
           info.ArgumentList.Add("--recover-route"); info.ArgumentList.Add(path);
           using var recovery = Process.Start(info) ?? throw new InvalidOperationException("无法启动自动恢复助手。");
           if (recovery.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult() != "pending"
-            && File.Exists(path))
-          {
-            // Another caller can claim this journal after our initial read.
-            var latest = ReadRecord(path);
-            if (!latest.Restoring || !IsSameProcess(latest.GuardPid, latest.GuardStarted))
-              throw new InvalidOperationException("自动恢复助手尚未就绪。");
-            if (latest.RecoveryError != null) errors.Add(latest.RecoveryError);
-          }
+            && File.Exists(path)) throw new InvalidOperationException("自动恢复助手尚未就绪。");
         }
       }
       catch (FileNotFoundException) { } // A guard can finish between enumeration and reading.
@@ -213,11 +193,9 @@ internal sealed class RouteSession : IDisposable
   public static void RunRecovery(string path, WaitHandle installationExit)
   {
     var record = ReadRecord(path);
-    if (IsSameProcess(record.GuardPid, record.GuardStarted)) { Console.WriteLine("pending"); return; }
+    if (IsSameProcess(record.GuardPid, record.GuardStarted)) return;
     using var ownership = new Ownership(record.Executable);
     if (!File.Exists(path)) return;
-    record = ReadRecord(path);
-    if (IsSameProcess(record.GuardPid, record.GuardStarted)) { Console.WriteLine("pending"); return; }
     using var current = Process.GetCurrentProcess();
     record.GuardPid = current.Id; record.GuardStarted = current.StartTime.ToUniversalTime().Ticks;
     RestoreUntilDone(path, record, installationExit);
@@ -260,12 +238,14 @@ internal sealed class RouteSession : IDisposable
     finally { endpointOwnership?.Dispose(); }
   }
 
-  static bool HasPending(string executable) => RouteRecoveryPaths.Records().Any(path => {
+  static bool HasPending(string executable) => Directory.Exists(DirectoryPath)
+    && Directory.GetFiles(DirectoryPath, "*.json").Any(path => {
       try { return Same(ReadRecord(path).Executable, executable); }
       catch (FileNotFoundException) { return false; }
     });
 
-  static bool HasPendingEndpoint(string endpointId) => RouteRecoveryPaths.Records().Any(path => {
+  static bool HasPendingEndpoint(string endpointId) => Directory.Exists(DirectoryPath)
+    && Directory.GetFiles(DirectoryPath, "*.json").Any(path => {
       try { return Same(ReadRecord(path).MutedEndpoint, endpointId); }
       catch (FileNotFoundException) { return false; }
     });

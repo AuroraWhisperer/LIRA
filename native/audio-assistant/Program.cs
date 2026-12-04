@@ -5,7 +5,6 @@ internal static class Program
 {
   public static string DataDirectory => Environment.GetEnvironmentVariable("LIRA_AUDIO_DATA_DIR")
     ?? throw new InvalidOperationException("缺少电音助手数据目录。");
-  public static string? DeviceDataDirectory => Environment.GetEnvironmentVariable("LIRA_AUDIO_DEVICE_DATA_DIR");
 
   [STAThread]
   static void Main(string[] args)
@@ -47,8 +46,7 @@ internal sealed class AssistantContext : ApplicationContext
   {
     _ = dispatcher.Handle;
     session = new AudioSession(action => { if (!closing) dispatcher.BeginInvoke(action); });
-    output = new(session, Console.Out, Environment.GetEnvironmentVariable("LIRA_AUDIO_METER_FRAMES") == "1",
-      Environment.GetEnvironmentVariable("LIRA_AUDIO_COMPACT_REPLIES") == "1");
+    output = new(session, Console.Out, Environment.GetEnvironmentVariable("LIRA_AUDIO_METER_FRAMES") == "1");
     session.Changed += output.Publish;
     timer.Tick += async (_, _) => {
       if (installationExit.WaitOne(0)) { Close(); return; }
@@ -120,7 +118,7 @@ internal sealed class AssistantContext : ApplicationContext
   }
 }
 
-internal sealed class AssistantStateOutput(AudioSession session, TextWriter writer, bool meterFrames, bool compactReplies = false)
+internal sealed class AssistantStateOutput(AudioSession session, TextWriter writer, bool meterFrames)
 {
   IReadOnlyList<AudioApp>? publishedApps;
   public void Publish() => WriteFrame(false);
@@ -148,7 +146,7 @@ internal sealed class AssistantStateOutput(AudioSession session, TextWriter writ
     string state = JsonSerializer.Serialize(session.Snapshot(), AssistantSettings.Json);
     writer.WriteLine($"{{\"type\":\"state\",\"state\":{state}}}");
     string outcome = error == null ? "\"ok\":true" : $"\"ok\":false,\"error\":{JsonSerializer.Serialize(error)}";
-    writer.WriteLine(compactReplies ? $"{{\"id\":{id},{outcome}}}" : $"{{\"id\":{id},{outcome},\"state\":{state}}}");
+    writer.WriteLine($"{{\"id\":{id},{outcome},\"state\":{state}}}");
     writer.Flush();
     publishedApps = session.Apps;
   }

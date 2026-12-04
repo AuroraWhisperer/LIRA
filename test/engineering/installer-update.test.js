@@ -42,7 +42,8 @@ test('embedded installer seeds only the installation-drive baseline and retires 
     `OutFile "${quote(exe)}"`, '!include LogicLib.nsh', '!include FileFunc.nsh',
     `!addplugindir /x86-unicode "${quote(plugins)}"`, `!addincludedir "${quote(path.join(templates, 'include'))}"`,
     '!include StdUtils.nsh', '!define APP_INSTALLER_STORE_FILE "lira-updater\\installer.exe"', 'Var installMode',
-    flags.build(), parent, isolated(copy), isolated(custom),
+    flags.build(), parent, isolated(copy),
+    '!macro liraSetInstallStage COMPLETED TITLE', '!macroend', isolated(custom),
     'Function liraRestoreInstallData', 'FunctionEnd', 'Function liraRecordDataPreservation', 'FunctionEnd',
     'Section', `StrCpy $INSTDIR "${quote(scratch)}"`, 'StrCpy $installMode "current"', isolated(builderCopy),
     '!insertmacro copyFile "$EXEDIR\\control.txt" "$INSTDIR\\control\\copied.txt"',
@@ -377,6 +378,11 @@ test('NSIS updates show progress and close automatically while preserving restar
   }
 
   await t.test('production progress layout compiles and completes an update', async () => {
+    const stepProgress = path.join(root, 'step-progress.txt');
+    const readStepProgress = [
+      'SendMessage $liraUiProgress ${PBM_GETPOS} 0 0 $0',
+      record(stepProgress, '$0'),
+    ].join('\n');
     const buildResources = path.resolve(__dirname, '../../build');
     const installer = fs.readFileSync(path.join(buildResources, 'installer.nsh'), 'utf8');
     const agreementPage = installer.match(/!macro licensePage\b[\s\S]*?!macroend/)[0];
@@ -388,6 +394,22 @@ test('NSIS updates show progress and close automatically while preserving restar
     // Use the actual custom agreement and directory hook: an MUI license fixture
     // would hide dependencies on symbols that the production page never defines.
     const layout = source
+      .replace("System::Call 'user32::IsWindowVisible(p $HWNDPARENT) i.r0'", [
+        readStepProgress,
+        '!insertmacro liraSetInstallStage 1 "Installing files"',
+        readStepProgress,
+        // NSIS and the extraction plugin reset the original bar independently.
+        'GetDlgItem $0 $mui.InstFilesPage 1004',
+        'SendMessage $0 ${PBM_SETRANGE32} 0 100',
+        'SendMessage $0 ${PBM_SETPOS} 100 0',
+        'SendMessage $0 ${PBM_SETPOS} 0 0',
+        readStepProgress,
+        '!insertmacro liraSetInstallStage 2 "Finishing setup"',
+        readStepProgress,
+        '!insertmacro liraSetInstallStage 3 "Complete"',
+        readStepProgress,
+        "System::Call 'user32::IsWindowVisible(p $HWNDPARENT) i.r0'",
+      ].join('\n'))
       .replace('Var launchLink\n', '')
       .replace('!insertmacro MUI_LANGUAGE "SimpChinese"', '!insertmacro MUI_LANGUAGE "SimpChinese"\n' + messages.build())
       .replace('!insertmacro PAGE_INSTALL_MODE', [
@@ -422,6 +444,8 @@ test('NSIS updates show progress and close automatically while preserving restar
     assert.equal(run.error, undefined);
     assert.equal(run.status, 0);
     assert.equal(fs.readFileSync(progress, 'utf8').trim(), '1');
+    assert.deepEqual(fs.readFileSync(stepProgress, 'utf8').trim().split('\r\n').map(Number), [0, 1, 1, 2, 3],
+      'completed-step progress must not reset with extraction progress or finish before the final step');
     assert.equal(fs.existsSync(finish), false);
     assert.deepEqual(fs.readFileSync(launch, 'utf8').trim().split('\r\n'), ['launch|--updated']);
   });

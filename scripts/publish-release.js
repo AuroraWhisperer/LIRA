@@ -8,7 +8,6 @@ const os = require('node:os');
 const path = require('node:path');
 const { redactReleaseOutput, sanitizeCommandError, checkCommandResult } = require('./release-output');
 const { verifyInstaller } = require('./verify-client-installer');
-const { verifyAudioDescriptor, verifyPublishedAudioComponent } = require('./audio-build-integrity');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const PKG = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
@@ -37,9 +36,6 @@ async function main() {
   log(`Preparing release ${TAG} for ${OWNER}/${REPO}`);
 
   const head = ensureCleanEnoughGitState();
-  const audioManifest = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'src/electron/audio-component-manifest.json'), 'utf8'));
-  verifyAudioDescriptor(audioManifest);
-  await verifyPublishedAudioComponent({ manifest: audioManifest });
   proxyUrl = await resolveProxy();
   ensureGhToken();
   checkTag(head);

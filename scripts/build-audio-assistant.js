@@ -3,23 +3,18 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { RECEIPT_NAME, audioSourceHash, recordAudioBuild } = require('./audio-build-integrity');
 
 const root = path.resolve(__dirname, '..');
 const vendor = path.resolve(process.argv[2] || path.join(root, 'tmp/audio-assistant-demo/vendor'));
 const output = path.join(root, 'build/audio-assistant');
+const scratch = path.join(root, 'tmp/audio-assistant-build');
 const assets = ['qq-split.onnx', 'rubberband-x64.dll',
   'EarTrumpet-LICENSE.txt', 'NAudio-LICENSE.txt', 'ONNXRuntime-LICENSE.txt',
   'ONNXRuntime-ThirdPartyNotices.txt', 'RubberBand-LICENSE.txt'];
 for (const name of assets) {
   if (!fs.existsSync(path.join(vendor, name))) throw new Error(`缺少本机音频资源：${path.join(vendor, name)}`);
 }
-fs.mkdirSync(path.join(root, 'tmp'), { recursive: true });
-// MSBuild compares timestamps: a restored source tree must never reuse an older DLL.
-const scratch = fs.mkdtempSync(path.join(root, 'tmp/audio-assistant-build-'));
 const project = path.join(root, 'native/audio-assistant/AudioAssistant.csproj');
-const sourceSha256 = audioSourceHash(root);
-fs.rmSync(path.join(output, RECEIPT_NAME), { force: true });
 const restore = spawnSync('dotnet', ['restore', project, '-r', 'win-x64', '--locked-mode',
   `-p:BaseIntermediateOutputPath=${path.join(scratch, 'obj')}${path.sep}`,
   `-p:BaseOutputPath=${path.join(scratch, 'bin')}${path.sep}`], { stdio: 'inherit', windowsHide: true });
@@ -40,5 +35,4 @@ for (const name of assets) {
 for (const name of ['qq-split.onnx', 'qq-model.json', 'rubberband.json']) {
   fs.rmSync(path.join(output, 'vendor', name), { force: true });
 }
-recordAudioBuild(output, sourceSha256, root);
-console.log('电音助手及源码校验记录已构建，音频资源位于 build/audio-assistant。');
+console.log('电音助手已构建；客户端复用自带 Node，音频资源位于 build/audio-assistant。');

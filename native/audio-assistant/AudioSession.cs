@@ -14,7 +14,6 @@ internal sealed class AudioSession : IDisposable
   AudioInputDevice? inputDevice;
   string inputError = "";
   AudioEngine? engine;
-  AudioEngine? stoppingEngine;
   StemModel? stemModel;
   RouteSession? route;
   SongMonitor? song;
@@ -102,13 +101,6 @@ internal sealed class AudioSession : IDisposable
   void RequireIdle()
   {
     if (starting || engine != null) throw new InvalidOperationException("请先关闭当前歌曲的处理，再切换音乐来源或设备。");
-    DisposeStoppedEngine();
-  }
-
-  void DisposeStoppedEngine()
-  {
-    stoppingEngine?.Dispose();
-    stoppingEngine = null;
   }
 
   public void SelectFile(string path)
@@ -199,7 +191,6 @@ internal sealed class AudioSession : IDisposable
   public async Task Start()
   {
     if (starting || engine != null || disposed) return;
-    DisposeStoppedEngine();
     starting = true;
     using var cancellation = new CancellationTokenSource();
     startup = cancellation;
@@ -250,7 +241,13 @@ internal sealed class AudioSession : IDisposable
         DeviceSource ? inputDevice : null, source == "loopback", settings.InputChannels, outputBackend);
       engine = created;
       activePid = external ? app!.Pid : null;
-      created.Stopped += error => dispatch(() => HandleEngineStopped(created, error));
+      created.Stopped += error => dispatch(() => {
+        if (engine != created) return;
+        bool playerExited = route?.PlayerExited == true;
+        Stop();
+        if (error != null && !playerExited) status = $"音频已停止：{error.Message}\n{status}";
+        Changed?.Invoke();
+      });
       PrepareSeparation(settings.Strength, original);
       ApplyControls();
       await created.Start(cancellation.Token);
@@ -262,20 +259,10 @@ internal sealed class AudioSession : IDisposable
     finally { startup = null; starting = false; if (!disposed) Changed?.Invoke(); }
   }
 
-  internal void HandleEngineStopped(AudioEngine stopped, Exception? error)
-  {
-    if (engine != stopped) return;
-    bool playerExited = route?.PlayerExited == true;
-    Stop();
-    if (error == null || playerExited) return;
-    status = $"音频已停止：{error.Message}\n{status}";
-    Changed?.Invoke();
-  }
-
   public void Stop()
   {
     startup?.Cancel();
-    stoppingEngine ??= engine;
+    var previous = engine;
     engine = null;
     inputLevel = outputLevel = 0;
     activePid = null;
@@ -283,11 +270,10 @@ internal sealed class AudioSession : IDisposable
     var previousRoute = route;
     route = null;
     var errors = new List<string>();
-    try { DisposeStoppedEngine(); }
+    try { previous?.Dispose(); }
     catch (Exception error) { errors.Add("音频停止异常：" + error.Message); }
     try { previousRoute?.Dispose(); }
     catch (Exception error) { errors.Add(error.Message); }
-    if (disposed) return;
     UpdateRecoveryState(errors.Count > 0);
     status = errors.Count > 0 ? "已停止，原声恢复需要检查：" + string.Join("\n", errors)
       : pendingRecovery ? RecoveryStatus
@@ -326,7 +312,6 @@ internal sealed class AudioSession : IDisposable
     if (starting) return;
     if (engine == null)
     {
-      if (stoppingEngine != null) return;
       if (pendingRecovery && ticks % 10 == 0)
       {
         string previousStatus = status;
@@ -388,10 +373,8 @@ internal sealed class AudioSession : IDisposable
 
   public void Dispose()
   {
-    if (disposed) { if (stoppingEngine != null) Stop(); return; }
+    if (disposed) return;
     disposed = true;
-    // Closing consumers may stop draining the pipe, including during later startup callbacks.
-    Changed = null;
     Stop();
     stemModel?.Dispose();
     names.Dispose();

@@ -8,6 +8,16 @@ Var liraUiPageWidth
 Var liraUiPageHeight
 Var liraUiBrandingFont
 Var liraUiFinishIcon
+Var liraUiProgress
+
+; The visible bar counts completed steps. NSIS and Nsis7z keep their own
+; per-operation progress on the hidden original control.
+!macro liraSetInstallStage COMPLETED TITLE
+  ${IfNot} ${Silent}
+    SendMessage $mui.Header.Text ${WM_SETTEXT} 0 "STR:${TITLE}"
+    SendMessage $liraUiProgress ${PBM_SETPOS} ${COMPLETED} 0
+  ${EndIf}
+!macroend
 
 !macro liraInitUpdateProgress
   ${If} ${isUpdated}
@@ -204,15 +214,23 @@ Var liraUiFinishIcon
     ${If} ${isUpdated}
       SendMessage $HWNDPARENT ${WM_SETTEXT} 0 "STR:LIRA 正在更新"
       ${If} ${isForceRun}
-        !insertmacro MUI_HEADER_TEXT "正在更新 LIRA" "更新完成后将自动关闭此窗口并启动 LIRA，请稍候。"
+        !insertmacro MUI_HEADER_TEXT "正在更新 LIRA" "按完成的步骤推进；更新完成后自动关闭窗口并启动 LIRA。"
       ${Else}
-        !insertmacro MUI_HEADER_TEXT "正在更新 LIRA" "更新完成后将自动关闭此窗口，请稍候。"
+        !insertmacro MUI_HEADER_TEXT "正在更新 LIRA" "按完成的步骤推进；更新完成后自动关闭此窗口。"
       ${EndIf}
+    ${Else}
+      !insertmacro MUI_HEADER_TEXT "正在安装 LIRA" "按完成的步骤推进；处理文件时可能停留一段时间，请稍候。"
     ${EndIf}
     StrCpy $liraUiPage $mui.InstFilesPage
     Call liraPrepareInstallerPage
     !insertmacro liraPlaceItem $liraUiPage 1006 0 8 $liraUiPageWidth 20
-    !insertmacro liraPlaceItem $liraUiPage 1004 0 42 $liraUiPageWidth 14
+    GetDlgItem $0 $liraUiPage 1004
+    ShowWindow $0 ${SW_HIDE}
+    System::Call 'user32::CreateWindowExW(i 0, w "msctls_progress32", w "已完成安装步骤", i ${WS_CHILD}|${WS_VISIBLE}, i 0, i 0, i 0, i 0, p $liraUiPage, p 0, p 0, p 0) p .r0'
+    StrCpy $liraUiProgress $0
+    SendMessage $liraUiProgress ${PBM_SETRANGE32} 0 3
+    !insertmacro liraPlaceControl $liraUiProgress 0 42 $liraUiPageWidth 14
+    !insertmacro liraSetInstallStage 0 "第 1/3 步：准备安装"
     !insertmacro liraPlaceItem $liraUiPage 1027 0 76 84 24
     IntOp $0 $liraUiPageHeight - 110
     !insertmacro liraPlaceItem $liraUiPage 1016 0 110 $liraUiPageWidth $0

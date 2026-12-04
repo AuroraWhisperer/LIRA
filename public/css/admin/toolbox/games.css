@@ -227,6 +227,16 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+.games-admin [data-games-appearance] .scene-parameter-value:has(.lira-color-control) {
+  width: 160px;
+  max-width: 100%;
+  justify-self: end;
+}
+.games-admin [data-games-appearance] .scene-parameter-value.range-row {
+  width: 240px;
+  max-width: 100%;
+  justify-self: end;
+}
 .games-status-bar {
   display: flex;
   align-items: center;

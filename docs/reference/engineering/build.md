@@ -60,11 +60,11 @@ Windows 发布验证使用 Node.js 24 LTS，最低兼容版本为 `24.16.0`，�
 
 `npm run build:audio-assistant -- <vendor目录>` 使用仓库根 `global.json` 固定的 .NET `10.0.404` SDK 发布 `native/audio-assistant/AudioAssistant.csproj`（目标框架 `net10.0-windows10.0.19041.0`），生成自包含 .NET 10 运行库的 Windows x64 工作程序；未传目录时复用本机 `tmp/audio-assistant-demo/vendor`。原生项目依赖 NAudio `2.2.1`、ONNX Runtime `1.26.0`，复用 Rubber Band `3.3.0` DLL 与已校验模型。两个项目均声明 `win-x64` 还原目标以保留各自 `packages.lock.json` 中的 Windows 依赖；命令行构建在 `tmp/` 生成中间产物并排除项目内 `obj/`，先执行 `dotnet restore -r win-x64 --locked-mode` 再 `--no-restore` 发布，保证传递依赖可复核。终端用户无需安装 Node、Python 或 .NET。
 
-编译输出位于忽略目录 `build/audio-assistant/`，每次构建使用独立的 `tmp/audio-assistant-build-*/` 中间目录，避免保留旧时间戳的源码被 MSBuild 增量缓存误判为未变。直接从 IDE 或 `dotnet build` 构建两个原生项目时，[Directory.Build.props](../../../Directory.Build.props) 将各项目的 `obj` 和 `bin` 分开写入 `tmp/dotnet/`。构建脚本成功后写入 `audio-build.json`，绑定原生源码、项目及依赖锁、SDK/构建配置和构建脚本的摘要与实际 DLL 摘要；编译期间输入变化则失败。源码摘要统一换行符，避免同一 Git 输入因 Windows 检出方式而误判过期。
+编译输出位于忽略目录 `build/audio-assistant/`，构建中间产物写入 `tmp/audio-assistant-build/`。直接从 IDE 或 `dotnet build` 构建两个原生项目时，[Directory.Build.props](../../../Directory.Build.props) 将各项目的 `obj` 和 `bin` 分开写入 `tmp/dotnet/`。
 
-客户端安装包不再通过 `extraResources` 携带音频目录；`npm run export:audio` 先验证构建记录，再打成压缩 ZIP（排除 PDB 和构建记录）并更新内置清单 `src/electron/audio-component-manifest.json`，其 `build.sourceSha256` / `build.assemblySha256` 留存来源。匹配当前输入的构建可复用；旧输出缺少记录或与源码/DLL 不符时必须重编。`afterPack` 还会核对归档内描述与当前源码，阻止忘记重新导出的构建。导出产物、上传顺序和缓存规则见 [CDN 音频组件交付](../../guides/cdn-resources.md#音频组件独立交付)，核心职责见 [原生核心说明](../../../native/audio-assistant/README.md)。
+客户端安装包不再通过 `extraResources` 携带音频目录；`npm run export:audio` 将本机构建打成压缩 ZIP（排除 PDB）并更新内置清单 `src/electron/audio-component-manifest.json`。音频源码或运行库变化时须先重新构建，再导出并核对实际文件；仅更新无关客户端代码时可复用已有组件。导出产物、上传顺序和缓存规则见 [CDN 音频组件交付](../../guides/cdn-resources.md#音频组件独立交付)，核心职责见 [原生核心说明](../../../native/audio-assistant/README.md)。
 
-原生定向验证：构建完成后运行 `npm run test:audio-native`，脚本将测试工程输出到 `tmp/`，验证合成信号的 DSP、歌曲检测，以及真实工作程序的中文管道通信、参数保存、失败停止与 EOF 退出，不播放用户歌曲或改动声卡路由。默认检查还通过真实构建脚本两次编译独立小工程，确认源码内容变化但时间戳保留时，最终可执行程序确实采用新代码。
+原生定向验证：构建完成后运行 `npm run test:audio-native`，脚本将测试工程输出到 `tmp/`，验证合成信号的 DSP、歌曲检测，以及真实工作程序的中文管道通信、参数保存、失败停止与 EOF 退出，不播放用户歌曲或改动声卡路由。
 
 | 类型 | 包 | 版本 | 用途 |
 | --- | --- | --- | --- |
@@ -103,7 +103,7 @@ Windows 发布验证使用 Node.js 24 LTS，最低兼容版本为 `24.16.0`，�
 | `files` | `src/**/*`、`public/**/*`、`package.json` 及排除规则 | [package.json](../../../package.json) | 桌面窗口与关于页共享同一份公开 PNG；构建资源、外置套装、共享大资源及旧资源按规则排除（详见 §4） |
 | `asar` | `true` | [package.json](../../../package.json) | 源码打包为 `app.asar` 归档 |
 | `npmRebuild` | `false` | [package.json](../../../package.json) | 无原生 Node 模块，跳过重编译 |
-| `afterPack` | `scripts/after-pack.js` | [after-pack.js](../../../scripts/after-pack.js) | 禁止 builder 直接发布、移除 `default_app.asar`、校验生产依赖及音频源码来源并生成资源完整性清单（时序见 §7） |
+| `afterPack` | `scripts/after-pack.js` | [after-pack.js](../../../scripts/after-pack.js) | 禁止 builder 直接发布、移除 `default_app.asar`、校验生产依赖并生成资源完整性清单（时序见 §7） |
 | `afterSign` | `scripts/after-sign.js` | [after-sign.js](../../../scripts/after-sign.js) | 签名可能改动 unpacked 文件，签名后重算资源清单；无签名构建不依赖该钩子 |
 | `artifactBuildCompleted` | `scripts/verify-client-installer.js` | [verify-client-installer.js](../../../scripts/verify-client-installer.js) | 普通构建对 NSIS EXE 校验最终嵌入资源，失败即阻断；`release:win` 通过专用配置接管同校验（见 §7） |
 | `win.icon` | `build/icon.ico` | [package.json](../../../package.json) | 由 `make:icon` 生成 |
@@ -172,6 +172,7 @@ Windows 发布验证使用 Node.js 24 LTS，最低兼容版本为 `24.16.0`，�
 ### 6.2 向导界面、协议页与更新模式
 
 - **DPI 与窗口排版（[installer-ui.nsh](../../../build/installer-ui.nsh)）**：启用 `ManifestDPIAware true`。协议、安装范围、目录与进度页外框为 `600×380` 逻辑像素，完成页收紧为 `420×260` 并保持居中；统一使用微软雅黑 UI（正文与按钮 9pt，普通页标题 10pt 加粗，协议段落额外 +2 逻辑像素，完成页标题 15pt 半粗且仅保留「完成」按钮）。`customInstallMode` 仅在 `installer-ui.nsh` 定义（实际 include 图由 [installer-update.test.js](../../../test/engineering/installer-update.test.js) 预处理校验）。
+- **安装步骤进度**：手动安装与可见自动更新共用「准备安装 → 安装程序 → 完成设置」三步进度，标题标明当前步骤，正文保留等待退出、备份、恢复和保存安装信息等操作提示。可见进度条按已完成步骤计数：准备和数据保留完成后推进到 1，程序文件及注册信息写入后推进到 2，数据恢复和安装收尾完成后到 3；不表示字节比例或预计剩余时间。NSIS 与 Nsis7z 原有的操作进度保留在隐藏控件中，避免读取安装包、解压和脚本计数切换导致可见进度回退。
 - **默认目录与卸载项清理（`customInit` / [installer-directory.nsh](../../../build/installer-directory.nsh)）**：首次安装存在 D 盘时默认 `D:\LIRA`，无 D 盘时沿用 builder 默认目录；升级沿用已有路径（`/D` 参数和用户显式选择优先）。同时检查当前上下文的本应用卸载注册项，仅在卸载程序路径明确不存在时清理。
 - **协议确认页（`licensePage`）**：占用 builder 许可页宏，用原生 `SysLink` 链接 `https://lirahub.cn/legal/terms`《用户协议》与 `https://lirahub.cn/legal/privacy`《隐私政策》，默认选中「不同意」，同意后才启用下一步。不要设置 `nsis.license` 或在 `build/` 放置 `license*` / `eula*` 文件，以免生成重复宏（检查见 [installer-static.test.js](../../../test/engineering/installer-static.test.js)）。客户端「百宝箱 → 设置 → 系统与关于」提供两份随包正文阅读入口（[user-agreement.txt](../../../public/pages/admin/toolbox/user-agreement.txt)、[privacy-policy.txt](../../../public/pages/admin/toolbox/privacy-policy.txt)），官网同源导出脚本为 [export-user-agreement.js](../../../scripts/export-user-agreement.js)。
 - **可见自动更新（`--updated`）**：`liraInitUpdateProgress` 将 `--updated /S` 切为可见自动安装进度页（跳过选择、协议与目录页，显示等待退出、备份、安装和恢复阶段）。成功后自动关闭，仅带 `--force-run` 时以普通用户身份启动新版；普通退出自动安装后保持关闭。独立 `/S`（不带 `--updated`）保持静默。验证见 [installer-update.test.js](../../../test/engineering/installer-update.test.js)。
@@ -199,10 +200,10 @@ Windows 发布验证使用 Node.js 24 LTS，最低兼容版本为 `24.16.0`，�
 
 `dist:win`、`dist:win:local` 和发布脚本内命令均显式指定 `--publish never`（`afterPack` 也会拦截直接启用 builder 发布的调用，防止在最终校验前上传）。正式发布必须执行 `npm run release:win`：
 
-1. 拒绝存在未提交或未跟踪修改的工作区；核对内置音频描述与当前原生源码，并完整读取配置 CDN 上的指定 ZIP，验证大小及 SHA-256。音频来源过期、对象缺失或内容不符时，在构建和远端写入前失败。随后解析 `GH_TOKEN` 或 `gh` CLI 登录态，只读核对本地标签及远端标签实际指向的提交与当前 `HEAD` 一致（保留代理探测与凭据脱敏）。
+1. 拒绝存在未提交或未跟踪修改的工作区，解析 `GH_TOKEN` 或 `gh` CLI 登录态，只读核对本地标签及远端标签实际指向的提交与当前 `HEAD` 一致（保留代理探测与凭据脱敏）。
 2. 生成图标后再次核验工作区与 `HEAD`。
 3. 使用 `electron-builder --win nsis --x64 --publish never --config scripts/release-builder-config.js --config.electronDist=node_modules/electron/dist` 构建一次普通安装包。发布配置继承 `package.json` 的 `build`，将 `artifactBuildCompleted` 置空，由发布入口接管最终校验。
-4. `afterPack` 移除 `default_app.asar`、校验生产依赖和归档内音频描述的源码来源，再生成资源完整性清单。
+4. `afterPack` 移除 `default_app.asar`、校验生产依赖，再生成资源完整性清单。
 5. 发布入口记录 `exe`、`exe.blockmap`、`latest.yml` 的 SHA-256，从最终 NSIS EXE 核对应用资源、完整性清单和生产依赖，再复核三个发布文件的摘要。
 6. 再次核验工作区、`HEAD` 与标签，确认一致后创建并推送标签，进入最多三轮的 GitHub Release 创建/复用与上传恢复流程（正文截取自 `UPDATE.md` 对应版本小节）。
 7. 首次上传前及每轮上传后核对远端附件名称、字节数和 SHA-256（远端无摘要时下载到独立临时目录校验后清理），并复核本地文件未变更。
@@ -210,7 +211,7 @@ Windows 发布验证使用 Node.js 24 LTS，最低兼容版本为 `24.16.0`，�
 
 ```mermaid
 flowchart LR
-  A[打包应用] --> B[afterPack: 禁止 builder 发布 / 校验依赖与音频来源 / 生成资源清单]
+  A[打包应用] --> B[afterPack: 禁止 builder 发布 / 校验依赖 / 生成资源清单]
   B --> C{是否签名}
   C -->|是| D[签名 / afterSign 重算清单]
   C -->|否| E[生成 NSIS 安装器]

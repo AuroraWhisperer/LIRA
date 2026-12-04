@@ -35,7 +35,7 @@ npm version X.Y.Z --no-git-tag-version
 
 每个构建检出使用按锁文件执行 `npm ci` 安装的独立 `node_modules`；已有依赖与锁文件一致时可复用，不要通过 junction/symlink 共用另一工作区的依赖。生产依赖收集警告必须解决后重建；打包后和最终安装器验收均会拒绝缺少必需依赖的归档，规则见上述构建参考。
 
-原生音频源码或构建输入变动时，先完成 `build:audio-assistant`、`test:audio-native` 和 `export:audio`，将新内置描述与代码一同纳入发布范围。导出和打包会拒绝过期来源；发布前须按 [CDN 音频组件交付](docs/guides/cdn-resources.md#音频组件独立交付) 上传 ZIP。`release:win` 在构建、标签和上传前读取该 CDN 对象并核对完整大小与摘要，未上传不能发布新客户端；仅本地导出不代表用户已取得修复。
+原生音频源码或构建输入变动时，先完成 `build:audio-assistant`、`test:audio-native` 和 `export:audio`，将新内置描述与代码一同纳入发布范围。采用已发布组件且源码、依赖与该组件一致时，可复用对应构建、导出产物及验证证据。发布前须按 [CDN 音频组件交付](docs/guides/cdn-resources.md#音频组件独立交付) 核对内置描述与实际文件，上传 ZIP 并验证 CDN 对象的完整大小与摘要；相同内容已上传且核验通过时无需重传。当前发布脚本不自动执行音频来源和 CDN 校验，须在发布验收中完成；仅本地导出不代表用户已取得修复。
 
 ### A. 日常增量：按影响验证
 

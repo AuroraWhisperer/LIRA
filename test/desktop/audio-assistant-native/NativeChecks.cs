@@ -6,29 +6,6 @@ internal static class NativeChecks
 {
   static async Task Main(string[] args)
   {
-    if (args is ["--recover-route", var journal])
-    {
-      using var installationExit = new EventWaitHandle(false, EventResetMode.ManualReset,
-        $"Local\\LiraAudioAssistant-Install-{Environment.ProcessId}");
-      try { RouteSession.RunRecovery(journal, installationExit); }
-      catch (Exception error) { Console.Error.WriteLine(error.Message); Environment.ExitCode = 1; }
-      return;
-    }
-    if (args is ["--route-recovery", var scratch])
-    {
-      await RouteRecoveryChecks.Run(scratch);
-      return;
-    }
-    if (args is ["--playback-shutdown", var shutdownScratch])
-    {
-      await PlaybackShutdownChecks.Run(shutdownScratch);
-      return;
-    }
-    if (args is ["--installation-exit", var executable, var installationScratch])
-    {
-      await InstallationExitChecks.Run(executable, installationScratch);
-      return;
-    }
     if (args is ["--state-frames"] or ["--state-frames", _])
     {
       await StateFrameChecks.Run(args.ElementAtOrDefault(1));
@@ -46,8 +23,6 @@ internal static class NativeChecks
     await StateFrameChecks.Run();
     await SyntheticStreamChecks.Run(args[1]);
     CheckWindowsCompatibility();
-    await RouteRecoveryChecks.Run(args[1]);
-    await PlaybackShutdownChecks.Run(args[1]);
     await InstallationExitChecks.Run(args[0], args[1]);
     await CheckIdleSession(args[1]);
     await CheckSeparationFailure(args[1]);

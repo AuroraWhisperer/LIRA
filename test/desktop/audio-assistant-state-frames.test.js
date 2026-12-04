@@ -25,7 +25,7 @@ const listContent = state => listKeys.map(key => state[key]);
 const tickBody = frame => frame.changes ?? frame;
 
 // Replace only the byte pipe, BrowserWindow transport and isolated world's electron binding.
-function fixture(t, first = [full(seed)], reply = ({ id }) => [{ id, ok: true }]) {
+function fixture(t, first = [full(seed)]) {
   const handlers = new Map(), frames = [], workers = [], syncs = [];
   let opening = first, document, visible = true;
   const contents = {
@@ -40,10 +40,9 @@ function fixture(t, first = [full(seed)], reply = ({ id }) => [{ id, ok: true }]
   const assistant = createAudioAssistant({ dataDir: 'synthetic', exists: () => true, getProcessIds: () => [17], onState: sender,
     spawnProcess: (_exe, _args, options) => {
       assert.equal(options.env.LIRA_AUDIO_METER_FRAMES, '1');
-      assert.equal(options.env.LIRA_AUDIO_COMPACT_REPLIES, '1');
       const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() });
       child.send = message => child.stdout.write((typeof message === 'string' ? message : JSON.stringify(message)) + '\n');
-      child.stdin.on('data', bytes => reply(JSON.parse(bytes)).forEach(child.send));
+      child.stdin.on('data', bytes => child.send({ id: JSON.parse(bytes).id, ok: true }));
       child.stdin.on('finish', () => child.emit('exit', 0));
       workers.push(child);
       queueMicrotask(() => opening.forEach(child.send));
@@ -119,25 +118,6 @@ for (const mode of ['modern', 'legacy']) {
     t.diagnostic(`ticks=11 listFrames=0 completeCallbacks=11 renderer JSON bytes=${bytes}, full snapshots=${fullBytes}`);
   });
 }
-
-test('legacy and compact command replies both deliver the preceding full state to the caller', async t => {
-  const changed = { ...seed, inputs: [], status: 'updated' };
-  const f = fixture(t, [full(seed)], ({ id, op }) => {
-    return [full(changed), op === 'get' ? { id, ok: true, state: changed } : { id, ok: false, error: 'fixture' }];
-  });
-  const states = [];
-  t.after(f.api.onState(state => states.push(state)));
-  await turn();
-  for (const op of ['get', 'refresh']) {
-    const result = await f.api.invoke({ op });
-    assert.equal(result.ok, op === 'get');
-    if (!result.ok) assert.equal(result.error, 'fixture');
-    assert.equal(result.state.status, 'updated');
-    assert.deepEqual(result.state.inputs, []);
-    assert.deepEqual(result.state.outputs, seed.outputs);
-    assert.equal(result.state.revision, states.at(-1).revision);
-  }
-});
 
 test('device changes, emptied lists and legacy full frames replace state without hiding control changes', async t => {
   const f = fixture(t);

@@ -46,7 +46,7 @@ data/
 │   ├── Cache/                 # Chromium 自行管理的缓存
 │   └── Crashpad/              # 崩溃报告；其余 Chromium 文件也在 browser 下
 ├── components/audio/          # 音频组件可执行文件（按内容版本隔离）
-├── audio-assistant/           # 设备级原声恢复事务；旧设备参数保留
+├── audio-assistant/           # 历史音频参数及恢复事务（原位保留）
 ├── desktop-notifications.json # 本机系统通知偏好
 ├── .browser-layout-v1.json    # 浏览器目录迁移日志
 ├── .cache-layout-v1.json      # 缓存目录迁移日志
@@ -110,9 +110,9 @@ data/
 
 切换来源或设备会重置输入声道为 `auto`、音乐处理为 `false`；重载保留已选设备与参数但不自动开始采集。设备缺失时保留其 ID，启动失败而不静默切换至其他设备；设备来源不保存录音或输入音频。
 
-运行中的歌曲开关与原声对比不持久化，不会因重启自动开启处理。Windows 播放器输出与端点静音的撤销信息属于设备状态：桥接新增 `LIRA_AUDIO_DEVICE_DATA_DIR=<设备数据根>`，新事务写入 `<设备数据根>/audio-assistant/routes/`。[RouteRecoveryPaths.cs](../../../native/audio-assistant/RouteRecoveryPaths.cs) 同时发现该目录、当前账号目录及已发布的 `account-workspaces/<64 位小写十六进制摘要>/data/audio-assistant/routes/`，按路径去重，跳过迁移暂存目录和链接。未传设备根的独立原生调用保留 `LIRA_AUDIO_DATA_DIR/routes/` 契约；桌面桥的 `deviceDataDir` 未指定时默认使用 `dataDir`。
+运行中的歌曲开关与原声对比不持久化，不会因重启自动开启处理。`LIRA_AUDIO_DATA_DIR/routes/`（当前账号的 `<dataDir>/audio-assistant/routes/`）保存路由恢复事务：播放器退出且端点静音已归还后仍保留应用输出设置的撤销信息，由守护在其下次自然播放时归还路由。安全延期与恢复异常根据既有记录与守护存活状态判定，不新增持久字段，也不因界面恢复正常而删除未完成事务。该目录与原 `tmp` 样品相互独立；入口 `enabled`/`placement`/`x`/`y`/`dock` 继续存于 [Admin 本机偏好](../frontend/app.md#6-组件与百宝箱)。
 
-旧设备根及已发布账号目录的事务在原路径恢复，不搬迁或复制；沿用发布组件的 PascalCase JSON 字段、播放器及端点互斥名称，并通过守护 PID 与启动时间确认归属。目录枚举或文件属性读取失败时保留恢复异常，继续处理其他可读目录的记录；无法完整扫描不等于没有待办，也不放宽新接管前的未知记录保护。活跃守护继续持有记录，重复恢复不会接管同一活跃事务，其他目录中同一播放器的待办须等待已有守护释放。播放器退出且端点静音已归还后，应用输出设置的撤销信息仍保留至其下次自然播放；只有完成恢复才删除记录。安全延期与恢复异常根据既有记录与守护存活状态判定，不新增持久字段，也不因界面恢复正常而删除未完成事务。该目录与原 `tmp` 样品相互独立；入口 `enabled`/`placement`/`x`/`y`/`dock` 继续存于 [Admin 本机偏好](../frontend/app.md#6-组件与百宝箱)。
+音频组件只扫描当前账号的上述恢复目录。此前写入设备根或其他账号目录的事务保留在原路径，不迁移、不删除，当前组件不会发现这些记录；界面未显示待恢复不表示历史事务已经完成。已有恢复进程继续持有自己的记录，切换音频实现前应先完成原声恢复。
 
 ### 本地组件样式库
 

@@ -225,6 +225,7 @@ ManifestDPIAware true
       ; Electron profiles are per-user even for an all-users installation.
       SetShellVarContext current
       Call liraPreserveInstallData
+      !insertmacro liraSetInstallStage 1 "第 2/3 步：安装程序"
       SetDetailsPrint textonly
       DetailPrint "正在安装 LIRA，请稍候…"
       SetDetailsPrint listonly
@@ -240,7 +241,11 @@ ManifestDPIAware true
 !macroend
 
 !macro customInstall
+  !insertmacro liraSetInstallStage 2 "第 3/3 步：完成设置"
   Call liraRestoreInstallData
+  SetDetailsPrint textonly
+  DetailPrint "正在保存安装与更新信息，请稍候…"
+  SetDetailsPrint lastused
   Call liraRecordDataPreservation
   ; Keep the updater's cached installer alongside its local download cache.
   Push "$INSTDIR\updates\${APP_INSTALLER_STORE_FILE}"
@@ -275,4 +280,5 @@ ManifestDPIAware true
     ${If} $installMode == "all"
       SetShellVarContext all
     ${EndIf}
+  !insertmacro liraSetInstallStage 3 "安装完成"
 !macroend

@@ -22,7 +22,7 @@ internal sealed class PlaybackOutputContext : ApplicationContext
     _ = dispatcher.Handle;
     timer.Tick += (_, _) => {
       if (installationExit.WaitOne(0)) { Close(); return; }
-      if (!playing || output == null || backend == "asio") return;
+      if (output == null || backend == "asio") return;
       try { using var device = AudioDevices.OpenEndpoint(endpointId, DataFlow.Render); }
       catch { Fault("输出设备已断开，请重新选择。"); }
     };
@@ -47,7 +47,6 @@ internal sealed class PlaybackOutputContext : ApplicationContext
   {
     int id = 0;
     string op = "";
-    bool stopping = false;
     try
     {
       using var document = JsonDocument.Parse(line);
@@ -60,10 +59,8 @@ internal sealed class PlaybackOutputContext : ApplicationContext
       {
         case "list": data = PlaybackOutputs.Enumerate(); break;
         case "open":
-          stopping = true;
-          Stop();
-          stopping = false;
           var route = PlaybackOutputs.Resolve(value.GetProperty("deviceId").GetString()!);
+          Stop();
           stream = value.GetProperty("stream").GetInt64();
           sequence = 0;
           endpointId = route.EndpointId;
@@ -76,7 +73,7 @@ internal sealed class PlaybackOutputContext : ApplicationContext
           var current = output;
           output.PlaybackStopped += (_, args) => {
             if (args.Exception != null && !closing) dispatcher.BeginInvoke(() => {
-              if (playing && output == current) Fault("输出设备不可用，请检查连接后重试。");
+              if (output == current) Fault("输出设备不可用，请检查连接后重试。");
             });
           };
           output.Play();
@@ -86,7 +83,7 @@ internal sealed class PlaybackOutputContext : ApplicationContext
           data = new { stream, endpointId, backend = route.Backend };
           break;
         case "write":
-          if (!playing || output == null || value.GetProperty("stream").GetInt64() != stream)
+          if (output == null || value.GetProperty("stream").GetInt64() != stream)
           {
             Write(new { id, ok = true, stale = true });
             return;
@@ -106,12 +103,7 @@ internal sealed class PlaybackOutputContext : ApplicationContext
     }
     catch (Exception error)
     {
-      // A failed stop has already spent its drain budget; reply instead of waiting a second time.
-      if (!stopping && (op is "open" or "write"))
-      {
-        try { Stop(); }
-        catch (Exception cleanup) { error = new AggregateException(error.Message + "\n" + cleanup.Message, error, cleanup); }
-      }
+      if (op is "open" or "write") Stop();
       Write(new { id, ok = false, error = error.Message });
     }
   }
@@ -153,17 +145,17 @@ internal sealed class PlaybackOutputContext : ApplicationContext
   void Fault(string error)
   {
     long failedStream = stream;
-    try { Stop(); }
-    catch (Exception cleanup) { error += "\n" + cleanup.Message; }
+    Stop();
     Write(new { type = "fault", stream = failedStream, error });
   }
 
   void Stop()
   {
+    var previous = output;
+    output = null;
     playing = false;
     stream = 0;
-    output?.Dispose();
-    output = null;
+    previous?.Dispose();
     buffer = null;
   }
 
@@ -172,21 +164,13 @@ internal sealed class PlaybackOutputContext : ApplicationContext
     if (closing) return;
     closing = true;
     timer.Stop();
-    try { Stop(); }
-    catch (Exception error) { Console.Error.WriteLine(error.Message); }
+    Stop();
     ExitThread();
   }
 
   protected override void Dispose(bool disposing)
   {
-    try
-    {
-      if (disposing)
-      {
-        try { Stop(); }
-        finally { timer.Dispose(); dispatcher.Dispose(); }
-      }
-    }
-    finally { base.Dispose(disposing); }
+    if (disposing) { Stop(); timer.Dispose(); dispatcher.Dispose(); }
+    base.Dispose(disposing);
   }
 }

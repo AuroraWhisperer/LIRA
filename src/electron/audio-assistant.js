@@ -8,7 +8,7 @@ const { isDeepStrictEqual } = require('node:util');
 
 const emptyInventory = () => ({ apps: [], outputs: [], outputChoices: [], inputs: [] });
 
-function createAudioAssistant({ executable, getExecutable, dataDir, deviceDataDir = dataDir, spawnProcess = spawn, exists = fs.existsSync, onState = () => {},
+function createAudioAssistant({ executable, getExecutable, dataDir, spawnProcess = spawn, exists = fs.existsSync, onState = () => {},
   getProcessIds = () => [], getPlaybackProcessId = () => null, canStart = () => true }) {
   let child = null;
   let launching = null;
@@ -61,9 +61,7 @@ function createAudioAssistant({ executable, getExecutable, dataDir, deviceDataDi
     }, 15000);
     const processHandle = spawnProcess(executable, ['--bridge'], {
       windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, LIRA_AUDIO_DATA_DIR: path.join(dataDir, 'audio-assistant'),
-        LIRA_AUDIO_DEVICE_DATA_DIR: deviceDataDir,
-        LIRA_AUDIO_METER_FRAMES: '1', LIRA_AUDIO_COMPACT_REPLIES: '1' },
+      env: { ...process.env, LIRA_AUDIO_DATA_DIR: path.join(dataDir, 'audio-assistant'), LIRA_AUDIO_METER_FRAMES: '1' },
     });
     child = processHandle;
     const lines = createInterface({ input: processHandle.stdout });

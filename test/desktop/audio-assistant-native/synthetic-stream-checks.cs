@@ -22,7 +22,7 @@ internal static class SyntheticStreamChecks
     try
     {
       Environment.SetEnvironmentVariable("LIRA_AUDIO_DATA_DIR", root);
-      foreach (Action run in new Action[] { IsolationPreflight, CaptureDrift, WaveOutReads, OriginalImpulse, AsioChannels, AsioBufferCallback })
+      foreach (Action run in new Action[] { CaptureDrift, WaveOutReads, OriginalImpulse, AsioChannels, AsioBufferCallback })
         try { run(); } catch (Exception error) { errors.Add(error); }
       try { await MeterWindows(root); } catch (Exception error) { errors.Add(error); }
       try { await AsioEnd(root); } catch (Exception error) { errors.Add(error); }
@@ -34,23 +34,6 @@ internal static class SyntheticStreamChecks
       Directory.Delete(root, true);
     }
     if (errors.Count > 0) throw new AggregateException(errors);
-  }
-
-  static void IsolationPreflight()
-  {
-    const int player = 17, sharedPlayback = int.MaxValue;
-    int muteWrites = 0, routeWrites = 0;
-    void TakeOver() { muteWrites++; routeWrites++; }
-    try
-    {
-      RouteSession.TakeOverAvailableEndpoint(player, [(player, true), (sharedPlayback, true)], TakeOver);
-      throw new Exception("The selected endpoint was already carrying shared playback.");
-    }
-    catch (InvalidOperationException) {}
-    Check(muteWrites == 0 && routeWrites == 0, "Shared playback on the raw endpoint: zero mute and route writes.");
-    RouteSession.TakeOverAvailableEndpoint(player, [], TakeOver);
-    RouteSession.TakeOverAvailableEndpoint(player, [(player, true), (sharedPlayback, false)], TakeOver);
-    Check(muteWrites == 2 && routeWrites == 2, "Empty and target-only active endpoints both admitted takeover.");
   }
 
   sealed class Recording : IWaveIn
