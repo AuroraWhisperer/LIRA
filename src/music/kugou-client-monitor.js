@@ -46,11 +46,24 @@ function selectSample(raw) {
   let bar = raw.bar;
   const caption = windowTitle(raw.windowTitle);
   const native = raw.native;
+  // Some preview sessions omit the artist. Remove the known full title suffix,
+  // preserving separators in either credit, and never override conflicting bar metadata.
+  if (smtc?.title && !smtc.artist && caption.endsWith(` - ${smtc.title}`)) {
+    const artist = caption.slice(0, -smtc.title.length - 3).trim();
+    if (artist && (!bar?.title || bar.title === smtc.title) && (!bar?.artist || bar.artist === artist)) {
+      smtc = { ...smtc, artist };
+    }
+  }
+  let nativePlaybackStatus = smtc?.playbackStatus;
+  if (bar?.title && bar.title === smtc?.title && bar.artist && bar.artist === smtc.artist) {
+    if (bar.action === '暂停') nativePlaybackStatus = 'Playing';
+    if (bar.action === '播放') nativePlaybackStatus = 'Paused';
+  }
   if (native && smtc?.title && smtc.artist && caption === `${smtc.artist} - ${smtc.title}` &&
       Number.isFinite(native.positionMs) && native.positionMs >= 0 && Number.isFinite(native.durationMs) &&
       native.durationMs > 0 && native.positionMs <= native.durationMs && Number.isFinite(native.sampledAt) &&
-      native.sampledAt > 0 && ['Playing', 'Paused'].includes(smtc.playbackStatus)) {
-    return { ...smtc, clockSource: 'native', positionMs: native.positionMs,
+      native.sampledAt > 0 && ['Playing', 'Paused'].includes(nativePlaybackStatus)) {
+    return { ...smtc, playbackStatus: nativePlaybackStatus, clockSource: 'native', positionMs: native.positionMs,
       durationMs: native.durationMs, timelineUpdatedAt: native.sampledAt,
       ...(native.trackCaption === caption && /^[a-f\d]{32}$/i.test(native.sourceTrackId || '')
         ? { sourceTrackId: native.sourceTrackId.toUpperCase() } : {}) };

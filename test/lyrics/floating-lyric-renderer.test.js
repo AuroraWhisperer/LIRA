@@ -25,6 +25,10 @@ async function floatingWindow(t) {
   function element() {
     const node = new FakeNode();
     node.appendChild = child => node.append(child);
+    node.classList.toggle = (name, force = !node.classList.contains(name)) => {
+      node.classList[force ? 'add' : 'remove'](name);
+      return force;
+    };
     return node;
   }
   const lanes = Array.from({ length: 2 }, () => {
@@ -73,6 +77,11 @@ test('the local clock fills the lower lane on cue while the upper lane shows the
   assert.equal(lanes[1].phrase.children[0].children[1].style.clipPath, 'inset(0 50% 0 0)');
   update({ kind: 'state', value: state(1600, 2, { lineText: '下句', playing: false }) });
   assert.equal(hasFrame(), false);
+  update({ kind: 'appearance', value: { karaokeMode: 'discrete' } });
+  assert.equal(lanes[1].phrase.children[0].dataset.wordState, 'complete', 'discrete mode lights the word at its onset');
+  update({ kind: 'appearance', value: { karaokeMode: 'off' } });
+  assert.equal(lanes[1].phrase.children.length, 0);
+  assert.equal(lanes[1].phrase.textContent, '下句');
   update({ kind: 'appearance', value: { orientation: 'vertical' } });
   assert.equal(lanes[1].phrase.children[0].children[1].style.clipPath, 'inset(0 0 50% 0)');
   update({ kind: 'state', value: state(3100, 3, { lineText: '再回上行', playing: false }) });
@@ -215,4 +224,5 @@ test('editor values normalize to usable sizes, actual library faces and explicit
   assert.equal(values.opacity, .7);
   assert.equal(values.hideOnPause, false);
   assert.equal(values.sungColor, '#ffcc88');
+  assert.equal(values.karaokeMode, 'continuous', 'saved appearances without a mode retain continuous fill');
 });

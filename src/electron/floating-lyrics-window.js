@@ -3,6 +3,7 @@
 const path = require('node:path');
 const { fileURLToPath, pathToFileURL } = require('node:url');
 const { isAllowedLocalUrl } = require('./external-url-policy');
+const { getFloatingLyricLayout } = require('../../public/js/shared/floating-lyric-layout.js');
 const { fonts } = require('../fonts/catalog.json');
 
 const PUBLIC = path.resolve(__dirname, '../../public');
@@ -46,14 +47,6 @@ function clamp(value, min, max) {
   return Math.min(max, Math.max(min, Math.round(value)));
 }
 
-function lyricThickness({ fontSize, layout, showTranslation, showRoma }) {
-  const size = Number.isFinite(fontSize) ? clamp(fontSize, 24, 72) : 34;
-  const row = Math.ceil(size * 1.2) + 4;
-  const auxiliaryLines = Number(showTranslation !== false) + Number(showRoma === true);
-  const auxiliary = auxiliaryLines * (Math.ceil(size * 0.48) + 2);
-  return 10 + (layout === 'single' ? 1 : 2) * (row + auxiliary);
-}
-
 function fitBounds(bounds, area, scalePercent = 100) {
   const scale = Math.min(scalePercent / 100, area.width / bounds.width, area.height / bounds.height);
   const width = Math.round(bounds.width * scale);
@@ -83,7 +76,7 @@ function createFloatingLyricsWindow({ BrowserWindow, screen, partition, fontStyl
   let topLevel = 'floating';
   let gesture = null;
   let locked = false;
-  let size = { width: horizontalWidth, height: lyricThickness({}) };
+  let size = { width: horizontalWidth, height: getFloatingLyricLayout().thickness };
   const view = new BrowserWindow({
     ...fitBounds({ ...size, x: area.x + (area.width - size.width) / 2, y: area.y + area.height - size.height - 32 }, area),
     title: '桌面歌词', show: false, frame: false, transparent: true, backgroundColor: '#00000000',
@@ -124,7 +117,7 @@ function createFloatingLyricsWindow({ BrowserWindow, screen, partition, fontStyl
       if (Number.isFinite(appearance.scalePercent)) scalePercent = clamp(appearance.scalePercent, 50, 200);
       if (typeof appearance.coverTaskbar === 'boolean') coverTaskbar = appearance.coverTaskbar;
       if (typeof appearance.alwaysOnTop === 'boolean') alwaysOnTop = appearance.alwaysOnTop;
-      const thickness = lyricThickness(appearance);
+      const { thickness } = getFloatingLyricLayout(appearance);
       size = appearance.orientation === 'vertical'
         ? { width: thickness, height: verticalHeight }
         : { width: horizontalWidth, height: thickness };

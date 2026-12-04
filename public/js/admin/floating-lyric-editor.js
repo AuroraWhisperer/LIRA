@@ -4,6 +4,7 @@ import { bindRangeNumber, disposeParameterRanges, formatRangeNumber, initParamet
 import { dangerConfirm } from '../shared/confirmation-dialog.js';
 
 const APPEARANCE_KEY = 'admin.floatingLyrics.appearance:v1';
+const PERCENT_FIELDS = new Set(['opacity', 'translationScale', 'translationOpacity', 'shadowIntensity', 'nextLineOpacity']);
 const COLOR_PRESETS = {
   warm: { sungColor: FLOATING_LYRIC_DEFAULTS.sungColor, unsungColor: FLOATING_LYRIC_DEFAULTS.unsungColor, strokeColor: FLOATING_LYRIC_DEFAULTS.strokeColor },
   white: { sungColor: '#ffffff', unsungColor: '#b8c2cc', strokeColor: '#202832' },
@@ -49,12 +50,22 @@ export function createFloatingLyricEditor(root, state) {
     if (status.open && value != null) bridge.publish(kind, value);
   }
 
-  function renderLayoutControls() {
+  function renderControlState() {
     const single = appearance.layout === 'single';
     for (const row of root.querySelectorAll('[data-floating-orientation]')) {
       row.hidden = row.dataset.floatingOrientation !== appearance.orientation;
     }
-    root.querySelector('[data-floating-layout="double"]').hidden = single;
+    const requirements = {
+      strokeEnabled: appearance.strokeEnabled,
+      shadow: appearance.shadow,
+      auxiliary: appearance.showTranslation || appearance.showRoma,
+      dimNextLine: appearance.dimNextLine,
+    };
+    for (const row of root.querySelectorAll('[data-floating-layout], [data-floating-requires]')) {
+      const layoutMatches = !row.dataset.floatingLayout || row.dataset.floatingLayout === appearance.layout;
+      const enabled = !row.dataset.floatingRequires || requirements[row.dataset.floatingRequires];
+      row.hidden = !layoutMatches || !enabled;
+    }
     for (const option of alignment.options) {
       if (option.dataset.verticalLabel) {
         option.label = appearance.orientation === 'vertical' ? option.dataset.verticalLabel : option.textContent;
@@ -75,7 +86,7 @@ export function createFloatingLyricEditor(root, state) {
     else if (input.type === 'checkbox') input.checked = appearance[key];
     else input.value = appearance[key];
     if (input.type === 'range') {
-      input.closest('.range-row').querySelector('input[type="number"]').value = formatRangeNumber(input.value, key === 'opacity' ? 100 : 1);
+      input.closest('.range-row').querySelector('input[type="number"]').value = formatRangeNumber(input.value, PERCENT_FIELDS.has(key) ? 100 : 1);
       refreshParameterRange(input);
     }
   }
@@ -83,7 +94,7 @@ export function createFloatingLyricEditor(root, state) {
   function renderAppearance() {
     ensureSavedFontOption(font, appearance.fontFamily);
     for (const input of fields) renderField(input);
-    renderLayoutControls();
+    renderControlState();
     renderColorPreset();
   }
 
@@ -91,7 +102,8 @@ export function createFloatingLyricEditor(root, state) {
     const next = normalizeFloatingLyricAppearance({ ...appearance, ...values });
     if (Object.keys(values).every(key => next[key] === appearance[key])) return;
     appearance = next;
-    if ('orientation' in values || 'layout' in values) renderLayoutControls();
+    if (['orientation', 'layout', 'strokeEnabled', 'shadow', 'dimNextLine', 'showTranslation', 'showRoma']
+      .some(key => key in values)) renderControlState();
     renderColorPreset();
     try {
       localStorage.setItem(APPEARANCE_KEY, JSON.stringify(appearance));
@@ -108,7 +120,7 @@ export function createFloatingLyricEditor(root, state) {
 
     if (input.type === 'range') {
       const number = input.closest('.range-row').querySelector('input[type="number"]');
-      const scale = key === 'opacity' ? 100 : 1;
+      const scale = PERCENT_FIELDS.has(key) ? 100 : 1;
       releaseRanges.push(bindRangeNumber(input, number, scale));
       const syncNumber = () => {
         refreshParameterRange(input);

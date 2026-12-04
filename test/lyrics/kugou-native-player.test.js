@@ -189,6 +189,20 @@ public static class KugouNativeFixture {
     Check(Snapshot(true).SourceTrackId == new string('1', 32), "Recent display row did not resolve its playing song");
     Put(RecentEntry + 4, BitConverter.GetBytes(7));
     Check(Snapshot(true).SourceTrackId == null, "Unknown recent row type guessed a song");
+    // An invalid PID exercises attachment failure without opening any process.
+    int acquisitionFailures = 0;
+    EventHandler<System.Runtime.ExceptionServices.FirstChanceExceptionEventArgs> onFailure = (sender, args) => {
+      if (args.Exception is ArgumentException) acquisitionFailures++;
+    };
+    AppDomain.CurrentDomain.FirstChanceException += onFailure;
+    try {
+      using (var reader = new KugouNativePlayer()) {
+        Check(reader.Read(-1) == null, "Failed attachment returned a clock");
+        int firstFailures = acquisitionFailures;
+        reader.Read(-1);
+        Check(firstFailures > 0 && acquisitionFailures > firstFailures, "Failed same-process attachment was not retried");
+      }
+    } finally { AppDomain.CurrentDomain.FirstChanceException -= onFailure; }
     Console.WriteLine("native fixture passed");
   }
 }

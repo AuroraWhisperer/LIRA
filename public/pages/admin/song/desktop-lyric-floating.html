@@ -53,8 +53,22 @@
         <label class="desktop-lyric-control">
           <span class="desktop-lyric-control-copy"><strong>字重</strong></span>
           <select data-floating-field="fontWeight" data-dropdown-variant="settings">
-            <option value="400">常规</option><option value="600">半粗</option><option value="700">粗体</option><option value="900">特粗</option>
+            <option value="400">常规</option><option value="500">略粗</option><option value="600">半粗</option><option value="700">粗体</option><option value="800">很粗</option><option value="900">特粗</option>
           </select>
+        </label>
+        <label class="desktop-lyric-control desktop-lyric-range-control" for="floatingLyricLetterSpacing">
+          <span class="desktop-lyric-control-copy"><strong>字间距</strong></span>
+          <span class="range-row">
+            <input id="floatingLyricLetterSpacing" class="parameter-range parameter-range--centered" data-range-scale="balanced" data-floating-field="letterSpacing" type="range" min="-0.04" max="0.5" step="0.01" />
+            <span class="lira-number-field"><input aria-label="字间距（em）" type="number" min="-0.04" max="0.5" step="0.01" /><span class="lira-number-field-unit" aria-hidden="true">em</span></span>
+          </span>
+        </label>
+        <label class="desktop-lyric-control desktop-lyric-range-control" for="floatingLyricLineGap" data-floating-layout="double">
+          <span class="desktop-lyric-control-copy"><strong>双句间距</strong><small>横排调行距，竖排调列距。</small></span>
+          <span class="range-row">
+            <input id="floatingLyricLineGap" class="parameter-range" data-floating-field="lineGap" type="range" min="0" max="60" step="1" />
+            <span class="lira-number-field"><input aria-label="双句间距（像素）" type="number" min="0" max="60" step="1" /><span class="lira-number-field-unit" aria-hidden="true">px</span></span>
+          </span>
         </label>
         <div class="desktop-lyric-control">
           <span class="desktop-lyric-control-copy"><strong><span id="floatingLyricTraditionalModeLabel">优先使用繁体字形</span> <lira-help>调用字体自带的繁体字形显示（需所选字体本身支持），不会改写原歌词文字。</lira-help></strong></span>
@@ -65,6 +79,14 @@
     <details class="desktop-lyric-settings-group" open>
       <summary><strong>高亮与描边</strong></summary>
       <div class="desktop-lyric-group-body">
+        <div class="desktop-lyric-control">
+          <span id="floatingLyricKaraokeModeLabel" class="desktop-lyric-control-copy"><strong>逐字高亮方式 <lira-help>连续填充平滑扫过字词；逐字点亮在唱到时整字变色。没有逐字时间时按整句显示。</lira-help></strong></span>
+          <div class="desktop-lyric-karaoke-options" role="radiogroup" aria-labelledby="floatingLyricKaraokeModeLabel">
+            <label class="desktop-lyric-karaoke-option"><input type="radio" name="floatingLyricKaraokeMode" data-floating-field="karaokeMode" value="off" /><span class="desktop-lyric-karaoke-choice"><strong>关闭</strong><small>整句显示</small></span></label>
+            <label class="desktop-lyric-karaoke-option"><input type="radio" name="floatingLyricKaraokeMode" data-floating-field="karaokeMode" value="continuous" /><span class="desktop-lyric-karaoke-choice"><strong>连续填充</strong><small>细腻跟随</small></span></label>
+            <label class="desktop-lyric-karaoke-option"><input type="radio" name="floatingLyricKaraokeMode" data-floating-field="karaokeMode" value="discrete" /><span class="desktop-lyric-karaoke-choice"><strong>逐字点亮</strong><small>按字变色</small></span></label>
+          </div>
+        </div>
         <label class="desktop-lyric-control">
           <span class="desktop-lyric-control-copy"><strong>配色预设</strong></span>
           <select id="floatingLyricColorPreset" data-dropdown-variant="settings">
@@ -80,10 +102,14 @@
           <input data-floating-field="unsungColor" type="color" data-color-alpha="false" />
         </label>
         <label class="desktop-lyric-control">
+          <span class="desktop-lyric-control-copy"><strong>文字描边</strong></span>
+          <span class="switch-control"><input data-floating-field="strokeEnabled" type="checkbox" /><span class="switch-track" aria-hidden="true"></span></span>
+        </label>
+        <label class="desktop-lyric-control" data-floating-requires="strokeEnabled">
           <span class="desktop-lyric-control-copy"><strong>描边颜色</strong></span>
           <input data-floating-field="strokeColor" type="color" data-color-alpha="false" />
         </label>
-        <label class="desktop-lyric-control desktop-lyric-range-control" for="floatingLyricStrokeWidth">
+        <label class="desktop-lyric-control desktop-lyric-range-control" for="floatingLyricStrokeWidth" data-floating-requires="strokeEnabled">
           <span class="desktop-lyric-control-copy"><strong>描边宽度</strong></span>
           <span class="range-row">
             <input id="floatingLyricStrokeWidth" class="parameter-range" data-floating-field="strokeWidth" type="range" min="0" max="5" step="0.1" />
@@ -94,6 +120,41 @@
           <span class="desktop-lyric-control-copy"><strong>文字阴影</strong></span>
           <span class="switch-control"><input data-floating-field="shadow" type="checkbox" /><span class="switch-track" aria-hidden="true"></span></span>
         </label>
+        <label class="desktop-lyric-control" data-floating-requires="shadow">
+          <span class="desktop-lyric-control-copy"><strong>阴影颜色</strong></span>
+          <input data-floating-field="shadowColor" type="color" data-color-alpha="false" />
+        </label>
+        <label class="desktop-lyric-control desktop-lyric-range-control" for="floatingLyricShadowIntensity" data-floating-requires="shadow">
+          <span class="desktop-lyric-control-copy"><strong>阴影强度</strong></span>
+          <span class="range-row">
+            <input id="floatingLyricShadowIntensity" class="parameter-range" data-floating-field="shadowIntensity" type="range" min="0" max="1" step="0.01" />
+            <span class="lira-number-field"><input aria-label="阴影强度（百分比）" type="number" min="0" max="100" step="1" /><span class="lira-number-field-unit" aria-hidden="true">%</span></span>
+          </span>
+        </label>
+        <label class="desktop-lyric-control desktop-lyric-range-control" for="floatingLyricShadowBlur" data-floating-requires="shadow">
+          <span class="desktop-lyric-control-copy"><strong>阴影模糊</strong></span>
+          <span class="range-row">
+            <input id="floatingLyricShadowBlur" class="parameter-range" data-floating-field="shadowBlur" type="range" min="0" max="30" step="1" />
+            <span class="lira-number-field"><input aria-label="阴影模糊（像素）" type="number" min="0" max="30" step="1" /><span class="lira-number-field-unit" aria-hidden="true">px</span></span>
+          </span>
+        </label>
+        <details class="desktop-lyric-advanced" data-floating-requires="shadow">
+          <summary>阴影位置微调</summary>
+          <label class="desktop-lyric-control desktop-lyric-range-control" for="floatingLyricShadowOffsetX">
+            <span class="desktop-lyric-control-copy"><strong>水平偏移</strong></span>
+            <span class="range-row">
+              <input id="floatingLyricShadowOffsetX" class="parameter-range parameter-range--centered" data-floating-field="shadowOffsetX" type="range" min="-20" max="20" step="1" />
+              <span class="lira-number-field"><input aria-label="阴影水平偏移（像素）" type="number" min="-20" max="20" step="1" /><span class="lira-number-field-unit" aria-hidden="true">px</span></span>
+            </span>
+          </label>
+          <label class="desktop-lyric-control desktop-lyric-range-control" for="floatingLyricShadowOffsetY">
+            <span class="desktop-lyric-control-copy"><strong>垂直偏移</strong></span>
+            <span class="range-row">
+              <input id="floatingLyricShadowOffsetY" class="parameter-range parameter-range--centered" data-floating-field="shadowOffsetY" type="range" min="-20" max="20" step="1" />
+              <span class="lira-number-field"><input aria-label="阴影垂直偏移（像素）" type="number" min="-20" max="20" step="1" /><span class="lira-number-field-unit" aria-hidden="true">px</span></span>
+            </span>
+          </label>
+        </details>
       </div>
     </details>
     <details class="desktop-lyric-settings-group" open>
@@ -103,6 +164,13 @@
           <span class="desktop-lyric-control-copy"><strong>弱化下一句</strong></span>
           <span class="switch-control"><input data-floating-field="dimNextLine" type="checkbox" /><span class="switch-track" aria-hidden="true"></span></span>
         </label>
+        <label class="desktop-lyric-control desktop-lyric-range-control" for="floatingLyricNextLineOpacity" data-floating-layout="double" data-floating-requires="dimNextLine">
+          <span class="desktop-lyric-control-copy"><strong>下一句不透明度</strong></span>
+          <span class="range-row">
+            <input id="floatingLyricNextLineOpacity" class="parameter-range" data-floating-field="nextLineOpacity" type="range" min="0" max="1" step="0.01" />
+            <span class="lira-number-field"><input aria-label="下一句不透明度（百分比）" type="number" min="0" max="100" step="1" /><span class="lira-number-field-unit" aria-hidden="true">%</span></span>
+          </span>
+        </label>
         <label class="desktop-lyric-control">
           <span class="desktop-lyric-control-copy"><strong>显示翻译</strong></span>
           <span class="switch-control"><input data-floating-field="showTranslation" type="checkbox" /><span class="switch-track" aria-hidden="true"></span></span>
@@ -111,6 +179,20 @@
           <span class="desktop-lyric-control-copy"><strong><span id="floatingLyricRomaLabel">显示音译 / 罗马音</span> <lira-help>显示歌曲已有的音译或罗马音，没有对应数据时不显示。</lira-help></strong></span>
           <label class="switch-control"><input aria-labelledby="floatingLyricRomaLabel" data-floating-field="showRoma" type="checkbox" /><span class="switch-track" aria-hidden="true"></span></label>
         </div>
+        <label class="desktop-lyric-control desktop-lyric-range-control" for="floatingLyricTranslationScale" data-floating-requires="auxiliary">
+          <span class="desktop-lyric-control-copy"><strong>翻译 / 音译字号</strong><small>相对于原文的字号。</small></span>
+          <span class="range-row">
+            <input id="floatingLyricTranslationScale" class="parameter-range" data-floating-field="translationScale" type="range" min="0.3" max="1" step="0.01" />
+            <span class="lira-number-field"><input aria-label="翻译与音译字号（百分比）" type="number" min="30" max="100" step="1" /><span class="lira-number-field-unit" aria-hidden="true">%</span></span>
+          </span>
+        </label>
+        <label class="desktop-lyric-control desktop-lyric-range-control" for="floatingLyricTranslationOpacity" data-floating-requires="auxiliary">
+          <span class="desktop-lyric-control-copy"><strong>翻译 / 音译不透明度</strong></span>
+          <span class="range-row">
+            <input id="floatingLyricTranslationOpacity" class="parameter-range" data-floating-field="translationOpacity" type="range" min="0" max="1" step="0.01" />
+            <span class="lira-number-field"><input aria-label="翻译与音译不透明度（百分比）" type="number" min="0" max="100" step="1" /><span class="lira-number-field-unit" aria-hidden="true">%</span></span>
+          </span>
+        </label>
         <label class="desktop-lyric-control">
           <span class="desktop-lyric-control-copy"><strong>暂停时隐藏</strong></span>
           <span class="switch-control"><input data-floating-field="hideOnPause" type="checkbox" /><span class="switch-track" aria-hidden="true"></span></span>

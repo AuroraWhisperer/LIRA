@@ -33,8 +33,10 @@ public sealed class KugouBarReader {
     return id;
   }
 
-  public static IntPtr MainWindow(int[] pids, string trackCaption) {
-    IntPtr window = IntPtr.Zero, fallback = IntPtr.Zero;
+  public static IntPtr MainWindow(int[] pids, string trackCaption, string title) {
+    title = (title ?? "").Trim();
+    IntPtr window = IntPtr.Zero, fallback = IntPtr.Zero, titleMatch = IntPtr.Zero;
+    int titleMatches = 0;
     while ((window = FindWindowEx(IntPtr.Zero, window, "kugou_ui", null)) != IntPtr.Zero) {
       int pid;
       GetWindowThreadProcessId(window, out pid);
@@ -44,8 +46,18 @@ public sealed class KugouBarReader {
       var caption = Caption(window).Trim();
       // Mini mode reparents the child, but the hidden main caption still follows the current track.
       if (!String.IsNullOrEmpty(trackCaption) && caption == trackCaption + " - 酷狗音乐") return window;
+      // Preview sessions can omit the artist. A unique full-title suffix locates
+      // the window; the sampled caption and track metadata are checked together later.
+      if (String.IsNullOrEmpty(trackCaption) && !String.IsNullOrEmpty(title)) {
+        string suffix = " - " + title + " - 酷狗音乐";
+        if (caption.EndsWith(suffix, StringComparison.Ordinal) && caption.Length > suffix.Length) {
+          titleMatch = window;
+          titleMatches++;
+        }
+      }
       if (caption == "酷狗音乐") fallback = window;
     }
+    if (titleMatches > 0) return titleMatches == 1 ? titleMatch : IntPtr.Zero;
     return fallback;
   }
 
@@ -259,7 +271,7 @@ while ($true) {
       if ($sample.smtc.artist -and $sample.smtc.title) {
         $trackCaption = $sample.smtc.artist.Trim() + ' - ' + $sample.smtc.title.Trim()
       }
-      $window = [KugouBarReader]::MainWindow([int[]]$processes.Id, $trackCaption)
+      $window = [KugouBarReader]::MainWindow([int[]]$processes.Id, $trackCaption, $sample.smtc.title)
       if ($window -ne [IntPtr]::Zero) {
         $caption = [KugouBarReader]::Caption($window)
         $native = $nativePlayer.Read([KugouBarReader]::ProcessId($window))

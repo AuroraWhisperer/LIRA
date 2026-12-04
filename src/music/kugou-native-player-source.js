@@ -58,12 +58,11 @@ public sealed class KugouNativePlayer : IDisposable {
         if (playerBase == 0 || engineBase == 0) { processId = 0; return; }
         if (engineSize < 4096 || engineSize > 128 * 1024 * 1024) return;
         process = OpenProcess(0x0010, false, id); // PROCESS_VM_READ only
-        if (process != IntPtr.Zero) managerAddress = Locate(ReadBytes, playerBase, playerSize, out trackLayout);
+        if (process == IntPtr.Zero) { Dispose(); return; }
+        managerAddress = Locate(ReadBytes, playerBase, playerSize, out trackLayout);
       }
     } catch {
-      if (process != IntPtr.Zero) CloseHandle(process);
-      process = IntPtr.Zero;
-      managerAddress = 0;
+      Dispose();
     }
   }
 
@@ -207,8 +206,10 @@ public sealed class KugouNativePlayer : IDisposable {
       if (!selection.SequenceEqual(read(controller + 0x68, 16)) ||
           !hash.SequenceEqual(read(record + 0x38, 16)) || !name.SequenceEqual(read(record + 0x10, 32))) return null;
       return new[] { id, caption };
-    } catch { } // Missing identity must not discard a valid independent playback clock.
-    return null;
+    } catch {
+      // Missing identity must not discard a valid independent playback clock.
+      return null;
+    }
   }
 
   internal static KugouNativeSnapshot ReadSnapshot(Func<long, int, byte[]> read, long address,

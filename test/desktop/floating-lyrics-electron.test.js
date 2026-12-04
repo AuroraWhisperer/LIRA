@@ -113,7 +113,7 @@ test('one native lyric window receives the ready snapshot, bounds, and click-thr
   assert.deepEqual(await page.evaluate(() => floatingLyrics.close()), closed);
 });
 
-test('romanization and translation fit independently in both native lyric directions', windows, async t => {
+test('large auxiliary text and spaced lyrics fit independently in both native directions', windows, async t => {
   const { app, page } = await fixture(t);
   const opened = app.waitForEvent('window');
   await page.evaluate(() => floatingLyrics.open());
@@ -128,20 +128,23 @@ test('romanization and translation fit independently in both native lyric direct
   });
   for (const orientation of ['horizontal', 'vertical']) {
     await page.evaluate(orientation => floatingLyrics.publish('appearance', {
-      orientation, showRoma: true, showTranslation: true,
+      orientation, width: 480, height: 320, showRoma: true, showTranslation: true,
+      fontSize: 48, translationScale: 1, lineGap: 60, letterSpacing: 0.5,
+      strokeWidth: 5, shadowBlur: 30, shadowOffsetX: -20, shadowOffsetY: 20,
     }), orientation);
     await view.waitForFunction(orientation => document.body.dataset.orientation === orientation
       && document.body.dataset.roma === 'true', orientation);
     await view.locator('.roma > span').first().waitFor({ state: 'visible' });
-    const layout = await view.locator('.lane').first().evaluate(lane => {
+    // Native resizing and ResizeObserver fitting finish after the appearance IPC.
+    await view.waitForFunction(() => {
+      const lane = document.querySelector('.lane');
       const bounds = lane.getBoundingClientRect();
-      return ['.phrase', '.roma > span', '.translation > span'].map(selector => {
+      return ['.phrase', '.roma > span', '.translation > span'].every(selector => {
         const rect = lane.querySelector(selector).getBoundingClientRect();
-        return { inside: rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1
-          && rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1 };
+        return rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1
+          && rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1;
       });
     });
-    assert.ok(layout.every(row => row.inside), `${orientation}: original, romanization and translation must remain readable inside the lane`);
     assert.equal(await view.locator('.roma').nth(1).isVisible(), false, 'no romanization is invented for missing source data');
   }
   await page.evaluate(() => floatingLyrics.publish('appearance', { showRoma: true, showTranslation: false }));

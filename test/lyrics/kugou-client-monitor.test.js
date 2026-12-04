@@ -108,11 +108,12 @@ test('KuGou native time loads and follows lyrics without an accessible playback 
   });
   capture.setActive(true);
   t.after(() => capture.stop());
-  const smtc = { appId: 'kugou', title: 'Song', artist: 'Artist', playbackStatus: 'Playing',
+  const smtc = { appId: 'kugou', title: 'Song', artist: '', playbackStatus: 'Playing',
     positionMs: 0, durationMs: 0, timelineUpdatedAt: -11644473600000 };
-  function observe(at, positionMs, playbackStatus = 'Playing') {
+  function observe(at, positionMs, playbackStatus = 'Playing', action) {
     now = at;
     const sample = send({ windowTitle: 'Artist - Song - 酷狗音乐 ', smtc: { ...smtc, playbackStatus },
+      ...(action ? { bar: { title: 'Song', artist: 'Artist', action } } : {}),
       native: { positionMs, durationMs: 180423.75, sampledAt: at,
         sourceTrackId: 'ab'.repeat(16), trackCaption: 'Artist - Song' } });
     accept(sample);
@@ -127,12 +128,15 @@ test('KuGou native time loads and follows lyrics without an accessible playback 
   assert.equal(capture.getLyricState().lineText, 'First');
   observe(101000, 2250.25);
   assert.equal(capture.getLyricState().lineText, 'Second');
-  observe(101500, 2400, 'Paused');
-  observe(120000, 2400, 'Paused');
+  observe(101500, 2400, 'Playing', '播放');
+  observe(120000, 2400, 'Playing', '播放');
   assert.equal(capture.getStatus().currentMs, 2400);
   assert.equal(capture.getStatus().playing, false);
-  observe(120500, 500, 'Paused');
+  observe(120500, 500, 'Unknown', '播放');
   assert.equal(capture.getLyricState().lineText, 'First');
+  observe(121000, 2600, 'Paused', '暂停');
+  assert.equal(capture.getStatus().playing, true);
+  assert.equal(capture.getLyricState().lineText, 'Second');
   assert.equal(requests, 1, 'pause and seek retain the resolved recording');
   const conflicting = send({ windowTitle: 'Artist - Next song - 酷狗音乐', smtc,
     native: { positionMs: 500, durationMs: 180423.75, sampledAt: now } });
@@ -141,6 +145,29 @@ test('KuGou native time loads and follows lyrics without an accessible playback 
     native: { positionMs: 500, durationMs: 180423.75, sampledAt: now,
       sourceTrackId: 'ab'.repeat(16), trackCaption: 'Artist - Previous song' } });
   assert.equal(staleIdentity.sourceTrackId, undefined, 'the identity must also belong to the current caption');
+});
+
+test('KuGou follows a preview when SMTC omits its artist, without borrowing another recording', (t) => {
+  const { send } = fixture(t);
+  const smtc = { appId: 'kugou', title: 'Song - Live', artist: '', playbackStatus: 'Playing', durationMs: 0 };
+  const windowTitle = 'Singer - Duo - Song - Live - 酷狗音乐 ';
+  const native = { positionMs: 37421.95, durationMs: 59963.98, sampledAt: Date.now(),
+    sourceTrackId: 'ab'.repeat(16), trackCaption: 'Singer - Duo - Song - Live' };
+  const playing = send({ windowTitle, smtc, native });
+  assert.equal(playing.clockSource, 'native');
+  assert.equal(playing.title, smtc.title);
+  assert.equal(playing.artist, 'Singer - Duo');
+  assert.equal(playing.positionMs, native.positionMs);
+  assert.equal(playing.sourceTrackId, 'AB'.repeat(16));
+  const paused = send({ windowTitle, smtc: { ...smtc, playbackStatus: 'Paused' }, native });
+  assert.equal(paused.clockSource, 'native');
+  assert.equal(paused.playbackStatus, 'Paused');
+  assert.equal(send({ windowTitle, smtc: { ...smtc, artist: 'Other singer' }, native }).clockSource, null);
+  assert.equal(send({ windowTitle, smtc: { ...smtc, title: 'Previous song' }, native }).clockSource, null);
+  assert.equal(send({ windowTitle: 'Song - Live - 酷狗音乐', smtc, native }).clockSource, null);
+  const suffixCollision = send({ windowTitle, smtc: { ...smtc, title: 'Live' }, native,
+    bar: { title: 'Song - Live', artist: 'Singer - Duo', action: '暂停' } });
+  assert.equal(suffixCollision.clockSource, null, 'a stale title suffix cannot hide conflicting playback-bar credits');
 });
 
 test('KuGou preserves the SMTC anchor and never pairs anonymous UI times with an SMTC title', (t) => {
@@ -253,20 +280,33 @@ public static class HiddenPlayerFixture {
   public static IntPtr Create() {
     var cls = new WindowClass { Procedure = Procedure, Instance = Instance, ClassName = "kugou_ui" };
     if (RegisterClass(ref cls) == 0) throw new Exception("Cannot register isolated player window");
-    return CreateWindowEx(0, cls.ClassName, "Fixture artist - Fixture track - 酷狗音乐 ", 0, 0, 0, 0, 0,
+    return CreateAdditional("Fixture artist - Fixture track - 酷狗音乐 ");
+  }
+  public static IntPtr CreateAdditional(string title) {
+    return CreateWindowEx(0, "kugou_ui", title, 0, 0, 0, 0, 0,
       IntPtr.Zero, IntPtr.Zero, Instance, IntPtr.Zero);
   }
 }
 '@
 $window = [HiddenPlayerFixture]::Create()
+$duplicate = [IntPtr]::Zero
 try {
   if ($window -eq [IntPtr]::Zero) { throw 'Cannot create isolated player window' }
   $pids = [int[]]@($PID)
-  if ([KugouBarReader]::MainWindow($pids, 'Fixture artist - Fixture track') -ne $window) { throw 'Hidden current track was lost in mini mode' }
+  if ([KugouBarReader]::MainWindow($pids, 'Fixture artist - Fixture track', 'Fixture track') -ne $window) { throw 'Hidden current track was lost in mini mode' }
+  if ([KugouBarReader]::MainWindow($pids, '', ' Fixture track ') -ne $window) { throw 'Missing SMTC artist hid the current track window' }
+  if ([KugouBarReader]::MainWindow($pids, 'Other artist - Fixture track', 'Fixture track') -ne [IntPtr]::Zero) { throw 'Title-only lookup overrode an explicit artist conflict' }
+  $duplicate = [HiddenPlayerFixture]::CreateAdditional('Other artist - Fixture track - 酷狗音乐')
+  if ($duplicate -eq [IntPtr]::Zero) { throw 'Cannot create isolated conflicting window' }
+  if ([KugouBarReader]::MainWindow($pids, '', 'Fixture track') -ne [IntPtr]::Zero) { throw 'Ambiguous title chose an arbitrary window' }
+  [HiddenPlayerFixture]::DestroyWindow($duplicate) | Out-Null
+  $duplicate = [IntPtr]::Zero
   [HiddenPlayerFixture]::SetWindowText($window, 'Fixture artist - Next track - 酷狗音乐 ') | Out-Null
-  if ([KugouBarReader]::MainWindow($pids, 'Fixture artist - Fixture track') -ne [IntPtr]::Zero) { throw 'Stale session claimed the next track window' }
-  if ([KugouBarReader]::MainWindow($pids, 'Fixture artist - Next track') -ne $window) { throw 'Hidden window did not follow the next track' }
+  if ([KugouBarReader]::MainWindow($pids, 'Fixture artist - Fixture track', 'Fixture track') -ne [IntPtr]::Zero) { throw 'Stale session claimed the next track window' }
+  if ([KugouBarReader]::MainWindow($pids, '', 'Fixture track') -ne [IntPtr]::Zero) { throw 'Stale title claimed the next track window' }
+  if ([KugouBarReader]::MainWindow($pids, 'Fixture artist - Next track', 'Next track') -ne $window) { throw 'Hidden window did not follow the next track' }
 } finally {
+  if ($duplicate -ne [IntPtr]::Zero) { [HiddenPlayerFixture]::DestroyWindow($duplicate) | Out-Null }
   if ($window -ne [IntPtr]::Zero) { [HiddenPlayerFixture]::DestroyWindow($window) | Out-Null }
   [HiddenPlayerFixture]::UnregisterClass('kugou_ui', [HiddenPlayerFixture]::Instance) | Out-Null
 }

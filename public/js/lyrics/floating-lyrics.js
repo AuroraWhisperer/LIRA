@@ -1,4 +1,6 @@
 import { withMultilingualFallback } from '../shared/font-family.js';
+import { colorWithAlpha } from '../shared/color-value.js';
+import { getFloatingLyricLayout } from '../shared/floating-lyric-layout.js';
 import { LyricWordRenderer } from '../shared/lyric-word-renderer.js';
 import { JOINED_TEXT, LyricWordAnimator } from '../shared/lyric-word-animator.js';
 import { FLOATING_LYRIC_DEFAULTS, normalizeFloatingLyricAppearance } from './floating-lyric-appearance.js';
@@ -48,8 +50,9 @@ function mountWords(lane, text, words, vertical) {
 
 function renderLane(lane, line, role) {
   const vertical = appearance.orientation === 'vertical';
-  if (lane.line === line && lane.role === role && lane.vertical === vertical) return;
-  const words = role === 'current' && line?.words?.length && !JOINED_TEXT.test(line.text) ? line.words : null;
+  const karaokeMode = appearance.karaokeMode;
+  if (lane.line === line && lane.role === role && lane.vertical === vertical && lane.karaokeMode === karaokeMode) return;
+  const words = karaokeMode !== 'off' && role === 'current' && line?.words?.length && !JOINED_TEXT.test(line.text) ? line.words : null;
   if (lane.line?.text !== line?.text || lane.words !== words || (words && lane.vertical !== vertical)) {
     lane.animator.clear();
     lane.phrase.replaceChildren();
@@ -64,6 +67,7 @@ function renderLane(lane, line, role) {
   lane.words = words;
   lane.role = role;
   lane.vertical = vertical;
+  lane.karaokeMode = karaokeMode;
 }
 
 function paint(ms) {
@@ -115,12 +119,24 @@ function style(value) {
   Object.assign(document.body.dataset, {
     orientation: a.orientation, layout: a.layout, align: a.alignment, dimNext: a.dimNextLine,
     translation: a.showTranslation, roma: a.showRoma, traditional: a.traditionalMode, shadow: a.shadow,
+    karaoke: a.karaokeMode,
   });
+  const mode = a.karaokeMode === 'discrete' ? 'discrete' : LyricWordAnimator.supported() ? 'waapi' : 'manual';
+  for (const lane of lanes) lane.animator.setMode(mode);
+  const layout = getFloatingLyricLayout(a);
+  const shadow = [
+    `${a.shadowOffsetX / 3}px ${a.shadowOffsetY / 3}px ${a.shadowBlur / 3}px ${colorWithAlpha(a.shadowColor, a.shadowIntensity * 217 / 255)}`,
+    `${a.shadowOffsetX}px ${a.shadowOffsetY}px ${a.shadowBlur}px ${colorWithAlpha(a.shadowColor, a.shadowIntensity * 168 / 255)}`,
+  ].join(', ');
   const properties = {
     '--family': withMultilingualFallback(a.fontFamily === 'system' ? '"Microsoft YaHei UI"' : a.fontFamily),
     '--size': `${a.fontSize}px`, '--weight': a.fontWeight, '--sung': a.sungColor,
-    '--unsung': a.unsungColor, '--stroke': a.strokeColor, '--stroke-width': `${a.strokeWidth}px`,
-    '--opacity': a.opacity, '--base-length': `${a.orientation === 'vertical' ? a.height : a.width}px`,
+    '--letter-spacing': `${a.letterSpacing}em`, '--line-gap': `${a.lineGap}px`,
+    '--unsung': a.unsungColor, '--stroke': a.strokeColor, '--stroke-width': `${a.strokeEnabled ? a.strokeWidth : 0}px`,
+    '--text-shadow': shadow, '--opacity': a.opacity, '--next-opacity': a.nextLineOpacity,
+    '--translation-scale': a.translationScale, '--translation-opacity': a.translationOpacity,
+    '--base-length': `${layout.baseLength}px`,
+    '--block-padding': `${layout.blockPadding}px`, '--inline-padding': `${layout.inlinePadding}px`,
   };
   for (const [name, value] of Object.entries(properties)) sheet.style.setProperty(name, value);
 }
