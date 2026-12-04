@@ -133,3 +133,24 @@ test('QQ monitor completes partial SMTC credits only from the same song and cred
   assert.equal(samples[1].artist, 'First');
   assert.equal(samples[2].artist, 'First');
 });
+
+test('QQ monitor accepts native identity only when metadata and available duration agree', () => {
+  const child = Object.assign(new EventEmitter(), {
+    stdout: new PassThrough(), stderr: new PassThrough(), kill() {},
+  });
+  const samples = [];
+  const monitor = createQQClientMonitor(sample => samples.push(sample), { spawn: () => child });
+  monitor.start();
+  const send = changes => child.stdout.write(JSON.stringify({
+    detected: true, title: 'Song', artist: 'First', windowTitle: 'Song - First / Second', durationMs: 120000,
+    nativeTrack: { Title: 'Song', Artist: 'Second/First', DurationMs: 120000, SongId: 123, ...changes },
+  }) + '\n');
+  send({});
+  send({ Title: 'Old song' });
+  send({ Artist: 'Another singer' });
+  send({ DurationMs: 180000 });
+  monitor.stop();
+  assert.equal(samples[0].sourceSongId, 123);
+  assert.ok(samples.slice(1).every(sample => !sample.sourceSongId));
+  assert.ok(samples.every(sample => !sample.nativeTrack), 'raw native data stays inside the monitor');
+});

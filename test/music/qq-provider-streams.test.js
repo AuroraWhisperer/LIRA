@@ -236,6 +236,34 @@ test('QQ provider treats numeric qrc as a flag and keeps rich lyric translations
   assert.deepEqual(result.lines[0].words.map(({ text, startMs }) => [text, startMs]), [['甲', 1000], ['乙', 1900]]);
 });
 
+test('QQ numeric client identity uses songID and musicid without searching or inventing a MID', async () => {
+  const provider = createProvider();
+  provider.searchTracks = () => assert.fail('a known numeric song ID must not search');
+  provider.requestJson = () => assert.fail('direct lyrics must not need the legacy endpoint');
+  let richRequest;
+  provider.requestMusicu = async body => {
+    richRequest = body.req_0.param;
+    return { code: 0, req_0: { code: 0, data: {
+      lyric: Buffer.from('[00:01.00]Direct lyric').toString('base64'), crypt: 0,
+    } } };
+  };
+  const track = { sourceTrackId: '123', sourceSongId: 123, title: 'Song', artists: ['Artist'] };
+  const direct = await provider.getLyrics(track);
+  assert.equal(direct.lines[0].text, 'Direct lyric');
+  assert.equal(richRequest.songID, 123);
+  assert.equal(richRequest.songMID, '');
+  provider.requestMusicu = async () => { throw new Error('rich endpoint unavailable'); };
+  let legacyRequest;
+  provider.requestJson = async (_url, query) => {
+    legacyRequest = query;
+    return { code: 0, lyric: Buffer.from('[00:01.00]Same recording').toString('base64') };
+  };
+  const fallback = await provider.getLyrics(track);
+  assert.equal(fallback.lines[0].text, 'Same recording');
+  assert.equal(legacyRequest.musicid, '123');
+  assert.equal(legacyRequest.songmid, undefined);
+});
+
 test('QQ provider falls back to the legacy lyric endpoint', async () => {
   const originalFetch = global.fetch;
   const urls = [];
@@ -248,6 +276,7 @@ test('QQ provider falls back to the legacy lyric endpoint', async () => {
     }
     return new Response(
       JSON.stringify({
+        code: 0,
         lyric: Buffer.from('[00:01.00]原文').toString('base64'),
         trans: Buffer.from('[00:01.00]翻译').toString('base64'),
         romalrc: Buffer.from('[00:01.00]roma').toString('base64'),
@@ -269,9 +298,22 @@ test('QQ provider falls back to the legacy lyric endpoint', async () => {
     assert.equal(result.lines[0].text, '原文');
     assert.equal(result.lines[0].translation, '翻译');
     assert.equal(result.lines[0].roma, 'roma');
+    assert.equal(result.retryable, true);
   } finally {
     global.fetch = originalFetch;
   }
+});
+
+test('QQ legacy lyrics reject an HTTP 200 business failure but accept confirmed empty lyrics', async (t) => {
+  const provider = new QQMusicProvider();
+  const track = { sourceTrackId: 'synthetic-mid' };
+  let reply = { code: 500 };
+  t.mock.method(globalThis, 'fetch', async () => Response.json(reply));
+  await assert.rejects(provider.getLyrics(track), { statusCode: 501 });
+  reply = { code: 0, lyric: '' };
+  const empty = await provider.getLyrics(track);
+  assert.equal(empty.lines.length, 0);
+  assert.notEqual(empty.retryable, true);
 });
 
 test('QQ lyric expansion errors retain their client error contract through fallback and HTTP', async () => {
@@ -279,7 +321,7 @@ test('QQ lyric expansion errors retain their client error contract through fallb
   const provider = createProvider();
   const lyric = Buffer.from('[00:01]'.repeat(512) + 'x'.repeat(4096)).toString('base64');
   provider.requestMusicu = async () => ({ code: 0, req_0: { code: 0, data: { lyric } } });
-  provider.requestJson = async () => ({ lyric });
+  provider.requestJson = async () => ({ code: 0, lyric });
   const track = { sourceTrackId: 'synthetic-mid', sourceSongId: 123, title: 'Synthetic song' };
   const response = { writeHead(status) { this.status = status; }, end(text) { this.body = JSON.parse(text); } };
   await routes['POST /api/music/lyrics']({ music: { lyrics: {

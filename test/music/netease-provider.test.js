@@ -396,12 +396,23 @@ test('NetEase full liked loading displays and caches every page beyond the repea
   assert.equal(result.stale, undefined);
 });
 
+test('Netease lyrics reject an HTTP 200 business failure but accept confirmed empty lyrics', async (t) => {
+  const provider = new NeteaseMusicProvider();
+  const track = { sourceTrackId: '123' };
+  let reply = { code: 500 };
+  t.mock.method(globalThis, 'fetch', async () => Response.json(reply));
+  await assert.rejects(provider.getLyrics(track), { statusCode: 501 });
+  reply = { code: 200, nolyric: true };
+  assert.equal((await provider.getLyrics(track)).lines.length, 0);
+});
+
 test('Netease provider requests and aligns translated and romanized lyrics', async () => {
   const provider = createProvider();
   let captured;
   provider.requestJson = async (pathname, params) => {
     captured = { pathname, params };
     return {
+      code: 200,
       lrc: {
         lyric: '[00:19.64]あの日見渡した渚を\n[00:24.50]今も思い出すんだ',
       },
@@ -431,6 +442,7 @@ test('Netease provider requests and aligns translated and romanized lyrics', asy
 test('Netease lyrics retain YRC timing, spaces and literal parentheses when LRC timestamps differ', async () => {
   const provider = createProvider();
   provider.requestJson = async () => ({
+    code: 200,
     lrc: { lyric: '[00:01.40]Hello world\n[00:04.50]下一句' },
     tlyric: { lyric: '[00:01.40]旧译文' },
     yrc: { lyric: '[1000,2000](1000,650,0)Hello (echo)(1650,50,0) (1700,1300,0)(world)\n[4000,1000](4000,1000,0)下一句' },
@@ -453,6 +465,7 @@ test('Netease lyrics retain YRC timing, spaces and literal parentheses when LRC 
 test('Netease LRC-only lyrics get continuous estimated words, including an unknown final duration', async () => {
   const provider = createProvider();
   provider.requestJson = async () => ({
+    code: 200,
     lrc: { lyric: '[00:01.00]你，好 world!\n[00:05.00]最后' },
     yrc: { lyric: 'invalid' },
   });

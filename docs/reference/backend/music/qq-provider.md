@@ -194,6 +194,7 @@ GET https://u.y.qq.com/cgi-bin/musicu.fcg?data=<JSON>
 
 - `resolveSourceSongId`([qq-provider-streams.js](../../../../src/music/providers/qq-provider-streams.js)):track 自带 `sourceSongId` 则直接用;否则用 `title + 第一位歌手` 调搜索(limit 20),按 `sourceTrackId(mid)` 精确匹配反查数值 id;失败返回 0 走旧版
 - `POST musicu.fcg`:`req_0 = { module: 'music.musichallSong.PlayLyricInfo', method: 'GetPlayLyricInfo', param: { songID, songMID, songType: 0, qrc: 1, trans: 1, roma: 1, crypt: 1 } }`
+- 外部 QQ 只读获得数值 ID 时，歌词专用 track 的 `sourceTrackId === String(sourceSongId)`；此时直接以 `songID` 取词、`songMID` 留空，既不搜索也不将数值 ID 当作 MID。普通曲目的 MID 路径不变，这种歌词身份不用于播放或歌单写入。
 - 校验 `response.code === 0 && req_0.code === 0 && req_0.data` 存在,否则抛"未返回完整歌词数据"
 - 解密(`decodeQQPlayableLyric`,[qq-provider-utils.js](../../../../src/music/providers/qq-provider-utils.js)):
   - `data.crypt !== 1` → 直接 Base64 解码
@@ -205,11 +206,11 @@ GET https://u.y.qq.com/cgi-bin/musicu.fcg?data=<JSON>
 
 ```
 GET https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg
-  songmid / pcachetime=Date.now() / g_tk / loginUin / hostUin=0 /
+  songmid（数值 ID 路径改用 musicid） / pcachetime=Date.now() / g_tk / loginUin / hostUin=0 /
   format=json / inCharset=utf8 / outCharset=utf-8 / notice=0 / platform=yqq.json / needNewCode=0
 ```
 
-响应 `data.lyric` / `data.trans` / `data.romalrc` 均为 Base64 → `decodeQQBase64` 后 `parseLyricResult(lyric, trans, '', romalrc)`。双路径都失败时,报错文案优先取新版路径的错误([qq-provider-streams.js](../../../../src/music/providers/qq-provider-streams.js))。
+响应先校验业务 `code === 0`，失败或缺失时抛错，不将 HTTP 200 下的平台失败当作空歌词。`data.lyric` / `data.trans` / `data.romalrc` 均为 Base64 → `decodeQQBase64` 后 `parseLyricResult(lyric, trans, '', romalrc)`。回退获得的非空普通歌词标记 `retryable: true`，保留显示但不写入长期缓存，下次加载可重新取得逐字歌词；成功返回的空歌词保持正常空结果。双路径都失败时,报错文案优先取新版路径的错误([qq-provider-streams.js](../../../../src/music/providers/qq-provider-streams.js))。
 
 ### 7.4 推荐歌单([qq-provider.js](../../../../src/music/providers/qq-provider.js))
 

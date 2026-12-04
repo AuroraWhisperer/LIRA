@@ -138,7 +138,7 @@ GET https://music.163.com/api/search/get/web?s=<关键词>&type=1&limit=<1-30 �
 GET https://music.163.com/api/song/lyric/v1?id=<歌曲ID>&cp=false&lv=0&kv=0&tv=0&rv=0&yv=0&ytv=0&yrv=0
 ```
 
-接口同时请求普通歌词（LRC）、YRC 逐字歌词及对应的翻译和罗马音。存在有效 `yrc.lyric` 时优先按 YRC 行时间构建歌词，翻译依次取 `ytlrc.lyric` / `tlyric.lyric`，罗马音依次取 `yromalrc.lyric` / `romalrc.lyric`。即使 LRC 与 YRC 行时间不一致，也保留 YRC 逐字时间；相邻词时间标记之间的原文（含空格与括号内容）完整归入该词。
+接口同时请求普通歌词（LRC）、YRC 逐字歌词及对应的翻译和罗马音。响应须有成功业务码 `code === 200`；失败或缺失时抛错，不将 HTTP 200 下的平台失败当作空歌词，成功的无歌词结果仍返回空行。存在有效 `yrc.lyric` 时优先按 YRC 行时间构建歌词，翻译依次取 `ytlrc.lyric` / `tlyric.lyric`，罗马音依次取 `yromalrc.lyric` / `romalrc.lyric`。即使 LRC 与 YRC 行时间不一致，也保留 YRC 逐字时间；相邻词时间标记之间的原文（含空格与括号内容）完整归入该词。
 
 没有有效 YRC 时解析 `lrc.lyric` 及普通翻译、罗马音，再调用 `estimateWordTimings(lines, track.durationMs)` 生成估算逐字时间，供内置和外部播放器共用；具体解析与估算规则见 [音乐服务 §14](services.md#14-歌词解析器srcmusiclyric-parserjs)。
 

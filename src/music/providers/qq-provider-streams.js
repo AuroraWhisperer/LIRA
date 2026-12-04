@@ -110,6 +110,7 @@ class QQMusicStreamProvider extends QQMusicClient {
   async getLyrics(track) {
     const sourceTrackId = extractSourceTrackId(track);
     const sourceSongId = await this.resolveSourceSongId(track, sourceTrackId);
+    const numericIdentity = sourceSongId > 0 && sourceTrackId === String(sourceSongId);
     let richLyricError = null;
 
     if (sourceSongId > 0) {
@@ -120,7 +121,7 @@ class QQMusicStreamProvider extends QQMusicClient {
             method: 'GetPlayLyricInfo',
             param: {
               songID: sourceSongId,
-              songMID: sourceTrackId,
+              songMID: numericIdentity ? '' : sourceTrackId,
               songType: 0,
               qrc: 1,
               trans: 1,
@@ -154,7 +155,9 @@ class QQMusicStreamProvider extends QQMusicClient {
     }
 
     try {
-      return await this.getLegacyLyrics(sourceTrackId);
+      const lyrics = await this.getLegacyLyrics(sourceTrackId, numericIdentity ? sourceSongId : 0);
+      // Ordinary lyrics must not prevent a later retry for word timing.
+      return lyrics.lines.length ? { ...lyrics, retryable: true } : lyrics;
     } catch (error) {
       if (error.code === 'LYRIC_EXPANSION_LIMIT') throw error;
       if (richLyricError?.code === 'LYRIC_EXPANSION_LIMIT') throw richLyricError;
@@ -184,13 +187,13 @@ class QQMusicStreamProvider extends QQMusicClient {
     }
   }
 
-  async getLegacyLyrics(sourceTrackId) {
+  async getLegacyLyrics(sourceTrackId, sourceSongId = 0) {
     const cookieHeader = await this.getSafeCookieHeader();
     const uin = extractUin(cookieHeader) || '0';
     const gtkSource = extractQQGtkSource(cookieHeader);
     const gtk = gtkSource ? calcQQGtk(gtkSource) : 5381;
     const data = await this.requestJson(QQ_LYRIC_URL, {
-      songmid: sourceTrackId,
+      ...(sourceSongId ? { musicid: String(sourceSongId) } : { songmid: sourceTrackId }),
       pcachetime: String(Date.now()),
       g_tk: String(gtk),
       loginUin: uin,
@@ -202,6 +205,7 @@ class QQMusicStreamProvider extends QQMusicClient {
       platform: 'yqq.json',
       needNewCode: '0',
     }, cookieHeader);
+    if (Number(data?.code) !== 0) throw createPublicError('QQ 音乐歌词获取失败，请稍后重试。', 501);
     return {
       source: this.source,
       sourceTrackId,

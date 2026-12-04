@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { createQQClientCapture } = require('../../src/music/qq-client-capture');
+const { createExternalClientLyricResolver } = require('../../src/music/external-client-lyrics');
 const { normalizeLyricState } = require('../../src/music/lyric-state');
 
 const LYRICS = { source: 'qq', lines: [{ startMs: 0, text: 'First' }, { startMs: 10000, text: 'Second' }] };
@@ -42,6 +43,133 @@ test('QQ follows pause, resume and seek without resolving lyrics again', async (
   assert.equal(states.at(-1).lyricState.lineText, 'First');
   assert.equal(states.at(-1).lyricState.playing, true);
   assert.equal(resolutions, 1);
+});
+
+test('QQ fetches by current song ID while waiting for the clock without a directory search', async (t) => {
+  const registry = {};
+  const ids = [];
+  const resolver = createExternalClientLyricResolver({ platform: 'qq', getRegistry: () => registry,
+    catalogService: { searchMusicTracks: () => assert.fail('current song ID must avoid search') },
+    lyricsService: { async getMusicTrackLyrics(_registry, { track }) {
+      ids.push(track.sourceSongId);
+      return LYRICS;
+    } },
+  });
+  const { capture, send } = fixture(t, resolver);
+  const opening = { sourceSongId: 123, playbackStatus: 'Opened', positionMs: 0, durationMs: 0,
+    timelineUpdatedAt: -11644473600000 };
+  send(opening); send(opening); await tick();
+  assert.deepEqual(ids, [123]);
+  assert.equal(capture.getTimeline().lines.length, 0, 'lyrics must still wait for a valid clock');
+  send({ sourceSongId: 123 }); await tick();
+  assert.equal(capture.getStatus().status, 'ready');
+  send({ sourceSongId: 123, playbackStatus: 'Paused' });
+  send({ sourceSongId: 123 }); await tick();
+  assert.deepEqual(ids, [123], 'prepared lyrics are reused through pause and resume');
+});
+
+test('a newly available QQ ID retires pending search and same-title ID changes retire old lyrics', async (t) => {
+  const registry = {};
+  const search = Promise.withResolvers();
+  const first = Promise.withResolvers();
+  const ids = [];
+  let searches = 0;
+  const resolver = createExternalClientLyricResolver({ platform: 'qq', getRegistry: () => registry,
+    catalogService: { searchMusicTracks: () => { searches++; return search.promise; } },
+    lyricsService: { getMusicTrackLyrics(_registry, { track }) {
+      ids.push(track.sourceSongId);
+      return track.sourceSongId === 123 ? first.promise : Promise.resolve(LYRICS);
+    } },
+  });
+  const { capture, send } = fixture(t, resolver);
+  send(); send(); await tick();
+  assert.equal(searches, 1);
+  send({ sourceSongId: 123 }); await tick();
+  send({ sourceSongId: 456, positionMs: 0, timelineUpdatedAt: 100000 });
+  send({ sourceSongId: 456, positionMs: 0, timelineUpdatedAt: 100000 }); await tick();
+  search.resolve({ tracks: [{ source: 'qq', sourceTrackId: 'old-search', title: 'Song', artists: ['Artist'] }] });
+  first.resolve({ source: 'qq', lines: [{ startMs: 0, text: 'Old recording' }] });
+  await tick();
+  assert.deepEqual(ids, [123, 456], 'retired search must not start another lyric request');
+  assert.equal(capture.getTimeline().lines[0].text, 'First');
+  send({ positionMs: 1000, timelineUpdatedAt: 100500 }); await tick();
+  assert.deepEqual(ids, [123, 456], 'one absent native ID does not refetch the same song');
+});
+
+test('QQ searches while waiting for its first clock and matches only the confirmed duration', async (t) => {
+  const directory = Promise.withResolvers();
+  const registry = {};
+  let searches = 0;
+  const fetched = [];
+  const resolver = createExternalClientLyricResolver({ platform: 'qq', getRegistry: () => registry,
+    catalogService: { searchMusicTracks: () => { searches++; return directory.promise; } },
+    lyricsService: { async getMusicTrackLyrics(_registry, { track }) {
+      fetched.push(track.sourceTrackId);
+      return LYRICS;
+    } },
+  });
+  const { capture, send, setNow } = fixture(t, resolver);
+  const opening = { playbackStatus: 'Opened', positionMs: 0, durationMs: 0, timelineUpdatedAt: -11644473600000 };
+  send(opening); send(opening); await tick();
+  assert.equal(searches, 1, 'song lookup must overlap the wait for a usable playback clock');
+  directory.resolve({ tracks: [180000, 240000].map((durationMs) => ({
+    source: 'qq', sourceTrackId: String(durationMs), title: 'Song', artists: ['Artist'], durationMs,
+  })) });
+  await tick();
+  setNow(108000); send(opening);
+  assert.equal(fetched.length, 0, 'metadata alone cannot select a recording or publish lyrics');
+  assert.equal(capture.getTimeline().lines.length, 0);
+  send({ positionMs: 500, durationMs: 240000, timelineUpdatedAt: 108000 }); await tick();
+  assert.equal(capture.getStatus().status, 'ready');
+  assert.equal(fetched[0], '240000');
+  send({ playbackStatus: 'Paused', positionMs: 500, durationMs: 240000, timelineUpdatedAt: 108000 });
+  send({ positionMs: 500, durationMs: 240000, timelineUpdatedAt: 108000 }); await tick();
+  assert.equal(searches, 1, 'the usable clock must consume the prepared search without another request');
+});
+
+test('QQ retires prepared searches on track changes, refresh and stop even when they fail early', async (t) => {
+  const requests = [];
+  const registry = {};
+  const fetched = [];
+  const resolver = createExternalClientLyricResolver({ platform: 'qq', getRegistry: () => registry,
+    catalogService: { searchMusicTracks() {
+      const request = Promise.withResolvers();
+      requests.push(request);
+      return request.promise;
+    } },
+    lyricsService: { async getMusicTrackLyrics(_registry, { track }) {
+      fetched.push(track.title);
+      return LYRICS;
+    } },
+  });
+  const { capture, send } = fixture(t, resolver);
+  const opening = { playbackStatus: 'Opened', durationMs: 0, positionMs: 0, timelineUpdatedAt: 0 };
+  send(opening); send(opening); await tick();
+  const next = { ...opening, title: 'Next' };
+  send(next); send(next); await tick();
+  requests[0].reject(new Error('previous song lookup failed'));
+  requests[1].resolve({ tracks: [{ source: 'qq', sourceTrackId: 'next', title: 'Next', artists: ['Artist'] }] });
+  await tick();
+  send({ title: 'Next' }); await tick();
+  assert.equal(capture.getStatus().status, 'ready');
+  assert.deepEqual(fetched, ['Next']);
+  assert.equal(requests.length, 2);
+
+  capture.refresh(); send(next); send(next); await tick();
+  assert.equal(requests.length, 3, 'refresh must discard the previous prepared lookup');
+  requests[2].reject(new Error('offline'));
+  await tick();
+  send(next); await tick();
+  assert.equal(requests.length, 3, 'an unavailable clock must not retry a failed search on every poll');
+  send({ title: 'Next' }); await tick();
+  assert.equal(capture.getStatus().status, 'error');
+
+  capture.refresh(); send(next); send(next); await tick();
+  capture.stop();
+  requests[3].reject(new Error('stopped lookup failed'));
+  await tick();
+  assert.equal(capture.getStatus().active, false);
+  assert.equal(capture.getTimeline().lines.length, 0);
 });
 
 test('QQ waits for a fresh timeline after Stopped/Changing metadata handoff', async (t) => {

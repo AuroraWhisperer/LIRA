@@ -476,6 +476,7 @@ class NeteaseMusicProvider {
       ytv: '0',
       yrv: '0',
     });
+    if (Number(data?.code) !== 200) throw createPublicError('网易云音乐歌词获取失败，请稍后重试。', 501);
     // YRC and LRC can describe different line boundaries. Use YRC's own anchors
     // and alternates instead of attaching its words by exact LRC timestamps.
     const wordLines = parseLyricResult('', data?.ytlrc?.lyric || data?.tlyric?.lyric || '',

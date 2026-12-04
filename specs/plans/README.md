@@ -8,6 +8,7 @@
 
 | 计划 | 状态 | 尚需处理 |
 | --- | --- | --- |
+| [QQ 首次跟词延迟修复](2026-12-04-qq-first-lyric-latency.md) | Awaiting Verification | 已直接读取 QQ 当前歌曲 ID 并取词，搜索兜底；137 项相关回归通过。独立采集冷缓存 1604 ms、0 次搜索；待含改动的安装版复核实际首次切换。 |
 | [酷狗主界面歌词进度修复](2026-12-04-kugou-playback-clock.md) | Awaiting Verification | 已补修 6.4.10 实机暴露的试听缺歌手、状态延迟及首次连接失败恢复；最终代码下 13 个曲目/版本、多入口、各窗口模式和换曲经真实采集及隔离预览验证，78 项定向回归通过。待安装含本轮修正的新版本后复核完整链路。 |
 | [客户端双审 35 项修复](2026-12-02-client-audit-repair.md) | Awaiting Verification | 35 项已实现。剩真实音频端点、隔离 Windows 自然结束会话及实体高 DPI 鼠标验收。 |
 | [两仓工作区审查修复](2026-12-02-workspace-review-fixes.md) | Awaiting Verification | 两仓专项修复及双模型复核追加的 9 项已处理。待专用包的实体 TPM 验收及真实平台账号和直播采集验收。 |

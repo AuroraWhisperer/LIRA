@@ -33,6 +33,10 @@ function requestDeadline(signal) {
   return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
+function lyricTitle(value) {
+  return cleanText(value).replace(/^(.+)\.(?:mp3|flac|wav|m4a|ogg|ape|wma|kgm)$/i, '$1').trim();
+}
+
 function parseDownload(data, id, format) {
   if (data?.status !== 200 || data.error_code !== 0 || data.fmt !== format ||
       typeof data.content !== 'string' || (data.id != null && String(data.id) !== String(id))) throw responseError();
@@ -113,16 +117,18 @@ function createKugouLyricsAdapter({ fetchImpl = fetch } = {}) {
     const data = await requestJson(LYRIC_SEARCH, { ver: 1, man: 'yes', hash: sourceTrackId }, signal);
     signal.throwIfAborted();
     if (data?.status !== 200 || data.errcode !== 200 || !Array.isArray(data.candidates)) throw responseError();
+    // Built-in tracks can retain an audio extension that lyric credits omit.
+    const lyricHints = { ...hints, title: lyricTitle(hints.title) };
     // Lyric credits may omit trailing version labels. Keep the other hints for
     // catalogue/built-in reads; a confirmed client identity can retry without them.
-    const unversionedHints = { ...hints, title: hints.title.replace(/(?:\([^()]+\))+$/, '').trim() };
+    const unversionedHints = { ...lyricHints, title: lyricHints.title.replace(/(?:\([^()]+\))+$/, '').trim() };
     const candidates = data.candidates.filter(row => row?.id && typeof row.accesskey === 'string' && row.accesskey &&
       (!row.hash || recordingHash(row.hash) === sourceTrackId));
     const candidate = candidates.find(row => {
       const credits = {
-        title: row.song, artists: artistNames(row.singer), durationMs: normalizePositiveInteger(row.duration),
+        title: lyricTitle(row.song), artists: artistNames(row.singer), durationMs: normalizePositiveInteger(row.duration),
       };
-      return matchesRecording(hints, credits) || (unversionedHints.title && matchesRecording(unversionedHints, credits));
+      return matchesRecording(lyricHints, credits) || (unversionedHints.title && matchesRecording(unversionedHints, credits));
     });
     if (!candidate) return { source: 'kugou', sourceTrackId, lines: [], creditsMismatch: candidates.length > 0 };
 

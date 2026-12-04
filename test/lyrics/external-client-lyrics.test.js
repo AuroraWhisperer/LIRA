@@ -42,6 +42,20 @@ test('verified NetEase ID avoids search and an empty result cannot borrow anothe
   assert.equal(fetched.source, 'netease');
 });
 
+test('QQ current numeric identity bypasses search even when there are no lyrics', async () => {
+  let fetched;
+  const resolver = createExternalClientLyricResolver({ platform: 'qq', getRegistry: () => ({}),
+    catalogService: { searchMusicTracks: () => assert.fail('do not guess another recording') },
+    lyricsService: { async getMusicTrackLyrics(_registry, { track }) {
+      fetched = track;
+      return { source: 'qq', lines: [] };
+    } },
+  });
+  assert.equal(await resolver({ sourceSongId: 123, title: 'Song', artists: ['Artist'] }), null);
+  assert.equal(fetched.sourceSongId, 123);
+  assert.equal(fetched.sourceTrackId, '123');
+});
+
 test('a matched external instrumental retains its artwork without another lookup', async () => {
   let searches = 0;
   let lyricRequests = 0;
@@ -102,3 +116,26 @@ test('an exact live duet is retained and uses the closest matching duration', as
   assert.ok(await resolver({ title: 'Song (Live)', artists: ['first / second'], durationMs: 120000 }));
   assert.equal(fetched.sourceTrackId, 'exact');
 });
+
+for (const change of ['song', 'registry']) {
+  test(`prepared external searches cannot be reused after a ${change} change`, async () => {
+    let registry = {};
+    let searches = 0;
+    let fetched;
+    const resolver = createExternalClientLyricResolver({ platform: 'qq', getRegistry: () => registry,
+      catalogService: { async searchMusicTracks(_registry, { keyword }) {
+        const title = keyword.split(' ')[0];
+        return { tracks: [{ source: 'qq', sourceTrackId: String(++searches), title, artists: ['Artist'] }] };
+      } },
+      lyricsService: { async getMusicTrackLyrics(_registry, { track }) {
+        fetched = track.sourceTrackId;
+        return { source: 'qq', lines: [{ startMs: 0, text: 'Current lyric' }] };
+      } },
+    });
+    const prepared = resolver.prepare({ title: 'Song', artists: ['Artist'] });
+    if (change === 'registry') registry = {};
+    await resolver({ title: change === 'song' ? 'Next' : 'Song', artists: ['Artist'] }, prepared);
+    assert.equal(searches, 2);
+    assert.equal(fetched, '2');
+  });
+}

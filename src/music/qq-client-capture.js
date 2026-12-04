@@ -3,7 +3,7 @@
 const { createQQClientMonitor } = require('./qq-client-monitor');
 const { isDeepStrictEqual } = require('node:util');
 const { findCurrentLyricLine } = require('./lyric-parser');
-const { recordingDurationChanged } = require('./external-client-lyrics');
+const { recordingDurationChanged, qqSongId } = require('./external-client-lyrics');
 const { hasTrackClockReset, readSmtcClock, smtcPositionAt } = require('./smtc-clock');
 
 function createQQClientCapture({
@@ -24,11 +24,13 @@ function createQQClientCapture({
   let lifecycle = 0;
   let trackVersion = 0;
   let trackKey = '';
+  let sourceSongId = 0;
   let lastTimelineStamp = 0;
   let lastTimeline = null;
   let previousTrackStamp = 0;
   let previousTrackTimeline = null;
   let stableTrack = false;
+  let preparedLyrics = null;
   let lyrics = null;
   let lyricDurationMs = 0;
   let lastEmitted, lastLyrics;
@@ -74,6 +76,8 @@ function createQQClientCapture({
 
   function resetLyrics() {
     trackVersion += 1;
+    preparedLyrics?.cancel?.();
+    preparedLyrics = null;
     resolving = resolved = lyricError = false;
     lyrics = null;
     lyricDurationMs = 0;
@@ -84,6 +88,7 @@ function createQQClientCapture({
   function resetTrack(preserveTimeline = false) {
     resetLyrics();
     trackKey = '';
+    sourceSongId = 0;
     stableTrack = false;
     if (!preserveTimeline) {
       lastTimelineStamp = 0;
@@ -111,7 +116,8 @@ function createQQClientCapture({
     lyricDurationMs = state.durationMs;
     const version = trackVersion;
     try {
-      const result = await resolveLyrics({ title: state.trackTitle, artists: state.artists, durationMs: state.durationMs });
+      const result = await resolveLyrics({ title: state.trackTitle, artists: state.artists,
+        durationMs: state.durationMs, ...(sourceSongId && { sourceSongId }) }, preparedLyrics);
       if (!state.active || version !== trackVersion) return;
       resolved = true;
       lyrics = result?.lines?.length ? result : null;
@@ -153,16 +159,18 @@ function createQQClientCapture({
     const title = String(sample.title || '').trim().slice(0, 120);
     const artist = String(sample.artist || '').trim().slice(0, 80);
     const key = JSON.stringify([sample.appId, title, artist]);
+    const songId = qqSongId(sample.sourceSongId);
     const { positionMs: position, durationMs: duration, timelineUpdatedAt: stamp } = sample;
     const validClock = Number.isFinite(position) && position >= 0 && Number.isFinite(duration) && duration > 0 &&
       position <= duration && Number.isFinite(stamp) && stamp > 0 && stamp >= lastTimelineStamp;
     const changedRecording = validClock && recordingDurationChanged(lyricDurationMs, duration);
-    if (key !== trackKey || changedRecording) {
+    if (key !== trackKey || changedRecording || (songId && sourceSongId && songId !== sourceSongId)) {
       // QQ can publish a new title with one final clock update from the old song.
       previousTrackStamp = lastTimelineStamp > 0 && Number.isFinite(stamp)
         ? Math.max(lastTimelineStamp, stamp) : lastTimelineStamp;
       previousTrackTimeline = lastTimeline;
       trackKey = key;
+      sourceSongId = songId;
       stableTrack = false;
       state.trackTitle = title;
       state.artists = artist ? [artist] : [];
@@ -172,10 +180,22 @@ function createQQClientCapture({
       publishTimeline('loading');
     } else {
       stableTrack = true;
+      if (songId && !sourceSongId) {
+        // Exact identity can arrive after a fallback search has already started.
+        // Retire that result without discarding the same song's usable clock.
+        sourceSongId = songId;
+        resetLyrics();
+        state.status = 'loading';
+        publishTimeline('loading');
+      }
     }
     state.detected = true;
     const playing = sample.playbackStatus === 'Playing';
     state.playing = playing;
+    if (title && stableTrack && !preparedLyrics) {
+      preparedLyrics = resolveLyrics.prepare?.({ title: state.trackTitle, artists: [...state.artists],
+        ...(sourceSongId && { sourceSongId }) });
+    }
     // A fresh song may publish its only anchor together with the title. A changed
     // duration or reset position distinguishes that anchor from the old clock.
     const newTrackClock = previousTrackTimeline && stamp >= previousTrackTimeline.stamp &&

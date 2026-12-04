@@ -489,7 +489,7 @@ test('NetEase v6 offline text follows each caller’s duration and yields to fre
   let onlineReads = 0;
   provider.requestJson = async () => {
     onlineReads++;
-    return { yrc: { lyric: '[60000,1700](60040,750,0)新(60810,890,0)词' } };
+    return { code: 200, yrc: { lyric: '[60000,1700](60040,750,0)新(60810,890,0)词' } };
   };
   const fresh = await player.loadLyrics(track);
   assert.equal(fresh.lines[0].text, '新词');
@@ -510,7 +510,7 @@ test('legacy lyrics respect authorization changes, authoritative empty results a
   const read = () => service.getMusicTrackLyrics(registry, { track });
   provider.requestJson = async () => { revision++; throw offline; };
   await assert.rejects(read(), error => error === offline);
-  provider.requestJson = async () => ({ lrc: { lyric: '' } });
+  provider.requestJson = async () => ({ code: 200, lrc: { lyric: '' } });
   assert.deepEqual((await read()).lines, []);
   const afterTtl = fs.statSync(file).mtimeMs + 31 * 86400000;
   t.mock.method(Date, 'now', () => afterTtl);
@@ -534,7 +534,7 @@ test('a NetEase LRC cache warmed without duration cannot shorten an external pla
     catalogService: { searchMusicTracks: async () => ({ tracks: [track] }) } });
   const requests = Promise.all([lyricsService.getMusicTrackLyrics(registry, { track }), resolve({ ...track, durationMs: 90000 })]);
   await t.waitFor(() => assert.equal(revisionReads, 2));
-  response.resolve({ lrc: { lyric: '[00:00]开头\n[01:00]最后一句' } });
+  response.resolve({ code: 200, lrc: { lyric: '[00:00]开头\n[01:00]最后一句' } });
   const [early, corrected] = await requests;
   assert.equal(early.lines[0].words.at(-1).endMs, 60000);
   assert.equal(early.lines.at(-1).words.at(-1).endMs, 61200);

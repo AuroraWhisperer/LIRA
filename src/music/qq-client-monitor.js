@@ -1,6 +1,8 @@
 'use strict';
 
 const { spawn: spawnProcess } = require('node:child_process');
+const { QQ_NATIVE_TRACK_SOURCE } = require('./qq-native-track-source');
+const { qqSongId } = require('./external-client-lyrics');
 
 function createQQClientMonitor(onSample, { spawn = spawnProcess } = {}) {
   let child = null;
@@ -58,6 +60,16 @@ function createQQClientMonitor(onSample, { spawn = spawnProcess } = {}) {
           const creditedArtists = credits.split(' / ').map(value => value.trim());
           if (creditedArtists.includes(artist)) sample.artist = credits;
         }
+        const native = sample.nativeTrack;
+        delete sample.nativeTrack;
+        // Both reads can straddle a song change; never attach a nearby track's ID.
+        if (sample.detected && title && sample.artist && native &&
+            normalizeText(native.Title) === normalizeText(title) &&
+            artistKey(native.Artist) === artistKey(sample.artist) &&
+            Number.isFinite(native.DurationMs) && native.DurationMs > 0 &&
+            (!(sample.durationMs > 0) || Math.abs(native.DurationMs - sample.durationMs) <= 2000)) {
+          sample.sourceSongId = qqSongId(native.SongId);
+        }
         onSample(sample);
       }
     });
@@ -99,6 +111,13 @@ function buildQQClientMonitorScript() {
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+Add-Type -TypeDefinition @'
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+${QQ_NATIVE_TRACK_SOURCE}
+'@
+$nativeReader = [QQNativeTrackReader]::new()
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $managerType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager,Windows.Media.Control,ContentType=WindowsRuntime]
 $propertiesType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties,Windows.Media.Control,ContentType=WindowsRuntime]
@@ -112,7 +131,7 @@ function Wait-MediaResult($Operation, [Type]$ResultType) {
   return $task.Result
 }
 $manager = Wait-MediaResult ($managerType::RequestAsync()) $managerType
-while ($true) {
+try { while ($true) {
   try {
     $session = $manager.GetSessions() | Where-Object { $_.SourceAppUserModelId -match '(?i)(^Tencent\.QQMusic$|(^|\\)QQMusic(\.exe)?$)' } | Select-Object -First 1
     if ($null -eq $session) {
@@ -121,13 +140,16 @@ while ($true) {
       $media = Wait-MediaResult ($session.TryGetMediaPropertiesAsync()) $propertiesType
       $playback = $session.GetPlaybackInfo()
       $timeline = $session.GetTimelineProperties()
-      $windowTitle = Get-Process -Name 'QQMusic' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object -First 1 -ExpandProperty MainWindowTitle
+      $players = @(Get-Process -Name 'QQMusic' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle })
+      $player = if ($players.Count -eq 1) { $players[0] } else { $null }
+      $nativeTrack = if ($null -ne $player) { $nativeReader.Read($player.Id) } else { $null }
       $sample = @{
         detected = $true
         appId = $session.SourceAppUserModelId
         title = $media.Title
         artist = $media.Artist
-        windowTitle = $windowTitle
+        windowTitle = $player.MainWindowTitle
+        nativeTrack = $nativeTrack
         playbackStatus = $playback.PlaybackStatus.ToString()
         playbackRate = $playback.PlaybackRate
         positionMs = $timeline.Position.TotalMilliseconds
@@ -139,8 +161,16 @@ while ($true) {
   Write-Output ($sample | ConvertTo-Json -Compress)
   [Console]::Out.Flush()
   Start-Sleep -Milliseconds 500
-}
+} } finally { $nativeReader.Dispose() }
 `;
+}
+
+function normalizeText(value) {
+  return String(value || '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+function artistKey(value) {
+  return String(value || '').split('/').map(normalizeText).filter(Boolean).sort().join('\n');
 }
 
 module.exports = { createQQClientMonitor, buildQQClientMonitorScript };

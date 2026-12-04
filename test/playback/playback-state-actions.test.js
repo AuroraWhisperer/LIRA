@@ -45,6 +45,7 @@ test('a transient lyric failure finishes publication and the same track can retr
   let published;
   const controls = createPlaybackControls({
     playbackState: state, lyricService: service,
+    renderPlayback() {},
     syncPlaybackLyricWindow() { published = service.syncWindow(state.current, null, true); },
   });
   const load = async () => { await controls.loadPlaybackLyrics(state.current); await published; };
@@ -67,6 +68,52 @@ test('a transient lyric failure finishes publication and the same track can retr
   assert.equal(publications.at(-1)[1], 'empty');
 });
 
+test('retrying available lyrics keeps them on failure and replaces them after recovery', async () => {
+  let failed = true;
+  const { LyricService } = await loadModuleExports(entry('services/lyric-service.js'), {
+    fetch: async () => {
+      if (failed) throw new Error('synthetic transient failure');
+      return Response.json({ ok: true, data: { lines: [{ startMs: 0, text: 'Recovered lyric' }] } });
+    },
+  });
+  const service = new LyricService();
+  const lines = [{ startMs: 0, text: 'Available lyric' }];
+  const track = { id: 'verse', source: 'qq', lyrics: { lines, retryable: true } };
+  track.lyrics = await service.loadLyrics(track);
+  assert.equal(track.lyrics.lines, lines);
+  assert.equal(track.lyrics.retryable, true);
+  failed = false;
+  track.lyrics = await service.loadLyrics(track);
+  assert.equal(track.lyrics.lines[0].text, 'Recovered lyric');
+  assert.notEqual(track.lyrics.retryable, true);
+});
+
+test('late lyrics appear in the open player while audio remains paused', async () => {
+  const { createPlaybackControls } = await loadModuleExports(entry('features/playback-controls.js'));
+  const { FullscreenPlayer } = await loadModuleExports(entry('ui/fullscreen.js'));
+  const player = new FullscreenPlayer();
+  const audio = { paused: true, currentTime: 0 };
+  const state = { selectedSource: 'qq', current: { id: 'verse', source: 'qq' } };
+  const pending = Promise.withResolvers();
+  player.fsEl = { classList: { contains: () => true } };
+  player.scrollToActiveLyric = () => {};
+  player.lyricsContainer = {
+    innerHTML: '', classList: { toggle() {} },
+    querySelector: () => null, querySelectorAll: () => [], addEventListener() {},
+  };
+  const render = () => player.render(state.current, audio);
+  const controls = createPlaybackControls({
+    playbackState: state,
+    lyricService: { loadLyrics: () => pending.promise },
+    renderPlayback: render, syncPlaybackLyricWindow() {},
+  });
+  render();
+  const loading = controls.loadPlaybackLyrics(state.current);
+  pending.resolve({ lines: [{ startMs: 0, text: 'Late lyric' }] });
+  await loading;
+  assert.match(player.lyricsContainer.innerHTML, /Late lyric/);
+});
+
 test('lyric results retain their request generation when playback returns to the same song', async () => {
   const { createPlaybackControls } = await loadModuleExports(entry('features/playback-controls.js'));
   const { createPlaybackStateActions } = await loadModuleExports(entry('state/actions.js'));
@@ -78,6 +125,7 @@ test('lyric results retain their request generation when playback returns to the
     playbackState: state,
     stateActions: createPlaybackStateActions(state),
     lyricService: { loadLyrics: track => new Promise(resolve => requests.push({ track, resolve })) },
+    renderPlayback() {},
     syncPlaybackLyricWindow: () => publications.push(state.current.lyrics),
   });
   state.current = { id: 'a', source: 'qq' };

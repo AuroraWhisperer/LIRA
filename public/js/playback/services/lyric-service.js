@@ -62,7 +62,8 @@ export class LyricService {
       return payload.data;
     } catch (error) {
       console.warn('[LyricService] load lyrics failed:', error.message || error);
-      return { lines: [], retryable: true };
+      const lyrics = Array.isArray(track.lyrics?.lines) ? track.lyrics : { lines: [] };
+      return { ...lyrics, retryable: true };
     }
   }
 

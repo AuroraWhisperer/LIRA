@@ -292,6 +292,7 @@ export function createPlaybackControls(deps) {
     if (request !== lyricRequestGeneration || playbackState.current?.id !== track.id ||
         playbackState.selectedSource === 'wesing') return;
     if (stateActions.setLyrics(track.id, lyrics)) {
+      renderPlayback();
       syncPlaybackLyricWindow(true);
     }
   }

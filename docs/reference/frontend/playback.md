@@ -104,7 +104,7 @@ playbackControls → audio.load()/play()
 
 | 环节 | 实现 |
 | --- | --- |
-| 获取 | `LyricService.loadLyrics(track)` 按音源请求 `POST /api/music/lyrics`。本地文件跳过请求，在线曲目复用平台成功返回的歌词（含空歌词）。QQ 和网易云在离线时可沿用 v7 缓存中的逐字时间，v6/v5 缓存按行显示。临时取词失败且没有可用正文时显示空歌词。使用旧缓存或临时取词失败时，下次加载同一曲目会重新取词。 |
+| 获取 | `LyricService.loadLyrics(track)` 按音源请求 `POST /api/music/lyrics`。本地文件跳过请求，在线曲目复用平台成功返回的歌词（含空歌词）。QQ 和网易云在离线时可沿用 v7 缓存中的逐字时间，v6/v5 缓存按行显示。重试失败保留当前曲目已有的歌词，没有可用正文时才显示空歌词。使用旧缓存、普通歌词回退或临时取词失败时，下次加载同一曲目会重新取词。当前请求完成后立即刷新内置界面并发布歌词时间轴，暂停时也无需等待下一次播放进度事件。 |
 | 演唱行与显示行 | 播放服务按 `startMs` 发布最后一条已开唱的原行，同毫秒取末行，首行前为 `null`。桌面时间轴按本地歌词时钟加显示偏移，全屏播放器按音频时间加试听起点，两者在已知句间空档中提前显示下一行，首行前为 `-1`。逐字高亮和点击歌词跳转仍使用演唱时间。见[共享行查找](../../../public/js/shared/lyric-line-index.js) |
 | 逐字进度 | `shared/lyric-clock.js` 按 `performance.now()` 计算本地位置；`LyricWordRenderer` 使用 `LyricFrameScheduler` 调度，`LyricWordAnimator` 优先 WAAPI 逐字揭露（调度与降级规则见 §8.2 及 [overlay 性能策略](overlays.md#7-数据消费一览)） |
 | **上报** | `publishBrowserState`：`POST /api/playback/lyric-state`（保留毫秒精度 + 180ms 节流 + latest-wins 队列）；每条状态兼容携带 `generation`（代次）/`sequence`，切歌/跳转/时间线变化切代次；`publishBrowserTimeline`：`POST /api/playback/lyric-timeline`（`trackKey` + 歌词引用去重，只发一次）——服务端缓存内置候选，仅实际输出来源为 `internal` 时转 WS 广播（见 [ws.md](../backend/ws.md) §3） |

@@ -132,6 +132,14 @@ test('hash-scoped lyric credits may omit the recording version but cannot name a
   assert.equal(calls[1].searchParams.get('id'), '17');
 });
 
+test('built-in filename titles can match lyric credits without the audio extension', async () => {
+  const { fetchImpl } = upstream(lyricSearch(candidate({ song: 'Meter Fixture' })), download());
+  const result = await createKugouLyricsAdapter({ fetchImpl }).getLyrics({
+    ...track, title: 'Meter Fixture.mp3',
+  });
+  assert.ok(result.lines.length, 'a filename extension must not reject lyrics for the same recording');
+});
+
 test('a temporary KRC failure falls back to native LRC anchors and allows a fresh word lookup', async () => {
   const { calls, fetchImpl } = upstream(lyricSearch(candidate()), new Response('', { status: 503 }), lrcDownload(),
     lyricSearch(candidate()), download());
