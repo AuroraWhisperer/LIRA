@@ -188,6 +188,7 @@ export function createProviderOperations(deps) {
         renderPlayback();
         await checkSelectedMusicProviderHealth({ silent: true });
       }
+      if (result?.cancelled) return;
       const sourceName = PlaybackUtils.getSourceName(platform);
       const loggedIn = authState?.loggedIn === true;
       utils.showStackedToast({

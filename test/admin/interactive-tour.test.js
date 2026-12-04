@@ -138,3 +138,47 @@ test('tour waits for the saved room and an actually connected live status', asyn
     assert.equal(liveStep.checkCompleted(), completed, message);
   }
 });
+
+test('saving the same room as a URL completes the guide without a settings state change', async t => {
+  const { readAdminHtml } = require('../helpers/admin-html');
+  const { normalizeRoomInput } = require('../../src/bilibili/room-input');
+  const page = await openTour(t);
+  let roomId = '123456';
+  let writes = 0;
+  await page.route('**/api/state', route => route.fulfill({ json: { ok: true, data: { settings: { roomId } } } }));
+  await page.route('**/api/settings', route => {
+    writes++;
+    roomId = normalizeRoomInput(route.request().postDataJSON().roomId);
+    return route.fulfill({ json: { ok: true, data: { settings: { roomId } } } });
+  });
+  await page.evaluate(async ({ html, roomStep }) => {
+    const controls = new DOMParser().parseFromString(html, 'text/html');
+    document.body.append(controls.getElementById('settingsForm'));
+    const [{ createSettingsForm }, { stateService }, { fillSettings }, { eventBus, Events }, { api, value }] = await Promise.all([
+      import('/js/admin/settings-form.js'), import('/js/admin/state.js'), import('/js/admin/state-renderer.js'),
+      import('/js/shared/event-bus.js'), import('/js/shared/utils.js'),
+    ]);
+    await createSettingsForm({
+      documentRef: { getElementById: id => document.getElementById(id) || controls.getElementById(id) },
+      value, api, getState: () => stateService, toast() {},
+      blindboxSettings: { init() {} }, initLicenseAccountDevice: async () => {},
+    }).init();
+    eventBus.on(Events.STATE_LOADED, ({ state, changedKeys }) => {
+      if (changedKeys.includes('settings')) fillSettings(state.settings);
+    });
+    await stateService.reloadState();
+    window.settingsChanges = 0;
+    window.addEventListener('app:settings-state', () => window.settingsChanges++);
+    window.tour.open();
+    for (let i = 0; i < roomStep; i++) window.tour.next();
+  }, { html: readAdminHtml(), roomStep: tour.TOUR_STEPS.findIndex(step => step.id === 'room-id') });
+  await page.locator('.lira-tour-status.completed').waitFor();
+  await page.locator('#roomId').fill('https://live.bilibili.com/123456');
+  await page.locator('.lira-tour-status.waiting').waitFor();
+  await page.locator('#settingsForm button[type="submit"]').click();
+  await page.locator('.lira-tour-status.completed').waitFor();
+  assert.equal(await page.locator('#roomId').inputValue(), '123456');
+  assert.equal(writes, 1);
+  assert.equal(roomId, '123456');
+  assert.equal(await page.evaluate(() => window.settingsChanges), 0);
+});

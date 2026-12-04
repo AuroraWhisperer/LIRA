@@ -82,4 +82,12 @@ test('room drafts survive unrelated snapshots and saves until the submitted edit
   fillSettings({ roomId: '444444' });
   assert.equal(room.value, '444444', 'a successful matching save restores snapshot hydration');
   assert.deepEqual([...listUnsavedChanges(documentRef)], []);
+
+  edit('https://live.bilibili.com/444444');
+  pending = Promise.withResolvers();
+  const sameRoom = submit();
+  pending.resolve({ data: { settings: { roomId: '444444' } } });
+  await sameRoom;
+  assert.equal(room.value, '444444', 'the save response normalizes a URL even when no state update follows');
+  assert.deepEqual([...listUnsavedChanges(documentRef)], []);
 });

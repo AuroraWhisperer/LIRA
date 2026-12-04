@@ -120,7 +120,9 @@ function createDesktopAuthController({ BrowserWindow, shell, getMainWindow, getD
     try {
       return await runAccountOperation(
         platform,
-        (signal) => musicLoginWindow.loginMusicAccount(getMainWindow(), platform, getDataDir(), { signal, writeLog }),
+        (signal) => musicLoginWindow.loginMusicAccount(getMainWindow(), platform, getDataDir(), {
+          signal, writeLog, clientAuth: platform === 'kugou',
+        }),
         true,
       );
     } finally {

@@ -3,46 +3,12 @@
 <aside class="ui-drawer gift-drawer" id="giftHistoryDrawer" role="dialog" aria-modal="true" aria-labelledby="giftHistoryTitle" aria-hidden="true" tabindex="-1" inert>
   <div class="ui-drawer-head gift-drawer-head">
     <div class="gift-drawer-head-left">
-      <button id="giftHistoryClose" class="secondary sm" type="button" title="返回礼物（Esc）">
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <path d="m15 18-6-6 6-6" />
-        </svg>
-        返回礼物
-      </button>
-      <span class="gift-history-head-divider" aria-hidden="true"></span>
       <div class="gift-drawer-title">
         <strong id="giftHistoryTitle" class="ui-section-title">全部礼物记录</strong>
         <span id="giftHistoryTotal" class="gift-history-total-pill" hidden></span>
         <span id="giftLedgerSyncStatus" class="gift-history-sync-pill" role="status" aria-live="polite" hidden></span>
       </div>
-    </div>
-    <div class="gift-drawer-head-actions">
-      <button id="giftHistoryRetryBtn" class="secondary sm" type="button" hidden>重新加载</button>
-      <button id="giftHistoryExport" type="button" class="primary sm" data-gift-pane="list" disabled>
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2.1"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-          <polyline points="7 10 12 15 17 10" />
-          <line x1="12" x2="12" y1="15" y2="3" />
-        </svg>
-        <span id="giftHistoryExportLabel">导出所选</span>
-      </button>
-      <span class="gift-history-head-divider" data-gift-pane="list" aria-hidden="true"></span>
+      <span class="gift-history-head-divider" aria-hidden="true"></span>
       <button
         id="giftHistoryClearDatabaseBtn"
         class="danger sm"
@@ -63,6 +29,39 @@
           <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
         </svg>
         <span id="giftHistoryClearDatabaseLabel">清空全部记录</span>
+      </button>
+    </div>
+    <div class="gift-drawer-head-actions">
+      <button id="giftHistoryRetryBtn" class="secondary sm" type="button" hidden>重新加载</button>
+      <button id="giftHistoryExport" type="button" class="primary sm" data-gift-pane="list" disabled>
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2.1"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <polyline points="7 10 12 15 17 10" />
+          <line x1="12" x2="12" y1="15" y2="3" />
+        </svg>
+        <span id="giftHistoryExportLabel">导出所选</span>
+      </button>
+      <span class="gift-history-head-divider" data-gift-pane="list" aria-hidden="true"></span>
+      <button id="giftHistoryClose" class="secondary sm" type="button" title="返回礼物（Esc）" aria-label="关闭礼物记录，返回礼物">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="m6 6 12 12M18 6 6 18" />
+        </svg>
       </button>
     </div>
   </div>

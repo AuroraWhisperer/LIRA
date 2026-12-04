@@ -277,7 +277,7 @@ export class PlaybackBar {
     const sourceStatus = document.getElementById('playbackSourceStatus');
     if (sourceStatus) {
       sourceStatus.hidden = !loggedIn;
-      const statusLabel = selectedSource === 'kugou' ? '网页已登录' : '已登录';
+      const statusLabel = selectedSource === 'kugou' && authState?.authKind !== 'client' ? '网页已登录' : '已登录';
       sourceStatus.textContent = loggedIn ? statusLabel : '';
       sourceStatus.title = loggedIn ? `${sourceName}已检测到登录` : '';
     }
@@ -287,11 +287,12 @@ export class PlaybackBar {
     const logoutBtn = document.getElementById('playbackLogoutBtn');
     if (loginBtn && logoutBtn) {
       // 始终更新登录按钮文本，确保切换音乐源时文本正确
-      loginBtn.textContent = '登录';
-      loginBtn.title = `登录 ${sourceName}`;
+      const needsLibraryAuth = selectedSource === 'kugou' && loggedIn && authState?.authKind !== 'client';
+      loginBtn.textContent = needsLibraryAuth ? '授权云歌单' : '登录';
+      loginBtn.title = needsLibraryAuth ? '用手机酷狗扫码授权云歌单' : `登录 ${sourceName}`;
       loginBtn.setAttribute('aria-label', loginBtn.title);
 
-      const canLogin = hasAccountLibrary && !loggedIn;
+      const canLogin = hasAccountLibrary && (!loggedIn || needsLibraryAuth);
       const canLogout = loggedIn;
       loginBtn.style.display = canLogin ? '' : 'none';
       loginBtn.disabled = !canLogin;

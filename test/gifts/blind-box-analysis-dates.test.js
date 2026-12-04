@@ -110,6 +110,13 @@ test('blind box cache rejects rolled-back values and observes other database con
 });
 
 test('blind box caches follow a replacement database and archive corrections', t => {
+  const timezone = process.env.TZ;
+  process.env.TZ = 'Asia/Shanghai';
+  t.after(() => {
+    if (timezone === undefined) delete process.env.TZ;
+    else process.env.TZ = timezone;
+  });
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-03T17:00:00Z') });
   const first = createFixture();
   const replacement = createFixture();
   t.after(() => { first.close(); replacement.close(); });
@@ -124,7 +131,7 @@ test('blind box caches follow a replacement database and archive corrections', t
   assert.equal(getBlindBoxStats(first.context).summary.totalProfit, 2);
   replacement.giftDb.prepare(`INSERT INTO gift_local_archives
     (source_id, day_start, group_key, dimensions_json, event_count, item_count, value_cents, cost_cents, last_opened_at, occurred_at)
-    VALUES (?, ?, 'archived', ?, 1, 1, 300, 100, ?, ?)`).run(nextSource.id, createdAt,
+    VALUES (?, ?, 'archived', ?, 1, 1, 300, 100, ?, ?)`).run(nextSource.id, '2026-12-04',
       JSON.stringify({ user_name: 'Archived user', blind_box_name: 'Archived box' }), createdAt, createdAt);
   assert.equal(getBlindBoxStats(first.context).summary.totalProfit, 4);
   replacement.giftDb.exec('UPDATE gift_local_archives SET value_cents = 400');

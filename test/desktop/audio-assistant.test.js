@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
+const path = require('node:path');
 const test = require('node:test');
 const { createAudioAssistant } = require('../../src/electron/audio-assistant');
 
@@ -25,6 +26,7 @@ test('audio helper is lazy, reused for concurrent requests, and drains on shutdo
     spawnProcess: (_exe, _args, options) => {
       launches++;
       assert.ok(options.env.LIRA_AUDIO_DATA_DIR.endsWith('audio-assistant'));
+      assert.equal(options.env.LIRA_AUDIO_DEVICE_DATA_DIR, 'isolated');
       queueMicrotask(() => child.stdout.write(JSON.stringify({ type: 'state', state: {
         ready: true, running: false, pendingRecovery: true, recoveryDeferred: true,
       } }) + '\n'));
@@ -46,6 +48,28 @@ test('audio helper is lazy, reused for concurrent requests, and drains on shutdo
   assert.equal(states[0].revision, 1);
   await assistant.dispose();
   assert.equal(assistant.getState().ready, false);
+});
+
+test('account audio settings stay private while recovery uses the same device root', async t => {
+  const deviceDataDir = path.resolve('tmp', 'synthetic-audio-device');
+  for (const account of ['a', 'b']) {
+    const dataDir = path.join(deviceDataDir, 'account-workspaces', account.repeat(64), 'data');
+    const child = worker();
+    child.stdin.on('data', bytes => {
+      child.stdout.write(JSON.stringify({ id: JSON.parse(bytes).id, ok: true }) + '\n');
+    });
+    const assistant = createAudioAssistant({ executable: 'worker.exe', dataDir, deviceDataDir, exists: () => true,
+      spawnProcess: (_exe, _args, options) => {
+        assert.equal(options.env.LIRA_AUDIO_DATA_DIR, path.join(dataDir, 'audio-assistant'));
+        assert.equal(options.env.LIRA_AUDIO_DEVICE_DATA_DIR, deviceDataDir);
+        queueMicrotask(() => child.stdout.write('{"type":"state","state":{"ready":true}}\n'));
+        return child;
+      },
+    });
+    t.after(() => assistant.dispose());
+    assert.equal((await assistant.invoke('recover')).ok, true);
+    await assistant.dispose();
+  }
 });
 
 test('audio helper exit rejects outstanding work and permits a clean later launch', async () => {

@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { createHmac } = require('node:crypto');
 const { EventEmitter } = require('node:events');
 const http = require('node:http');
 const path = require('node:path');
@@ -272,11 +273,14 @@ test('only a verified overlay credential accepts opaque origin and fixes its own
 test('overlay authentication rejects forged and previous-runtime credentials', (t) => {
   const { createOverlayToken } = require('../../src/server/access-policy');
   const valid = createOverlayToken(ADMIN_TOKEN, 'queue');
+  const legacyGameSignature = createHmac('sha256', ADMIN_TOKEN).update('lira-overlay:v1:games').digest('hex');
   for (const token of [
     '',
     `x${valid.slice(1)}`,
     valid.replace(':queue:', ':danmaku:'),
     createOverlayToken('expired-runtime', 'queue'),
+    `ov1:games:${legacyGameSignature}`,
+    `ov2:games:${legacyGameSignature}`,
   ]) {
     const { socket } = connect(t, {
       context: { sessionToken: ADMIN_TOKEN },
@@ -285,6 +289,29 @@ test('overlay authentication rejects forged and previous-runtime credentials', (
     });
     assert.match(String(socket.writes[0]), /401 Unauthorized/);
     assert.equal(socket.writes.some(Buffer.isBuffer), false);
+  }
+});
+
+test('refreshed game credentials reconnect within their scope without a shutdown signal', t => {
+  const { createOverlayToken } = require('../../src/server/access-policy');
+  const { hub, socket: first } = overlayConnection(t, 'games', { query: '&scope=queue&type=admin' });
+  const second = new FakeSocket();
+  t.after(() => second.destroy());
+  for (const socket of [first, second]) {
+    if (socket === second) {
+      first.destroy();
+      hub.handleUpgrade({ sessionToken: ADMIN_TOKEN, getState: () => fullState }, webSocketUpgradeRequest({
+        url: `/ws?token=${createOverlayToken(ADMIN_TOKEN, 'games')}&scope=queue&type=admin`,
+        headers: { origin: 'null' },
+      }), socket);
+    }
+    assert.match(String(socket.writes[0]), /101 Switching Protocols/);
+    hub.broadcast({ type: 'queue:request-result', secret: 'private' });
+    const received = messages(socket);
+    assert.equal(received.length, 1);
+    assert.equal(received[0].type, 'snapshot');
+    assert.equal(received[0].state.queue, undefined);
+    assert.equal(socket.ended, undefined);
   }
 });
 

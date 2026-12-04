@@ -1,8 +1,19 @@
 import { FLOATING_LYRIC_DEFAULTS, normalizeFloatingLyricAppearance } from '../lyrics/floating-lyric-appearance.js';
 import { ensureSavedFontOption, registerFontSelect } from '../shared/font-library.js';
 import { bindRangeNumber, disposeParameterRanges, formatRangeNumber, initParameterRanges, refreshParameterRange } from '../shared/parameter-range.js';
+import { dangerConfirm } from '../shared/confirmation-dialog.js';
 
 const APPEARANCE_KEY = 'admin.floatingLyrics.appearance:v1';
+const COLOR_PRESETS = {
+  warm: { sungColor: FLOATING_LYRIC_DEFAULTS.sungColor, unsungColor: FLOATING_LYRIC_DEFAULTS.unsungColor, strokeColor: FLOATING_LYRIC_DEFAULTS.strokeColor },
+  white: { sungColor: '#ffffff', unsungColor: '#b8c2cc', strokeColor: '#202832' },
+  ocean: { sungColor: '#04def4', unsungColor: '#00b8e6', strokeColor: '#18394b' },
+  flame: { sungColor: '#ff6b4a', unsungColor: '#ffd0bb', strokeColor: '#441e24' },
+  black: { sungColor: '#26303c', unsungColor: '#657180', strokeColor: '#ffffff' },
+  autumn: { sungColor: '#ffd24a', unsungColor: '#fff1be', strokeColor: '#42351d' },
+  purple: { sungColor: '#d99dff', unsungColor: '#f0dcff', strokeColor: '#3d2453' },
+  green: { sungColor: '#72e6ad', unsungColor: '#d8f7dc', strokeColor: '#193b2d' },
+};
 
 function readAppearance() {
   try {
@@ -24,6 +35,8 @@ export function createFloatingLyricEditor(root, state) {
   const storageError = root.querySelector('#floatingLyricStorageError');
   const alignment = root.querySelector('[data-floating-field="alignment"]');
   const font = root.querySelector('[data-floating-field="fontFamily"]');
+  const colorPreset = root.querySelector('#floatingLyricColorPreset');
+  const fields = [...root.querySelectorAll('[data-floating-field]')];
   const releaseFont = registerFontSelect(font);
   const releaseRanges = [];
   let appearance = readAppearance();
@@ -51,12 +64,35 @@ export function createFloatingLyricEditor(root, state) {
     alignment.value = single && appearance.alignment === 'stagger' ? 'center' : appearance.alignment;
   }
 
-  function edit(key, value, notifyWindow = true) {
-    if (value === appearance[key]) return;
-    const next = normalizeFloatingLyricAppearance({ ...appearance, [key]: value });
-    if (next[key] === appearance[key]) return;
+  function renderColorPreset() {
+    colorPreset.value = Object.entries(COLOR_PRESETS).find(([, colors]) =>
+      Object.entries(colors).every(([key, value]) => appearance[key] === value))?.[0] || 'custom';
+  }
+
+  function renderField(input) {
+    const key = input.dataset.floatingField;
+    if (input.type === 'radio') input.checked = input.value === appearance[key];
+    else if (input.type === 'checkbox') input.checked = appearance[key];
+    else input.value = appearance[key];
+    if (input.type === 'range') {
+      input.closest('.range-row').querySelector('input[type="number"]').value = formatRangeNumber(input.value, key === 'opacity' ? 100 : 1);
+      refreshParameterRange(input);
+    }
+  }
+
+  function renderAppearance() {
+    ensureSavedFontOption(font, appearance.fontFamily);
+    for (const input of fields) renderField(input);
+    renderLayoutControls();
+    renderColorPreset();
+  }
+
+  function edit(values, notifyWindow = true) {
+    const next = normalizeFloatingLyricAppearance({ ...appearance, ...values });
+    if (Object.keys(values).every(key => next[key] === appearance[key])) return;
     appearance = next;
-    if (key === 'orientation' || key === 'layout') renderLayoutControls();
+    if ('orientation' in values || 'layout' in values) renderLayoutControls();
+    renderColorPreset();
     try {
       localStorage.setItem(APPEARANCE_KEY, JSON.stringify(appearance));
       storageError.hidden = true;
@@ -66,21 +102,17 @@ export function createFloatingLyricEditor(root, state) {
     if (notifyWindow) publish('appearance', appearance);
   }
 
-  ensureSavedFontOption(font, appearance.fontFamily);
-  for (const input of root.querySelectorAll('[data-floating-field]')) {
+  renderAppearance();
+  for (const input of fields) {
     const key = input.dataset.floatingField;
-    if (input.type === 'radio') input.checked = input.value === appearance[key];
-    else if (input.type === 'checkbox') input.checked = appearance[key];
-    else input.value = appearance[key];
 
     if (input.type === 'range') {
       const number = input.closest('.range-row').querySelector('input[type="number"]');
       const scale = key === 'opacity' ? 100 : 1;
-      number.value = formatRangeNumber(input.value, scale);
       releaseRanges.push(bindRangeNumber(input, number, scale));
       const syncNumber = () => {
         refreshParameterRange(input);
-        edit(key, input.valueAsNumber);
+        edit({ [key]: input.valueAsNumber });
       };
       number.addEventListener('input', syncNumber, { signal });
       number.addEventListener('change', syncNumber, { signal });
@@ -89,13 +121,26 @@ export function createFloatingLyricEditor(root, state) {
     const sync = () => {
       if (input.type === 'radio' && !input.checked) return;
       const value = input.type === 'range' ? input.valueAsNumber : input.type === 'checkbox' ? input.checked : input.value;
-      edit(key, value);
+      edit({ [key]: value });
     };
     input.addEventListener('input', sync, { signal });
     input.addEventListener('change', sync, { signal });
   }
-  renderLayoutControls();
   initParameterRanges(root);
+  colorPreset.addEventListener('change', () => {
+    const colors = COLOR_PRESETS[colorPreset.value];
+    if (!colors) return;
+    edit(colors);
+    renderAppearance();
+  }, { signal });
+  root.querySelector('#floatingLyricResetBtn').addEventListener('click', async () => {
+    const confirmed = await dangerConfirm({ title: '恢复桌面歌词默认设置？',
+      message: '将恢复桌面歌词的排版、配色和显示参数。基础及高级歌词、音乐跟随和窗口锁定状态会保留。',
+      confirmLabel: '恢复桌面默认' });
+    if (!confirmed || signal.aborted) return;
+    edit(FLOATING_LYRIC_DEFAULTS);
+    renderAppearance();
+  }, { signal });
 
   function renderStatus() {
     windowButton.disabled = !bridge || Boolean(pending);
@@ -156,11 +201,8 @@ export function createFloatingLyricEditor(root, state) {
 
   const unsubscribe = bridge?.onStatus(receiveStatus);
   const unsubscribeScale = bridge?.onScaleChanged?.(percent => {
-    edit('scalePercent', percent, false);
-    const range = root.querySelector('[data-floating-field="scalePercent"]');
-    range.value = appearance.scalePercent;
-    range.closest('.range-row').querySelector('input[type="number"]').value = range.value;
-    refreshParameterRange(range);
+    edit({ scalePercent: percent }, false);
+    renderField(root.querySelector('[data-floating-field="scalePercent"]'));
   });
   if (bridge) {
     for (const kind of ['state', 'timeline']) {

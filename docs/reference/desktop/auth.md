@@ -25,7 +25,7 @@
 | --- | --- | --- |
 | QQ 音乐 | `https://y.qq.com/` | [music-auth-manager.js:13](../../../src/electron/music-auth-manager.js#L13) |
 | 网易云音乐 | `https://music.163.com/` | [music-auth-manager.js:22](../../../src/electron/music-auth-manager.js#L22) |
-| 酷狗音乐 | `https://login-user.kugou.com/login/`，扫码与手机号登录共用官网入口及固定成功回调 | [kugou-music-auth.js](../../../src/electron/kugou-music-auth.js) |
+| 酷狗音乐 | 本地客户端扫码窗；主进程向 `https://login-user.kugou.com/v2/qrcode` 生成二维码，再轮询 `/v2/get_userinfo_qrcode` | [kugou-client-login.js](../../../src/electron/kugou-client-login.js) |
 | Bilibili | `https://live.bilibili.com/` | [bilibili-auth.js:13](../../../src/electron/bilibili-auth.js#L13) |
 
 > 历史文档曾把 Bilibili 登录 URL 误写为 passport 子域下的 `/login` 页面，已纠正。`passport` 子域仍在**允许导航域名**清单内（§3），登录窗口内的实际跳转不受影响。
@@ -40,7 +40,7 @@
 | --- | --- | --- | --- |
 | QQ 音乐 | `.qq.com`、`.y.qq.com`、`y.qq.com` | `uin`、`qqmusic_uin`、`qqmusic_key`、`qm_keyst`、`p_skey`、`skey`、`wxuin`、`p_uin`、`pt2gguin`、`superuin` | `qqmusic_key`、`qm_keyst`（任一非空） |
 | 网易云 | `.163.com`、`.music.163.com`、`music.163.com` | `MUSIC_U`、`__csrf` | `MUSIC_U`（非空） |
-| 酷狗 | 当前工作区分区中适用于 `https://www.kugou.com/` 的 Cookie | `KuGoo`；`kg_mid`、`kg_dfid` 仅作请求上下文 | 同一 `KuGoo` 中各有一个有效的账号 ID 和令牌 |
+| 酷狗 | 当前工作区音乐分区的本地客户端会话；兼容适用于 `https://www.kugou.com/` 的旧 Cookie | 本地域的 `lira_kugou_client_session`，或旧网页的 `KuGoo` / `kg_mid` / `kg_dfid` | 同一有效客户端会话中的账号 ID、令牌和设备上下文；旧网页会话仍按同一 `KuGoo` 校验 |
 | Bilibili | `.bilibili.com`、`bilibili.com`、`.live.bilibili.com`、`live.bilibili.com` | `DedeUserID`、`SESSDATA`、`bili_jct` | 三者缺一不可（§4） |
 
 音乐与 B 站的 Cookie 域名匹配共用 [cookie-details.js](../../../src/electron/cookie-details.js) 的 `matchesCookieDomains`：`domain === allowed`、`domain === hostAllowed`（剥离前导点）或 `domain.endsWith('.' + hostAllowed)`，支持子域名通配。B 站关键 Cookie 名单由 [bilibili-auth-cookies.js](../../../src/shared/bilibili-auth-cookies.js) 统一提供，直播、动态抽奖和大航海到期账号各自保留会话与登录判定。
@@ -51,7 +51,7 @@
 | --- | --- |
 | QQ 音乐 | `y.qq.com`、`i.y.qq.com`、`graph.qq.com`、`ssl.ptlogin2.qq.com`、`xui.ptlogin2.qq.com`、`ui.ptlogin2.qq.com`、`ptlogin2.qq.com`、`qq.com` |
 | 网易云 | `music.163.com`、`interface.music.163.com`、`interface3.music.163.com`、`passport.163.com`、`reg.163.com`、`163.com` |
-| 酷狗 | `login-user.kugou.com` 的登录入口与 `staticssl.kugou.com` 的固定成功回调，手机号验证子框架的限制见 [windows.md](windows.md) §1 |
+| 酷狗 | 客户端扫码窗只显示本地页面，禁止导航与弹窗；旧网页窗口的固定入口、成功回调和手机号验证限制仍由 [windows.md](windows.md) §1 约束 |
 | Bilibili | `bilibili.com`、`www.bilibili.com`、`live.bilibili.com`，以及 `passport`、`api.bilibili.com`、`api.live.bilibili.com`、`space.bilibili.com`、`message.bilibili.com`、`member.bilibili.com`、`account.bilibili.com` 子域（完整清单见 [bilibili-auth.js:14-19](../../../src/electron/bilibili-auth.js#L14-L19)） |
 
 匹配方式为 `host === allowed || host.endsWith('.' + allowed)`，仅接受 `https:`；音乐与 B 站登录窗口共用 [external-url-policy.js](../../../src/electron/external-url-policy.js) 的 `isAllowedLoginNavigation` 域名及协议校验。
@@ -86,13 +86,13 @@
 
 完整认证状态在 `safeStorage` 可用时检查快照文件。相同路径、加密服务实例和文件标识（`ino`、大小、修改与状态变更时间）可复用上次成功解密的 `savedAt`。原子写入后清除该缓存。文件存在但解密或解析失败时返回 `encryptedSnapshotExists: true`、`lastSavedAt: ''`，下次读取重试。登录判断始终读取当前分区，B 站资料查询使用同一次域名过滤得到的身份和请求头。
 
-酷狗在当前工作区使用 `kugou.cookies.enc.pending` 记录尚未完成的操作。文件只包含 `replace` 或 `logout`。操作期间，认证状态返回 `encryptedSnapshotExists: false` 和空的 `lastSavedAt`。关闭访客扫码窗时，只有读到有效账号才提交新的登录快照。[酷狗快照管理](../../../src/electron/kugou-music-auth.js)
+酷狗在当前工作区使用 `kugou.cookies.enc.pending` 记录尚未完成的操作。文件包含旧网页的 `replace`、客户端提交的 `client-replace` 或 `logout`。操作期间，认证状态返回 `encryptedSnapshotExists: false` 和空的 `lastSavedAt`。客户端扫码确认后，主进程先校验账号、令牌和设备上下文，再替换旧网页登录。客户端会话存入当前音乐分区的保留域 `https://lira-music-session.invalid/`，Cookie 使用 `HttpOnly`、`Secure`、`SameSite=Strict`，与快照回执一样不会加载页面或发送到酷狗。令牌只由主进程组装成 Provider 请求所需字段，快照继续由 safeStorage 加密。客户端会话存在但无效时不能退回旧网页账号。保存期间取消会清理半写入的会话；扫码确认前取消不修改原账号。启动遇到 `client-replace` 时只清理未提交会话，不能根据仍存在的 Cookie 自动完成授权。公开认证状态仅增加 `authKind: client | web`，不返回账号 ID、令牌或设备标识。[酷狗快照管理](../../../src/electron/kugou-music-auth.js)
 
 ### 5.2 恢复
 
-打开酷狗扫码窗前，桌面先为已有快照写入 `replace`，写入失败会阻止开窗。只有本次开窗新建了标记、开窗前和窗口全程都没有可发给官网首页的 `KuGoo` 主记录、正常关闭时分区仍为空账号，并且前后两次核对的是同一份快照摘要和本地回执，才撤销本次标记，保留原备份的恢复资格。中途出现过主记录（即使随后消失）、已有中断标记、回执丢失、读取失败、窗口异常销毁或账号操作取消时，保留原有恢复屏障。
+旧版酷狗网页扫码窗在打开前先为已有快照写入 `replace`，写入失败会阻止开窗。只有本次开窗新建了标记、开窗前和窗口全程都没有可发给官网首页的 `KuGoo` 主记录、正常关闭时分区仍为空账号，并且前后两次核对的是同一份快照摘要和本地回执，才撤销本次标记，保留原备份的恢复资格。中途出现过主记录（即使随后消失）、已有中断标记、回执丢失、读取失败、窗口异常销毁或账号操作取消时，保留原有恢复屏障。客户端扫码窗在确认授权之前不启动账号替换。
 
-酷狗恢复加密快照时同时核对当前音乐分区的本地回执。主进程在专用的本地 Cookie 来源保存快照文件的 SHA-256 摘要，随账号替换和退出一起撤销。只有缺少 `KuGoo` 主记录、实时分区可读、无待处理操作且回执与文件匹配时才恢复。完整清空分区或回执不相符时，由用户重新扫码。实时主记录有效时，以当前账号和令牌更新已有备份。主记录无效（包括 `t=0`）时删除旧备份。改写前先原子写入 `replace`，完成后移除标记。改写中断后重启，有实时主记录就重新处理，主记录已消失就丢弃未确认的备份。读取分区失败时跳过本次恢复。[酷狗会话恢复](../../../src/electron/kugou-music-auth.js)
+酷狗恢复加密快照时同时核对当前音乐分区的本地回执。主进程在专用的本地 Cookie 来源保存快照文件的 SHA-256 摘要，随账号替换和退出一起撤销。只有缺少客户端会话及 `KuGoo` 主记录、实时分区可读、无待处理操作且回执与文件匹配时才恢复。完整清空分区或回执不相符时，由用户重新扫码。实时主记录有效时，以当前账号和令牌更新已有备份。主记录无效（包括 `t=0`）时删除旧备份。改写前先原子写入 `replace`，完成后移除标记。改写中断后重启，有实时主记录就重新处理，主记录已消失就丢弃未确认的备份。读取分区失败时跳过本次恢复。[酷狗会话恢复](../../../src/electron/kugou-music-auth.js)
 
 `replace` 已落盘时，回执的临时 I/O 故障会留下标记。当前可读的账号仍可播放，后续保存或启动恢复时重试备份。若写标记、删除旧快照和截断旧快照均失败，仍尝试撤销分区回执，并锁定此次会话的凭据读取，直到可以安全处理旧备份。
 
@@ -263,7 +263,7 @@ IPC 与返回字段在 [preload.md](preload.md) §2.3 登记。百宝箱已接�
 
 如果甲暂时离线而先登录乙，登记表会保留甲的原身份和密钥位置，选择器显示甲为需要密码的账号。再次选甲时，主进程先通过服务端验证密码，再完成上述原钥验证。乙仍在线或已经退出均可走这条路径。乙使用自己的端口，验回的甲保留原浏览器源端口 3000。完成升级后，甲再次主动登录使用登记表中已验回的设备凭据。主动退出会阻止启动、唤醒和「重试」自动登录。网络中断时的自动重连受退避、次数及服务端 `Retry-After` 约束。[授权管理器](../../../src/electron/license/license-manager.js) · [账号端口分配](../../../src/electron/account-workspace-ports.js)
 
-在切换账号页手动登录当前账号时，主进程在工作区就绪后返回管理页。切到其他账号仍通过对应工作区就绪流程。
+在切换账号页手动输入当前账号时，主进程核对现有授权仍有效、规范化用户名和已提交的工作区归属一致，直接返回当前工作区；直接 IPC 登录调用也执行此规则，不受选择器开关状态影响。这条路径不验证或保存新填的密码、不签发替代会话，因此取消或迟到回包不会使原会话失效；明确取消保存密码时，仍清除该账号的本机密码记录。授权失效、退出后登录、注册和显式设备恢复仍走原验证流程；切到其他账号仍通过对应工作区就绪流程。
 
 原电脑退出或切换后，密码登录调用 `/api/device/login/start`。有已保存的软件设备钥时附原 `deviceId` 和公钥摘要，核对挑战中的三个归属 ID，再签名提交 `/api/device/login/verify`。服务器验回原钥和登记指纹后核发原设备的新会话。指纹不匹配或原钥丢失则提示领码。旧服务明确拒绝新字段时，用原请求格式验密。硬件绑定沿用原硬件挑战，快捷凭据仅由硬件验证签发。硬件登记使用 `key-enrollment/start` 的证明挑战，`activate` 复核证明及管理员码。新电脑和重装均填同一个验证码框，管理台为该账号发码，由服务端匹配设备。旧接口的 `recover_device` 仍按原码授权。软件候选密钥按服务器与提交账号隔离暂存。每次候选认证分别核对返回会话的三个 ID、到期时间和提交代次。[设备登录流程](../../../src/electron/license/desktop-account-login.js)
 

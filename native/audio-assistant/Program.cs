@@ -5,6 +5,7 @@ internal static class Program
 {
   public static string DataDirectory => Environment.GetEnvironmentVariable("LIRA_AUDIO_DATA_DIR")
     ?? throw new InvalidOperationException("缺少电音助手数据目录。");
+  public static string? DeviceDataDirectory => Environment.GetEnvironmentVariable("LIRA_AUDIO_DEVICE_DATA_DIR");
 
   [STAThread]
   static void Main(string[] args)

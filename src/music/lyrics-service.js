@@ -26,10 +26,12 @@ function isConnectionFailure(error) {
   return error instanceof TypeError && error.message === 'fetch failed';
 }
 
-async function readLegacyLyrics(directory, { source, sourceTrackId }) {
-  const versions = source === 'qq' ? ['lyrics-v7', 'lyrics-v6', 'lyrics-v5'] : ['lyrics-v7', 'lyrics-v6'];
+async function readLegacyLyrics(directory, identity) {
+  const versions = ['lyrics-v7'];
+  if (identity.source !== 'kugou') versions.push('lyrics-v6');
+  if (identity.source === 'qq') versions.push('lyrics-v5');
   for (const version of versions) {
-    const legacy = await readLyricJsonCache(directory, musicCacheKey(version, { source, sourceTrackId }));
+    const legacy = await readLyricJsonCache(directory, musicCacheKey(version, identity));
     if (Array.isArray(legacy?.lines) && legacy.lines.length &&
         legacy.lines.every(line => Number.isFinite(line?.startMs) && typeof line.text === 'string')) {
       if (version === 'lyrics-v7') return { result: { ...legacy, cached: true, retryable: true } };
@@ -76,9 +78,8 @@ async function getMusicTrackLyrics(registry, body, lyricCacheDir = '', inFlight 
 async function readTrackLyrics(registry, normalizedTrack, lyricCacheDir, inFlight) {
   const { source, sourceTrackId } = normalizedTrack;
   // KuGou's public lyric candidates are validated against the recording credits and duration.
-  const cacheKey = musicCacheKey(source === 'kugou' ? 'lyrics-v7' : 'lyrics-v8', {
-    source, sourceTrackId, ...(source === 'kugou' && { recording: recordingHints(normalizedTrack) }),
-  });
+  const identity = { source, sourceTrackId, ...(source === 'kugou' && { recording: recordingHints(normalizedTrack) }) };
+  const cacheKey = musicCacheKey('lyrics-v8', identity);
   const cached = await readLyricJsonCache(lyricCacheDir, cacheKey);
   if (cached) return { result: { ...cached, cached: true } };
   const getRevision = () => source === 'kugou' ? undefined : registry.getAuthorizationRevision?.(source);
@@ -97,14 +98,14 @@ async function readTrackLyrics(registry, normalizedTrack, lyricCacheDir, inFligh
         ? await provider.getLyrics(normalizedTrack, { deferFinalTiming: true })
         : await provider.getLyrics(normalizedTrack);
     } catch (error) {
-      if (source !== 'kugou' && isConnectionFailure(error)) {
-        const fallback = await readLegacyLyrics(lyricCacheDir, normalizedTrack);
+      if (isConnectionFailure(error)) {
+        const fallback = await readLegacyLyrics(lyricCacheDir, identity);
         if (fallback && revision === await getRevision()) return fallback;
       }
       throw error;
     }
-    // 空歌词结果允许登录后重试。
-    if (Array.isArray(result?.lines) && result.lines.length) {
+    // Empty lyrics and line-only fallbacks can be upgraded on the next lookup.
+    if (Array.isArray(result?.lines) && result.lines.length && !result.retryable) {
       await writeLyricJsonCache(lyricCacheDir, cacheKey, result,
         async () => revision === await getRevision());
     }

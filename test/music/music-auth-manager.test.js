@@ -250,6 +250,81 @@ function accountWrites(partition) {
   return partition.set.filter(cookie => cookie.name === 'KuGoo');
 }
 
+test('Kugou client authorization replaces the web account, stays private and restores through the same receipt', async t => {
+  const { authManager, dataDir, partition, setAccount, restart, file } = kugouSnapshotFixture(t);
+  setAccount(41, 'synthetic-web');
+  await authManager.persistMusicCookieSnapshot('kugou', dataDir);
+  await authManager.saveKugouClientSession(dataDir, { userid: '42', token: 'synthetic-client', mid: '123456', dfid: '-' });
+  let request = await authManager.getMusicRequestSession('kugou');
+  assert.equal(request.state.authKind, 'client');
+  assert.equal(request.state.loggedIn, true);
+  assert.equal(request.cookieHeader, 'userid=42; token=synthetic-client; kg_mid=123456; kg_dfid=-');
+  assert.doesNotMatch(JSON.stringify(await authManager.getMusicAuthState('kugou', dataDir)), /synthetic-client|123456|userid/);
+  assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /synthetic-client|synthetic-web/);
+  assert.equal((await partition.cookies.get({ url: KUGOU_SITE })).length, 0);
+  const [client] = await partition.cookies.get({ url: RECEIPT_URL, name: 'lira_kugou_client_session' });
+  assert.ok(client.secure && client.httpOnly);
+  await partition.cookies.remove(RECEIPT_URL, client.name);
+  await partition.cookies.flushStore();
+  const set = partition.cookies.set;
+  t.mock.method(partition.cookies, 'set', details => set(details.name === client.name && details.domain
+    ? { ...details, domain: `.${details.domain.replace(/^\./, '')}` } : details));
+  const next = restart();
+  await next.restoreMusicCookieSnapshot('kugou', dataDir);
+  request = await next.getMusicRequestSession('kugou');
+  assert.ok(request.state.loggedIn && request.state.authKind === 'client');
+  assert.match(request.cookieHeader, /token=synthetic-client;/);
+  await next.logoutMusicAccount('kugou', dataDir);
+  await assertKugouStaysSignedOut(restart(), dataDir, partition);
+});
+
+test('cancelled or invalid Kugou client authorization preserves the current account', async t => {
+  const { authManager, dataDir, setAccount } = kugouSnapshotFixture(t);
+  setAccount(41, 'synthetic-web');
+  const credentials = { userid: '42', token: 'synthetic-client', mid: '123456', dfid: '-' };
+  await assert.rejects(authManager.saveKugouClientSession(dataDir, credentials, AbortSignal.abort()));
+  await assert.rejects(authManager.saveKugouClientSession(dataDir, { ...credentials, token: 'invalid;token' }));
+  assert.match(await authManager.getMusicCookieHeader('kugou'), /token=synthetic-web$/);
+});
+
+test('interrupted Kugou client authorization cannot restore partially written credentials', async t => {
+  const { authManager, dataDir, partition, restart } = kugouSnapshotFixture(t);
+  const abort = new AbortController();
+  const set = partition.cookies.set;
+  t.mock.method(partition.cookies, 'set', async details => {
+    await set(details);
+    if (details.name === 'lira_kugou_client_session') abort.abort();
+  });
+  await assert.rejects(authManager.saveKugouClientSession(dataDir,
+    { userid: '42', token: 'synthetic-client', mid: '123456', dfid: '-' }, abort.signal));
+  await assertKugouStaysSignedOut(restart(), dataDir, partition);
+});
+
+test('a failed cancellation cleanup cannot promote an unfinished client login after restart', async t => {
+  const { authManager, dataDir, partition, restart, file } = kugouSnapshotFixture(t);
+  const abort = new AbortController();
+  const set = partition.cookies.set;
+  t.mock.method(partition.cookies, 'set', async details => {
+    await set(details);
+    if (details.name === 'lira_kugou_client_session') abort.abort();
+  });
+  const write = fs.writeFileSync;
+  const denied = t.mock.method(fs, 'writeFileSync', (target, value, ...args) => {
+    if (String(target).startsWith(`${file}.pending.`) && value === 'logout') {
+      throw Object.assign(new Error('synthetic disk failure'), { code: 'ENOSPC' });
+    }
+    return write(target, value, ...args);
+  });
+  await assert.rejects(authManager.saveKugouClientSession(dataDir,
+    { userid: '42', token: 'synthetic-uncommitted', mid: '123456', dfid: '-' }, abort.signal));
+  assert.equal(fs.readFileSync(`${file}.pending`, 'utf8'), 'client-replace');
+  const next = restart();
+  await next.restoreMusicCookieSnapshot('kugou', dataDir);
+  assert.equal((await next.getMusicSessionState('kugou')).loggedIn, false);
+  denied.mock.restore();
+  await assertKugouStaysSignedOut(restart(), dataDir, partition);
+});
+
 async function assertKugouStaysSignedOut(manager, dataDir, partition) {
   await manager.restoreMusicCookieSnapshot('kugou', dataDir);
   const { state, cookieHeader } = await manager.getMusicRequestSession('kugou');

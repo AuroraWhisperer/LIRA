@@ -36,7 +36,9 @@ function createKugouHome({ getSession, fetchImpl = fetch }) {
     });
     if (!Array.isArray(data?.song_list)) throw invalidResponse();
     const size = feedLimit(limit, 100);
-    const start = (page - 1) * size;
+    // KuGou returns the whole daily list on each request.
+    const pageCount = Math.max(1, Math.ceil(data.song_list.length / size));
+    const start = ((page - 1) % pageCount) * size;
     return data.song_list.slice(start, start + size).map(homeTrack).filter(Boolean);
   }
 

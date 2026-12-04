@@ -11,6 +11,7 @@ const { persistCookieSnapshot, restoreCookieSnapshot, getCookieSnapshotMetadata 
 const {
   KUGOU_LOGIN_CONFIG, getKugouCookies, kugouCookieHeader, persistKugouSnapshot,
   restoreKugouSnapshot, getKugouSnapshotMetadata, logoutKugouAccount, prepareKugouLogin,
+  acceptKugouClientSession, kugouSessionKind,
 } = require('./kugou-music-auth');
 
 const MUSIC_LOGIN_CONFIG = {
@@ -84,6 +85,11 @@ function prepareKugouLoginWindow(dataDir, signal) {
   return prepareKugouLogin(getMusicCookieSnapshotPath(dataDir, 'kugou'), session.fromPartition(KUGOU_LOGIN_CONFIG.partition), signal);
 }
 
+function saveKugouClientSession(dataDir, credentials, signal) {
+  return acceptKugouClientSession(getMusicCookieSnapshotPath(dataDir, 'kugou'),
+    session.fromPartition(KUGOU_LOGIN_CONFIG.partition), safeStorage, credentials, signal);
+}
+
 async function getAllowedMusicCookies(platform) {
   platform = normalizeMusicPlatform(platform);
   const loginSession = session.fromPartition(MUSIC_LOGIN_CONFIG[platform].partition);
@@ -122,7 +128,8 @@ function musicSessionState(platform, cookies, cookieHeader) {
       cookies.some((cookie) => cookie.name === name && typeof cookie.value === 'string' && cookie.value.length > 0),
     );
 
-  return { platform, name: config.name, loggedIn, cookieCount: cookies.length, keyCookieNames: presentKeyCookies };
+  return { platform, name: config.name, loggedIn, cookieCount: cookies.length, keyCookieNames: presentKeyCookies,
+    ...(platform === 'kugou' && { authKind: kugouSessionKind(cookies) }) };
 }
 
 async function getMusicSessionState(platform) {
@@ -213,4 +220,5 @@ module.exports = {
   logoutMusicAccount,
   clearMusicBrowserCache,
   prepareKugouLoginWindow,
+  saveKugouClientSession,
 };

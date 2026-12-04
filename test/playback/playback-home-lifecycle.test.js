@@ -805,30 +805,67 @@ test('KuGou personalized rereads page two after a detail and continues to page t
   assert.deepEqual(reads, [[1, 12], [2, 12], ['detail', '13'], [2, 12], [3, 12]]);
 });
 
-test('KuGou personalized refresh wraps a populated last page to the first page in the drawer and catalogue', async () => {
-  const pages = [];
-  const registry = { get: () => ({
-    getPersonalizedPlaylists({ page }) {
-      pages.push(page);
-      return [{ id: `page-${page}` }];
+for (const [action, method] of [['personalized', 'getPersonalizedPlaylists'], ['daily', 'getDailyTracks']]) {
+  test(`KuGou ${action} refresh wraps a populated last page to the first page in the drawer and catalogue`, async () => {
+    const pages = [];
+    const registry = { get: () => ({
+      [method]({ page }) {
+        pages.push(page);
+        return [{ id: `page-${page}` }];
+      },
+    }) };
+    const service = createMusicCatalogService();
+    const root = path.join(ROOT_DIR, 'public/js/playback');
+    const [{ HomeService }, { ContentLoader }] = await loadModuleExports(
+      ['services/home-service.js', 'content/loader.js'].map(file => path.join(root, file)),
+      { async fetch(_url, options) {
+        return Response.json({ ok: true, data: await service.getMusicHomeContent(registry, JSON.parse(options.body)) });
+      } },
+    );
+    const state = { selectedSource: 'kugou' };
+    const home = new HomeService({ state, contentLoader: new ContentLoader({ state }) });
+    await home.loadContent(action, 49);
+    assert.equal((await home.refreshContent()).page, 50);
+    const first = await home.refreshContent();
+    assert.equal(first.page, 1);
+    assert.equal(first.items[0].id, 'page-1');
+    assert.deepEqual(pages, [49, 50, 1]);
+  });
+}
+
+test('a KuGou daily refresh preserves visible tracks through failure and exhaustion until a retry succeeds', async () => {
+  let reply = { tracks: [{ id: 'daily-current', source: 'kugou', title: 'Current daily track' }] };
+  const app = await createPlaybackApp({ selectedSource: 'kugou', mode: 'sequence', volume: 0.75 }, {
+    homeAction: 'daily', authState: { platform: 'kugou', loggedIn: true },
+    loadHome(request) {
+      assert.equal(request.platform, 'kugou');
+      if (reply instanceof Error) throw reply;
+      return reply;
     },
-  }) };
-  const service = createMusicCatalogService();
-  const root = path.join(ROOT_DIR, 'public/js/playback');
-  const [{ HomeService }, { ContentLoader }] = await loadModuleExports(
-    ['services/home-service.js', 'content/loader.js'].map(file => path.join(root, file)),
-    { async fetch(_url, options) {
-      return Response.json({ ok: true, data: await service.getMusicHomeContent(registry, JSON.parse(options.body)) });
-    } },
-  );
-  const state = { selectedSource: 'kugou' };
-  const home = new HomeService({ state, contentLoader: new ContentLoader({ state }) });
-  await home.loadContent('personalized', 49);
-  assert.equal((await home.refreshContent()).page, 50);
-  const first = await home.refreshContent();
-  assert.equal(first.page, 1);
-  assert.equal(first.items[0].id, 'page-1');
-  assert.deepEqual(pages, [49, 50, 1]);
+  });
+  await app.init();
+  await flushAsyncWork();
+  await app.emitHomeAction();
+  await flushAsyncWork();
+  const body = app.element('playbackDrawerBody');
+  assert.match(body.innerHTML, /Current daily track/);
+
+  for (const failure of [new Error('Daily feed unavailable'), { tracks: [] }]) {
+    reply = failure;
+    const notices = app.element('toast').prepended.length;
+    await app.emit('playbackDrawerRefresh', 'click');
+    await flushAsyncWork();
+    assert.match(body.innerHTML, /Current daily track/);
+    assert.equal(app.element('playbackDrawerRefresh').hidden, false);
+    assert.equal(app.element('playbackDrawerActions').hidden, false);
+    assert.ok(app.element('toast').prepended.length > notices);
+  }
+
+  reply = { tracks: [{ id: 'daily-next', source: 'kugou', title: 'Next daily track' }] };
+  await app.emit('playbackDrawerRefresh', 'click');
+  await flushAsyncWork();
+  assert.match(body.innerHTML, /Next daily track/);
+  assert.doesNotMatch(body.innerHTML, /Current daily track/);
 });
 
 test('a saved KuGou daily page rereads its track window and a late restore cannot replace recent history', async () => {

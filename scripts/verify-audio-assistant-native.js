@@ -6,6 +6,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { createAudioAssistant } = require('../src/electron/audio-assistant');
 const { checkNativePlayback } = require('../test/desktop/playback-output-native-checks');
+const { checkNativeBuild } = require('../test/desktop/audio-assistant-build-check.cjs');
 
 const root = path.resolve(__dirname, '..');
 const output = path.join(root, 'tmp/audio-assistant-native-checks');
@@ -78,5 +79,6 @@ async function checkBridge() {
 }
 
 if (!checkArgs.length) {
+  checkNativeBuild(root);
   checkBridge().then(() => checkNativePlayback(root)).catch((error) => { console.error(error); process.exitCode = 1; });
 }

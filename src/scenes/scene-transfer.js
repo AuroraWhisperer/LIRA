@@ -24,8 +24,19 @@ function createSceneTransfer({ withOwner, store, browserSources, issueCapability
             // Native gift motion parameters belong to live settings. Its scene config stores only the style.
             const shared = getSharedAppearances?.(items.filter(item =>
               item.type !== 'gift-frame' || item.appearance.config.resourceStyle)) || {};
-            const expanded = { ...source, items: items.map(item => ({ ...item, appearance: { mode: 'independent',
-              config: normalizeConfig(item.type, { ...item.appearance.config, ...shared[item.id] }) } })) };
+            const expanded = { ...source, items: items.map((item, index) => {
+              const appearance = { ...shared[item.id] };
+              // Power mode belongs to the receiving client, not these layers' persisted appearance.
+              if (item.type === 'songlist' || item.type === 'blindbox') delete appearance.overlayLowPowerMode;
+              let config;
+              try { config = normalizeConfig(item.type, { ...item.appearance.config, ...appearance }); }
+              catch (error) {
+                if (error?.code !== 'INVALID_SCENE_CONFIG') throw error;
+                // Legal shared settings can exceed the persisted appearance contract. Validate the original below.
+                return source.items[index];
+              }
+              return { ...item, appearance: { mode: 'independent', config } };
+            }) };
             // A restored layout occupies one bounded SQLite row, including its sealed browser URLs.
             // Shared references resolve through the receiving client and imported style library.
             const stored = kind === 'saved' ? record.document : record.publishedDocument;

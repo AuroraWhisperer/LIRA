@@ -146,6 +146,14 @@ function createDesktopAccountRegistry({ deviceDataDir, safeStorage, baseUrl, rec
     write(data);
   }
 
+  function clearSavedPassword(name) {
+    const data = read();
+    const entry = byName(data, name);
+    if (!entry?.savedPassword) return;
+    updateSavedPassword(entry, null);
+    write(data);
+  }
+
   function pendingLegacyIdentity(data = read()) {
     const pending = data.pendingLegacy;
     return pending?.origin === origin ? pending.identity : null;
@@ -394,7 +402,7 @@ function createDesktopAccountRegistry({ deviceDataDir, safeStorage, baseUrl, rec
 
   return {
     origin, readStartup, canProtect, prepareReceipts, list, projectActiveAvatar, flushPendingAvatar,
-    commit, getRemembered, signOut, forget, clearRemembered, clearRejectedPassword,
+    commit, getRemembered, signOut, forget, clearRemembered, clearRejectedPassword, clearSavedPassword,
     getSavedPassword: name => openSavedPassword(byName(readForPicker(), name)),
     revocations, acknowledge, discardIssued, recordRenewal, sawAccountLogin, noteAccountLogin, stageSoftware, stagedSoftware,
     preserveVerifiedLegacy,

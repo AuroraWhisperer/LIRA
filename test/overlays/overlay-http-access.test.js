@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { createHmac } = require('node:crypto');
 const path = require('node:path');
 const test = require('node:test');
 const { createHttpServer } = require('../../src/server/http-server');
@@ -176,6 +177,38 @@ async function fixture(t) {
     });
   return { request, calls, boots: () => boots, state, context };
 }
+
+test('retired game page credentials cannot read or move, while refreshed pages keep session checks', async t => {
+  const f = await fixture(t);
+  const signature = createHmac('sha256', ADMIN).update('lira-overlay:v1:games').digest('hex');
+  const legacy = `ov1:games:${signature}`;
+  const game = createGameSessionService();
+  t.after(() => game.dispose());
+  f.context.games = game;
+  const session = game.start({ game: 'gomoku', mode: 'single', targetUid: '101' });
+  for (const token of [legacy, legacy.replace('ov1:', 'ov2:'), undefined]) {
+    assert.equal((await f.request('/api/state', token)).status, 401);
+    assert.equal((await f.request('/api/games/session', token)).status, 401);
+    assert.equal((await f.request('/api/games/session/move', token, {
+      method: 'POST', body: JSON.stringify({ value: 'A1', sessionId: session.sessionId }),
+    })).status, 401);
+  }
+  assert.equal(game.getSession().state.turn, 'host');
+  const html = await (await f.request('/games')).text();
+  const token = createOverlayToken(ADMIN, 'games');
+  assert.ok(html.includes(token));
+  assert.equal(html.includes(legacy), false);
+  assert.equal((await f.request('/api/state', token)).status, 200);
+  for (const sessionId of [undefined, 'previous-game']) {
+    assert.equal((await f.request('/api/games/session/move', token, {
+      method: 'POST', body: JSON.stringify({ value: 'A1', sessionId }),
+    })).status, 400);
+  }
+  assert.equal((await f.request('/api/games/session/move', token, {
+    method: 'POST', body: JSON.stringify({ value: 'A1', sessionId: session.sessionId }),
+  })).status, 200);
+  assert.equal(game.getSession().state.turn, 'viewer');
+});
 
 test('sprint overlay reads only the existing countdown and cannot change its goal or reset progress', async (t) => {
   const f = await fixture(t);

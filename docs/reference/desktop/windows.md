@@ -17,9 +17,11 @@
 
 **导航白名单**：[login-window.js](../../../src/electron/login-window.js) 的 `setWindowOpenHandler`、`will-navigate` 与主框架 `will-redirect` 共用 `isAllowedLoginNavigation(url, config.allowedHosts)`，仅允许对应音乐平台的 HTTPS 域名及其子域。允许的弹窗目标在当前窗口调用 `loadURL` 打开；显式外部链接仅在通过 `isAllowedExternal` 校验时交由系统浏览器打开。主框架越界重定向一律阻止，不自动打开系统浏览器；子框架重定向不套用顶层页面规则。`setWindowOpenHandler` 始终返回 `{action:'deny'}`，不新建 Electron 窗口。
 
-酷狗在同一官方登录页提供扫码和手机号登录。主框架仅允许固定登录入口及其成功回调。手机号登录需要人机验证时，只有该登录页发起的直接子框架可以打开腾讯验证模板 `https://turing.captcha.gtimg.com/1/template/drag_ele.html` 或备用地址 `https://turing.captcha.qcloud.com/template/drag_ele.html`。窗口禁止弹窗、下载和访问设备，并随父窗口关闭。[酷狗窗口策略](../../../src/electron/kugou-music-auth.js)
+酷狗的正常登录入口由桌面认证控制器选择客户端扫码窗（`clientAuth: true`），显示官方返回的二维码，主进程最多在三分钟内按两秒间隔轮询。手机确认授权后，先保存当前工作区会话再关闭。关闭窗口、父窗口关闭或账号操作取消会停止请求，并取消未完成的保存；过期或请求失败后停止轮询。窗口不加载远程登录页面，禁用 Node，启用 context isolation 与 sandbox，令牌不会进入渲染进程。[客户端扫码窗口](../../../src/electron/kugou-client-login-window.js)
 
-**关闭与登录检测联动**：窗口监听 Cookie 变更并按 1.5s 轮询兜底，检测到登录成功后自动 `close()`；窗口 `closed` 时清理定时器与监听器、执行最终强制落盘并返回 `{platform, snapshot, state}`（防抖落盘、轮询与防重入细则见 [auth.md](auth.md) §9）。
+旧网页窗口实现仍保留固定登录入口与成功回调，以及手机号验证子框架的严格限制；正常桌面登录不再用网页 Cookie 代替客户端授权。[旧网页窗口策略](../../../src/electron/kugou-music-auth.js)
+
+**网页登录的关闭与登录检测联动**：QQ、网易云及旧酷狗网页窗口监听 Cookie 变更并按 1.5s 轮询兜底，检测到登录成功后自动 `close()`；窗口 `closed` 时清理定时器与监听器、执行最终强制落盘并返回 `{platform, snapshot, state}`（防抖落盘、轮询与防重入细则见 [auth.md](auth.md) §9）。
 
 主框架加载失败的 `music-login-load-failure` 日志包含 `platform`、`errorCode` 与 `errorDescription`；其他错误日志保留原始 Error 对象交给桌面日志脱敏，子框架失败不关闭登录窗口。
 
@@ -64,9 +66,13 @@
 
 ## 6. 桌面悬浮歌词
 
-Windows 悬浮歌词是独立的透明无边框 `BrowserWindow`。首次打开时，它位于管理窗口所在显示器的工作区靠下位置，默认置顶。解锁时，鼠标进入窗口的空白处或文字上都会显出半透明底色、边框和四角手柄。拖动框内可移动，拖动任一角以对角为锚点等比缩放。移出后收起边框。锁定时整窗鼠标穿透。窗口不获取焦点，系统菜单保持禁用。打开、锁定、解锁和关闭都由客户端管理页操作。已打开或加载中的窗口复用同一实例，关闭后再次打开会创建新的未锁定窗口。
+Windows 悬浮歌词是独立的透明无边框 `BrowserWindow`。首次打开时，它位于管理窗口所在显示器的工作区靠下位置，默认置顶。解锁时，鼠标进入窗口的空白处或文字上都会显出半透明底色、边框和四角手柄。拖动框内可移动，移动期间固定按下时的宽高，并复用窗口边界的像素取整校正，避免非整数显示缩放下连续移动累积增大窗口。拖动任一角以对角为锚点等比缩放。移出后收起边框。锁定时整窗鼠标穿透。窗口不获取焦点，系统菜单保持禁用。打开、锁定、解锁和关闭都由客户端管理页操作。已打开或加载中的窗口复用同一实例，关闭后再次打开会创建新的未锁定窗口。
 
-`orientation` 缺省为 `horizontal`，沿用横排宽度 `width`（480–1600，默认 680 CSS 像素）。设为 `vertical` 时改用独立的竖排高度 `height`（320–1600，默认 440 CSS 像素）。宽高均为 100% 时的基准。另一边按句数、字号和译文开关计算。默认字号 34，横排双句带译文时占用 680 × 138。四边留白和行间距都从窗口内部划出。`scalePercent` 为 50–200 的整数，旧外观缺省为 100。主进程按比例调整整个窗口，屏幕空间不足时等比适配工作区。歌词、译文、描边和状态提示随窗口同比缩放。拖角结束时，所属管理页将比例保存到已有的桌面外观记录。置顶值仅接受布尔值。移动结束、显示器移除、工作区变化及外观修改时，窗口适配当前显示器的工作区，小屏幕优先保证完整可见。窗口创建和尺寸处理见 [floating-lyrics-window.js](../../../src/electron/floating-lyrics-window.js)。
+`orientation` 缺省为 `horizontal`，沿用横排宽度 `width`（480–1600，默认 680 CSS 像素）。设为 `vertical` 时改用独立的竖排高度 `height`（320–1600，默认 440 CSS 像素）。宽高均为 100% 时的基准。另一边按句数、字号、译文和音译开关计算。默认字号 34，横排双句带译文时占用 680 × 138。四边留白和行间距都从窗口内部划出，原文与辅助行按同一可用字号适配，避免同时显示音译和译文时裁切。`scalePercent` 为 50–200 的整数，旧外观缺省为 100。歌词、音译、译文、描边和状态提示随窗口同比缩放。拖角结束时，所属管理页将比例保存到已有的桌面外观记录。
+
+`coverTaskbar` 缺省为 `false`，通常将窗口约束在当前显示器工作区；为 `true` 时改用完整屏幕边界，允许移入任务栏区域。它与 `alwaysOnTop` 独立；二者同时开启时使用 Electron 的 `pop-up-menu` 置顶层级显示在任务栏上方，普通置顶使用 `floating`。主进程仅接受这两个字段的布尔值。移动结束、显示器移除、工作区变化及外观修改时按所选边界重新适配，小屏幕优先等比保证完整可见。窗口创建和尺寸处理见 [floating-lyrics-window.js](../../../src/electron/floating-lyrics-window.js)。
+
+外观由 [floating-lyric-editor.js](../../../public/js/admin/floating-lyric-editor.js) 保存在本机 `admin.floatingLyrics.appearance:v1`，字段规范见 [floating-lyric-appearance.js](../../../public/js/lyrics/floating-lyric-appearance.js)。`showRoma` 缺省为 `false`，显示时间轴已有的 `roma`，横排位于原文下方、译文上方，竖排跟在原文左侧；没有对应数据时不生成音译，只有当前行采样而没有时间轴音译时也不补造。`traditionalMode` 缺省为 `false`，开启后对原文和译文使用字体的 `traditional` 字形特性，不转换文字。配色预设批量设置既有的已唱、未唱和描边颜色，手改后按三项颜色匹配预设或显示自定义，不额外保存预设键。「恢复默认」仅恢复桌面外观并即时发布到已打开窗口，不改变窗口打开/锁定状态、音乐跟随或基础/高级歌词配置。
 
 窗口用 `loadFile` 打开固定的 `public/pages/desktop/floating-lyrics.html`，在专用内存分区 `lira-floating-lyrics` 中启用沙箱、上下文隔离和 `webSecurity`。页面使用随包发布的脚本与样式。专用 preload 加载一次当前本机服务的公共已发布字体样式表，浏览器按需读取其中选用的字体。分区只允许固定页面、发行资源及当前回环服务端口上的字体样式表和目录内字体 GET 请求，拒绝权限请求、外部导航和新窗口。
 

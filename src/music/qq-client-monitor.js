@@ -50,6 +50,14 @@ function createQQClientMonitor(onSample, { spawn = spawnProcess } = {}) {
           continue;
         }
         if (typeof sample.detected === 'boolean' && !sample.error) retries = 0;
+        const title = String(sample.title || '').trim();
+        const artist = String(sample.artist || '').trim();
+        const windowTitle = String(sample.windowTitle || '').trim();
+        if (sample.detected && title && artist && windowTitle.startsWith(`${title} - `)) {
+          const credits = windowTitle.slice(title.length + 3).trim();
+          const creditedArtists = credits.split(' / ').map(value => value.trim());
+          if (creditedArtists.includes(artist)) sample.artist = credits;
+        }
         onSample(sample);
       }
     });
@@ -106,18 +114,20 @@ function Wait-MediaResult($Operation, [Type]$ResultType) {
 $manager = Wait-MediaResult ($managerType::RequestAsync()) $managerType
 while ($true) {
   try {
-    $session = $manager.GetSessions() | Where-Object { $_.SourceAppUserModelId -match '(?i)(^|\\)QQMusic(\.exe)?$' } | Select-Object -First 1
+    $session = $manager.GetSessions() | Where-Object { $_.SourceAppUserModelId -match '(?i)(^Tencent\.QQMusic$|(^|\\)QQMusic(\.exe)?$)' } | Select-Object -First 1
     if ($null -eq $session) {
       $sample = @{ detected = $false }
     } else {
       $media = Wait-MediaResult ($session.TryGetMediaPropertiesAsync()) $propertiesType
       $playback = $session.GetPlaybackInfo()
       $timeline = $session.GetTimelineProperties()
+      $windowTitle = Get-Process -Name 'QQMusic' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object -First 1 -ExpandProperty MainWindowTitle
       $sample = @{
         detected = $true
         appId = $session.SourceAppUserModelId
         title = $media.Title
         artist = $media.Artist
+        windowTitle = $windowTitle
         playbackStatus = $playback.PlaybackStatus.ToString()
         playbackRate = $playback.PlaybackRate
         positionMs = $timeline.Position.TotalMilliseconds

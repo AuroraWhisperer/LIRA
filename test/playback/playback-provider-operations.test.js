@@ -29,6 +29,24 @@ test('KuGou login opens the selected account library and uses in-page search', a
   assert.equal(app.element('playbackSourceStatus').hidden, false);
 });
 
+test('a KuGou web account can authorize its cloud library without logging out first', async () => {
+  let authKind = 'web';
+  let logins = 0;
+  const app = await createPlaybackApp({ selectedSource: 'kugou', mode: 'sequence', volume: 0.75 }, {
+    authState: () => ({ platform: 'kugou', loggedIn: true, authKind }),
+    login() { logins++; authKind = 'client'; return { cancelled: false }; },
+  });
+  await app.init();
+  await flushAsyncWork();
+  assert.equal(app.element('playbackLoginBtn').disabled, false);
+  assert.equal(app.element('playbackLogoutBtn').disabled, false);
+  await app.emit('playbackLoginBtn', 'click');
+  await flushAsyncWork();
+  assert.equal(logins, 1);
+  assert.equal(app.element('playbackLoginBtn').style.display, 'none');
+  assert.equal(app.element('playbackLogoutBtn').disabled, false);
+});
+
 test('search submitted during music login or logout uses the settled account', async t => {
   for (const operation of ['login', 'logout']) await t.test(operation, async () => {
     const ipc = Promise.withResolvers();

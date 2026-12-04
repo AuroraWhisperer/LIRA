@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { deflateSync } = require('node:zlib');
 const { createKugouLyricsAdapter } = require('../../src/music/providers/kugou-lyrics');
 const { buildMusicRuntime } = require('../../src/server/music-runtime');
 
@@ -27,9 +28,19 @@ function lyricSearch(...candidates) {
   return { status: 200, errcode: 200, candidates };
 }
 
-function download(overrides) {
+function lrcDownload(overrides) {
   const fixture = '[00:00.00]Marker zero\n[00:02.37][00:05.125]Marker repeat';
   return { status: 200, error_code: 0, fmt: 'lrc', id: 17, content: Buffer.from(fixture).toString('base64'), ...overrides };
+}
+
+const KRC_FIXTURE = '[0,1800]<0,350,0>Marker <750,800,0>zero\n' +
+  '[2370,920]<130,200,0>Marker<330,0,0> <540,250,0>repeat\n[4000,0]<0,0,0>\n[5125,300]Untimed credit';
+
+function download(overrides, fixture = KRC_FIXTURE) {
+  const mask = Buffer.from('404761775e3274475136312dced26e69', 'hex');
+  const payload = deflateSync(Buffer.from(fixture)).map((byte, i) => byte ^ mask[i % mask.length]);
+  const content = Buffer.concat([Buffer.from('krc1'), payload]).toString('base64');
+  return { status: 200, error_code: 0, fmt: 'krc', id: 17, content, ...overrides };
 }
 
 function upstream(...replies) {
@@ -67,7 +78,7 @@ async function runtimeCapture(t, fetchImpl) {
   return { runtime, sample, paused };
 }
 
-test('server resolver identifies the version, checks hash-scoped credits and preserves native LRC anchors', async () => {
+test('server resolver identifies the version, checks hash-scoped credits and preserves native KRC word times', async () => {
   const { calls, fetchImpl } = upstream(
     catalogue(
       song({ FileHash: OTHER, SongName: 'Meter Fixture' }),
@@ -92,7 +103,11 @@ test('server resolver identifies the version, checks hash-scoped credits and pre
   assert.equal(result.durationMs, 181980);
   assert.equal(result.coverUrl, 'https://imge.kugou.com/album/400/fixture.jpg');
   assert.deepEqual(result.lines.map(line => [line.startMs, line.endMs, line.words.length]), [
-    [0, 2370, 0], [2370, 5125, 0], [5125, undefined, 0],
+    [0, 1800, 2], [2370, 3290, 3], [5125, 5425, 0],
+  ]);
+  assert.deepEqual(result.lines[1].words, [
+    { text: 'Marker', startMs: 2500, endMs: 2700 }, { text: ' ', startMs: 2700, endMs: 2700 },
+    { text: 'repeat', startMs: 2910, endMs: 3160 },
   ]);
   assert.deepEqual(calls.map(url => url.origin + url.pathname), [
     'https://songsearch.kugou.com/song_search_v2', 'https://lyrics.kugou.com/search', 'https://lyrics.kugou.com/download',
@@ -102,7 +117,20 @@ test('server resolver identifies the version, checks hash-scoped credits and pre
   const grant = calls[2].searchParams;
   assert.equal(grant.get('id'), '17');
   assert.equal(grant.get('accesskey'), 'fixture-key');
-  assert.equal(grant.get('fmt'), 'lrc');
+  assert.equal(grant.get('fmt'), 'krc');
+});
+
+test('a temporary KRC failure falls back to native LRC anchors and allows a fresh word lookup', async () => {
+  const { calls, fetchImpl } = upstream(lyricSearch(candidate()), new Response('', { status: 503 }), lrcDownload(),
+    lyricSearch(candidate()), download());
+  const adapter = createKugouLyricsAdapter({ fetchImpl });
+  const fallback = await adapter.getLyrics(track);
+  assert.equal(fallback.retryable, true);
+  assert.deepEqual(fallback.lines.map(line => [line.startMs, line.endMs, line.words.length]), [
+    [0, 2370, 0], [2370, 5125, 0], [5125, undefined, 0],
+  ]);
+  assert.ok((await adapter.getLyrics(track)).lines[1].words.length);
+  assert.deepEqual(calls.filter(url => url.pathname === '/download').map(url => url.searchParams.get('fmt')), ['krc', 'lrc', 'krc']);
 });
 
 test('public catalogue bounds each search and only exposes tracks with a recording hash', async () => {
@@ -197,6 +225,8 @@ test('the music runtime reuses built-in lyrics after the external monitor confir
   sample(paused);
   await new Promise(setImmediate);
   assert.equal(runtime.getLyricState().lineText, warm.lines[0].text);
+  assert.equal(runtime.getLyricState().words[1].startMs, 750);
+  assert.equal(runtime.getLyricTimeline().lines[1].words[2].endMs, 3160);
   assert.deepEqual(calls, ['/search', '/download', '/song_search_v2']);
 });
 
@@ -257,8 +287,8 @@ test('transport, business and wrong-format responses reject and remain retryable
     offline,
     new Response('', { status: 503 }),
     { status: 200, errcode: 403, candidates: [] },
-    lyricSearch(candidate()), download({ fmt: 'krc' }),
-    lyricSearch(candidate()), download({ content: 'invalid base64!' }),
+    lyricSearch(candidate()), download({ id: 18 }), lrcDownload({ fmt: 'krc' }),
+    lyricSearch(candidate()), download({ content: 'invalid base64!' }), lrcDownload({ content: 'invalid base64!' }),
     lyricSearch(candidate()), download(),
   );
   const read = () => adapter.getLyrics(track);
@@ -266,7 +296,12 @@ test('transport, business and wrong-format responses reject and remain retryable
   await assert.rejects(read, error => error === offline);
   for (let i = 0; i < 4; i++) await assert.rejects(read, { statusCode: 502 });
   assert.equal((await read()).lines.length, 3);
-  assert.equal(calls.length, 9);
+  assert.equal(calls.length, 11);
+});
+
+test('a compressed KRC cannot expand past the lyric response limit', async () => {
+  const { fetchImpl } = upstream(lyricSearch(candidate()), download({}, 'x'.repeat(1024 * 1024 + 1)));
+  await assert.rejects(createKugouLyricsAdapter({ fetchImpl }).getLyrics(track), { code: 'MUSIC_RESPONSE_TOO_LARGE' });
 });
 
 test('catalogue errors and oversized responses are distinct from an empty search', async () => {

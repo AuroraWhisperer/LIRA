@@ -1,13 +1,14 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { createHmac } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 const { servePageOrAsset } = require('../../src/server/page-assets');
-const { createOverlayToken } = require('../../src/server/access-policy');
+const { createOverlayToken, resolveRequestPrincipal } = require('../../src/server/access-policy');
 const { loadModuleExports } = require('../helpers/frontend-modules');
 
 test('overlay socket closure confirms an expired session and reloads only once', async () => {
@@ -60,6 +61,40 @@ test('temporary network failures and a still-valid session do not reload overlay
   await flush();
   assert.equal(checks, 2);
   assert.equal(page.reloads(), 0);
+});
+
+test('the released game bootstrap refreshes its retired capability once and the fresh page stays connected', async () => {
+  const { createOverlayBootstrap } = require('../fixtures/overlay-bootstrap-v643.cjs');
+  const signature = createHmac('sha256', 'old-token').update('lira-overlay:v1:games').digest('hex');
+  const requests = [];
+  const fetchAuthorized = async (pathname, options) => {
+    const url = new URL(pathname, 'http://127.0.0.1:3000');
+    const principal = resolveRequestPrincipal({ sessionToken: 'old-token' }, {
+      headers: { authorization: new Headers(options?.headers).get('Authorization') },
+    }, url);
+    requests.push({ pathname, accepted: Boolean(principal) });
+    return { status: principal ? 200 : 401 };
+  };
+  const old = await createPage('/games', fetchAuthorized, { html: createOverlayBootstrap(`ov1:games:${signature}`) });
+  new old.window.WebSocket('ws://127.0.0.1:3000/ws').close();
+  await old.window.fetch('/api/games/session');
+  await flush();
+  assert.equal(old.reloads(), 1);
+  assert.ok(requests.some(request => request.pathname === '/api/state' && !request.accepted));
+  await old.window.fetch('/api/games/session');
+  new old.window.WebSocket('ws://127.0.0.1:3000/ws').close();
+  await flush();
+  assert.equal(old.reloads(), 1, 'overlapping close and HTTP failures cannot loop reloads');
+  old.hide();
+
+  const fresh = await createPage('/games', fetchAuthorized);
+  for (let reconnect = 0; reconnect < 2; reconnect++) {
+    new fresh.window.WebSocket('ws://127.0.0.1:3000/ws').close();
+    assert.equal((await fresh.window.fetch('/api/games/session')).status, 200);
+    await flush();
+  }
+  assert.equal(fresh.reloads(), 0);
+  fresh.hide();
 });
 
 test('external failures and admin requests do not trigger overlay recovery', async () => {

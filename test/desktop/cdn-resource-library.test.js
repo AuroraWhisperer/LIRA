@@ -326,6 +326,36 @@ test('changed files replace atomically; failed hash checks keep the previous ver
   assert.deepEqual(await fs.readFile(library.resolveAsset(name)), next);
 });
 
+test('brief sharing violations publish verified resource updates without downloading again', async t => {
+  const name = 'fonts/one.woff2';
+  const previous = Buffer.from('previous font');
+  const next = Buffer.from('updated font');
+  const f = await fixture(t, { [name]: previous });
+  const library = f.create();
+  await library.initialize();
+  f.update(name, next);
+  const cache = path.join(f.dataDir, 'cache/resources');
+  const target = path.join(cache, `${digest(next)}.woff2`);
+  const locked = new Map([[`${target}.pending`, 'EBUSY'], [path.join(cache, 'index.json'), 'EPERM'], [target, 'EPERM']]);
+  const rename = fs.rename;
+  t.mock.method(fs, 'rename', async (from, to) => {
+    const code = locked.get(to);
+    if (!code) return rename(from, to);
+    locked.delete(to);
+    assert.deepEqual(await fs.readFile(await library.waitForAsset(name)), previous);
+    throw Object.assign(new Error('temporary sharing violation'), { code });
+  });
+  const requests = f.requests.length;
+  assert.equal((await library.initialize({ force: true })).status, 'ready', JSON.stringify(f.diagnostics));
+  assert.equal(locked.size, 0);
+  assert.deepEqual(await fs.readFile(await library.waitForAsset(name)), next);
+  assert.equal(f.requests.length - requests, 2, 'Only the manifest and changed object are requested.');
+  f.offline();
+  const reopened = f.create();
+  assert.equal((await reopened.initialize()).status, 'ready');
+  assert.deepEqual(await fs.readFile(await reopened.waitForAsset(name)), next);
+});
+
 test('versioned reads keep serving published revisions while an index replacement is blocked or fails', async t => {
   const name = 'fonts/one.woff2';
   const old = Buffer.from('first revision');
@@ -551,9 +581,10 @@ test('a busy index repair leaves an independent package downloadable', async t =
   await fs.writeFile(index, '{');
   await fs.writeFile(path.join(cache, `${digest(fontBytes)}.woff2`), fontBytes);
   const rename = fs.rename;
+  let lockedTemporary;
   const lock = t.mock.method(fs, 'rename', async (from, to) => {
-    if (to === index) {
-      lock.mock.restore();
+    if (to === index && (!lockedTemporary || from === lockedTemporary)) {
+      lockedTemporary = from;
       throw Object.assign(new Error('busy fixture'), { code: 'EBUSY' });
     }
     return rename(from, to);
@@ -563,6 +594,7 @@ test('a busy index repair leaves an independent package downloadable', async t =
   assert.equal(state.failed, 1);
   assert.deepEqual(await fs.readFile(await lib.waitForAsset(map)), mapBytes);
   assert.deepEqual(await fs.readFile(await lib.waitForAsset(font)), fontBytes);
+  lock.mock.restore();
   const requests = f.requests.length;
   assert.equal((await lib.initialize({ force: true })).status, 'ready');
   assert.equal(f.requests.length - requests, 1);
@@ -582,9 +614,13 @@ for (const fault of ['first index write busy', 'index busy until retry', 'bad ZI
     await fs.mkdir(cache, { recursive: true });
     await fs.writeFile(path.join(cache, `${digest(regularBytes)}.woff2`), regularBytes);
     const rename = fs.rename;
+    let lockedTemporary;
     const lock = t.mock.method(fs, 'rename', async (from, to) => {
       if (to !== index || fault === 'bad ZIP member') return rename(from, to);
-      if (fault === 'first index write busy') lock.mock.restore();
+      if (fault === 'first index write busy') {
+        if (lockedTemporary && from !== lockedTemporary) return rename(from, to);
+        lockedTemporary = from;
+      }
       throw Object.assign(new Error('busy index'), { code: 'EBUSY' });
     });
     const lib = f.create();

@@ -146,8 +146,11 @@ export function createHomeHandler(deps) {
   function showHomeReadError(error, action, refreshing = false) {
     if (isKugouAccessDenied(playbackState.selectedSource, error)) {
       openPlaybackDrawer(HomeService.getActionName(action), '', false);
-    } else if (refreshing) {
+    } else if (refreshing && playbackState.selectedSource === 'kugou' && action === 'daily'
+        && homeService.getHomeState().items.length) {
       renderPlaybackHomeResults(homeService.getHomeState().action);
+      showError(error);
+      return;
     }
     setPlaybackDrawerError(error.message || String(error));
     showError(error);

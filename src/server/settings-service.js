@@ -2,6 +2,7 @@
 
 const { normalizeSettingsPatch } = require('./settings-contract');
 const { needsClockStyleOptionsUpdate, mergeClockStyleOptions } = require('./clock-contract');
+const { commitOpeningMediaSelection } = require('./opening-service');
 
 // The API context is rebuilt per request. Its setter belongs to the live settings store.
 const updateWritersByStore = new WeakMap();
@@ -74,6 +75,7 @@ async function applySettingsPatch({ settings, weSing, bilibili, broadcastSnapsho
   if (superseded && !unpublishedSettingsByStore.has(settings.setMany)) return { changedKeys: [] };
   let cloudChanged = false;
   const changedKeys = superseded ? [] : settings.setMany(values, { onCloudChange() { cloudChanged = true; } });
+  if (!superseded) commitOpeningMediaSelection(settings, values);
   if (order && !superseded) {
     order.writers.delete(order.writer);
     order.writers.set(order.writer, order.revision);

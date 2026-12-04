@@ -413,6 +413,66 @@ for (const signOutB of [false, true]) {
   });
 }
 
+test('same-account IPC login returns the authorized workspace without issuing a cancellable replacement session', async t => {
+  const f = fixture(t);
+  const registry = f.registry();
+  const original = { ...session(first), sessionId: 'original', sessionRevokeReceipt: 'original-receipt' };
+  registry.commit({ ...first, publicKeyPem: f.oldKey.keyPair.publicKeyPem, keyProtection: 'dpapi' }, original,
+    { ...f.oldKey.keyPair, passwordToSave: 'saved-password' });
+  f.remote.verify = async () => original;
+  const a = f.manager(registry, { hardwareProvider: null });
+  await a.bootstrap();
+  const page = createLicenseIpcFixture({ framePath: '/license?view=switch', licenseManager: a });
+  t.after(page.dispose);
+
+  const sessions = new DatabaseSync(':memory:');
+  t.after(() => sessions.close());
+  sessions.exec("CREATE TABLE device_sessions(id TEXT PRIMARY KEY, status TEXT); INSERT INTO device_sessions VALUES ('original','active')");
+  const issued = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  t.after(() => response.resolve());
+  let starts = 0;
+  f.remote.loginStart = async () => {
+    starts++;
+    return { ...first, step: 'challenge', challenge: { protocolVersion: 2, challengeId: 'login', nonce: 'nonce' } };
+  };
+  f.remote.loginVerify = async () => {
+    // Password login replaces the device's active session before its response reaches the desktop.
+    sessions.exec("UPDATE device_sessions SET status='superseded' WHERE status='active'; INSERT INTO device_sessions VALUES ('candidate','active')");
+    issued.resolve();
+    await response.promise;
+    return { ...session(first), sessionId: 'candidate', sessionRevokeReceipt: 'candidate-receipt' };
+  };
+  const revoked = [];
+  f.remote.revokeDesktopCredential = async ({ receipt }) => {
+    revoked.push(receipt);
+    sessions.exec("UPDATE device_sessions SET status='revoked' WHERE id='candidate'");
+    return { ok: true };
+  };
+  assert.equal(a.openAccountSwitcher().ok, true);
+  const input = { accountName: ' ALPHA ', password: 'manually-entered-password', savePassword: true };
+  const pending = page.invoke('license:login', input);
+  await Promise.race([issued.promise, pending]);
+  a.cancelAccountSwitch();
+  response.resolve();
+  const result = await pending;
+  await new Promise(setImmediate);
+  assert.equal(sessions.prepare("SELECT status FROM device_sessions WHERE id='original'").get().status, 'active');
+  assert.equal(result.step, 'authorized');
+  // A repeated IPC call after cancellation must not re-enter password issuance either.
+  assert.equal((await page.invoke('license:login', input)).step, 'authorized');
+  assert.equal(registry.getSavedPassword(first.accountName).password, 'saved-password');
+  assert.equal((await page.invoke('license:login', { ...input, savePassword: false })).step, 'authorized');
+  assert.equal(registry.getSavedPassword(first.accountName), null);
+  assert.equal(starts, 0);
+  assert.deepEqual(revoked, []);
+  assert.equal(registry.activeEntry().sessionId, original.sessionId);
+  assert.equal(a.getAccessToken(), original.accessToken);
+  assert.equal(a.listAccounts().switching, false);
+  await a.logout();
+  assert.equal(f.registry().getSavedPassword(first.accountName), null);
+});
+
 test('a staged switch preserves A through code-required, cancel, late verification and failed workspace preparation', async t => {
   const f = fixture(t);
   await f.manager(f.registry()).bootstrap();
@@ -757,7 +817,8 @@ test('saved passwords belong to one account and origin and expire at their origi
   assert.equal(JSON.parse(fs.readFileSync(filename)).accounts[0].savedPassword, undefined);
 });
 
-test('registration saves the verified password and later password logins honor rejection and opt-out', async t => {
+test('registration saves the verified password and expired-session logins honor rejection and opt-out', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const f = fixture(t);
   const client = f.manager(f.registry(), { workspaceOwner: owner(second), hardwareProvider: null });
   const page = createLicenseIpcFixture({ framePath: '/license', licenseManager: client });
@@ -779,6 +840,7 @@ test('registration saves the verified password and later password logins honor r
   assert.equal((await page.invoke('license:activate', input)).ok, true);
   const readPassword = () => client.getSavedPassword(second.accountName)?.password;
   assert.equal(readPassword(), validPassword);
+  t.mock.timers.tick(601000);
   assert.equal((await client.login({ ...input, password: 'typo' })).error, 'INVALID_CREDENTIALS');
   assert.equal(readPassword(), validPassword);
   validPassword = ' second fixture ';
@@ -786,6 +848,7 @@ test('registration saves the verified password and later password logins honor r
   assert.equal(readPassword(), undefined);
   assert.equal((await client.login({ ...input, password: validPassword })).ok, true);
   assert.equal(readPassword(), validPassword);
+  t.mock.timers.tick(601000);
   assert.equal((await client.login({ ...input, password: validPassword, savePassword: false })).ok, true);
   assert.equal(readPassword(), undefined);
 });
@@ -1015,6 +1078,8 @@ test('a remembered grant survives relaunch and renewal, rotates at its original 
   assert.ok(f.renewed);
   assert.equal(next.listAccounts().accounts[0].remembered, true);
   assert.ok(!received.includes(firstGrant.revokeReceipt));
+  f.remote.profile = async () => { throw new RemoteLicenseError('SESSION_REVOKED', '', { status: 401 }); };
+  await assert.rejects(next.getProfile(), { code: 'SESSION_REVOKED' });
   const hardwareOpen = t.mock.method(hardwareProvider, 'openExisting', async () => null);
   assert.equal((await next.login({ accountName: 'beta' })).error, 'DEVICE_KEY_MISSING');
   hardwareOpen.mock.mockImplementation(async () => ({ publicKeyPem: f.oldKey.keyPair.publicKeyPem }));

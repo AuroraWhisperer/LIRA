@@ -77,6 +77,8 @@ HTTP upgrade 的 `head` 在鉴权及握手成功后进入同一帧解析器，�
 
 页面访问凭证由运行时密钥和固定 `scope` 签名派生，篡改 `scope` 或更换运行时密钥后均无法通过校验。匿名页面 HTML 仅获得本页访问凭证，无法获取管理令牌。所有嵌套 DTO 与设置键均按 [overlay-projection.js](../../../src/server/overlay-projection.js) 的显式白名单投影，不透传整个设置对象或未来新增字段。REST 页面权限见 [API 契约](api.md)。
 
+`games` 页使用签名域 `lira-overlay:v2:games`，仍沿用 `ov1:<scope>:<signature>` 凭据格式；其他 scope 保持 `lira-overlay:v1:<scope>`。旧游戏签名在 HTTP 和 WS 的同一鉴权边界失效，WS 返回 401 且不登记连接、不下发状态。旧页已注入的 bootstrap 在关闭后用旧凭据探测 `/api/state`，确认 401 后去重重载；新页获得新签名后按常规连接。此恢复不新增 WS 消息，也不降低游戏 HTTP 的 `sessionId` 校验。
+
 | Scope | snapshot 展示字段 | 允许的专用增量 |
 | --- | --- | --- |
 | `queue` | 展示设置、队列歌曲/点歌者展示字段、SC 文本和价格 | 无 |

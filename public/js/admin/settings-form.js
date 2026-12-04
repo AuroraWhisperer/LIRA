@@ -93,7 +93,10 @@ export function createSettingsForm({
       event.preventDefault();
       const updates = collectSettings();
       const result = await api('/api/settings', updates);
-      if (value('roomId') === updates.roomId) roomInput.dataset.dirty = 'false';
+      if (value('roomId') === updates.roomId) {
+        roomInput.value = String(result.data.settings.roomId ?? '');
+        roomInput.dataset.dirty = 'false';
+      }
       eventBus.emit(Events.STATE_SAVED, { settings: result.data.settings });
       toast('设置已保存', { type: 'success' });
       await reloadState();

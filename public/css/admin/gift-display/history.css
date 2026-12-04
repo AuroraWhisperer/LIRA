@@ -57,37 +57,37 @@ body.desktop-shell #giftHistoryDrawer .gift-drawer-head button {
   flex-shrink: 0;
 }
 
-#giftHistoryClose {
+#giftHistoryDrawer #giftHistoryClose {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  justify-content: center;
   flex-shrink: 0;
+  width: 32px;
+  min-width: 32px;
   min-height: 32px;
   height: 32px;
-  padding: 0 12px 0 8px;
+  padding: 0;
   border-radius: 8px;
-  border: 1px solid var(--color-button-border, var(--border));
-  background: var(--color-control-surface, var(--surface));
-  color: var(--text);
-  font-size: var(--type-size-control);
-  font-weight: var(--type-weight-medium);
-  box-shadow: 0 1px 2px light-dark(color-mix(in srgb, var(--text) 5%, transparent), rgba(0, 0, 0, 0.28));
-}
-
-#giftHistoryClose:hover:not(:disabled) {
-  border-color: var(--color-button-border-hover, var(--color-border-strong));
-  background: var(--color-bg-tertiary);
-}
-
-#giftHistoryClose svg {
-  width: 15px;
-  height: 15px;
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--muted);
+  box-shadow: none;
+}
+
+#giftHistoryDrawer #giftHistoryClose:hover:not(:disabled) {
+  background: var(--color-bg-tertiary);
+  color: var(--text);
+}
+
+#giftHistoryDrawer #giftHistoryClose svg {
+  width: 18px;
+  height: 18px;
   flex-shrink: 0;
 }
 
 #giftHistoryDrawer .gift-drawer-title {
   display: flex;
+  flex: 0 1 auto;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 10px;
@@ -138,10 +138,11 @@ body.desktop-shell #giftHistoryDrawer .gift-drawer-head button {
   color: var(--danger);
 }
 
-#giftHistoryDrawer .gift-drawer-head-actions button {
+#giftHistoryDrawer .gift-drawer-head button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  flex-shrink: 0;
   min-height: 32px;
   height: 32px;
   padding: 0 13px;
@@ -151,7 +152,7 @@ body.desktop-shell #giftHistoryDrawer .gift-drawer-head button {
   white-space: nowrap;
 }
 
-#giftHistoryDrawer .gift-drawer-head-actions button svg {
+#giftHistoryDrawer .gift-drawer-head button svg {
   width: 14px;
   height: 14px;
   flex-shrink: 0;

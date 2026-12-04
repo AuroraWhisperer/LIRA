@@ -27,9 +27,9 @@ const bytes = async stream => { const chunks = []; for await (const chunk of str
 const item = (type, config, name = type) => ({ id: randomUUID(), type, name, x: 0, y: 0, width: 320, height: 180,
   visible: true, locked: false, appearance: { mode: 'independent', config } });
 
-async function fixture(t, withContents = true) {
+async function fixture(t, withContents = true, extraContext) {
   const dataDir = createScratchDirectory('library-transfer-', t);
-  const server = await startCanvasOutputFixture({ dataDir }); t.after(() => server.close());
+  const server = await startCanvasOutputFixture({ dataDir, extraContext }); t.after(() => server.close());
   const library = createComponentStyleLibrary(dataDir); const store = createComponentStyleStore(dataDir);
   const transfer = createComponentLibraryTransfer({ dataDir, scenes: server.service });
   if (!withContents) return { dataDir, server, library, store, transfer };
@@ -82,6 +82,75 @@ test('a published poll backs up and restores the complete title and hint at thei
       assert.equal(config.interactionOverlayHint, hint);
     }
   }
+});
+
+test('saved and published native boards round-trip without copying the source power preference into scene config', async t => {
+  const display = { songs: { list: () => [] }, gifts: { getBlindBoxStats: () => ({}) } };
+  for (const length of [80, 81]) await t.test(`${length}-character public titles`, async t => {
+    const source = await fixture(t, false, display); const target = await fixture(t, false, display);
+    const boardTitle = '展'.repeat(length); const blindboxTitle = '榜'.repeat(length);
+    const settings = await fetch(`${source.server.origin}/api/settings`, { method: 'POST',
+      headers: { Authorization: `Bearer ${source.server.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ overlayLowPowerMode: 'true', songBoardSyncTheme: 'false', songBoardTitle: boardTitle,
+        songBoardFontSize: '42', blindboxOverlayTitle: blindboxTitle, blindboxCompact: 'false' }) });
+    assert.equal(settings.status, 200);
+    Object.assign(target.server.runtime.settings, { overlayLowPowerMode: 'false', songBoardSyncTheme: 'false',
+      songBoardTitle: '接收端歌单', blindboxOverlayTitle: '接收端盲盒' });
+    const local = source.server.service;
+    const { document, revision } = local.create({ title: '默认展示板与盲盒', canvas: { width: 1280, height: 720 } });
+    document.items.push(item('songlist', { songBoardTitle: '布局歌单', songBoardFontSize: '34' }),
+      item('blindbox', { blindboxOverlayTitle: '布局盲盒', compact: true }));
+    const saved = local.save({ id: document.id, document, expectedRevision: revision });
+    local.publishCanvas({ id: document.id, expectedRevision: saved.revision, expectedPublishedVersion: 0 });
+    document.items[0].x = 120;
+    local.save({ id: document.id, document, expectedRevision: saved.revision });
+    const live = await local.getOutput({ ...local.getSource(local.getCanvas().outputId), version: 0 });
+    assert.equal(live.appearances[document.items[0].id].songBoardTitle, boardTitle);
+    assert.equal(live.appearances[document.items[1].id].blindboxOverlayTitle, blindboxTitle);
+    for (const layer of live.document.items) assert.equal(live.appearances[layer.id].overlayLowPowerMode, 'true');
+
+    const response = await fetch(`${source.server.origin}/api/component-styles/backup`, { method: 'POST',
+      headers: { Authorization: `Bearer ${source.server.token}`, 'Content-Type': 'application/json' }, body: '{}' });
+    assert.equal(response.status, 200);
+    const preview = await target.transfer.inspect(Readable.from([Buffer.from(await response.arrayBuffer())]), allow);
+    assert.equal((await target.transfer.restore(preview.id, allow)).created, 2);
+    const copies = target.server.service.list();
+    assert.deepEqual(copies.map(copy => copy.document.items[0].x).sort((a, b) => a - b), [0, 120]);
+    for (const copy of copies) {
+      const [board, blindbox] = copy.document.items;
+      assert.equal(board.type, 'songlist');
+      assert.equal(blindbox.type, 'blindbox');
+      assert.equal(board.appearance.config.songBoardTitle, length === 80 ? boardTitle : '布局歌单');
+      assert.equal(board.appearance.config.songBoardFontSize, length === 80 ? '42' : '34');
+      assert.equal(blindbox.appearance.config.blindboxOverlayTitle, length === 80 ? blindboxTitle : '布局盲盒');
+      assert.equal(blindbox.appearance.config.compact, length !== 80);
+      for (const layer of [board, blindbox]) assert.equal(Object.hasOwn(layer.appearance.config, 'overlayLowPowerMode'), false);
+      target.server.service.publish({ id: copy.document.id, expectedRevision: copy.revision });
+      const output = await target.server.service.getOutput({ ...target.server.service.getSource(copy.document.id), version: 0 });
+      assert.equal(output.document.items.length, 2);
+      assert.equal(output.appearances[board.id].songBoardTitle, '接收端歌单');
+      assert.equal(output.appearances[blindbox.id].blindboxOverlayTitle, '接收端盲盒');
+      for (const layer of output.document.items) assert.equal(output.appearances[layer.id].overlayLowPowerMode, 'false');
+    }
+    const published = await local.getOutput({ ...local.getSource(local.getCanvas().outputId), version: 0 });
+    assert.equal(published.appearances[document.items[0].id].songBoardTitle, boardTitle);
+    assert.equal(published.appearances[document.items[1].id].blindboxOverlayTitle, blindboxTitle);
+    for (const original of [local.get(document.id).document, published.document]) {
+      assert.equal(original.items[0].appearance.config.songBoardTitle, '布局歌单');
+      assert.equal(original.items[0].appearance.config.songBoardFontSize, '34');
+      assert.equal(original.items[1].appearance.config.blindboxOverlayTitle, '布局盲盒');
+      assert.equal(original.items[1].appearance.config.compact, true);
+    }
+    if (length === 81) {
+      const invalid = structuredClone(saved.document);
+      invalid.items[0].appearance.config.songBoardTitle = boardTitle;
+      const archive = createStoredStyleZip(new Map([['lira-library-backup.json', Buffer.from(JSON.stringify({
+        format: 'lira-component-library-backup', version: 1, packages: [], files: [], warnings: [],
+        documents: [{ kind: 'saved', document: invalid }],
+      }))]]));
+      await assert.rejects(target.transfer.inspect(Readable.from([archive]), allow), { code: 'SCENE_INVALID_DOCUMENT' });
+    }
+  });
 });
 
 test('portable backup restores current parameters, media, local HTML and text images into a different data directory', async t => {

@@ -78,12 +78,12 @@ https://assets.lirahub.cn/client/resources/manifest.json
 
 音频助手与原生声卡输出共用一个独立组件包，包含后台程序、私有 .NET 运行库和模型。普通字体图片清单不接受这些可执行文件；客户端内置唯一可信版本与摘要，不增加在线音频更新清单或轮询。
 
-1. 音频源码或运行库依赖变化时运行 `npm run build:audio-assistant -- <vendor目录>`；仅更新客户端时复用已有音频构建。
-2. 运行 `npm run export:audio`。产物位于 `tmp/audio-component-export/upload/client/resources/audio/`，上传说明为同级导出根目录的 `UPLOAD.md`；内置描述写入 `src/electron/audio-component-manifest.json`。重复导出相同输入产生相同内容版本和包摘要。
+1. 音频源码、原生依赖或构建输入变化时运行 `npm run build:audio-assistant -- <vendor目录>`，成功后生成源码与 DLL 摘要记录 `build/audio-assistant/audio-build.json`。仅更新无关客户端代码时可复用匹配当前输入的构建；缺少记录的旧构建须重编。
+2. 运行 `npm run export:audio`。导出先核对源码与 DLL 摘要，过期构建会失败；产物位于 `tmp/audio-component-export/upload/client/resources/audio/`，上传说明为同级导出根目录的 `UPLOAD.md`；内置描述写入 `src/electron/audio-component-manifest.json`，其中 `build` 保存来源摘要。重复导出相同输入产生相同内容版本和包摘要。
 3. 只上传当前导出的 `audio-win-x64-<包摘要前缀>.zip` 至 CDN 的 `client/resources/audio/`，保留原名。使用 HTTPS、关闭内容转换、允许长期缓存，不能覆盖同名文件；已发布旧包继续保留。
-4. 验证上传文件的大小和完整 SHA-256 与导出说明一致，然后发布包含对应内置描述的新客户端。旧客户端重新安装或修复组件时，仍从 CDN 下载各自指定的旧包。无需修改字体/图片 `manifest.json` 或额外上传音频 manifest。
+4. 验证上传文件的大小和完整 SHA-256 与导出说明一致，然后发布包含对应内置描述的新客户端。打包拒绝与当前原生源码不匹配的描述；`release:win` 在构建、标签和上传前，再从配置的 CDN 完整读取一次指定 ZIP 并核对大小与 SHA-256，缺失或不一致即阻断。旧客户端重新安装或修复组件时，仍从 CDN 下载各自指定的旧包。无需修改字体/图片 `manifest.json` 或额外上传音频 manifest。
 
-首次授权后，缺失组件由独立后台任务补齐，可在「百宝箱 → 设置 → 系统与关于」查看进度和重试。6.0.0 已有组件由安装器保留并校验复用；本地完整且兼容时无音频 CDN 请求，账号切换和无关客户端更新不重下。音频使用相同可信启动环境的 `LIRA_RESOURCE_CDN_BASE`，正常用户不需要安装 .NET。首次联网准备完成前，电音助手与原生声卡输出暂不可用，默认浏览器播放可照常使用。即使上次使用 ASIO，此时也可在「内置播放器输出」选择「系统默认输出」继续播放。组件准备妥当后离线也能正常使用。
+首次授权后，缺失组件由独立后台任务补齐，可在「百宝箱 → 设置 → 系统与关于」查看进度和重试。安装器保留已有组件，只有完整匹配当前客户端清单的组件才直接复用；原生组件更新后会后台下载新版本。本地完整匹配时无音频 CDN 请求，账号切换和无关客户端更新不重下。音频使用相同可信启动环境的 `LIRA_RESOURCE_CDN_BASE`，正常用户不需要安装 .NET。首次联网准备完成前，电音助手与原生声卡输出暂不可用，默认浏览器播放可照常使用。即使上次使用 ASIO，此时也可在「内置播放器输出」选择「系统默认输出」继续播放。组件准备妥当后离线也能正常使用。
 
 客户端校验新版组件成功后会自动清理本机闲置旧版。旧版仍在播放或恢复原声时，等它退出后，下次启动 LIRA 再清理。若新版下载或校验失败，本机保留旧版。
 

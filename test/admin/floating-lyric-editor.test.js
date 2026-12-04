@@ -38,7 +38,7 @@ async function openPage(t, installBridge) {
   return page;
 }
 
-test('keyboard entry seeds one floating window and forwards only live changes throughout its lifetime', async t => {
+test('tab navigation preserves floating window state and explicit opening forwards live changes throughout its lifetime', async t => {
   const page = await openPage(t, () => {
     let notify;
     let status = { open: false, locked: false };
@@ -65,6 +65,8 @@ test('keyboard entry seeds one floating window and forwards only live changes th
   const basic = page.locator('#desktopLyricBasicTab');
   const floating = page.locator('#desktopLyricFloatingTab');
   await basic.press('End');
+  assert.equal(await page.evaluate(() => window.opens), 0);
+  await page.locator('#floatingLyricWindowToggle').click();
   await floating.press('Home');
   await basic.press('End');
   await floating.press('Enter');
@@ -110,6 +112,9 @@ test('keyboard entry seeds one floating window and forwards only live changes th
 
   await page.locator('#floatingLyricWindowToggle').click();
   assert.equal(await livePreview.isVisible(), true);
+  await basic.click();
+  await floating.click();
+  assert.equal(await page.evaluate(() => window.opens), 1);
   const count = await page.evaluate(() => window.sent.length);
   await page.evaluate(() => updateLyrics({ lyricState: { generation: 1, sequence: 3, currentMs: 3456 } }));
   assert.equal(await page.evaluate(() => window.sent.length), count);
@@ -117,6 +122,18 @@ test('keyboard entry seeds one floating window and forwards only live changes th
   await page.evaluate(() => window.finishOpen());
   assert.equal(await page.evaluate(() => window.sent.at(-1).value.currentMs), 3456);
   assert.equal(await page.evaluate(() => window.sent.filter(item => item.kind === 'appearance').at(-1).value.scalePercent), 125);
+  const beforePreset = await page.evaluate(() => window.sent.filter(item => item.kind === 'appearance').length);
+  await page.getByRole('button', { name: '配色预设', exact: true }).click();
+  await page.getByRole('option', { name: '海洋蓝', exact: true }).click();
+  assert.equal(await page.evaluate(() => window.sent.filter(item => item.kind === 'appearance').length), beforePreset + 1);
+  assert.equal(await scale.inputValue(), '125');
+  await page.getByRole('button', { name: '锁定窗口', exact: true, pressed: false }).click();
+  await page.locator('#floatingLyricResetBtn').click();
+  await page.getByRole('button', { name: '恢复桌面默认', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('.lira-confirm-dialog'));
+  assert.equal(await page.evaluate(() => window.sent.filter(item => item.kind === 'appearance').length), beforePreset + 2);
+  assert.equal(await scale.inputValue(), String(seed.find(item => item.kind === 'appearance').value.scalePercent));
+  assert.deepEqual(await page.evaluate(() => window.floatingLyrics.getStatus()), { open: true, locked: true });
   const afterHide = await page.evaluate(() => {
     window.dispatchEvent(new Event('pagehide'));
     const before = window.sent.length;
@@ -135,6 +152,8 @@ test('floating appearance survives reload and cannot commit an unfinished broadc
     return route.fulfill({ json: { ok: true, data: { settings: patch } } });
   });
   await page.locator('#desktopLyricFloatingTab').click();
+  const defaultSung = await page.locator('[data-floating-field="sungColor"]').inputValue();
+  const defaultSize = await page.getByRole('spinbutton', { name: '字号（像素）', exact: true }).inputValue();
   await page.evaluate(() => { document.getElementById('desktopLyricFontSize').value = '68'; });
   const size = page.getByRole('spinbutton', { name: '字号（像素）', exact: true });
   await size.fill('61');
@@ -144,16 +163,49 @@ test('floating appearance survives reload and cannot commit an unfinished broadc
   await page.getByRole('radio', { name: '竖排', exact: true }).check();
   const height = page.getByRole('spinbutton', { name: '基准高度（像素）' });
   await height.fill('550');
+  await page.getByRole('checkbox', { name: '显示音译 / 罗马音', exact: true }).check();
+  await page.getByRole('checkbox', { name: '优先使用繁体字形', exact: true }).check();
+  await page.getByRole('checkbox', { name: '覆盖任务栏区域', exact: true }).check();
+  await page.getByRole('checkbox', { name: '窗口置顶', exact: true }).uncheck();
+  await page.getByRole('button', { name: '配色预设', exact: true }).click();
+  await page.getByRole('option', { name: '海洋蓝', exact: true }).click();
+  const palette = await page.evaluate(() => JSON.parse(localStorage.getItem('admin.floatingLyrics.appearance:v1')));
+  assert.notEqual(palette.sungColor, defaultSung);
+  assert.equal(palette.showRoma && palette.traditionalMode && palette.coverTaskbar, true);
+  assert.equal(palette.alwaysOnTop, false);
   await page.clock.runFor(600);
   assert.equal(writes.length, 0);
   await page.reload();
   await page.locator('#desktopLyricFloatingTab').click();
   assert.equal(await size.inputValue(), '61');
   assert.equal(await height.inputValue(), '550');
+  assert.equal(await page.getByRole('checkbox', { name: '显示音译 / 罗马音', exact: true }).isChecked(), true);
+  assert.equal(await page.getByRole('checkbox', { name: '优先使用繁体字形', exact: true }).isChecked(), true);
+  assert.equal(await page.getByRole('checkbox', { name: '覆盖任务栏区域', exact: true }).isChecked(), true);
+  assert.equal(await page.getByRole('checkbox', { name: '窗口置顶', exact: true }).isChecked(), false);
+  assert.equal(await page.locator('#floatingLyricColorPreset').inputValue(), 'ocean');
+  const sung = page.locator('[data-floating-field="sungColor"]');
+  assert.equal(await sung.inputValue(), palette.sungColor);
+  assert.equal(await sung.locator('..').locator('.lira-color-hex-value').textContent(), palette.sungColor.toUpperCase());
+  await sung.evaluate(input => { input.value = '#123456'; input.dispatchEvent(new Event('input', { bubbles: true })); });
+  assert.equal(await page.locator('#floatingLyricColorPreset').inputValue(), 'custom');
+  await sung.evaluate((input, value) => { input.value = value; input.dispatchEvent(new Event('change', { bubbles: true })); }, palette.sungColor);
+  assert.equal(await page.locator('#floatingLyricColorPreset').inputValue(), 'ocean');
   await page.getByRole('radio', { name: '横排', exact: true }).check();
   assert.equal(await width.inputValue(), '850');
+  await page.evaluate(() => { document.getElementById('desktopLyricFontSize').value = '68'; });
+  await page.locator('#floatingLyricResetBtn').click();
+  await page.getByRole('button', { name: '恢复桌面默认', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('.lira-confirm-dialog'));
+  assert.equal(await size.inputValue(), defaultSize);
+  assert.equal(await sung.inputValue(), defaultSung);
+  assert.equal(await sung.locator('..').locator('.lira-color-hex-value').textContent(), defaultSung.toUpperCase());
+  assert.equal(await page.locator('#floatingLyricColorPreset').inputValue(), 'warm');
+  const reset = await page.evaluate(() => JSON.parse(localStorage.getItem('admin.floatingLyrics.appearance:v1')));
+  assert.equal(reset.showRoma || reset.traditionalMode || reset.coverTaskbar, false);
+  assert.equal(writes.length, 0);
   await page.locator('#desktopLyricBasicTab').click();
-  assert.equal(await page.locator('#desktopLyricFontSize').inputValue(), '52');
+  assert.equal(await page.locator('#desktopLyricFontSize').inputValue(), '68');
   const committed = page.waitForResponse(response => response.url().endsWith('/api/settings'));
   await page.locator('#desktopLyricFontSizeNumber').fill('58');
   await page.locator('#desktopLyricFontSizeNumber').press('Tab');

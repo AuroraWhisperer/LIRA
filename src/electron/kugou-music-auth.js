@@ -16,6 +16,8 @@ const SMS_CAPTCHA_URLS = new Set([
   'https://turing.captcha.qcloud.com/template/drag_ele.html',
 ]);
 const SESSION_COOKIES = new Set(['KuGoo', 'kg_mid', 'kg_dfid']);
+const CLIENT_SESSION_URL = 'https://lira-music-session.invalid/';
+const CLIENT_SESSION_COOKIE = 'lira_kugou_client_session';
 const COOKIE_OCTETS = /^[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]+$/;
 const logoutBySession = new WeakMap();
 
@@ -32,13 +34,42 @@ async function getKugouCookies(loginSession) {
   const logout = logoutBySession.get(loginSession);
   if (logout?.error) throw logout.error;
   if (logout?.pending) return [];
-  const cookies = await loginSession.cookies.get({ url: SITE_URL });
+  const clientCookies = await loginSession.cookies.get({ url: CLIENT_SESSION_URL, name: CLIENT_SESSION_COOKIE });
+  const cookies = clientCookies.length ? clientCookies : await loginSession.cookies.get({ url: SITE_URL });
   // A read that started before logout cannot supply the next request or backup.
   if (logout !== logoutBySession.get(loginSession)) return [];
-  return cookies.filter(cookie => SESSION_COOKIES.has(cookie.name));
+  return cookies.filter(cookie => SESSION_COOKIES.has(cookie.name) || cookie.name === CLIENT_SESSION_COOKIE);
+}
+
+function normalizeClientSession(input) {
+  const userid = String(input?.userid || '');
+  if (!/^[1-9]\d{0,19}$/.test(userid)) return null;
+  const fields = { userid };
+  for (const [name, limit] of [['token', 2048], ['mid', 128], ['dfid', 128]]) {
+    const value = input?.[name];
+    if (typeof value !== 'string' || !value || value.length > limit || !COOKIE_OCTETS.test(value)) return null;
+    fields[name] = value;
+  }
+  return fields.token === '0' ? null : fields;
+}
+
+function readClientSession(cookies) {
+  const records = cookies.filter(cookie => cookie.name === CLIENT_SESSION_COOKIE);
+  if (records.length !== 1 || records[0].domain?.replace(/^\./, '') !== 'lira-music-session.invalid' || records[0].value.length > 4096) return null;
+  try {
+    return normalizeClientSession(JSON.parse(Buffer.from(records[0].value, 'base64url').toString('utf8')));
+  } catch { return null; }
+}
+
+function kugouSessionKind(cookies) {
+  return readClientSession(cookies) ? 'client' : 'web';
 }
 
 function kugouCookieHeader(cookies) {
+  if (cookies.some(cookie => cookie.name === CLIENT_SESSION_COOKIE)) {
+    const credentials = readClientSession(cookies);
+    return credentials ? `userid=${credentials.userid}; token=${credentials.token}; kg_mid=${credentials.mid}; kg_dfid=${credentials.dfid}` : '';
+  }
   const accounts = cookies.filter(cookie => cookie.name === 'KuGoo');
   if (accounts.length !== 1 || !COOKIE_OCTETS.test(accounts[0].value)) return '';
 
@@ -58,7 +89,7 @@ function kugouCookieHeader(cookies) {
 function readIntent(snapshotPath) {
   try {
     const action = fs.readFileSync(`${snapshotPath}.pending`, 'utf8');
-    if (action === 'logout' || action === 'replace') return action;
+    if (action === 'logout' || action === 'replace' || action === 'client-replace') return action;
     throw new Error('酷狗登录恢复记录无效。');
   } catch (error) {
     if (error.code === 'ENOENT') return null;
@@ -77,10 +108,11 @@ function lockedBackupError() {
   });
 }
 
-function markReplacement(snapshotPath) {
-  if (readIntent(snapshotPath) === 'replace') return;
+function markReplacement(snapshotPath, action = 'replace') {
+  const intent = readIntent(snapshotPath);
+  if (intent === action || (intent === 'client-replace' && action === 'replace')) return;
   try {
-    writeIntent(snapshotPath, 'replace');
+    writeIntent(snapshotPath, action);
   } catch (error) {
     // A full disk can reject a new marker while still allowing removal of the obsolete backup.
     try {
@@ -163,7 +195,7 @@ async function prepareKugouLogin(snapshotPath, loginSession, signal) {
   }
 }
 
-async function replaceSnapshot(snapshotPath, cookies, safeStorage, loginSession) {
+async function replaceSnapshot(snapshotPath, cookies, safeStorage, loginSession, assertActive) {
   const epoch = logoutBySession.get(loginSession);
   // Retire both halves before saving. A fault in one store must still revoke the other.
   try {
@@ -183,17 +215,52 @@ async function replaceSnapshot(snapshotPath, cookies, safeStorage, loginSession)
     fs.rmSync(snapshotPath, { force: true });
   }
   if (epoch !== logoutBySession.get(loginSession) || epoch?.pending) return null;
+  assertActive?.();
   fs.unlinkSync(`${snapshotPath}.pending`);
   return snapshot;
 }
 
 async function persistKugouSnapshot(snapshotPath, cookies, safeStorage, loginSession, cancelAnonymous) {
-  if (!cookies.some(cookie => cookie.name === 'KuGoo')) {
+  if (!cookies.some(cookie => cookie.name === 'KuGoo' || cookie.name === CLIENT_SESSION_COOKIE)) {
     await cancelAnonymous?.();
     return null;
   }
-  if (readIntent(snapshotPath) === 'logout') return null;
+  if (['logout', 'client-replace'].includes(readIntent(snapshotPath))) return null;
   return replaceSnapshot(snapshotPath, cookies, safeStorage, loginSession);
+}
+
+async function acceptKugouClientSession(snapshotPath, loginSession, safeStorage, input, signal) {
+  signal?.throwIfAborted();
+  const credentials = normalizeClientSession(input);
+  if (!credentials) throw new Error('酷狗扫码返回的登录信息无效，请重新扫码。');
+  if (!safeStorage.isEncryptionAvailable()) throw new Error('系统加密存储不可用，无法保存酷狗授权。');
+  // Reserve the account replacement before retiring the previous web session.
+  markReplacement(snapshotPath, 'client-replace');
+  const gate = { pending: true };
+  logoutBySession.set(loginSession, gate);
+  try {
+    await revokeReceipt(loginSession);
+    signal?.throwIfAborted();
+    await loginSession.clearStorageData({ storages: ['cookies', 'localstorage', 'indexdb', 'websql'] });
+    signal?.throwIfAborted();
+    await loginSession.cookies.set({
+      url: CLIENT_SESSION_URL, name: CLIENT_SESSION_COOKIE,
+      value: Buffer.from(JSON.stringify(credentials)).toString('base64url'),
+      path: '/', httpOnly: true, secure: true, sameSite: 'strict',
+      expirationDate: Math.floor(Date.now() / 1000) + 365 * 24 * 60 * 60,
+    });
+    await loginSession.cookies.flushStore();
+    signal?.throwIfAborted();
+    if (logoutBySession.get(loginSession) !== gate) throw new Error('酷狗授权已取消，请重新扫码。');
+    gate.pending = false;
+    return await replaceSnapshot(snapshotPath, await getKugouCookies(loginSession), safeStorage, loginSession,
+      () => signal?.throwIfAborted());
+  } catch (error) {
+    gate.pending = true;
+    gate.error = new Error('酷狗授权未能保存，请重新扫码。');
+    await logoutKugouAccount(snapshotPath, loginSession).catch(() => {});
+    throw error;
+  }
 }
 
 async function finishLogout(snapshotPath, loginSession) {
@@ -217,15 +284,15 @@ async function restoreKugouSnapshot(snapshotPath, loginSession, safeStorage) {
   logoutBySession.set(loginSession, gate);
   try {
     const intent = readIntent(snapshotPath);
-    if (intent === 'logout') {
-      await finishLogout(snapshotPath, loginSession);
+    if (intent === 'logout' || intent === 'client-replace') {
+      await logoutKugouAccount(snapshotPath, loginSession);
       return null;
     }
     gate.pending = false;
     if (!intent && !fs.existsSync(snapshotPath)) return null;
     const cookies = await getKugouCookies(loginSession);
     if (logoutBySession.get(loginSession) !== gate) return null;
-    if (cookies.some(cookie => cookie.name === 'KuGoo') || intent) {
+    if (cookies.some(cookie => cookie.name === 'KuGoo' || cookie.name === CLIENT_SESSION_COOKIE) || intent) {
       await replaceSnapshot(snapshotPath, cookies, safeStorage, loginSession);
       return null;
     }
@@ -283,4 +350,5 @@ function restrictKugouLoginWindow(win, parent, onInterrupted) {
 module.exports = {
   KUGOU_LOGIN_CONFIG, getKugouCookies, kugouCookieHeader, restrictKugouLoginWindow,
   persistKugouSnapshot, restoreKugouSnapshot, getKugouSnapshotMetadata, logoutKugouAccount, prepareKugouLogin,
+  acceptKugouClientSession, kugouSessionKind,
 };

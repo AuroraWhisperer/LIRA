@@ -9,7 +9,7 @@ const { getClockConfig } = require('./clock-contract');
 const { projectOverlayState } = require('./overlay-projection');
 const { normalizeSettingsPatch } = require('./settings-contract');
 const { DEFAULT_SETTINGS } = require('../storage/settings-store');
-const { getOpeningConfig } = require('./opening-service');
+const { getOpeningConfig, commitOpeningMediaSelection } = require('./opening-service');
 const { GIFT_DISPLAY_SETTING, readGiftDisplaySettings, patchGiftDisplaySettings } = require('../bilibili/gift/display-settings');
 const { SCENE_EXTRA_COMPONENTS } = require('../../public/js/shared/scene-extra-components.js');
 const { GUARD_THANKS_EFFECTS, readGuardThanksEffect } = require('../../public/js/shared/guard-thanks-settings.js');
@@ -183,6 +183,7 @@ function createSceneSharedAppearance(context) {
     const normalized = normalizeSettingsPatch(values, context.settings.defaults || DEFAULT_SETTINGS);
     if (normalized.error || Object.keys(normalized.values).length !== Object.keys(values).length) throw invalid();
     context.settings.setMany(normalized.values);
+    if (type === 'opening') commitOpeningMediaSelection(context.settings, normalized.values);
     return createSceneSharedAppearance(context).read(type, config);
   }
   return { read, patch };

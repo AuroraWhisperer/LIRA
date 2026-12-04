@@ -21,9 +21,9 @@ async function mousePassesThrough(window) {
   return stdout.trim() === 'True'; // WS_EX_TRANSPARENT on the actual lyric HWND.
 }
 
-async function fixture(t) {
+async function fixture(t, args = []) {
   const directory = createScratchDirectory('floating-lyrics-');
-  const app = await launchElectron({ args: [path.resolve(__dirname, '../fixtures/floating-lyrics.cjs'), directory] });
+  const app = await launchElectron({ args: [path.resolve(__dirname, '../fixtures/floating-lyrics.cjs'), directory, ...args] });
   t.after(async () => {
     try { await app.close(); } finally { removeScratchDirectory(directory); }
   });
@@ -82,6 +82,22 @@ test('one native lyric window receives the ready snapshot, bounds, and click-thr
   const vertical = await native.evaluate(win => win.getBounds());
   assert.equal(vertical.height, Math.min(1600, area.height));
   assert.ok(vertical.width < vertical.height && vertical.y >= area.y && vertical.y + vertical.height <= area.y + area.height);
+  await page.evaluate(() => floatingLyrics.publish('appearance', {
+    orientation: 'vertical', height: 1600, layout: 'single', coverTaskbar: true, alwaysOnTop: true,
+  }));
+  await view.waitForFunction(() => window.updates.at(-1)?.value?.coverTaskbar === true);
+  const covered = await app.evaluate(({ BrowserWindow, screen }) => {
+    const win = BrowserWindow.getAllWindows().find(win => win !== global.lyricFixture.owner);
+    return { bounds: win.getBounds(), display: screen.getDisplayMatching(win.getBounds()).bounds, top: win.isAlwaysOnTop() };
+  });
+  assert.equal(covered.bounds.height, Math.min(1600, covered.display.height));
+  assert.equal(covered.top, true);
+  await page.evaluate(() => floatingLyrics.publish('appearance', {
+    orientation: 'vertical', height: 1600, layout: 'single', coverTaskbar: false, alwaysOnTop: false,
+  }));
+  await view.waitForFunction(() => window.updates.at(-1)?.value?.coverTaskbar === false);
+  assert.equal((await native.evaluate(win => win.getBounds())).height, vertical.height);
+  assert.equal(await native.evaluate(win => win.isAlwaysOnTop()), false);
   await page.evaluate(() => floatingLyrics.setLocked(true));
   await page.waitForFunction(() => window.statuses.at(-1).locked);
   assert.equal(await mousePassesThrough(native), true);
@@ -97,8 +113,47 @@ test('one native lyric window receives the ready snapshot, bounds, and click-thr
   assert.deepEqual(await page.evaluate(() => floatingLyrics.close()), closed);
 });
 
-test('the empty hit surface moves the window and a corner scales its contents about the opposite corner', windows, async t => {
+test('romanization and translation fit independently in both native lyric directions', windows, async t => {
   const { app, page } = await fixture(t);
+  const opened = app.waitForEvent('window');
+  await page.evaluate(() => floatingLyrics.open());
+  const view = await opened;
+  await page.evaluate(() => {
+    const track = { trackTitle: '测试曲目', artists: ['测试歌手'], status: 'ready' };
+    floatingLyrics.publish('timeline', { ...track, lines: [
+      { startMs: 0, text: '波の音を聴いて', roma: 'nami no oto wo kiite', translation: '听着海浪的声音' },
+      { startMs: 5000, text: '下一句没有音译', translation: 'The next line' },
+    ] });
+    floatingLyrics.publish('state', { ...track, generation: 1, sequence: 1, currentMs: 1000, playing: false });
+  });
+  for (const orientation of ['horizontal', 'vertical']) {
+    await page.evaluate(orientation => floatingLyrics.publish('appearance', {
+      orientation, showRoma: true, showTranslation: true,
+    }), orientation);
+    await view.waitForFunction(orientation => document.body.dataset.orientation === orientation
+      && document.body.dataset.roma === 'true', orientation);
+    await view.locator('.roma > span').first().waitFor({ state: 'visible' });
+    const layout = await view.locator('.lane').first().evaluate(lane => {
+      const bounds = lane.getBoundingClientRect();
+      return ['.phrase', '.roma > span', '.translation > span'].map(selector => {
+        const rect = lane.querySelector(selector).getBoundingClientRect();
+        return { inside: rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1
+          && rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1 };
+      });
+    });
+    assert.ok(layout.every(row => row.inside), `${orientation}: original, romanization and translation must remain readable inside the lane`);
+    assert.equal(await view.locator('.roma').nth(1).isVisible(), false, 'no romanization is invented for missing source data');
+  }
+  await page.evaluate(() => floatingLyrics.publish('appearance', { showRoma: true, showTranslation: false }));
+  await view.locator('.translation').first().waitFor({ state: 'hidden' });
+  assert.equal(await view.locator('.roma').first().isVisible(), true);
+  await page.evaluate(() => floatingLyrics.publish('appearance', { showRoma: false, showTranslation: true }));
+  await view.locator('.roma').first().waitFor({ state: 'hidden' });
+  assert.equal(await view.locator('.translation').first().isVisible(), true);
+});
+
+test('the empty hit surface moves the window and a corner scales its contents about the opposite corner', windows, async t => {
+  const { app, page } = await fixture(t, ['--force-device-scale-factor=1.25']);
   const opened = app.waitForEvent('window');
   await page.evaluate(() => floatingLyrics.open());
   const view = await opened;
@@ -119,7 +174,14 @@ test('the empty hit surface moves the window and a corner scales its contents ab
   const text = await textWidth();
   await view.mouse.move(56, 32);
   await view.mouse.down();
-  await view.mouse.move(80, 20);
+  for (let step = 0; step < 21; step++) {
+    const current = await bounds();
+    const offset = step % 2 ? { x: 56, y: 32 } : { x: 80, y: 20 };
+    await view.mouse.move(start.x + offset.x - current.x, start.y + offset.y - current.y);
+    const dragging = await bounds();
+    assert.ok(Math.abs(dragging.width - start.width) <= 1 && Math.abs(dragging.height - start.height) <= 1,
+      `Moving must preserve size before release: ${start.width}x${start.height} -> ${dragging.width}x${dragging.height}`);
+  }
   await view.mouse.up();
   const moved = await bounds();
   assert.ok(Math.abs(moved.x - start.x - 24) <= 1 && Math.abs(moved.y - start.y + 12) <= 1);

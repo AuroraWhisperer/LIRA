@@ -56,11 +56,21 @@
             <option value="400">常规</option><option value="600">半粗</option><option value="700">粗体</option><option value="900">特粗</option>
           </select>
         </label>
+        <div class="desktop-lyric-control">
+          <span class="desktop-lyric-control-copy"><strong><span id="floatingLyricTraditionalModeLabel">优先使用繁体字形</span> <lira-help>调用字体自带的繁体字形显示（需所选字体本身支持），不会改写原歌词文字。</lira-help></strong></span>
+          <label class="switch-control"><input aria-labelledby="floatingLyricTraditionalModeLabel" data-floating-field="traditionalMode" type="checkbox" /><span class="switch-track" aria-hidden="true"></span></label>
+        </div>
       </div>
     </details>
     <details class="desktop-lyric-settings-group" open>
       <summary><strong>高亮与描边</strong></summary>
       <div class="desktop-lyric-group-body">
+        <label class="desktop-lyric-control">
+          <span class="desktop-lyric-control-copy"><strong>配色预设</strong></span>
+          <select id="floatingLyricColorPreset" data-dropdown-variant="settings">
+            <option value="warm">系统暖金</option><option value="white">经典白</option><option value="ocean">海洋蓝</option><option value="flame">火焰红</option><option value="black">酷炫黑</option><option value="autumn">秋色黄</option><option value="purple">浪漫紫</option><option value="green">自然绿</option><option value="custom" disabled>自定义</option>
+          </select>
+        </label>
         <label class="desktop-lyric-control">
           <span class="desktop-lyric-control-copy"><strong>已唱颜色</strong></span>
           <input data-floating-field="sungColor" type="color" data-color-alpha="false" />
@@ -97,6 +107,10 @@
           <span class="desktop-lyric-control-copy"><strong>显示翻译</strong></span>
           <span class="switch-control"><input data-floating-field="showTranslation" type="checkbox" /><span class="switch-track" aria-hidden="true"></span></span>
         </label>
+        <div class="desktop-lyric-control">
+          <span class="desktop-lyric-control-copy"><strong><span id="floatingLyricRomaLabel">显示音译 / 罗马音</span> <lira-help>显示歌曲已有的音译或罗马音，没有对应数据时不显示。</lira-help></strong></span>
+          <label class="switch-control"><input aria-labelledby="floatingLyricRomaLabel" data-floating-field="showRoma" type="checkbox" /><span class="switch-track" aria-hidden="true"></span></label>
+        </div>
         <label class="desktop-lyric-control">
           <span class="desktop-lyric-control-copy"><strong>暂停时隐藏</strong></span>
           <span class="switch-control"><input data-floating-field="hideOnPause" type="checkbox" /><span class="switch-track" aria-hidden="true"></span></span>
@@ -138,6 +152,14 @@
           <span class="desktop-lyric-control-copy"><strong>窗口置顶</strong></span>
           <span class="switch-control"><input data-floating-field="alwaysOnTop" type="checkbox" /><span class="switch-track" aria-hidden="true"></span></span>
         </label>
+        <div class="desktop-lyric-control">
+          <span class="desktop-lyric-control-copy"><strong><span id="floatingLyricCoverTaskbarLabel">覆盖任务栏区域</span> <lira-help>允许将歌词移入任务栏所在区域；要显示在任务栏上方，需同时开启窗口置顶。</lira-help></strong></span>
+          <label class="switch-control"><input aria-labelledby="floatingLyricCoverTaskbarLabel" data-floating-field="coverTaskbar" type="checkbox" /><span class="switch-track" aria-hidden="true"></span></label>
+        </div>
+        <div class="desktop-lyric-control">
+          <span class="desktop-lyric-control-copy"><strong>恢复外观 <lira-help>只恢复桌面歌词的外观设置，不影响基础、高级歌词和音乐跟随，也不关闭或解锁窗口。</lira-help></strong></span>
+          <button id="floatingLyricResetBtn" class="desktop-lyric-reset-button" type="button">恢复默认</button>
+        </div>
       </div>
     </details>
   </div>

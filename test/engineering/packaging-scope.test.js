@@ -189,6 +189,13 @@ test('afterPack removes only the default example and tolerates prior cleanup', a
   assert.equal(typeof pkg.build.afterPack, 'string');
   const afterPack = require(path.resolve(__dirname, '../..', pkg.build.afterPack));
   const { appOutDir, sourceDir, resourcesDir, archivePath, pack } = await createPackagedApp(t);
+  const { audioSourceHash } = require('../../scripts/audio-build-integrity');
+  const audioDescriptor = path.join(sourceDir, 'src/electron/audio-component-manifest.json');
+  await fs.mkdir(path.dirname(audioDescriptor), { recursive: true });
+  await fs.writeFile(audioDescriptor, JSON.stringify({ build: {
+    sourceSha256: audioSourceHash(), assemblySha256: 'a'.repeat(64),
+  }, files: [{ path: 'LiraAudioAssistant.dll', sha256: 'a'.repeat(64) }] }));
+  await pack();
   const originalArchive = await fs.readFile(archivePath);
   await fs.writeFile(path.join(resourcesDir, 'default_app.asar'), 'example');
   await fs.writeFile(path.join(resourcesDir, 'app-update.yml'), 'updater');
@@ -228,6 +235,9 @@ test('afterPack removes only the default example and tolerates prior cleanup', a
   assert.equal(after.appVersion, pkg.version);
   assert.equal(after.platform, 'win32');
   assert.equal(after.arch, 'x64');
+  await fs.writeFile(audioDescriptor, JSON.stringify({ build: { sourceSha256: '0'.repeat(64) } }));
+  await pack();
+  await assert.rejects(afterPack(context), { code: 'AUDIO_COMPONENT_OUTDATED' });
 });
 
 test('packaged dependencies resolve hoisted, nested and installed optional packages without dev dependencies', async (t) => {

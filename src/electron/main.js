@@ -53,6 +53,7 @@ const { registerScreenColorPicker } = require('./screen-color-picker');
 const { registerFloatingLyrics } = require('./floating-lyrics');
 const { createAudioAssistant } = require('./audio-assistant');
 const { createAudioComponentManager } = require('./audio-component-manager');
+const audioComponentManifest = require('./audio-component-manifest.json');
 const { createAudioStateSender, registerAudioAssistantIpc } = require('./ipc/audio-assistant-ipc');
 const { createPlaybackOutput } = require('./playback-output');
 const { registerPlaybackOutputIpc } = require('./ipc/playback-output-ipc');
@@ -86,6 +87,7 @@ const { createGiftExportController } = require('./gift-export-controller');
 const { createWeeklyScheduleExportController } = require('./weekly-schedule-export-controller');
 const { registerWeeklyScheduleIpc } = require('./ipc/weekly-schedule-ipc');
 const { createLicenseManager, LicenseState } = require('./license/license-manager');
+const { getBuildInfo } = require('./license/build-integrity');
 const { resolveConfiguredBaseUrl } = require('./license/remote-license-client');
 const { createLicenseResumeHandler } = require('./license/license-resume');
 const serverRuntimeModule = require('../server');
@@ -410,6 +412,10 @@ async function startDesktopApp() {
     bundledDirectory: path.join(app.isPackaged ? process.resourcesPath : path.join(ROOT_DIR, 'build'), 'audio-assistant'),
     canDownload: () => licenseManager?.getState() === LicenseState.AUTHORIZED,
     onState: state => {
+      if (state.status === 'ready') writeLog('audio-component', {
+        status: state.status, componentId: audioComponentManifest.id,
+        assemblySha256: audioComponentManifest.build?.assemblySha256,
+      });
       const window = desktopWindow.getWindow();
       if (window && !window.isDestroyed()) window.webContents.send('audio-component:state', state);
     },
@@ -427,6 +433,7 @@ async function startDesktopApp() {
   audioAssistant = createAudioAssistant({
     getExecutable: audioComponent.getExecutable,
     dataDir: paths.dataDir,
+    deviceDataDir: desktopUserDataPaths.dataDir,
     canStart: () => licenseManager?.isAuthorized() === true,
     getProcessIds: () => [process.pid, playbackOutput?.getProcessId(), ...app.getAppMetrics().map((item) => item.pid)],
     getPlaybackProcessId: () => playbackOutput?.getCaptureProcessId(),
@@ -639,6 +646,7 @@ async function startDesktopApp() {
   if (desktopLifecycle.isShuttingDown()) return;
   logStartupPhase('runtime-ready', phaseStartedAt);
 
+  let loggedBuildId = '';
   licenseManager = createLicenseManager({
     dataDir: desktopUserDataPaths.dataDir,
     accountRegistry,
@@ -649,6 +657,15 @@ async function startDesktopApp() {
     appVersion: app.getVersion(),
     isPackaged: app.isPackaged,
     appPath: app.isPackaged ? path.join(process.resourcesPath, 'app.asar') : '',
+    buildInfoProvider: async () => {
+      const build = await getBuildInfo({ appVersion: app.getVersion(), isPackaged: app.isPackaged,
+        appPath: app.isPackaged ? path.join(process.resourcesPath, 'app.asar') : '' });
+      if (build.buildId !== loggedBuildId) {
+        loggedBuildId = build.buildId;
+        writeLog('build-info', build);
+      }
+      return build;
+    },
   });
   disposeAccountAvatarProjection = licenseManager.onStateChanged(({ state }) => {
     if (state === LicenseState.AUTHORIZED) projectAccountAvatar(() => runtime.getSetting('accountAvatar'));
@@ -867,6 +884,8 @@ function configureDesktopEnvironment() {
   disposeDiagnostics = installDesktopDiagnostics({ app, writeLog, getBaseUrl: () => desktopWindow.getBaseUrl() });
   writeLog('lifecycle', {
     event: 'START',
+    appVersion: app.getVersion(),
+    audioComponentId: audioComponentManifest.id,
     dataDir: paths.dataDir,
     logDir: paths.logDir,
     isPackaged: app.isPackaged,

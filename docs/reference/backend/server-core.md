@@ -209,7 +209,7 @@ AI 配置写入经 `ai-runtime.js` 的 `updateConfig()` 进入服务，提交成
 ## 7. 会话凭据与访问凭证
 
 - 每次启动随机生成管理 `sessionToken`，落盘 `data/.session-token`（权限 `0600`），关闭时删除；不传给渲染进程、HTML、URL 或其他 Electron 窗口。管理页面凭据的 Electron 主进程自动注入策略见 [desktop/auth.md](../desktop/auth.md)。
-- 每个已登记的 overlay scope 使用 `ov1:<scope>:<HMAC-SHA256>` 格式的专属访问凭证，签名绑定本次运行密钥与固定命名空间，scope 来自服务端白名单。校验采用恒定时间比较，重启后全部旧访问凭证失效；持有某页凭证不能更改 scope 或调用管理接口。
+- 每个已登记的 overlay scope 使用 `ov1:<scope>:<HMAC-SHA256>` 格式的专属访问凭证，签名绑定本次运行密钥与该页协议代次，scope 来自服务端白名单。游戏页使用 `lira-overlay:v2:games`，其他 scope 保持 `lira-overlay:v1:<scope>`；旧游戏页通过既有 401 探测重载当前脚本，详见 [通信恢复](../frontend/comms.md)。校验采用恒定时间比较，重启后全部旧访问凭证失效；持有某页凭证不能更改 scope 或调用管理接口。
 - 本机页面 URL 保持匿名可打开，因此能访问相应页面的客户端可取得该页公开展示/互动权限；该机制仅用于页面级权限隔离，不用于校验操作者是否为主播本人。游戏停止/重开、落子/绘画和转盘抽取继续可用，接口权限清单见 [api.md](api.md)，WS 出口见 [ws.md](ws.md)。
 - `GET /api/health` 匿名仅返回 `{serviceId, phase}`；仅有效管理凭据可读取 `ready` 诊断详情，overlay 凭据无权读取。合法 `X-Lira-Instance-Challenge`（64 位小写十六进制）可在 `ready` 阶段取得绑定运行密钥、端口与挑战的 `instanceProof`，但证明本身不能授权 API；`starting` / `quiescing` 阶段不返回证明，也不访问未就绪或已关闭的数据库。
 

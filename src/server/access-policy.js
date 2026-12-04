@@ -68,7 +68,10 @@ function createOverlayToken(sessionToken, scope) {
   if (typeof sessionToken !== 'string' || !sessionToken || !hasScope(scope)) {
     throw new Error('Overlay credentials require a runtime key and known scope.');
   }
-  const signature = createHmac('sha256', sessionToken).update(`lira-overlay:v1:${scope}`).digest('hex');
+  // Retire game pages loaded before moves were bound to a session. Their
+  // existing bootstrap reloads once after confirming the expired capability.
+  const revision = scope === 'games' ? 2 : 1;
+  const signature = createHmac('sha256', sessionToken).update(`lira-overlay:v${revision}:${scope}`).digest('hex');
   return `ov1:${scope}:${signature}`;
 }
 

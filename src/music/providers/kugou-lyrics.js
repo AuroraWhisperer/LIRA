@@ -1,5 +1,6 @@
 'use strict';
 
+const { inflateSync } = require('node:zlib');
 const { createPublicError } = require('../../shared/public-error');
 const { readResponseText } = require('../../shared/response-body');
 const { cleanText, normalizePositiveInteger } = require('../../shared/utils');
@@ -15,9 +16,15 @@ const EXTERNAL_CATALOGUE_BYTES = 1536 * 1024;
 const TIMEOUT_MS = 8000;
 const RESPONSE_BYTES = 1024 * 1024;
 const RECENT_LYRIC_MS = 5 * 60 * 1000;
+// The krc1 file format masks its zlib payload with these repeating bytes.
+const KRC_MASK = Buffer.from('404761775e3274475136312dced26e69', 'hex');
 
 function responseError() {
   return createPublicError('酷狗音乐返回的数据无效，请稍后重试。', 502);
+}
+
+function responseTooLarge() {
+  return Object.assign(createPublicError('酷狗音乐响应过大，无法处理。', 502), { code: 'MUSIC_RESPONSE_TOO_LARGE' });
 }
 
 function requestDeadline(signal) {
@@ -25,17 +32,24 @@ function requestDeadline(signal) {
   return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
-function parseDownload(data, id) {
-  if (data?.status !== 200 || data.error_code !== 0 || data.fmt !== 'lrc' ||
+function parseDownload(data, id, format) {
+  if (data?.status !== 200 || data.error_code !== 0 || data.fmt !== format ||
       typeof data.content !== 'string' || (data.id != null && String(data.id) !== String(id))) throw responseError();
-  let lrc;
+  let text;
   try {
-    const bytes = Buffer.from(atob(data.content), 'latin1');
-    lrc = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-  } catch {
+    let bytes = Buffer.from(atob(data.content), 'latin1');
+    if (format === 'krc') {
+      if (bytes.toString('latin1', 0, 4) !== 'krc1') throw responseError();
+      bytes = bytes.subarray(4);
+      for (let i = 0; i < bytes.length; i++) bytes[i] ^= KRC_MASK[i % KRC_MASK.length];
+      bytes = inflateSync(bytes, { maxOutputLength: RESPONSE_BYTES });
+    }
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch (error) {
+    if (error.code === 'ERR_BUFFER_TOO_LARGE') throw responseTooLarge();
     throw responseError();
   }
-  return parseLyricResult(lrc);
+  return format === 'krc' ? parseLyricResult('', '', text, '', 'krc') : parseLyricResult(text);
 }
 
 function createKugouLyricsAdapter({ fetchImpl = fetch } = {}) {
@@ -48,8 +62,7 @@ function createKugouLyricsAdapter({ fetchImpl = fetch } = {}) {
     url.search = new URLSearchParams(params).toString();
     const response = await fetchImpl(url, { credentials: 'omit', redirect: 'error', signal });
     signal.throwIfAborted();
-    const text = await readResponseText(response, maxBytes, () =>
-      Object.assign(createPublicError('酷狗音乐响应过大，无法处理。', 502), { code: 'MUSIC_RESPONSE_TOO_LARGE' }));
+    const text = await readResponseText(response, maxBytes, responseTooLarge);
     signal.throwIfAborted();
     if (!response.ok) throw createPublicError(`酷狗音乐请求失败（HTTP ${response.status}）。`, 502);
     try { return JSON.parse(text); } catch { throw responseError(); }
@@ -87,15 +100,26 @@ function createKugouLyricsAdapter({ fetchImpl = fetch } = {}) {
       (!row.hash || recordingHash(row.hash) === sourceTrackId) && matchesRecording(hints, {
         title: row.song, artists: artistNames(row.singer), durationMs: normalizePositiveInteger(row.duration),
       }));
-    let lines = [];
-    if (candidate) {
-      const download = await requestJson(LYRIC_DOWNLOAD, {
-        ver: 1, id: candidate.id, accesskey: candidate.accesskey, fmt: 'lrc', charset: 'utf8',
+    if (!candidate) return { source: 'kugou', sourceTrackId, lines: [] };
+
+    async function download(format) {
+      const data = await requestJson(LYRIC_DOWNLOAD, {
+        ver: 1, id: candidate.id, accesskey: candidate.accesskey, fmt: format, charset: 'utf8',
       }, signal);
       signal.throwIfAborted();
-      lines = parseDownload(download, candidate.id);
+      return parseDownload(data, candidate.id, format);
     }
-    return { source: 'kugou', sourceTrackId, lines };
+
+    let lines;
+    try {
+      lines = await download('krc');
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error.code === 'MUSIC_RESPONSE_TOO_LARGE' || error.code === 'LYRIC_EXPANSION_LIMIT') throw error;
+      // The same candidate may still have ordinary line-synced lyrics.
+    }
+    if (!lines?.length) lines = await download('lrc');
+    return { source: 'kugou', sourceTrackId, lines, ...(!lines.some(line => line.words.length) && { retryable: true }) };
   }
 
   async function getLyrics(track = {}, signal) {
@@ -117,7 +141,9 @@ function createKugouLyricsAdapter({ fetchImpl = fetch } = {}) {
     try {
       const result = await entry.read;
       entry.deadline.throwIfAborted();
-      if (recording === currentRecording && result.lines.length) recent = { key, until: Date.now() + RECENT_LYRIC_MS, result };
+      if (recording === currentRecording && result.lines.length && !result.retryable) {
+        recent = { key, until: Date.now() + RECENT_LYRIC_MS, result };
+      }
       return structuredClone(result);
     } finally {
       if (recording.pendingByOwner.get(signal) === entry) recording.pendingByOwner.delete(signal);

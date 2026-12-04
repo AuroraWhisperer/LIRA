@@ -3,14 +3,14 @@ using NAudio.Wave.SampleProviders;
 
 internal sealed class AudioEngine : IDisposable
 {
-  readonly IWavePlayer output;
+  IWavePlayer? output;
   readonly PlaybackOutputs.AsioFileTail? asioFileTail;
-  readonly DspSource dsp;
-  readonly AudioFileReader? file;
-  readonly ProcessCapture? capture;
-  readonly DeviceCapture? deviceCapture;
+  DspSource? dsp;
+  AudioFileReader? file;
+  ProcessCapture? capture;
+  DeviceCapture? deviceCapture;
   public event Action<Exception?>? Stopped;
-  public DspSource Dsp => dsp;
+  public DspSource Dsp => dsp!;
   public double PositionSeconds => file?.CurrentTime.TotalSeconds ?? 0;
   public double DurationSeconds => file?.TotalTime.TotalSeconds ?? 0;
   public bool AsioFileEnded => asioFileTail?.HasDrained == true;
@@ -69,21 +69,22 @@ internal sealed class AudioEngine : IDisposable
       await Task.Delay(60, cancellationToken);
     }
     cancellationToken.ThrowIfCancellationRequested();
-    output.Play();
+    output!.Play();
   }
   public void Dispose()
   {
-    try { capture?.Dispose(); }
+    // Keep failed resources for the owner's next stop attempt; never dispose a successful one twice.
+    try { capture?.Dispose(); capture = null; }
     finally
     {
-      try { deviceCapture?.Dispose(); }
+      try { deviceCapture?.Dispose(); deviceCapture = null; }
       finally
       {
-        try { output?.Dispose(); }
+        try { output?.Dispose(); output = null; }
         finally
         {
-          try { dsp?.Dispose(); }
-          finally { file?.Dispose(); }
+          try { dsp?.Dispose(); dsp = null; }
+          finally { file?.Dispose(); file = null; }
         }
       }
     }

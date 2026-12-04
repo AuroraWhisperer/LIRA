@@ -35,7 +35,7 @@
 
 ZIP 的 `target` 缺失或无效返回 400 并提示重新选择导入入口；类型不匹配同样返回 400，`code:STYLE_IMPORT_TARGET_MISMATCH`、`importTarget` 与 `importTargetName` 提供服务端确定的正确入口，`error` 指明分类路径。客户端可跳转并复用已选文件，但检查及安装仍必须传入新入口并再次校验。同类多个变体仍是该组件的样式包；历史套装减少成员后仍走套装入口。检查失败清理本次暂存，安装拒绝不修改索引或现有版本，暂存仍可取消。旧调用方需补传 `target`，不能省略入口绕过检查；正在处理的暂存取消返回 409。
 
-备份格式为 `lira-library-backup.json`（`format:lira-component-library-backup, version:1`）及 `packages/<UUID>/…`、`images/<UUID>.<扩展名>` 文件（最多 8192 条目、解压 ≤ 2 GiB、单文件 ≤ 512 MiB、清单 ≤ 16 MiB、包与场景文档各 ≤ 1000 项、文本框图片 ≤ 5 MiB、网页代码 ≤ 4 MiB），拒绝目录条目、符号链接、加密、路径穿越、大小写重复、摘要不符与缺失引用。场景文档按保存布局和发布快照分别计数。预检和恢复仅从接收方场景库取得账号绑定及代次，接收方已有布局超限或草稿损坏时仍可恢复有效备份。原生礼物动效图层保留样式选择（`{}`、`follow`、`gift-drop`、`gift-swing`），播放参数取接收端的礼物设置。导出流与恢复前均复核授权，存储与恢复重映射细则见 [存储合同](storage.md#本地组件样式库)。
+备份格式为 `lira-library-backup.json`（`format:lira-component-library-backup, version:1`）及 `packages/<UUID>/…`、`images/<UUID>.<扩展名>` 文件（最多 8192 条目、解压 ≤ 2 GiB、单文件 ≤ 512 MiB、清单 ≤ 16 MiB、包与场景文档各 ≤ 1000 项、文本框图片 ≤ 5 MiB、网页代码 ≤ 4 MiB），拒绝目录条目、符号链接、加密、路径穿越、大小写重复、摘要不符与缺失引用。场景文档按保存布局和发布快照分别计数。预检和恢复仅从接收方场景库取得账号绑定及代次，接收方已有布局超限或草稿损坏时仍可恢复有效备份。原生礼物动效图层保留样式选择（`{}`、`follow`、`gift-drop`、`gift-swing`），播放参数取接收端的礼物设置。展示板与盲盒榜的共享输出字段 `overlayLowPowerMode` 不导入图层配置，备份恢复仍使用严格场景校验，发布后低功耗设置取接收端。导出流与恢复前均复核授权，存储与恢复重映射细则见 [存储合同](storage.md#本地组件样式库)。
 
 网页导入最多 1024 文件、总量 ≤ 512 MiB（HTML/CSS/JS/MJS/JSON 单文件 ≤ 4 MiB，上传清单 ≤ 256 KiB）；入口为 HTML/HTM/CSS，配套允许常见图片、音视频与字体，拒绝路径穿越、符号链接与大小写重复。静态检查覆盖 HTML 的 `src`、`srcset` 等加载属性、CSS 的 `url()`、`@import`，以及脚本直接赋给新建图片 `src` 的路径字面量。缺少本地文件返回 HTTP 400 和具体路径。CSS 属性选择器如 `img[src="placeholder.png"]` 只匹配元素，CSS 正文字符串（如 `content: "url(example.png)"`）和脚本中的示例字符串也跳过。`iframe` 有 `srcdoc` 时检查解码后的内嵌文档，跳过备用 `src`。子文档继承父文档基址，也可用自己的 `<base href>` 指定基址。其外链脚本给图片 `src` 赋值或调用 `fetch()` 时，相对路径字面量按子文档基址解析。HTML 样式记 `type:browser`（`category` 保留原分类），CSS 样式保存原生配置与 `cssStyle`。安装前复核权限（瞬时锁定重试见 [存储合同](storage.md#本地组件样式库)）。
 
@@ -916,6 +916,8 @@ ChatGPT 订阅端点沿用现有 AI 管理授权。不接受 URL、Cookie、acce
 | `POST /api/games/session` | `{game, mode, targetUid, targetName, viewerRoomId?}`（`game` 为 `number-bomb\|gomoku\|draw-guess`；画猜另支持 `totalRounds` 1–12 默认 5、`roundDurationSeconds` 15–300 默认 90、`categoryIds`）；或 `{action:"stop", sessionId}` / `{action:"restart", sessionId}`（仅数字炸弹、五子棋结算后可重开） | 创建（画猜先入 `choosing` 等待选词）、结束或原子重开会话；已有会话时普通开始返回 409。指定观众开局时传名单返回的 `viewerRoomId`，与当前房号不符返回 409，旧调用省略时跳过此检查。结束和重开必须传操作者看到的 `sessionId`。缺失、过期或当前无会话均返回 409，不修改游戏 | 400、409 |
 | `POST /api/games/session/move` | 五子棋落子或数字炸弹选数 `{value,sessionId}`；画猜主持动作（仅管理身份）：`{value:{action:'choose-word',word,sessionId,round}}` 或 `{value:{action:'finish-round'\|'reveal-answer'\|'next-round',sessionId,round}}` | 两种棋盘操作都要携带点击时所见场次。画猜主持动作校验内层的场次和局次。缺少或过期返回 400，请刷新游戏状态后操作。选词进入 `drawing` 并启动本局倒计时；`next-round` 清画布入 `choosing` 并保留总分；`reveal-answer` 前不暴露答案 | 400 |
 | `POST /api/games/session/draw` | `{action:'append',clientId,strokeId,color,width,points:[{x,y}],sessionId,round}`、`clear` 或 `undo`（固定颜色/笔宽、1–32 归一化坐标、≤ 160 笔与 6000 坐标；三类画布操作均须携带匹配的 `sessionId` 和 `round`） | 返回 `{revision}` 并广播 `game:draw`（撤销带回 `strokeId`，无笔画返回 400） | 400 |
+
+游戏页的旧签名访问凭据会在鉴权时返回 401（包括 `/api/state`），由已加载的 bootstrap 确认失效后重载页面并取得新凭据。当前凭据仍不能免除 `sessionId` 检查：缺少或过期的落子请求返回 400，游戏不变；自建调用方必须携带当前快照的场次。凭据代次与旧页恢复见 [WS scope 契约](ws.md#21-overlay-scope-投影) 和 [前端通信](../frontend/comms.md)。
 
 **内存会话与推送补充**：你画我猜为内存会话（题库位于 `src/games/draw-guess-words.js`，等价答案以 `|` 分隔），每局保留本局开始后最多 500 条弹幕，同一 UID 每局仅计分一次（第 1/2/3 位 10/7/5 分，其余 3 分）。`game:patch` 40 ms 比分合批、`game:draw` 与断线增量恢复协议见 [ws.md §3](ws.md#3-消息类型全集)。内部场景经 `getDisplaySession` 按版本选择公开字段，云菜单经 `getMenuState` 只读最小摘要；画笔追加仅复制当前修改笔画的坐标数组，未变笔画复用原状态。
 

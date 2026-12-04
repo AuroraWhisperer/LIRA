@@ -2,8 +2,7 @@
 
 const fs = require('node:fs');
 const { randomUUID } = require('node:crypto');
-const { setTimeout: delay } = require('node:timers/promises');
-const { renameWithRetry: renameSyncWithRetry } = require('../shared/atomic-write');
+const { renameWithRetry: renameSyncWithRetry, renameWithRetryAsync: renameWithRetry } = require('../shared/atomic-write');
 
 function writeAtomicFile(filePath, contents) {
   const temporaryPath = `${filePath}.${randomUUID()}.tmp`;
@@ -14,17 +13,6 @@ function writeAtomicFile(filePath, contents) {
     try { fs.rmSync(temporaryPath, { force: true }); }
     catch { throw error; }
     throw error;
-  }
-}
-
-async function renameWithRetry(source, destination, { fileSystem = fs.promises, retryCodes = ['EPERM', 'EBUSY'] } = {}) {
-  for (let attempt = 0; ; attempt++) {
-    try { await fileSystem.rename(source, destination); return; }
-    catch (error) {
-      // Windows scanners and readers can briefly hold the destination.
-      if (attempt >= 4 || !retryCodes.includes(error?.code)) throw error;
-      await delay(50 * (attempt + 1));
-    }
   }
 }
 

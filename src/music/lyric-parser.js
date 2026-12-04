@@ -38,11 +38,11 @@ function createKanaReader(rawLyric) {
   };
 }
 
-function parseLyricResult(rawLyric, rawTranslation, rawWordLyric, rawRoma) {
+function parseLyricResult(rawLyric, rawTranslation, rawWordLyric, rawRoma, wordFormat) {
   // QQ lists kana in source row order, before repeated stamps expand or duet parts are sorted.
   const readKana = createKanaReader(rawLyric);
   const lrcLines = parseLrc(rawLyric, readKana);
-  const wordLines = parseWordLyric(rawWordLyric, lrcLines.length ? null : readKana);
+  const wordLines = parseWordLyric(rawWordLyric, lrcLines.length ? null : readKana, wordFormat);
   const lines = lrcLines.length ? lrcLines : wordLines;
   const translations = parseTimedText(rawTranslation);
   const resolveTranslation = createTimedLineResolver(translations);
@@ -163,12 +163,13 @@ function toStartMs(minutes, seconds, fraction) {
   return (minuteNumber * 60 + secondNumber) * 1000 + fractionMs;
 }
 
-function parseWordLyric(rawText, readKana) {
+function parseWordLyric(rawText, readKana, format) {
   const result = [];
   let textLength = 0;
   const text = String(rawText || '');
   const linePattern = /\[(\d+),(\d+)\]([\s\S]*)/;
-  const prefixWordPattern = /\((\d+),(\d+),\d*\)/g;
+  const isKrc = format === 'krc';
+  const prefixWordPattern = isKrc ? /<(\d+),(\d+),\d+>/g : /\((\d+),(\d+),\d*\)/g;
   const suffixWordPattern = /\((\d+),(\d+)\)/g;
 
   for (const row of text.split(/\r?\n/)) {
@@ -180,8 +181,10 @@ function parseWordLyric(rawText, readKana) {
     const words = [];
     prefixWordPattern.lastIndex = 0;
     let match = prefixWordPattern.exec(body);
+    const untimedText = isKrc && !match ? body.trim() : '';
     while (match) {
-      const startMs = Number(match[1]);
+      // KRC word offsets start at the row, while YRC timestamps start at the track.
+      const startMs = (isKrc ? lineStartMs : 0) + Number(match[1]);
       const durationMs = Number(match[2]);
       const textStart = prefixWordPattern.lastIndex;
       match = prefixWordPattern.exec(body);
@@ -195,7 +198,7 @@ function parseWordLyric(rawText, readKana) {
         text: textValue,
       });
     }
-    if (!words.length) {
+    if (!isKrc && !words.length) {
       let textStart = 0;
       suffixWordPattern.lastIndex = 0;
       while ((match = suffixWordPattern.exec(body)) !== null) {
@@ -213,8 +216,12 @@ function parseWordLyric(rawText, readKana) {
         });
       }
     }
-    const lineText = words.map(word => word.text).join('').trim();
+    const lineText = untimedText || words.map(word => word.text).join('').trim();
     if (!lineText) continue;
+    if (untimedText) {
+      textLength += lineText.length;
+      assertLyricBudget(result.length + 1, textLength);
+    }
     result.push({
       startMs: lineStartMs,
       endMs: lineStartMs + Math.max(0, lineDurationMs),

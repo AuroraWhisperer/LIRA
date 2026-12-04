@@ -11,6 +11,7 @@ const notice = sheet.querySelector('.notice');
 const lanes = Array.from(sheet.querySelectorAll('.lane'), element => ({
   element,
   phrase: element.querySelector('.phrase'),
+  roma: element.querySelector('.roma > span'),
   translation: element.querySelector('.translation > span'),
   animator: new LyricWordAnimator({ wordClass: 'floating-word', highlightClass: 'floating-word-ink' }),
 }));
@@ -57,6 +58,7 @@ function renderLane(lane, line, role) {
     lane.element.dataset.timed = String(Boolean(timed));
   }
   lane.element.dataset.role = role;
+  lane.roma.textContent = line?.roma || '';
   lane.translation.textContent = line?.translation || '';
   lane.line = line;
   lane.words = words;
@@ -94,7 +96,7 @@ const fit = new ResizeObserver(() => {
   for (const lane of lanes) {
     const available = vertical ? lane.element.clientHeight : lane.element.clientWidth;
     if (!available) continue;
-    for (const text of [lane.phrase, lane.translation]) {
+    for (const text of [lane.phrase, lane.roma, lane.translation]) {
       const length = vertical ? text.offsetHeight : text.offsetWidth;
       text.style.setProperty('--fit', Math.min(1, available / (length || 1)));
     }
@@ -103,6 +105,7 @@ const fit = new ResizeObserver(() => {
 for (const lane of lanes) {
   fit.observe(lane.element);
   fit.observe(lane.phrase);
+  fit.observe(lane.roma);
   fit.observe(lane.translation);
 }
 
@@ -111,7 +114,7 @@ function style(value) {
   const a = appearance;
   Object.assign(document.body.dataset, {
     orientation: a.orientation, layout: a.layout, align: a.alignment, dimNext: a.dimNextLine,
-    translation: a.showTranslation, shadow: a.shadow,
+    translation: a.showTranslation, roma: a.showRoma, traditional: a.traditionalMode, shadow: a.shadow,
   });
   const properties = {
     '--family': withMultilingualFallback(a.fontFamily === 'system' ? '"Microsoft YaHei UI"' : a.fontFamily),

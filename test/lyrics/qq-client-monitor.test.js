@@ -114,3 +114,22 @@ test('QQ monitor stops delivering buffered samples when the owner stops it', () 
   child.stdout.write('{"detected":true}\n{"detected":false}\n');
   assert.deepEqual(samples, [{ detected: true }]);
 });
+
+test('QQ monitor completes partial SMTC credits only from the same song and credited artist', () => {
+  const child = Object.assign(new EventEmitter(), {
+    stdout: new PassThrough(), stderr: new PassThrough(), kill() {},
+  });
+  const samples = [];
+  const monitor = createQQClientMonitor(sample => samples.push(sample), { spawn: () => child });
+  monitor.start();
+  const send = windowTitle => child.stdout.write(JSON.stringify({
+    detected: true, appId: 'Tencent.QQMusic', title: 'Duet', artist: 'First', windowTitle,
+  }) + '\n');
+  send('Duet - First / Second   ');
+  send('Next song - First / Third');
+  send('Duet - Another / Second');
+  monitor.stop();
+  assert.equal(samples[0].artist, 'First / Second');
+  assert.equal(samples[1].artist, 'First');
+  assert.equal(samples[2].artist, 'First');
+});

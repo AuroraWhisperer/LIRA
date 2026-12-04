@@ -325,6 +325,33 @@ test('both providers replace obsolete cached word timing once', async (t) => {
   }
 });
 
+test('KuGou upgrades its recording-scoped v7 cache and keeps line-only fallbacks retryable', async t => {
+  const lyricCacheDir = createScratchDirectory('kugou-word-cache-', t);
+  const source = 'kugou';
+  const sourceTrackId = 'AB'.repeat(16);
+  const track = { source, sourceTrackId, title: 'Test Song', artists: ['Fixture'], durationMs: 12000 };
+  const recording = { title: 'test song', artists: 'fixture', durationMs: 12000 };
+  const line = { startMs: 1000, text: 'Sample', words: [] };
+  const lineOnly = { source, sourceTrackId, lines: [line] };
+  writeMusicJsonCache(lyricCacheDir, musicCacheKey('lyrics-v7', { source, sourceTrackId, recording }), lineOnly);
+  let calls = 0;
+  const registry = { get: () => ({ async getLyrics() {
+    if (++calls === 1) throw Object.assign(new Error('offline'), { code: 'ENETUNREACH' });
+    if (calls === 2) return { ...lineOnly, retryable: true };
+    return { source, sourceTrackId, lines: [{ ...line, words: [{ text: 'Sample', startMs: 1150, endMs: 1440 }] }] };
+  } }) };
+  const read = () => createLyricsService({ lyricCacheDir }).getMusicTrackLyrics(registry, { track });
+  const offline = await read();
+  assert.equal(offline.cached && offline.retryable, true);
+  assert.deepEqual(offline.lines[0].words, []);
+  assert.equal((await read()).retryable, true);
+  assert.equal((await read()).lines[0].words[0].startMs, 1150);
+  const warm = await read();
+  assert.equal(warm.cached, true);
+  assert.equal(warm.lines[0].words[0].endMs, 1440);
+  assert.equal(calls, 3);
+});
+
 function seedLegacyLyrics(directory, version, { source, sourceTrackId }, lines) {
   const key = musicCacheKey(version, { source, sourceTrackId });
   writeMusicJsonCache(directory, key, { source, sourceTrackId, lines });

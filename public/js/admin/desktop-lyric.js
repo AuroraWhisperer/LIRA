@@ -113,7 +113,6 @@ export function createDesktopLyric({
       if (editorMode === tab.dataset.lyricEditor) return;
       editorMode = tab.dataset.lyricEditor;
       syncEditorMode();
-      if (editorMode === 'floating') void floatingEditor?.open();
     });
     const groups = document.getElementById('desktopLyricSettingGroups');
     if (groups) {

@@ -132,6 +132,14 @@ function fixture(options = {}) {
   }
   const filename = path.resolve(__dirname, '../../scripts/publish-release.js');
   const requireFake = (name) => {
+    if (name === './audio-build-integrity') return {
+      verifyAudioDescriptor() {
+        if (options.staleAudio) throw new Error('fixture stale audio');
+      },
+      async verifyPublishedAudioComponent() {
+        if (options.missingAudio) throw new Error('fixture missing audio');
+      },
+    };
     if (name === './verify-client-installer')
       return {
         async verifyInstaller() {
@@ -248,6 +256,15 @@ test('release preflight rejects dirty worktrees and mismatched tags before build
       f.commands.some(([command]) => command === 'npx' || command === 'npm'),
       false,
     );
+  }
+});
+
+test('stale or unpublished audio prevents client building, tagging and publication', async () => {
+  for (const options of [{ staleAudio: true }, { missingAudio: true }]) {
+    const f = fixture(options);
+    await assert.rejects(f.publisher.main());
+    assert.equal(f.commands.some(([command, action]) => command === 'npx' || command === 'npm' ||
+      command === 'gh' || (command === 'git' && ['tag', 'push'].includes(action))), false);
   }
 });
 

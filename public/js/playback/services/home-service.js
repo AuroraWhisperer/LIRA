@@ -284,6 +284,8 @@ export class HomeService {
     let nextPage = this.homePage + 1;
     if (action === 'daily' && platform === 'qq' && this.nextDailyPage !== undefined) {
       nextPage = this.nextDailyPage;
+    } else if (action === 'daily' && platform === 'kugou' && this.homePage >= MAX_MUSIC_HOME_PAGE) {
+      nextPage = 1;
     } else if (action === 'personalized' && (
       (platform === 'netease' && this.homeItems.length < PERSONALIZED_PAGE_SIZE) ||
       ((platform === 'netease' || platform === 'kugou') && this.homePage >= MAX_MUSIC_HOME_PAGE)

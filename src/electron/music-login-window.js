@@ -10,12 +10,23 @@ const {
   prepareKugouLoginWindow,
   getMusicAuthState,
   getMusicSessionState,
+  saveKugouClientSession,
 } = require('./music-auth-manager');
 const { openLoginWindow } = require('./login-window');
 const { restrictKugouLoginWindow } = require('./kugou-music-auth');
 
-async function loginMusicAccount(mainWindow, platform, dataDir, { signal, writeLog } = {}) {
+async function loginMusicAccount(mainWindow, platform, dataDir, { signal, writeLog, clientAuth = false } = {}) {
   platform = normalizeMusicPlatform(platform);
+  if (platform === 'kugou' && clientAuth) {
+    const { openKugouClientLoginWindow } = require('./kugou-client-login-window');
+    let snapshot = null;
+    const result = await openKugouClientLoginWindow({ BrowserWindow, mainWindow, signal,
+      async onAuthorized(credentials, commitSignal) {
+        snapshot = await saveKugouClientSession(dataDir, credentials, commitSignal || signal);
+      },
+    });
+    return { platform, ...result, snapshot, state: await getMusicAuthState(platform, dataDir) };
+  }
   const config = MUSIC_LOGIN_CONFIG[platform];
   const reservation = platform === 'kugou' && !signal?.aborted ? await prepareKugouLoginWindow(dataDir, signal) : null;
   let kugouWindow;

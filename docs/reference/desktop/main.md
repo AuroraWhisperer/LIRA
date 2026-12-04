@@ -294,6 +294,8 @@ Windows 查询关机、重启或注销时，主窗口在 `query-session-end` 发
 
 出处：`main.js` 的 `configureDesktopEnvironment` 与 [desktop-logger.js](../../../src/electron/desktop-logger.js)（日志模块内部维护运行标识 `runId` 和序号，主进程注入 `nextSequence` 供终端日志共享顺序）。
 
+`START` 记录应用版本和内置音频组件 ID；授权流程计算构建证明时，复用其结果写入 `build-info`（应用版本、构建 ID 与校验状态，同一构建每次运行只记一次），不额外扫描 ASAR。音频组件完成本地逐文件校验后，`audio-component` 记录就绪组件 ID 和 DLL 摘要，可区分应用源码版本与实际原生组件版本；这些条目不包含账号或凭据。
+
 条目/文件大小、保留时长及 `runtime` / `errors` 目录名由 [log-size-limit.js](../../../src/shared/log-size-limit.js) 统一提供，桌面、终端、AI logger 与清理器复用；各自分类、限流、队列和摘要职责独立。桌面/终端的自定义正常文件预算仍按 3 倍计算错误文件预算；AI 的旧 `filePath` 兼容模式仍写同一文件并默认使用 3 MiB，不因常量共用改变路径或容量。
 
 - **格式、轮转与维护**：行格式由 [terminal-log.js](../../../src/electron/terminal-log.js) 的 `formatLogLine` 生成（含时间、`runId`、序号、PID、进程类型与来源，消息换行转义；普通记录 UTF-8 上限 2 KiB，错误上限 16 KiB）。正常日志单文件 1 MiB、错误日志 3 MiB，各保留活动文件及 `.1` / `.2` 两份归档（含 AI 在内的六组受管理日志合计上限 36 MiB；拒绝符号链接与非普通文件目标）。[log-maintenance.js](../../../src/electron/log-maintenance.js) 在启动与每小时执行清理（正常最多 3 天，错误最多 14 天，时间与容量上限先到者生效；旧混合日志与旧 `ai.log` 按剩余空间安全提取错误核心；轮转前先做同名改名检查以兼容 Windows 文件锁）。追加器复用本次成功维护的时间，混合日志在错误分流完成后才标记成功。
@@ -320,6 +322,7 @@ Windows 查询关机、重启或注销时，主窗口在 `query-session-end` 发
 
 - **启动与组件准备**　`main.js` 装配 `audio-assistant.js` 与受限 IPC，仅在打开电音助手设置面板（百宝箱激活且面板未隐藏）或启用入口时惰性启动单个原生工作程序，经标准输入/输出通信，不开放网络端口。无窗口 C# 工作程序负责音频人声分离、升降调、WASAPI 采集输出及路由守护，渲染进程只接收统一会话状态。主窗口首帧已显示且已授权时才自动准备组件。助手或播放输出按需启动新进程时，经 `getExecutable()` 加入进行中的准备任务，或在交付路径前重新校验。助手在收到 `start` 及工作程序就绪后分别确认授权。等待期间收到 `stop` 会取消这次启动，重新授权后须再次启动。完整的本地安装无需下载。内置清单固定包路径、大小与 SHA-256，下载连续 5 分钟没有写入新字节才超时，解包逐项校验 ZIP 条目（禁止多余或重复文件、符号链接与路径穿越）后才原子发布版本目录。下载失败可手动重试，关闭时取消准备任务。 [音频组件文件](../backend/storage.md#音频组件文件) · [CDN 指南](../../guides/cdn-resources.md#音频组件独立交付)
 - **设备采集与路由约束**：`AudioDevices` 枚举活跃播放与录音端点，`input` 走 WASAPI 共享录音、`loopback` 走播放端点回送（[DeviceCapture.cs](../../../native/audio-assistant/DeviceCapture.cs) 统一转为 48 kHz 双声道浮点）；不支持采集 ASIO 独占模式或驱动未暴露的硬件内部混音。设备来源不启动播放器路由守护、静音端点或切歌监测，禁止回送端点与最终输出相同；硬件回送的内部混音需在声卡侧自行排除最终输出，不能仅凭端点 ID 不同就认为不会产生回声反馈。
+- **设备级原声恢复**：`createAudioAssistant` 分别接收当前账号的 `dataDir` 和设备根 `deviceDataDir`。声音设置仍按账号保存，新的 Windows 输出撤销事务写入设备根。原生助手的恢复、状态判断及接管前检查共用设备根与已发布账号目录的记录发现逻辑，旧事务原位处理；活跃守护与跨目录同一播放器的互斥继续有效。目录及环境变量契约见 [电音助手本机数据](../backend/storage.md#电音助手本机数据)。
 - **停止、空闲轮询与维护退出**：主开关关闭或播放器模式切歌/换播放器/设备冲突时自动停止处理（用播放器 PID 与启动时间识别正常退出）。正常桌面退出关闭工作程序 `stdin` 并纳入 §7 排空；故障退出由独立路由守护负责还原（通道静音归还后，已退出播放器的路由撤销记录保留至下次自然启动自动还原，详见 [preload.md](preload.md#电音助手)）。原生宿主每 500ms 检查安装退出事件，空闲且无待恢复任务时 `AudioSession.Tick()` 直接返回；安装/卸载期间由安装器核实路径后通知 `Local\LiraAudioAssistant-Install-<PID>` 事件安全退出，不强杀（构建见 [build.md](../engineering/build.md#电音助手原生资源)）。
 
 ### 内置播放原生输出
@@ -328,7 +331,7 @@ Windows 查询关机、重启或注销时，主窗口在 `query-session-end` 发
 
 新工作程序启动前，`audio-component-manager.getExecutable()` 复用正在进行的准备任务；否则重新校验组件文件。组件已为 `ready` 且本地包完整时，复验不会重复发布 `checking/ready`，避免设备枚举在工作程序启动失败后自触发重试。没有可用完整包、需要修复时仍发布准备状态，显式重试仍执行完整校验。组件 `ready` 只表示文件准备完成；工作程序启动和设备打开分别等待各自确认。
 
-`PlaybackOutputs` 负责真实接口枚举与输出创建（DirectSound 按端点 GUID，WaveOut 每次由 `waveOutMessage` 重查索引，ASIO 仅列已安装驱动并校验声道/采样率；DirectSound 停止前先锁住并脱离数据源再释放资源）。`PlaybackOutputContext` 从标准包的 UTF-8 Base64 直接解码到复用的 PCM 缓冲区。携带 JSON 转义的包先反转义，再执行相同的帧长与采样校验。输出等待设备首次读取确认打开，PCM 缓冲上限 500ms，两端有界排队并校验流代次与序号；普通命令最多排队 4 条，队列满仍保留额外 1 条停止槽位（同代次重复 `stop` 合并，新 `open` 切换代次后独立排队）。超时、设备失联、溢出、页面重载、主 frame 导航、崩溃或退出均停止输出（数据目录 `<dataDir>/playback-output`，不落盘 PCM）。Windows 启动启用 `disable-renderer-backgrounding` 且主窗口设 `backgroundThrottling: false` 以保证隐藏窗口的 PCM 时钟稳定。
+`PlaybackOutputs` 负责真实接口枚举与输出创建（DirectSound 按端点 GUID，WaveOut 每次由 `waveOutMessage` 重查索引，ASIO 仅列已安装驱动并校验声道/采样率；DirectSound 关闭先锁住并脱离数据源，再等待旧播放线程释放设备，最多 3 秒；底层停止抛错时也执行等待。关闭失败后保留待关闭对象，后续停止或重开先重试收尾，旧线程结束前不能创建新输出，避免旧主缓冲的迟到停止中断新输出）。`PlaybackOutputContext` 从标准包的 UTF-8 Base64 直接解码到复用的 PCM 缓冲区。携带 JSON 转义的包先反转义，再执行相同的帧长与采样校验。输出等待设备首次读取确认打开，PCM 缓冲上限 500ms，两端有界排队并校验流代次与序号；普通命令最多排队 4 条，队列满仍保留额外 1 条停止槽位（同代次重复 `stop` 合并，新 `open` 切换代次后独立排队）。超时、设备失联、溢出、页面重载、主 frame 导航、崩溃或退出均停止输出（数据目录 `<dataDir>/playback-output`，不落盘 PCM）。Windows 启动启用 `disable-renderer-backgrounding` 且主窗口设 `backgroundThrottling: false` 以保证隐藏窗口的 PCM 时钟稳定。
 
 原生桥的输入是固定格式的 PCM，包大小及对齐校验见 [preload.md](preload.md#内置播放输出)，渲染端格式与浏览器 sink 保留条件见 [播放参考 §8.3](../frontend/playback.md#83-内置播放器输出)。传输格式不保证物理设备采用相同采样率或位深：WASAPI 使用共享模式，ASIO 在驱动不支持输入采样率时重采样，仅剩单个输出声道时下混；没有可用格式则打开失败。
 

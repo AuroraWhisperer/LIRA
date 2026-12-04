@@ -39,6 +39,15 @@ function beginOpeningMediaUpload(context, slot) {
   return ++mediaSlotOrder(context, slot).issued;
 }
 
+function commitOpeningMediaSelection(settings, values) {
+  // Call after a settings commit so failed or unrelated edits cannot supersede an upload.
+  for (const settingPrefix of Object.values(BUNNY_SLOTS)) {
+    if (!Object.hasOwn(values, settingPrefix)) continue;
+    const order = mediaSlotOrder({ settings }, { settingPrefix });
+    order.committed = ++order.issued;
+  }
+}
+
 function resolveOpeningMediaSlot(kind, style = DEFAULT_OPENING_STYLE, slot = null) {
   const normalizedStyle = normalizeOpeningStyle(style);
   if (normalizedStyle === 'bunny-loading') {
@@ -103,6 +112,7 @@ function updateOpeningStyleSettings({ settings, system, broadcastSnapshot }, sty
   const normalized = normalizeSettingsPatch(values, settings.defaults);
   if (normalized.error) throw Object.assign(new Error(normalized.error), { statusCode: 400 });
   settings.setMany(normalized.values);
+  commitOpeningMediaSelection(settings, normalized.values);
   broadcastSnapshot('settings');
   return getOpeningConfig({ settings, system });
 }
@@ -183,6 +193,7 @@ module.exports = {
   getOpeningConfig,
   resolveOpeningMediaSlot,
   beginOpeningMediaUpload,
+  commitOpeningMediaSelection,
   saveOpeningMedia,
   clearOpeningMedia,
   updateOpeningStyleSettings,

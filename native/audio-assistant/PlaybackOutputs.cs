@@ -206,8 +206,23 @@ internal static class PlaybackOutputs
     public void Play() => player.Play();
     public void Pause() => player.Pause();
     public void Stop() => player.Stop();
-    public void Dispose() { lock (gate) source = null; player.Dispose(); }
+    public void Dispose()
+    {
+      lock (gate) source = null;
+      // Dispose only signals NAudio's thread. Its later primary-buffer stop can
+      // silence a newly opened output, even if Stop throws while cleanup holds its lock.
+      var thread = DirectSoundThread(player);
+      try { player.Dispose(); }
+      finally
+      {
+        if (thread != null && thread != Thread.CurrentThread && !thread.Join(TimeSpan.FromSeconds(3)))
+          throw new InvalidOperationException("DirectSound 输出尚未停止，请稍后重新选择输出设备。");
+      }
+    }
   }
+
+  [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "notifyThread")]
+  static extern ref Thread? DirectSoundThread(DirectSoundOut player);
 
   internal static (string Driver, int Offset) ParseAsio(string value)
   {

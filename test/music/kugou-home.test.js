@@ -70,8 +70,11 @@ test('catalog discovery actions read their own feeds and retain KuGou recording 
   assert.equal(daily.tracks[0].durationMs, 200000);
   const radio = await f.read('radio', { page: 5 });
   assert.equal(radio.tracks[0].sourceSongId, 1002);
+  const refreshedDaily = await f.read('daily', { page: 2, limit: 100, refresh: true });
+  assert.deepEqual(refreshedDaily.tracks.map(track => track.sourceTrackId), [radioSong.hash, dailySong.hash]);
   assert.deepEqual(f.calls.map(call => call.headers['x-router']), [
     'specialrec.service.kugou.com', 'everydayrec.service.kugou.com', 'persnfm.service.kugou.com',
+    'everydayrec.service.kugou.com',
   ]);
   for (const call of f.calls) {
     assert.equal(call.origin, 'https://gateway.kugou.com');

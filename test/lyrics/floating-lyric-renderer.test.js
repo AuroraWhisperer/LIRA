@@ -30,8 +30,10 @@ async function floatingWindow(t) {
   const lanes = Array.from({ length: 2 }, () => {
     const lane = element();
     lane.phrase = element();
+    lane.roma = element();
     lane.translation = element();
-    lane.querySelector = selector => selector === '.phrase' ? lane.phrase : lane.translation;
+    lane.querySelector = selector => ({ '.phrase': lane.phrase, '.roma > span': lane.roma,
+      '.translation > span': lane.translation })[selector];
     return lane;
   });
   const sheet = element();
@@ -59,7 +61,7 @@ test('the local clock fills the lower lane on cue while the upper lane shows the
   const { lanes, update, advance, hasFrame } = await floatingWindow(t);
   update({ kind: 'timeline', value: timeline([
     { startMs: 0, endMs: 1000, text: '上句' },
-    { startMs: 1000, endMs: 2500, text: '下句', translation: 'Second line', words: [word('下句', 1200, 2000)] },
+    { startMs: 1000, endMs: 2500, text: '下句', translation: 'Second line', roma: 'xia ju', words: [word('下句', 1200, 2000)] },
     { startMs: 3000, text: '再回上行' },
   ]) });
   update({ kind: 'state', value: state(950, 1, { lineText: '上句' }) });
@@ -67,11 +69,14 @@ test('the local clock fills the lower lane on cue while the upper lane shows the
   advance(650);
   assert.equal(lanes[0].phrase.textContent, '再回上行');
   assert.equal(lanes[1].translation.textContent, 'Second line');
+  assert.equal(lanes[1].roma.textContent, 'xia ju');
   assert.equal(lanes[1].phrase.children[0].children[1].style.clipPath, 'inset(0 50% 0 0)');
   update({ kind: 'state', value: state(1600, 2, { lineText: '下句', playing: false }) });
   assert.equal(hasFrame(), false);
   update({ kind: 'appearance', value: { orientation: 'vertical' } });
   assert.equal(lanes[1].phrase.children[0].children[1].style.clipPath, 'inset(0 0 50% 0)');
+  update({ kind: 'state', value: state(3100, 3, { lineText: '再回上行', playing: false }) });
+  assert.equal(lanes[1].roma.textContent, '', 'the cleared lane must not retain the previous romanization');
 });
 
 test('the floating window keeps joining scripts and combining marks in one text run', async t => {

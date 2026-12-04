@@ -33,6 +33,8 @@ npm version X.Y.Z --no-git-tag-version
 
 每个构建检出使用按锁文件执行 `npm ci` 安装的独立 `node_modules`；已有依赖与锁文件一致时可复用，不要通过 junction/symlink 共用另一工作区的依赖。生产依赖收集警告必须解决后重建；打包后和最终安装器验收均会拒绝缺少必需依赖的归档，规则见上述构建参考。
 
+原生音频源码或构建输入变动时，先完成 `build:audio-assistant`、`test:audio-native` 和 `export:audio`，将新内置描述与代码一同纳入发布范围。导出和打包会拒绝过期来源；发布前须按 [CDN 音频组件交付](docs/guides/cdn-resources.md#音频组件独立交付) 上传 ZIP。`release:win` 在构建、标签和上传前读取该 CDN 对象并核对完整大小与摘要，未上传不能发布新客户端；仅本地导出不代表用户已取得修复。
+
 ### A. 日常增量：按影响验证
 
 1. 业务修复优先复现原问题，再运行所属模块及直接受影响消费者的现有测试；只有存在具体覆盖缺口时才补测试。用 `npm test -- --file=实际测试文件` 选择文件，多个文件重复传入 `--file` 合并运行；不要只用 `--test-name-pattern`，它不会阻止其他测试文件加载。

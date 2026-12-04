@@ -82,7 +82,7 @@
 | `bilibili:login` | `bilibiliAuth.login()` | `{snapshot,state}`，`state` 为 `BilibiliAuth`（读取失败时仅 `{loggedIn:false}`） |
 | `bilibili:logout` | `bilibiliAuth.logout()` | 最新 `BilibiliAuth` |
 
-`MusicAuth` 为 `{platform,name,loggedIn,cookieCount,keyCookieNames,encryptedSnapshotExists,lastSavedAt,encryptionAvailable}`；`BilibiliAuth` 无 `platform`，新增 `uid`、`hasSessdata`，均不含 Cookie 明文。`snapshot` 为保存元数据（可为空，含 `savedAt` / `cookieCount`）。底层实现归属 [music-auth-manager.js](../../../src/electron/music-auth-manager.js) 与 [bilibili-auth.js](../../../src/electron/bilibili-auth.js)。
+`MusicAuth` 为 `{platform,name,loggedIn,cookieCount,keyCookieNames,encryptedSnapshotExists,lastSavedAt,encryptionAvailable}`；酷狗另有 `authKind: client | web` 区分客户端授权与旧网页登录。酷狗客户端扫码返回可选 `cancelled`，取消不代表授权成功。`BilibiliAuth` 无 `platform`，新增 `uid`、`hasSessdata`，均不含 Cookie 明文。`snapshot` 为保存元数据（可为空，含 `savedAt` / `cookieCount`）。底层实现归属 [music-auth-manager.js](../../../src/electron/music-auth-manager.js) 与 [bilibili-auth.js](../../../src/electron/bilibili-auth.js)。
 
 直接调用方：音乐登录与健康由 [provider/manager.js](../../../public/js/playback/provider/manager.js)、[provider-operations.js](../../../public/js/playback/operations/provider-operations.js) 调用；文件与 URL 由 [local/manager.js](../../../public/js/playback/local/manager.js) 与 [playback-controls.js](../../../public/js/playback/features/playback-controls.js) 调用；WeSing 由 [wesing-service.js](../../../public/js/playback/services/wesing-service.js) 调用；保存与退出冲刷由 [state-persistence.js](../../../public/js/playback/operations/state-persistence.js)、[initializer.js](../../../public/js/playback/core/initializer.js) 调用；Bilibili 由 [settings-auth.js](../../../public/js/admin/settings-auth.js) 调用。
 

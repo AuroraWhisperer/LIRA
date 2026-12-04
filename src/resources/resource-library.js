@@ -6,6 +6,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const { resolveDataPaths } = require('../shared/data-paths');
 const { pruneManagedFiles } = require('../shared/file-retention');
+const { renameWithRetryAsync } = require('../shared/atomic-write');
 const { MAX_ASSET_BYTES, resolveCdnOrigin, readManifest, validateManifest, objectName, downloadResource } = require('./resource-download');
 const { extractResourcePackage } = require('./resource-archive');
 const { isLegacyResource } = require('./resource-packages');
@@ -118,7 +119,7 @@ function createResourceLibrary({ dataDir, publicDir, files = catalog.files, fetc
       // The index can survive a crash between committing a package and exposing its object names.
       if (!valid && installed[file.path] && await matches(`${filename}.pending`, cached)) {
         try {
-          await fs.promises.rename(`${filename}.pending`, filename);
+          await renameWithRetryAsync(`${filename}.pending`, filename);
           valid = true;
         } catch (error) {
           reportFailure(error, 'publish', file.path);
@@ -152,7 +153,7 @@ function createResourceLibrary({ dataDir, publicDir, files = catalog.files, fetc
         const filename = path.join(directory, objectName(file));
         const temporary = staged?.get(file.path);
         if (temporary && !promoting.has(filename)) {
-          if (temporary !== `${filename}.pending`) await fs.promises.rename(temporary, `${filename}.pending`);
+          if (temporary !== `${filename}.pending`) await renameWithRetryAsync(temporary, `${filename}.pending`);
           promoting.add(filename);
         }
         const previous = available.get(file.path)?.file;
@@ -162,7 +163,7 @@ function createResourceLibrary({ dataDir, publicDir, files = catalog.files, fetc
       await atomicWrite(indexPath, JSON.stringify({ version: 1, files: next }));
       installed = next;
       // A public name is always readable history. Only verified private payloads need promotion.
-      for (const filename of promoting) await fs.promises.rename(`${filename}.pending`, filename);
+      for (const filename of promoting) await renameWithRetryAsync(`${filename}.pending`, filename);
       for (const file of files) {
         const filename = path.join(directory, objectName(file));
         invalidObjects.delete(filename);
@@ -404,7 +405,7 @@ async function atomicWrite(filename, bytes) {
   const temporary = `${filename}.${randomUUID()}.tmp`;
   try {
     await fs.promises.writeFile(temporary, bytes, { flag: 'wx' });
-    await fs.promises.rename(temporary, filename);
+    await renameWithRetryAsync(temporary, filename);
   } finally { await fs.promises.rm(temporary, { force: true }); }
 }
 

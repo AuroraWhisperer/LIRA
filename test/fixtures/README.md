@@ -16,3 +16,5 @@ WebGL renderer, natural completion, context loss and disposal paths. Test
 fixtures are not served as product assets or included in application packages.
 
 `danmaku-canvas-editor.cjs` 和 `daily-bot-editor.cjs` 在独立临时目录和端口提供 `/admin`，通过正式 HTML 鉴权加载验收所需的管理页片段和样式。两者都使用真实 preload、桌面请求认证和对应业务 IPC。画布夹具用合成 license manager 保存测试草稿。各验收用例负责关闭进程和清理目录。
+
+`overlay-bootstrap-v643.cjs` 保留 v6.4.3（`00ba0c551087d32791dc794a74630b877da04856`）的 `src/server/overlay-bootstrap.js`，该脚本至 v6.4.8 内容相同。它用于验证已打开游戏页在签名代次更新后能自行恢复，避免用修改后的 bootstrap 代替旧调用者。输入只有测试合成凭据，不读取用户数据。

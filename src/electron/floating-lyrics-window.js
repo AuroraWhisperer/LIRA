@@ -46,11 +46,12 @@ function clamp(value, min, max) {
   return Math.min(max, Math.max(min, Math.round(value)));
 }
 
-function lyricThickness({ fontSize, layout, showTranslation }) {
+function lyricThickness({ fontSize, layout, showTranslation, showRoma }) {
   const size = Number.isFinite(fontSize) ? clamp(fontSize, 24, 72) : 34;
   const row = Math.ceil(size * 1.2) + 4;
-  const translation = showTranslation === false ? 0 : Math.ceil(size * 0.48) + 2;
-  return 10 + (layout === 'single' ? 1 : 2) * (row + translation);
+  const auxiliaryLines = Number(showTranslation !== false) + Number(showRoma === true);
+  const auxiliary = auxiliaryLines * (Math.ceil(size * 0.48) + 2);
+  return 10 + (layout === 'single' ? 1 : 2) * (row + auxiliary);
 }
 
 function fitBounds(bounds, area, scalePercent = 100) {
@@ -77,6 +78,9 @@ function createFloatingLyricsWindow({ BrowserWindow, screen, partition, fontStyl
   let horizontalWidth = 680;
   let verticalHeight = 440;
   let scalePercent = 100;
+  let coverTaskbar = false;
+  let alwaysOnTop = true;
+  let topLevel = 'floating';
   let gesture = null;
   let locked = false;
   let size = { width: horizontalWidth, height: lyricThickness({}) };
@@ -118,16 +122,25 @@ function createFloatingLyricsWindow({ BrowserWindow, screen, partition, fontStyl
       if (Number.isFinite(appearance.width)) horizontalWidth = clamp(appearance.width, 480, 1600);
       if (Number.isFinite(appearance.height)) verticalHeight = clamp(appearance.height, 320, 1600);
       if (Number.isFinite(appearance.scalePercent)) scalePercent = clamp(appearance.scalePercent, 50, 200);
+      if (typeof appearance.coverTaskbar === 'boolean') coverTaskbar = appearance.coverTaskbar;
+      if (typeof appearance.alwaysOnTop === 'boolean') alwaysOnTop = appearance.alwaysOnTop;
       const thickness = lyricThickness(appearance);
       size = appearance.orientation === 'vertical'
         ? { width: thickness, height: verticalHeight }
         : { width: horizontalWidth, height: thickness };
     }
     const bounds = view.getBounds();
-    applyBounds(fitBounds({ ...bounds, ...size }, screen.getDisplayMatching(bounds).workArea, scalePercent));
-    if (typeof appearance?.alwaysOnTop === 'boolean' && appearance.alwaysOnTop !== view.isAlwaysOnTop()) {
-      view.setAlwaysOnTop(appearance.alwaysOnTop);
+    applyBounds(fitBounds({ ...bounds, ...size }, availableArea(bounds), scalePercent));
+    const level = coverTaskbar ? 'pop-up-menu' : 'floating';
+    if (alwaysOnTop !== view.isAlwaysOnTop() || topLevel !== level) {
+      view.setAlwaysOnTop(alwaysOnTop, level);
+      topLevel = level;
     }
+  }
+
+  function availableArea(bounds) {
+    const display = screen.getDisplayMatching(bounds);
+    return coverTaskbar ? display.bounds : display.workArea;
   }
   function finishGesture() {
     if (!gesture) return;
@@ -142,7 +155,7 @@ function createFloatingLyricsWindow({ BrowserWindow, screen, partition, fontStyl
     if (mouse.type === 'mouseDown' && mouse.button === 'left') {
       finishGesture();
       const bounds = view.getBounds();
-      gesture = { bounds, area: screen.getDisplayMatching(bounds).workArea, startPercent: scalePercent,
+      gesture = { bounds, area: availableArea(bounds), startPercent: scalePercent,
         x: mouse.globalX, y: mouse.globalY, lastX: mouse.globalX, lastY: mouse.globalY,
         horizontal: gripDirection(mouse.x, bounds.width),
         vertical: gripDirection(mouse.y, bounds.height) };
@@ -160,7 +173,8 @@ function createFloatingLyricsWindow({ BrowserWindow, screen, partition, fontStyl
     const dx = mouse.globalX - gesture.x;
     const dy = mouse.globalY - gesture.y;
     if (!horizontal || !vertical) {
-      view.setPosition(Math.round(bounds.x + dx), Math.round(bounds.y + dy));
+      // Keep the gesture's size so fractional-DPI rounding cannot accumulate while moving.
+      applyBounds({ ...bounds, x: Math.round(bounds.x + dx), y: Math.round(bounds.y + dy) });
       return;
     }
 

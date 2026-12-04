@@ -271,8 +271,18 @@ function createDesktopAccountController({ registry, remote, hardware, timers, wo
     if (!isActive()) return { ok: false, error: 'LOGIN_CONTEXT_CHANGED' };
     const validated = validateLoginInput(input);
     if (!validated.ok) return validated;
-    if (loginNotBefore > Date.now()) return { ok: false, error: 'RATE_LIMITED', retryAfterMs: loginNotBefore - Date.now() };
     try {
+      if (!registration && !validated.intent && isAuthorized()) {
+        const current = registry.activeEntry()?.identity;
+        if (current?.accountName === validated.accountName && current.streamerId === workspaceOwner?.streamerId &&
+            registry.origin === workspaceOwner?.origin) {
+          // Return the existing authorization: password issuance would supersede its session before cancellation.
+          if (validated.savePassword === false) registry.clearSavedPassword(validated.accountName);
+          switching = false;
+          return { ok: true, step: 'authorized', state: 'authorized' };
+        }
+      }
+      if (loginNotBefore > Date.now()) return { ok: false, error: 'RATE_LIMITED', retryAfterMs: loginNotBefore - Date.now() };
       const candidate = await loginCandidate(validated, isActive, registration);
       if (!isActive()) {
         discard(candidate?.result, candidate?.previousSessionId);

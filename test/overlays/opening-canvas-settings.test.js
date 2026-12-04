@@ -74,6 +74,55 @@ test('clearing a slot in the canvas supersedes a desktop upload still reading it
   assert.equal(fs.readdirSync(path.join(f.dataDir, 'opening-music')).length, 2);
 });
 
+for (const entry of ['canvas', 'desktop', 'shared appearance']) {
+  test(`${entry} pet selection supersedes a desktop upload still reading its body`, async t => {
+    let onRequest;
+    const f = await fixture(t, { run(work) {
+      const result = work();
+      onRequest?.();
+      onRequest = null;
+      return result;
+    } });
+    const style = 'bunny-loading';
+    const entered = Promise.withResolvers();
+    onRequest = entered.resolve;
+    const body = new PassThrough();
+    const uploading = fetch(`${f.origin}/api/opening/character?style=${style}&slot=pet`, {
+      method: 'POST', body, duplex: 'half',
+      headers: { Authorization: `Bearer ${f.token}`, 'Content-Type': 'multipart/form-data; boundary=test' },
+    });
+    body.write('--test\r\nContent-Disposition: form-data; name="file"; filename="late.png"\r\nContent-Type: image/png\r\n\r\n');
+    body.write(png);
+    try {
+      await entered.promise;
+      let selected;
+      if (entry === 'canvas') selected = await f.request('config', { style, patch: { bunnyPet: 'cat' } });
+      else {
+        const desktop = entry === 'desktop';
+        selected = await fetch(`${f.origin}${desktop ? '/api/settings' : `/api/component-preview/appearance?${f.query}`}`, {
+          method: 'POST', headers: { Authorization: `Bearer ${desktop ? f.token : f.session.token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify(desktop ? { openingBunnyPet: 'cat' }
+            : { action: 'patch', type: 'opening', config: { style }, patch: { bunnyPet: 'cat' } }),
+        });
+        await selected.arrayBuffer();
+      }
+      assert.equal(selected.status, 200);
+    } finally {
+      body.end('\r\n--test--\r\n');
+    }
+    const response = await uploading;
+    await response.arrayBuffer();
+    const current = await fetch(`${f.origin}/api/opening/config`, { headers: { Authorization: `Bearer ${f.token}` } }).then(r => r.json());
+    assert.equal(current.data.styles[style].bunnyPet, 'cat');
+    assert.equal(current.data.styles[style].bunnyPetUrl, '');
+    assert.equal(response.status, 409);
+    assert.equal(fs.existsSync(path.join(f.dataDir, 'opening-character')), false);
+    const next = await f.request('character', { style, slot: 'pet', file: { name: 'next.png', bytes: png } });
+    assert.equal(next.status, 200);
+    assert.equal(next.data.styles[style].bunnyPet, 'custom');
+  });
+}
+
 test('canvas edits only the chosen opening profile and shares uploaded media with the desktop', async t => {
   const f = await fixture(t);
   assert.equal((await f.request('config')).status, 200);

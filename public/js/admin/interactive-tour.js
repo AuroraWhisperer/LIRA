@@ -12,6 +12,7 @@ import {
   claimFirstRunTourFromStorage,
 } from './interactive-tour-config.js';
 import { calculateTooltipPositionImpl, clamp } from './interactive-tour-position.js';
+import { eventBus, Events } from '../shared/event-bus.js';
 
 export const TOUR_VERSION = TOUR_CONFIG_VERSION;
 export const TOUR_COMPLETION_CHECK_INTERVAL_MS = TOUR_CONFIG_COMPLETION_CHECK_INTERVAL_MS;
@@ -374,6 +375,9 @@ export function createInteractiveTourController(deps = {}) {
       document.querySelector(step.targetSelector)?.addEventListener('input', checkCompletion, options);
       // The settings event precedes the form renderer's write of the saved room.
       window.addEventListener('app:settings-state', () => queueMicrotask(checkCompletion), options);
+      // Saving the same room URL can normalize the input without changing state.
+      const stopSaved = eventBus.on(Events.STATE_SAVED, checkCompletion);
+      roomCompletionEvents.signal.addEventListener('abort', stopSaved, { once: true });
     }
     void checkCompletion();
   }
