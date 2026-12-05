@@ -37,10 +37,11 @@ internal sealed class AudioSession : IDisposable
     Recover(false);
   }
 
-  AudioApp? AutoApp() => apps.FirstOrDefault(a => a.Pid == activePid && a.Playing)
+  internal static AudioApp? AutoApp(IReadOnlyList<AudioApp> apps, int? activePid) => apps.FirstOrDefault(a => a.Pid == activePid && a.Playing)
     ?? apps.FirstOrDefault(a => a.Playing && AudioDevices.IsMusicPlayer(a))
+    ?? apps.FirstOrDefault(a => a.ActiveEndpoints.Length > 0 && AudioDevices.IsMusicPlayer(a))
     ?? apps.FirstOrDefault(AudioDevices.IsMusicPlayer);
-  AudioApp? SelectedApp() => source == "auto" ? AutoApp()
+  AudioApp? SelectedApp() => source == "auto" ? AutoApp(apps, activePid)
     : source.StartsWith("pid:") && int.TryParse(source[4..], out int pid) ? apps.FirstOrDefault(a => a.Pid == pid) : null;
   bool DeviceSource => source is "input" or "loopback";
   bool PlayerSource => source != "file" && !DeviceSource;
@@ -75,8 +76,6 @@ internal sealed class AudioSession : IDisposable
     inputs = AudioDevices.Inputs(names);
     apps = AudioDevices.Apps(names, PlaybackProcessId);
     RefreshInput();
-    if (settings.CableId.Length == 0)
-      settings.CableId = outputs.FirstOrDefault(d => AudioDevices.IsIsolationDevice(d.Name)).Id ?? "";
   }
 
   void RefreshInput()
@@ -205,32 +204,33 @@ internal sealed class AudioSession : IDisposable
       }
       if (external && !ProcessCapture.SupportsWindowsVersion(Environment.OSVersion.Version))
         throw new InvalidOperationException("外部实时处理需要 Windows 10 2004（Build 19041）或更新版本。请更新 Windows，或使用本地歌曲。");
-      if (external && !outputs.Any(d => d.Id == settings.CableId))
-        throw new InvalidOperationException("请先选择已有的独立原声通道；没有可用通道时可使用本地歌曲。");
       if (external) apps = AudioDevices.Apps(names, PlaybackProcessId);
       var app = SelectedApp();
       if (external && app == null) throw new InvalidOperationException("没有检测到播放器，请先播放歌曲。");
       status = external ? "正在确认最终输出；若播放器暂停，请继续播放。" : "正在启动音频处理…";
       Changed?.Invoke();
       string outputBackend = "wasapi";
-      string outputId;
+      string outputId = settings.OutputId;
       if (settings.OutputId.StartsWith("wasapi:") || settings.OutputId.StartsWith("directsound:")
         || settings.OutputId.StartsWith("waveout:") || settings.OutputId.StartsWith("asio:"))
         (outputBackend, outputId) = PlaybackOutputs.Resolve(settings.OutputId);
-      else outputId = await AudioDevices.ResolveOutput(settings.OutputId, external ? app!.Pid : null, cancellation.Token);
-      if (external && outputId == settings.CableId)
-        throw new InvalidOperationException("原声通道与最终输出不能相同，请选择空闲的独立通道。");
+      if (!external && outputId.Length == 0) outputId = AudioDevices.DefaultOutputId();
       if (source == "loopback" && string.Equals(outputId, inputDevice!.Id, StringComparison.OrdinalIgnoreCase))
         throw new InvalidOperationException("采集的播放设备与最终输出不能相同，请另选输出设备，避免声音循环回送。");
       if (external)
       {
+        var pair = await PlayerAudioRouting.Resolve(app!.Pid, settings.CableId, outputId, outputBackend == "asio", names, cancellation.Token);
+        outputId = pair.OutputId;
+        status = "正在识别播放器的当前歌曲。";
+        Changed?.Invoke();
         song = await SongMonitor.Start(app!, cancellation.Token);
         cancellation.Token.ThrowIfCancellationRequested();
         status = "正在检查播放器通道；可随时关闭当前歌曲处理。";
         Changed?.Invoke();
-        route = await RouteSession.Start(app!.Pid, settings.CableId, cancellation.Token);
+        bool automaticIsolation = settings.CableId.Length == 0;
+        route = await RouteSession.Start(app.Pid, pair.IsolationId, automaticIsolation, cancellation.Token);
         cancellation.Token.ThrowIfCancellationRequested();
-        if (!await AudioDevices.WaitForIsolation(app.Pid, settings.CableId, cancellation.Token))
+        if (!await AudioDevices.WaitForIsolation(app.Pid, pair.IsolationId, automaticIsolation, cancellation.Token))
           throw new InvalidOperationException("播放器未切入原声通道，已恢复。请将播放器输出设为系统默认，并关闭独占 / ASIO 后重试。");
         if (await song.HasChanged(cancellation.Token)) throw new InvalidOperationException("歌曲已切换，请重新开启当前歌曲处理。");
       }
@@ -344,19 +344,16 @@ internal sealed class AudioSession : IDisposable
     }
     if (refreshed && activePid.HasValue)
     {
-      var next = AutoApp();
+      var next = AutoApp(apps, activePid);
       if (next != null && next.Pid != activePid && next.Playing)
       {
         Fail(new InvalidOperationException("已切换播放器，需要处理时请重新开启。")); return;
       }
       if (route != null)
       {
-        if (apps.Any(a => a.Pid != activePid && a.ActiveEndpoints.Contains(route.EndpointId)))
-        {
-          Fail(new InvalidOperationException("其他程序开始使用原声通道，请选择空闲的独立通道。")); return;
-        }
+        names.CheckIsolation(route.EndpointId, activePid.Value, settings.CableId.Length == 0);
         var active = apps.FirstOrDefault(a => a.Pid == activePid);
-        if (active == null || active.ActiveEndpoints.Any(id => id != route.EndpointId))
+        if (active == null || active.ActiveEndpoints.Any(id => !string.Equals(id, route.EndpointId, StringComparison.OrdinalIgnoreCase)))
         {
           Fail(new InvalidOperationException("播放器已退出或音频通道发生变化。")); return;
         }

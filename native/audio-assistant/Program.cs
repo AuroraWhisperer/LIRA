@@ -18,7 +18,11 @@ internal static class Program
       Directory.CreateDirectory(DataDirectory);
       using var installationExit = new EventWaitHandle(false, EventResetMode.ManualReset,
         $"Local\\LiraAudioAssistant-Install-{Environment.ProcessId}");
-      if (args.Length == 3 && args[0] == "--route-guard") { RouteSession.RunGuard(int.Parse(args[1]), args[2], installationExit); return; }
+      if ((args.Length == 3 || args.Length == 4 && args[3] == "--automatic") && args[0] == "--route-guard")
+      {
+        RouteSession.RunGuard(int.Parse(args[1]), args[2], args.Length == 4, installationExit);
+        return;
+      }
       if (args.Length == 2 && args[0] == "--recover-route") { RouteSession.RunRecovery(args[1], installationExit); return; }
       if (args.Length == 1 && args[0] == "--playback-output")
       {

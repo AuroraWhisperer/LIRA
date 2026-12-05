@@ -55,11 +55,11 @@
           <span id="audioAssistantSourceDevice" class="hint"></span>
         </div>
         <div id="audioAssistantIsolation" class="audio-assistant-field">
-          <div class="audio-assistant-label"><label for="audioAssistantCable">原声通道</label><lira-help label="原声通道说明" tooltip-id="audioAssistantCableHint">建议让播放器使用系统默认输出，这里选一条能单独静音的空闲通道。如果播放器已在自己的专用通道放歌，能单独静音就选那条。开启「当前歌曲」时，助手会先静音整条通道，再尝试把播放器的声音切到这里。</lira-help></div>
-          <select id="audioAssistantCable" data-audio-setting="cableId" aria-describedby="audioAssistantCableHint"><option value="" disabled selected>请选择独立通道</option></select>
+          <div class="audio-assistant-label"><label for="audioAssistantCable">原声通道</label><lira-help label="原声通道说明" tooltip-id="audioAssistantCableHint">保留「自动选择原声通道」，播放歌曲后开启「当前歌曲」即可。助手会选择可独立静音的通道，避开系统正常输出和其他程序使用的通道。也可手动指定，停止处理后可切回自动。处理期间这条通道会整体静音。</lira-help></div>
+          <select id="audioAssistantCable" data-audio-setting="cableId" aria-describedby="audioAssistantCableHint"><option value="" selected>自动选择原声通道</option></select>
         </div>
         <div class="audio-assistant-field">
-          <div class="audio-assistant-label"><label for="audioAssistantOutput">最终输出</label><lira-help label="最终输出说明" tooltip-id="audioAssistantOutputHint">通常保留「自动跟随播放器原输出」。如果播放器已经在原声通道放歌，或同时向多个设备播放，请手动选另一条用来监听或推流的通道。采集「播放设备里的声音」时，最终输出也要和被采集的设备分开。</lira-help></div>
+          <div class="audio-assistant-label"><label for="audioAssistantOutput">最终输出</label><lira-help label="最终输出说明" tooltip-id="audioAssistantOutputHint">通常保留「自动跟随播放器原输出」。播放器已在独立原声通道放歌时，助手会使用 Windows 默认输出；同时向多个设备播放时，也优先选择其中的 Windows 默认输出。无法确定时再手动选择。使用「播放设备里的声音」时，最终输出要与采集设备分开。</lira-help></div>
           <select id="audioAssistantOutput" data-audio-setting="outputId" aria-describedby="audioAssistantOutputHint"><option value="">自动跟随播放器原输出</option></select>
         </div>
         <div class="audio-assistant-device-actions">

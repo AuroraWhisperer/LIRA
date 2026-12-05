@@ -118,6 +118,46 @@ test('device source rendering maps each source to its setting without losing mis
   assert.equal(fixture.node('audioAssistantInput').value, 'unplugged');
 });
 
+test('switching a manual original channel back to automatic survives refresh and save without changing output', async (t) => {
+  const saved = Promise.withResolvers();
+  const patches = [];
+  const fixture = await createControlsFixture({ selected: true, visible: true, configure: async (patch) => {
+    patches.push(patch);
+    await saved.promise;
+    return true;
+  } });
+  t.after(() => fixture.controls.dispose());
+  await new Promise(resolve => setImmediate(resolve));
+  const state = {
+    ready: true, source: 'auto', status: '设置已保存。',
+    outputs: [{ id: 'original', name: 'Studio Virtual Out 1/2' }, { id: 'monitor', name: 'Studio Analog Out 1/2' }],
+    settings: { cableId: 'original', outputId: 'monitor' },
+  };
+  fixture.receive(state);
+  const cable = fixture.node('audioAssistantCable');
+  assert.equal(cable.value, 'original');
+  assert.equal(cable.children.find(option => option.value === '').disabled, false);
+
+  cable.value = '';
+  cable.dataset.audioSetting = 'cableId';
+  cable.matches = selector => selector === 'select[data-audio-setting], input[type="checkbox"][data-audio-setting]';
+  const change = new Event('change');
+  Object.defineProperty(change, 'target', { value: cable });
+  fixture.node('otherAudioAssistantFeature').dispatchEvent(change);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(patches.length, 1);
+  assert.equal(patches[0].cableId, '');
+  assert.equal(Object.keys(patches[0]).length, 1);
+  fixture.receive({ ...state, revision: 2 });
+  assert.equal(cable.value, '', 'A stale inventory must not overwrite the pending automatic selection');
+  fixture.receive({ ...state, settings: { ...state.settings, cableId: '' }, revision: 3 });
+  saved.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(cable.value, '');
+  assert.equal(cable.children.find(option => option.value === '').disabled, false);
+  assert.equal(fixture.node('audioAssistantOutput').value, 'monitor');
+});
+
 test('disabled audio assistant stays idle when login restores its selection inside the hidden toolbox', async (t) => {
   const fixture = await createControlsFixture();
   t.after(() => fixture.controls.dispose());
@@ -174,8 +214,10 @@ test('music sources hide unrecognized background apps without changing source ID
     { id: 'pid:2', name: 'HP.OMEN.VadRedirectHelper · PID 2' },
     { id: 'pid:3', name: 'QQMusic · 晴天 · 周杰伦' },
     { id: 'pid:4', name: 'WeSing · PID 4' },
+    { id: 'pid:5', name: 'cloudmusic · PID 5' },
+    { id: 'pid:6', name: 'KuGou · PID 6' },
   ]);
-  assert.deepEqual(Array.from(options, ({ id }) => id).filter((id) => id.startsWith('pid:')), ['pid:1', 'pid:3', 'pid:4']);
+  assert.deepEqual(Array.from(options, ({ id }) => id).filter((id) => id.startsWith('pid:')), ['pid:1', 'pid:3', 'pid:4', 'pid:5', 'pid:6']);
 });
 
 test('duplicate browser audio sources remain distinguishable and a previously selected unknown app stays available', async () => {

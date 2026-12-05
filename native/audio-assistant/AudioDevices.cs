@@ -57,6 +57,7 @@ internal static class AudioDevices
   public static bool IsMusicPlayer(AudioApp app) => IsMusicPlayer(app.Name);
   public static bool IsMusicPlayer(string name) => name.Equals("QQMusic", StringComparison.OrdinalIgnoreCase)
     || name.Equals("cloudmusic", StringComparison.OrdinalIgnoreCase)
+    || name.Equals("KuGou", StringComparison.OrdinalIgnoreCase)
     || name.Contains("WeSing", StringComparison.OrdinalIgnoreCase)
     || name.Equals("LIRA", StringComparison.OrdinalIgnoreCase);
 
@@ -106,23 +107,41 @@ internal static class AudioDevices
     return device.ID;
   }
 
-  public static async Task<string> ResolveOutput(string selectedId, int? pid, CancellationToken cancellation)
+  public static HashSet<string> DefaultRenderIds(MMDeviceEnumerator devices, out string multimedia)
   {
-    cancellation.ThrowIfCancellationRequested();
-    if (selectedId.Length > 0) return selectedId;
-    if (!pid.HasValue) return DefaultOutputId();
-    using var process = Process.GetProcessById(pid.Value);
-    while (!process.HasExited)
+    var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    multimedia = "";
+    foreach (var role in new[] { Role.Multimedia, Role.Console, Role.Communications })
     {
-      cancellation.ThrowIfCancellationRequested();
-      // Read the live stream before isolation changes the player's endpoint.
-      // Windows preferences alone miss devices selected inside the player.
-      string[] endpoints = SessionEndpoints(pid.Value);
-      if (endpoints.Length == 1) return endpoints[0];
-      if (endpoints.Length > 1) throw new InvalidOperationException("播放器同时向多个设备输出，请手动选择最终输出后再开始。");
-      await Task.Delay(400, cancellation);
+      if (!devices.HasDefaultAudioEndpoint(DataFlow.Render, role)) continue;
+      using var device = devices.GetDefaultAudioEndpoint(DataFlow.Render, role);
+      ids.Add(device.ID);
+      if (role == Role.Multimedia) multimedia = device.ID;
     }
-    throw new InvalidOperationException("播放器已退出，无法确认原来的输出设备。");
+    return ids;
+  }
+
+  public static (bool Player, bool Other) EndpointUse(MMDevice device, int pid)
+  {
+    bool player = false, other = false;
+    var sessions = device.AudioSessionManager.Sessions;
+    for (int i = 0; i < sessions.Count; i++)
+    {
+      using var session = sessions[i];
+      if (session.State != AudioSessionState.AudioSessionStateActive) continue;
+      if (session.GetProcessID == pid) player = true;
+      else other = true;
+      if (player && other) break;
+    }
+    return (player, other);
+  }
+
+  public static void CheckIsolation(MMDeviceEnumerator devices, MMDevice endpoint, int pid, bool automatic)
+  {
+    if (automatic && DefaultRenderIds(devices, out _).Contains(endpoint.ID))
+      throw new InvalidOperationException("没有空闲的独立原声通道。所选通道已成为系统默认输出，请重新开启。");
+    if (EndpointUse(endpoint, pid).Other)
+      throw new InvalidOperationException("原声通道正被其他程序使用，请选择空闲的独立通道。");
   }
 
   public static string[] SessionEndpoints(int pid)
@@ -148,18 +167,21 @@ internal static class AudioDevices
     return found.ToArray();
   }
 
-  public static async Task<bool> WaitForIsolation(int pid, string endpointId, CancellationToken cancellation)
+  public static async Task<bool> WaitForIsolation(int pid, string endpointId, bool automatic, CancellationToken cancellation)
   {
     using var process = Process.GetProcessById(pid);
+    using var devices = new MMDeviceEnumerator();
+    using var endpoint = devices.GetDevice(endpointId);
     for (int attempt = 0; attempt < 12;)
     {
       await Task.Delay(400, cancellation);
       if (process.HasExited) return false;
+      CheckIsolation(devices, endpoint, pid, automatic);
       string[] endpoints = SessionEndpoints(pid);
       // A paused player can release every stream. Wait for playback without
       // spending the device-migration timeout; Stop still cancels and restores.
       if (endpoints.Length == 0) continue;
-      if (endpoints.All(id => id == endpointId)) return true;
+      if (endpoints.All(id => string.Equals(id, endpointId, StringComparison.OrdinalIgnoreCase))) return true;
       attempt++;
     }
     return false;
@@ -183,6 +205,12 @@ internal sealed class AudioDeviceNames : IMMNotificationClient, IDisposable
   {
     using var device = enumerator.GetDevice(endpointId);
     return device.AudioEndpointVolume.Mute;
+  }
+
+  public void CheckIsolation(string endpointId, int pid, bool automatic)
+  {
+    using var endpoint = enumerator.GetDevice(endpointId);
+    AudioDevices.CheckIsolation(enumerator, endpoint, pid, automatic);
   }
 
   public string Get(string id, Func<string> readName)

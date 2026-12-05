@@ -6,6 +6,11 @@ internal static class NativeChecks
 {
   static async Task Main(string[] args)
   {
+    if (args is ["--kugou-player"])
+    {
+      await KugouPlayerChecks.Run();
+      return;
+    }
     if (args is ["--state-frames"] or ["--state-frames", _])
     {
       await StateFrameChecks.Run(args.ElementAtOrDefault(1));
@@ -47,7 +52,8 @@ internal static class NativeChecks
     Console.WriteLine(JsonSerializer.Serialize(CheckBypassAndPitch()));
     var current = new SongIdentity("first", "test", "", 1);
     var players = new List<string>();
-    var monitor = new SongMonitor(_ => Task.FromResult<SongIdentity?>(current), current, () => players);
+    var monitor = await SongMonitor.Start(_ => Task.FromResult<SongIdentity?>(current),
+      () => throw new Exception("Media session already supplied the song"), () => players, CancellationToken.None);
     if (await monitor.HasChanged() || monitor.HasPlayerChanged()) throw new Exception("Unchanged song must remain active");
     current = current with { Title = "second" };
     if (!await monitor.HasChanged()) throw new Exception("Song change must be detected");
@@ -56,7 +62,68 @@ internal static class NativeChecks
     Console.WriteLine("DSP and song lifecycle checks passed");
     if (!SongMonitor.MatchesApp("com.aurorawhisperer.lira", "LIRA") || SongMonitor.MatchesApp("other.app", "LIRA"))
       throw new Exception("LIRA must use the desktop's existing media-session identity");
+    await CheckNetEaseWindowSong();
+    await KugouPlayerChecks.Run();
+    CheckAutomaticPlayerOutput();
   }
+  static async Task CheckNetEaseWindowSong()
+  {
+    string title = "first";
+    uint trayPid = 41;
+    List<PlayerWindow> Windows() => [new(41, title, "OrpheusBrowserHost", 100), new(trayPid, title, "icon", 0)];
+    Task<SongIdentity?> UnavailableMedia(CancellationToken _) => throw new TimeoutException();
+    var monitor = await SongMonitor.Start(UnavailableMedia, () => SongMonitor.SelectWindowSong(Windows()),
+      Array.Empty<string>, CancellationToken.None);
+    if (await monitor.HasChanged()) throw new Exception("A stable title-only NetEase track must stay active.");
+    title = "second";
+    if (!await monitor.HasChanged()) throw new Exception("Changing the title-only track must end processing.");
+    trayPid = 42;
+    if (SongMonitor.SelectWindowSong(Windows()) != null) throw new Exception("Another process cannot confirm a song.");
+    trayPid = 41;
+    title = "网易云音乐";
+    if (SongMonitor.SelectWindowSong(Windows()) != null) throw new Exception("The idle caption cannot identify a song.");
+  }
+
+  static void CheckAutomaticPlayerOutput()
+  {
+    var paused = new AudioApp(41, "QQMusic", "", false, "", "", false);
+    var quiet = new AudioApp(42, "cloudmusic", "", false, "", "speakers", true) { ActiveEndpoints = ["speakers"] };
+    if (AudioSession.AutoApp([paused, quiet], null) != quiet)
+      throw new Exception("A quiet NetEase stream must be selected ahead of an inactive QQ session.");
+    var speakers = new PlayerEndpoint("speakers", "Speakers", true, false, true);
+    var headphones = new PlayerEndpoint("headphones", "Headphones", false, false, false);
+    var cable = new PlayerEndpoint("cable", "CABLE Input (VB-Audio Virtual Cable)", false, false, false);
+    PlayerRoute? Pair(PlayerEndpoint[] endpoints, string isolation = "", string output = "", bool asio = false)
+      => PlayerAudioRouting.Select(endpoints, speakers.Id, isolation, output, asio);
+    void Reject(PlayerEndpoint[] endpoints, string isolation = "", string output = "", bool asio = false)
+    {
+      try { Pair(endpoints, isolation, output, asio); }
+      catch (InvalidOperationException) { return; }
+      throw new Exception("An unavailable or ambiguous pair was accepted.");
+    }
+
+    if (Pair([speakers, headphones, cable]) != new PlayerRoute(cable.Id, speakers.Id)
+      || Pair([speakers, headphones, cable with { OtherActive = true }]) != new PlayerRoute(headphones.Id, speakers.Id)
+      || Pair([speakers, headphones, cable with { SystemDefault = true }]) != new PlayerRoute(headphones.Id, speakers.Id))
+      throw new Exception("Follow the original speakers, prefer an idle cable and protect occupied or default endpoints.");
+    var idle = speakers with { PlayerActive = false };
+    if (Pair([idle, cable with { PlayerActive = true }, headphones]) != new PlayerRoute(cable.Id, speakers.Id)
+      || Pair([idle, headphones with { PlayerActive = true }]) != new PlayerRoute(headphones.Id, speakers.Id))
+      throw new Exception("A separate output must still work when the player already occupies the only safe isolation endpoint.");
+    if (Pair([speakers, headphones, cable], "HEADPHONES", cable.Id) != new PlayerRoute(headphones.Id, cable.Id)
+      || Pair([speakers, cable], "", "driver|2", asio: true) != new PlayerRoute(cable.Id, "driver|2"))
+      throw new Exception("Explicit selections must be honored, including an ASIO output with a dedicated cable.");
+    if (Pair([speakers, headphones with { PlayerActive = true }]) != new PlayerRoute(headphones.Id, speakers.Id)
+      || Pair([idle, headphones]) != null)
+      throw new Exception("Use the active default among simultaneous streams and wait for a paused player's output.");
+    Reject([speakers]);
+    Reject([speakers, cable with { OtherActive = true }]);
+    Reject([speakers, headphones], "disconnected");
+    Reject([speakers, headphones], headphones.Id, "HEADPHONES");
+    Reject([speakers, headphones], "", "driver|2", asio: true);
+    Reject([idle, headphones with { PlayerActive = true }, cable with { PlayerActive = true }]);
+  }
+
   static void CheckWindowsCompatibility()
   {
     foreach (int build in new[] { 19041, 19044, 19045, 20348, 22000, 26100 })

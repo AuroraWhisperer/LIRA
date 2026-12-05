@@ -6,7 +6,7 @@ const test = require('node:test');
 const { loadModuleExports } = require('../helpers/frontend-modules');
 const entry = path.resolve('public/js/admin/audio-assistant-feedback.js');
 
-const missingChannel = '请先选择已有的独立原声通道；没有可用通道时可使用本地歌曲。';
+const missingChannel = '没有空闲的独立原声通道；没有可用通道时可使用本地歌曲。';
 
 test('component errors keep their specific guidance without exposing native diagnostics', async () => {
   const { formatAudioFailure } = await loadModuleExports(entry);
@@ -23,6 +23,50 @@ test('component errors keep their specific guidance without exposing native diag
     assert.ok(!message.includes(diagnostic));
   }
   assert.ok(!formatAudioFailure(diagnostic, 'get').message.includes(diagnostic));
+});
+
+test('unknown startup failures retain only the current attempt phase and a bounded system code', async () => {
+  const { createAudioFeedback } = await loadModuleExports(entry);
+  const notices = [];
+  const feedback = createAudioFeedback(message => notices.push(message));
+  const confirming = '正在确认最终输出；若播放器暂停，请继续播放。';
+  const identifying = '正在识别播放器的当前歌曲。';
+  const routing = '正在检查播放器通道；可随时关闭当前歌曲处理。';
+  const engine = '正在启动音频处理…';
+  function attempt(source, stages, error) {
+    feedback.begin();
+    const state = { ready: true, source, song: 'private-song-title', starting: true };
+    for (const status of stages) feedback.receive({ ...state, status });
+    // The native failure stops first, then publishes the error before replying.
+    const stopped = { ...state, status: '当前歌曲处理已关闭' };
+    feedback.receive(stopped);
+    const failed = { ...stopped, status: `${error}\n${stopped.status}` };
+    feedback.receive(failed);
+    feedback.receive({ ...failed, starting: false });
+    feedback.finish('start', { ok: false, error });
+    const count = notices.length;
+    feedback.receive({ ...failed, starting: false });
+    assert.equal(notices.length, count, 'The following state must not repeat or replace the command failure');
+    return notices.at(-1);
+  }
+
+  const qq = attempt('pid:41', [confirming, routing], 'Unknown native failure (0x80004005) C:\\private\\song.mp3');
+  assert.match(qq, /切换原声通道/);
+  assert.match(qq, /0x80004005/);
+  assert.doesNotMatch(qq, /Unknown native failure|private|song\.mp3|检查音乐来源|换一首本地歌曲/);
+
+  const netease = attempt('pid:42', [confirming, identifying], 'private-song-title');
+  assert.match(netease, /识别当前歌曲/);
+  assert.doesNotMatch(netease, /确认播放器原输出|切换原声通道|0x80004005|private-song-title/);
+
+  const retried = attempt('pid:42', [confirming, routing, engine], 'Unknown native failure');
+  assert.match(retried, /启动音频引擎/);
+  assert.doesNotMatch(retried, /识别当前歌曲|切换原声通道/);
+
+  const unreported = attempt('pid:42', [], 'private-path HRESULT=-2147467259 0x800040050 0x80004005suffix');
+  assert.match(unreported, /未收到启动阶段/);
+  assert.doesNotMatch(unreported, /启动音频引擎|private|2147467259|0x|输入设备|独占/);
+  assert.equal(notices.length, 4, 'Each explicit retry must report its own failure once');
 });
 
 test('restored deferred recovery stays inline during startup and polling, but an explicit retry gives feedback', async () => {

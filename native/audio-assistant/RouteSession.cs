@@ -44,7 +44,7 @@ internal sealed class RouteSession : IDisposable
     readiness = helper.StandardOutput.ReadLineAsync();
   }
 
-  public static async Task<RouteSession> Start(int pid, string endpointId, CancellationToken cancellation = default)
+  public static async Task<RouteSession> Start(int pid, string endpointId, bool automatic, CancellationToken cancellation)
   {
     long started;
     using (var target = Process.GetProcessById(pid))
@@ -65,8 +65,9 @@ internal sealed class RouteSession : IDisposable
     info.ArgumentList.Add("--route-guard");
     info.ArgumentList.Add(pid.ToString());
     info.ArgumentList.Add(endpointId);
+    if (automatic) info.ArgumentList.Add("--automatic");
     cancellation.ThrowIfCancellationRequested();
-    var helper = Process.Start(info) ?? throw new InvalidOperationException("无法启动原声恢复助手。");
+    var helper = StartHelper(info) ?? throw new InvalidOperationException("无法启动原声恢复助手。");
     var session = new RouteSession(helper, endpointId, pid, started);
     try
     {
@@ -80,6 +81,14 @@ internal sealed class RouteSession : IDisposable
       catch (Exception recovery) { throw new AggregateException(error.Message + "\n" + recovery.Message, error, recovery); }
       throw;
     }
+  }
+
+  internal static Process? StartHelper(ProcessStartInfo info)
+  {
+    // Hidden workers write UTF-8 pipes even when Windows defaults to another code page.
+    info.StandardOutputEncoding = Encoding.UTF8;
+    if (info.RedirectStandardError) info.StandardErrorEncoding = Encoding.UTF8;
+    return Process.Start(info);
   }
 
   public void Dispose()
@@ -101,7 +110,7 @@ internal sealed class RouteSession : IDisposable
     finally { helper.Dispose(); }
   }
 
-  public static void RunGuard(int pid, string endpointId, WaitHandle installationExit)
+  public static void RunGuard(int pid, string endpointId, bool automatic, WaitHandle installationExit)
   {
     string? path = null;
     RouteRecord? record = null;
@@ -114,10 +123,9 @@ internal sealed class RouteSession : IDisposable
       ownership = new Ownership(executable);
       endpointOwnership = new Ownership("endpoint:" + endpointId);
       if (HasPendingEndpoint(endpointId)) throw new InvalidOperationException("原声通道仍有待恢复状态，请先恢复原声。");
-      var occupied = AudioDevices.Apps().FirstOrDefault(app => app.Pid != pid && app.ActiveEndpoints.Contains(endpointId));
-      if (occupied != null) throw new InvalidOperationException($"原声通道正被 {occupied.Name} 使用，请选择一个空闲的独立通道。");
       using var devices = new MMDeviceEnumerator();
       using var endpoint = devices.GetDevice(endpointId);
+      AudioDevices.CheckIsolation(devices, endpoint, pid, automatic);
       using var current = Process.GetCurrentProcess();
       using var policy = new AppAudioRoute();
       if (installationExit.WaitOne(0)) return;
@@ -179,7 +187,7 @@ internal sealed class RouteSession : IDisposable
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
           };
           info.ArgumentList.Add("--recover-route"); info.ArgumentList.Add(path);
-          using var recovery = Process.Start(info) ?? throw new InvalidOperationException("无法启动自动恢复助手。");
+          using var recovery = StartHelper(info) ?? throw new InvalidOperationException("无法启动自动恢复助手。");
           if (recovery.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult() != "pending"
             && File.Exists(path)) throw new InvalidOperationException("自动恢复助手尚未就绪。");
         }

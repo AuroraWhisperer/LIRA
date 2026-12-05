@@ -100,8 +100,8 @@ data/
 | `semitones` | 0 | −12～12 半音 |
 | `speedPercent` | 100 | 50～200；仅本地文件使用，外部采集固定 100 |
 | `volume` | 70 | 0～200 输出音量百分比；100 为单位增益，200 为两倍振幅；输出仍钳位到 −1～1，过度放大会削波失真 |
-| `outputId` | 空串 | 空串在播放器模式跟随处理前输出，本地文件/设备输入用默认设备；旧 Windows 端点 ID 保留为 WASAPI，共享接口也支持 `wasapi:` / `directsound:` / `waveout:` 加端点 ID 或 `default`；ASIO 为 `asio:` 加 URI 编码驱动名，可带 `\|N` 选择零起始相邻声道对 |
-| `cableId` | 空串 | 独立原声通道；未保存时可识别已有隔离设备 |
+| `outputId` | 空串 | 播放器模式下空串表示自动配对，优先跟随处理前的听歌设备，原通道用于隔离时可改用默认输出。本地文件/设备输入用默认设备。旧 Windows 端点 ID 保留为 WASAPI，共享接口也支持 `wasapi:` / `directsound:` / `waveout:` 加端点 ID 或 `default`。ASIO 为 `asio:` 加 URI 编码驱动名，可带 `\|N` 选择零起始相邻声道对 |
+| `cableId` | 空串 | 空串表示每次开启播放器处理时自动选择独立原声通道。选择结果只在本次会话使用。手选时保存 Windows 播放端点 ID |
 | `external` | `true` | 上次是否使用外部来源；具体 PID 与本地文件路径不持久化 |
 | `deviceSource` | 空串 | `input` 为录音设备，`loopback` 为播放设备回送；空串按旧 `external` 恢复 `auto`/`file` |
 | `inputId` / `loopbackId` | 空串 | 分别记忆录音设备、回送播放设备的 Windows 端点 ID；空串使用相应默认设备 |

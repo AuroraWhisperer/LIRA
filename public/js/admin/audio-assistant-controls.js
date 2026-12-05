@@ -73,7 +73,7 @@ function createControls(root) {
 }
 
 export function getAudioSourceOptions(apps = [], selected = 'auto') {
-  const labels = { qqmusic: 'QQ 音乐', cloudmusic: '网易云音乐', lira: 'LIRA 内置播放器', msedge: '微软 Edge 浏览器', chrome: '谷歌 Chrome 浏览器', firefox: '火狐浏览器' };
+  const labels = { qqmusic: 'QQ 音乐', cloudmusic: '网易云音乐', kugou: '酷狗音乐', lira: 'LIRA 内置播放器', msedge: '微软 Edge 浏览器', chrome: '谷歌 Chrome 浏览器', firefox: '火狐浏览器' };
   const sources = apps.flatMap((app) => {
     const [process, ...parts] = app.name.split(' · ');
     const title = parts.join(' · ');
@@ -226,7 +226,7 @@ export function initAudioAssistantControls({ enabled, signal, bridge = window.au
       const outputs = (state.outputs || []).map((device) => ({ ...device, name: formatAudioDeviceName(device.name) }));
       updateOptions(document.getElementById('audioAssistantSource'), getAudioSourceOptions(state.apps, selectedSource),
         selectedSource, '未找到之前的来源，请重新选择');
-      updateOptions(document.getElementById('audioAssistantCable'), [{ id: '', name: '请选择独立通道', disabled: true }, ...outputs], settings.cableId || '');
+      updateOptions(document.getElementById('audioAssistantCable'), [{ id: '', name: '自动选择原声通道' }, ...outputs], settings.cableId || '');
       const outputChoices = state.outputChoices || outputs;
       updateOptions(document.getElementById('audioAssistantOutput'), [{ id: '', name: local || deviceSource ? 'Windows 默认输出' : '自动跟随播放器原输出' }, ...outputChoices], settings.outputId || '');
       const inputSelect = document.getElementById('audioAssistantInput');

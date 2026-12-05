@@ -9,6 +9,7 @@ internal static class InstallationExitChecks
     Directory.CreateDirectory(root);
     try
     {
+      await CheckGuardEncoding(executable, root);
       using (var bridge = Start("--bridge"))
       {
         try
@@ -95,8 +96,39 @@ internal static class InstallationExitChecks
       };
       info.Environment["LIRA_AUDIO_DATA_DIR"] = root;
       foreach (string arg in args) info.ArgumentList.Add(arg);
-      return Process.Start(info) ?? throw new Exception("Failed to start isolated audio helper.");
+      return RouteSession.StartHelper(info) ?? throw new Exception("Failed to start isolated audio helper.");
     }
+  }
+
+  static async Task CheckGuardEncoding(string executable, string root)
+  {
+    string routes = Path.Combine(root, "routes");
+    Directory.CreateDirectory(routes);
+    string journal = Path.Combine(routes, "blocked-encoding.json");
+    string endpoint = "lira-encoding-fixture-" + Guid.NewGuid().ToString("N");
+    File.WriteAllText(journal, JsonSerializer.Serialize(new RouteSession.RouteRecord { MutedEndpoint = endpoint }));
+    try
+    {
+      var info = new ProcessStartInfo(executable) {
+        UseShellExecute = false, CreateNoWindow = true,
+        RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+      };
+      info.Environment["LIRA_AUDIO_DATA_DIR"] = root;
+      info.ArgumentList.Add("--route-guard"); info.ArgumentList.Add(Environment.ProcessId.ToString()); info.ArgumentList.Add(endpoint);
+      // The synthetic pending record rejects this guard before any audio-device or route access.
+      using var guard = RouteSession.StartHelper(info) ?? throw new Exception("Failed to start encoding fixture.");
+      try
+      {
+        var stdout = guard.StandardOutput.ReadToEndAsync();
+        var stderr = guard.StandardError.ReadToEndAsync();
+        await guard.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        string output = (await stdout).Trim(), error = (await stderr).Trim();
+        if (guard.ExitCode == 0 || !error.Contains("原声通道") || !error.Contains("恢复") || output != "error:" + error)
+          throw new Exception("UTF-8 guard failures must preserve the Chinese reason on both pipes: " + output);
+      }
+      finally { StopFixture(guard); }
+    }
+    finally { File.Delete(journal); }
   }
 
   static void RequestExit(Process process)

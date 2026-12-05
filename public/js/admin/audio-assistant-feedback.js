@@ -2,12 +2,18 @@
 
 import { toast } from '../shared/toast.js';
 
+const START_PHASES = new Map([
+  ['正在确认最终输出；若播放器暂停，请继续播放。', '确认播放器原输出'],
+  ['正在识别播放器的当前歌曲。', '识别当前歌曲'],
+  ['正在检查播放器通道；可随时关闭当前歌曲处理。', '切换原声通道'],
+  ['正在启动音频处理…', '启动音频引擎'],
+]);
+
 // The existing desktop snapshot reports normal states and failures in the same status field.
 const NORMAL_STATUSES = new Set([
   '', '电音助手尚未启动。', '选择音乐来源，开启当前歌曲的处理。', '音乐来源和设备已刷新。',
   '本地歌曲已就绪，开启当前歌曲即可处理。', '设置已保存。',
-  '正在确认最终输出；若播放器暂停，请继续播放。', '正在检查播放器通道；可随时关闭当前歌曲处理。',
-  '正在启动音频处理…', '正在处理当前歌曲', '当前歌曲处理已关闭', '当前歌曲处理已关闭，播放器输出已还原',
+  ...START_PHASES.keys(), '正在处理当前歌曲', '当前歌曲处理已关闭', '当前歌曲处理已关闭，播放器输出已还原',
   '已停止；后台将在播放器下次启动时恢复原声。', '后台将在播放器下次启动时恢复原声。', '原声恢复完成。',
   '原声通道已恢复；播放器的输出设置将在下次播放时自动还原。', '正在恢复原声。',
   '正在试听原声', '正在处理本地歌曲', '原声已隔离 · 原声对比',
@@ -22,9 +28,12 @@ const FAILURE_MESSAGES = [
   [/0x88890004|AUDCLNT_E_DEVICE_INVALIDATED/i, '音频设备已断开或设置已改变。请检查连接，刷新设备后重新开启处理。'],
   [/0x8889000A|AUDCLNT_E_DEVICE_IN_USE/i, '音频设备正被其他程序独占使用。请关闭该程序的独占输出，或选择其他设备后重试。'],
   [/请从 Windows 桌面客户端/, '请在 Windows 版 LIRA 客户端中打开电音助手。'],
-  [/请先选择已有的独立原声通道/, '请在 LIRA 中选择可独立静音的声卡输出或虚拟音频通道。通道可以空闲，也可以仅由当前播放器使用。没有可用通道时，可改用「本地文件」。'],
-  [/原声通道与最终输出不能相同/, '原声通道与最终输出选中了同一输出通道。请把「最终输出」改为实际监听或送入直播的另一个独立通道，可以来自同一张声卡。播放器已设到原声通道时，请手动选择最终输出，不要使用自动跟随。'],
-  [/原声通道正被|其他程序开始使用原声通道/, '有其他程序在用原声通道。当前播放器可以继续播放。请停止其他程序在该通道上的播放，或在 LIRA 中另选可独立静音的通道后重试。'],
+  [/仅检测到一个可用播放通道/, '当前只有一个可用的播放输出，无法同时隔离原声和输出处理后的音乐。请接入或启用另一条独立输出，或改用「本地文件」。'],
+  [/没有空闲的独立原声通道/, '暂时没有可独立静音的空闲通道。请停止其他程序在备用通道上的播放，或启用另一条独立输出后重试；也可改用「本地文件」。'],
+  [/所选原声通道已断开/, '所选原声通道已断开。请检查连接、刷新设备，或切回「自动选择原声通道」后重试。'],
+  [/ASIO 最终输出需要指定独立原声通道/, '使用 ASIO 作为最终输出时，请手动指定一条与它独立、可单独静音的原声通道；也可将「最终输出」切回自动。'],
+  [/原声通道与最终输出不能相同/, '原声通道与最终输出是同一个设备。请在「最终输出」选择另一条用来监听或直播的通道，可以来自同一张声卡。'],
+  [/原声通道正被|其他程序开始使用原声通道/, '有其他程序在用原声通道。请停止它在该通道上的播放，或切回「自动选择原声通道」后重试。'],
   [/请先关闭当前歌曲的处理/, '声音还在处理中。请先关闭处理开关，再切换声音来源或设备。'],
   [/仍在处理或恢复中|另一个窗口正在处理或恢复|此前的恢复助手仍在运行/, '播放器或原声通道正在被另一个窗口使用或恢复。请先停止那个窗口的处理，等待原声恢复后再试。'],
   [/请先选择一首本地歌曲|本地歌曲不存在|请通过选择歌曲按钮/, '尚未选择歌曲，或之前的文件已不存在。请点击「选择歌曲」，重新打开本地音频文件。'],
@@ -32,7 +41,7 @@ const FAILURE_MESSAGES = [
   [/没有检测到播放器|播放器已退出/, '没有找到正在播放的音乐，或播放器已经退出。请先播放歌曲，再展开「声音来源」重新选择后开启处理。'],
   [/尚未识别当前歌曲/, '尚未识别到当前歌曲。请先播放歌曲，并在播放器中开启系统媒体信息或歌曲窗口标题；仍无法识别时，可改用「本地文件」。'],
   [/无法识别播放器/, '无法读取播放器信息。请以普通权限启动播放器和 LIRA，播放歌曲后重试。'],
-  [/播放器同时向多个设备输出/, '播放器正在向多个设备输出声音。请在「最终输出」中明确选择实际听歌的扬声器或耳机，再开启处理。'],
+  [/播放器同时向多个设备输出/, '播放器正在向多个设备输出声音，助手无法确定最终输出。请手动选择实际听歌的扬声器或耳机，再开启处理。'],
   [/播放器未切入原声通道/, 'LIRA 未能将当前播放器临时切到原声通道。若播放器指定了输出设备，请改用系统默认设备。若使用独占模式或 ASIO，请切换为共享输出。播放歌曲后重试，或改用「本地文件」。'],
   [/Windows 未应用播放器隔离路由/, 'Windows 没有应用播放器的输出设置，处理已取消。请在「音量混合器」中检查播放器输出设置，重新打开播放器后重试；仍失败时可改用「本地文件」。'],
   [/无法关闭原声通道直通/, '无法将所选原声通道静音，处理已取消，以免原声与处理后的声音重叠。请在 LIRA 中另选可独立静音、没有其他程序使用的通道，或改用「本地文件」。'],
@@ -58,7 +67,7 @@ const FAILURE_MESSAGES = [
 const OPERATION_FAILURES = {
   get: '无法启动或连接音频组件。请重新打开电音助手；仍失败时，请重启客户端。若原声未恢复，请点击「恢复原声」。',
   configure: '未能保存本次音频参数。请重新调整后重试。',
-  start: '当前歌曲未能开始处理。请检查音乐来源、原声通道和最终输出后重试；仍失败时，可换一首本地歌曲再试。',
+  start: '声音处理未能启动。',
   stop: '未能确认当前歌曲已经停止处理。请再次关闭「当前歌曲」，并点击「恢复原声」检查输出。',
   refresh: '音乐来源和设备列表未能更新。请检查设备连接，再点击「刷新设备」。',
   recover: '原声恢复失败。请停止其他窗口的音频处理，再点击「恢复原声」；仍无声音时，请检查系统音量混合器中的播放器输出。',
@@ -71,12 +80,18 @@ function needsRecovery(state) {
   return state.pendingRecovery && state.recoveryDeferred !== true;
 }
 
-export function formatAudioFailure(error, op = 'state', state = {}) {
+export function formatAudioFailure(error, op = 'state', state = {}, startupStatus = '') {
   const detail = String(error || '').split(/\r?\n/).filter((line) => !NORMAL_STATUSES.has(line)).join('\n');
   const match = FAILURE_MESSAGES.find(([pattern]) => pattern.test(detail));
   let message = match?.[1] || OPERATION_FAILURES[op] || OPERATION_FAILURES.state;
   if (!match && (state.source === 'input' || state.source === 'loopback') && (op === 'start' || op === 'state')) {
     message = '未能处理输入声音。请检查输入设备、声道和最终输出；设备被其他程序独占时，先关闭独占再重试。';
+  } else if (!match && op === 'start') {
+    const phase = START_PHASES.get(startupStatus);
+    const code = detail.match(/\b0x[\da-f]{8}\b/i)?.[0];
+    message += phase ? `最后确认阶段：${phase}。` : '尚未收到启动阶段信息。';
+    if (code) message += `系统错误码：0x${code.slice(2).toUpperCase()}。`;
+    message += '请保留此提示截图以便排查。';
   }
   if (needsRecovery(state) && !message.includes('恢复原声')) {
     message += ' 原声仍待恢复，可点击「恢复原声」重试。';
@@ -109,6 +124,7 @@ function stateNotice(state) {
 
 export function createAudioFeedback(notify = toast) {
   let state = {};
+  let startupStatus = '';
   let pending = 0;
   let lastNotice = '';
   let reportDeferredRecovery = false;
@@ -130,18 +146,23 @@ export function createAudioFeedback(notify = toast) {
 
   function fail(op, error) {
     if (disposed) return;
-    show(formatAudioFailure(error, op, state));
+    show(formatAudioFailure(error, op, state, startupStatus));
     lastNotice = stateNotice(state)?.message || '';
   }
 
   return {
     receive(next) {
+      if ((next.starting && !state.starting) || next.running || (next.source && next.source !== state.source)) startupStatus = '';
+      if (next.starting && START_PHASES.has(next.status)) startupStatus = next.status;
       // Startup can restore old recovery tasks that only need to wait for a closed player.
       if (next.ready && (!needsRecovery(next) || next.starting || next.running)) reportDeferredRecovery = true;
       state = next;
       if (!disposed && !pending) reportState();
     },
-    begin() { pending += 1; },
+    begin() {
+      if (!pending && !state.starting) startupStatus = '';
+      pending += 1;
+    },
     finish(op, result) {
       pending -= 1;
       if (disposed) return;
@@ -153,6 +174,7 @@ export function createAudioFeedback(notify = toast) {
         show(notice);
         lastNotice = notice.message;
       } else if (!pending) reportState();
+      if (op === 'start' || op === 'stop') startupStatus = '';
     },
     fail,
     dispose() { disposed = true; handle?.close(true); },
