@@ -226,9 +226,14 @@ export function initAudioAssistantControls({ enabled, signal, bridge = window.au
       const outputs = (state.outputs || []).map((device) => ({ ...device, name: formatAudioDeviceName(device.name) }));
       updateOptions(document.getElementById('audioAssistantSource'), getAudioSourceOptions(state.apps, selectedSource),
         selectedSource, '未找到之前的来源，请重新选择');
-      updateOptions(document.getElementById('audioAssistantCable'), [{ id: '', name: '自动选择原声通道' }, ...outputs], settings.cableId || '');
+      const originalChannel = optimistic.cableId ?? (settings.mixerSplit ? 'mixer-split' : settings.cableId || '');
+      updateOptions(document.getElementById('audioAssistantCable'), [
+        { id: '', name: '自动选择原声通道' }, ...outputs, { id: 'mixer-split', name: '调音台已分开原声' },
+      ], originalChannel);
       const outputChoices = state.outputChoices || outputs;
-      updateOptions(document.getElementById('audioAssistantOutput'), [{ id: '', name: local || deviceSource ? 'Windows 默认输出' : '自动跟随播放器原输出' }, ...outputChoices], settings.outputId || '');
+      const defaultOutput = local || deviceSource ? 'Windows 默认输出'
+        : originalChannel === 'mixer-split' ? '自动选择独立最终输出' : '自动跟随播放器原输出';
+      updateOptions(document.getElementById('audioAssistantOutput'), [{ id: '', name: defaultOutput }, ...outputChoices], settings.outputId || '');
       const inputSelect = document.getElementById('audioAssistantInput');
       const inputKey = selectedSource === 'loopback' ? 'loopbackId' : 'inputId';
       inputSelect.dataset.audioSetting = inputKey;

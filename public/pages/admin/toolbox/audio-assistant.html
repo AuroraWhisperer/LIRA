@@ -55,7 +55,7 @@
           <span id="audioAssistantSourceDevice" class="hint"></span>
         </div>
         <div id="audioAssistantIsolation" class="audio-assistant-field">
-          <div class="audio-assistant-label"><label for="audioAssistantCable">原声通道</label><lira-help label="原声通道说明" tooltip-id="audioAssistantCableHint">保留「自动选择原声通道」，播放歌曲后开启「当前歌曲」即可。助手会选择可独立静音的通道，避开系统正常输出和其他程序使用的通道。也可手动指定，停止处理后可切回自动。处理期间这条通道会整体静音。</lira-help></div>
+          <div class="audio-assistant-label"><label for="audioAssistantCable">原声通道</label><lira-help label="原声通道说明" tooltip-id="audioAssistantCableHint">开播或放歌途中都可以开启「当前歌曲」。自动模式会隔离播放器原声，保留直播使用的输出。若调音台已经把播放器原唱排除在耳机和直播混音之外，可选「调音台已分开原声」，把伴奏送到另一条输出。原唱仍进混音时请保持自动，否则会听到两份音乐。</lira-help></div>
           <select id="audioAssistantCable" data-audio-setting="cableId" aria-describedby="audioAssistantCableHint"><option value="" selected>自动选择原声通道</option></select>
         </div>
         <div class="audio-assistant-field">

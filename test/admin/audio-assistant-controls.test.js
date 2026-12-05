@@ -118,7 +118,7 @@ test('device source rendering maps each source to its setting without losing mis
   assert.equal(fixture.node('audioAssistantInput').value, 'unplugged');
 });
 
-test('switching a manual original channel back to automatic survives refresh and save without changing output', async (t) => {
+test('switching the saved mixer selection back to automatic survives refresh without changing the final output', async (t) => {
   const saved = Promise.withResolvers();
   const patches = [];
   const fixture = await createControlsFixture({ selected: true, visible: true, configure: async (patch) => {
@@ -136,7 +136,10 @@ test('switching a manual original channel back to automatic survives refresh and
   fixture.receive(state);
   const cable = fixture.node('audioAssistantCable');
   assert.equal(cable.value, 'original');
-  assert.equal(cable.children.find(option => option.value === '').disabled, false);
+  const mixerState = { ...state, settings: { ...state.settings, mixerSplit: true } };
+  fixture.receive(mixerState);
+  assert.equal(cable.value, 'mixer-split');
+  assert.equal(cable.children.find(option => option.value === 'mixer-split').disabled, false);
 
   cable.value = '';
   cable.dataset.audioSetting = 'cableId';
@@ -148,7 +151,7 @@ test('switching a manual original channel back to automatic survives refresh and
   assert.equal(patches.length, 1);
   assert.equal(patches[0].cableId, '');
   assert.equal(Object.keys(patches[0]).length, 1);
-  fixture.receive({ ...state, revision: 2 });
+  fixture.receive({ ...mixerState, revision: 2 });
   assert.equal(cable.value, '', 'A stale inventory must not overwrite the pending automatic selection');
   fixture.receive({ ...state, settings: { ...state.settings, cableId: '' }, revision: 3 });
   saved.resolve();

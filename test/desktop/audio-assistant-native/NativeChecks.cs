@@ -110,6 +110,20 @@ internal static class NativeChecks
     if (Pair([idle, cable with { PlayerActive = true }, headphones]) != new PlayerRoute(cable.Id, speakers.Id)
       || Pair([idle, headphones with { PlayerActive = true }]) != new PlayerRoute(headphones.Id, speakers.Id))
       throw new Exception("A separate output must still work when the player already occupies the only safe isolation endpoint.");
+    var liveOutput = idle with { Name = "Analog Out 1/2 (2- ROUTIST RS)", OtherActive = true };
+    var spareOutput = headphones with { Name = "Analog Out 3/4 (2- ROUTIST RS)" };
+    var virtualBus = new PlayerEndpoint("virtual", "Virtual Out 1/2 (2- ROUTIST RS)", true, false, false);
+    if (Pair([liveOutput, spareOutput, virtualBus]) != new PlayerRoute(virtualBus.Id, liveOutput.Id))
+      throw new Exception("Keep an already playing mixer bus in place and send the accompaniment to the live output.");
+    if (Pair([liveOutput, spareOutput, virtualBus with { OtherActive = true }]) != new PlayerRoute(spareOutput.Id, virtualBus.Id))
+      throw new Exception("A shared mixer bus must remain the final output; never mute its other sessions.");
+    var shared = virtualBus with { OtherActive = true };
+    if (Pair([liveOutput, shared], PlayerAudioRouting.MixerSplit) != new PlayerRoute(shared.Id, liveOutput.Id, PlayerRouteMode.MixerSplit)
+      || Pair([liveOutput, shared with { Muted = true }]) != new PlayerRoute(shared.Id, liveOutput.Id, PlayerRouteMode.AlreadyMuted))
+      throw new Exception("A live mix can use a separately mixed or already-muted original without taking over its endpoint.");
+    Reject([liveOutput, shared], virtualBus.Id, liveOutput.Id);
+    Reject([liveOutput, shared], PlayerAudioRouting.MixerSplit, shared.Id);
+    Reject([liveOutput with { PlayerActive = true }, shared], PlayerAudioRouting.MixerSplit);
     if (Pair([speakers, headphones, cable], "HEADPHONES", cable.Id) != new PlayerRoute(headphones.Id, cable.Id)
       || Pair([speakers, cable], "", "driver|2", asio: true) != new PlayerRoute(cable.Id, "driver|2"))
       throw new Exception("Explicit selections must be honored, including an ASIO output with a dedicated cable.");
@@ -223,6 +237,15 @@ internal static class NativeChecks
       session.Refresh();
       if (JsonSerializer.SerializeToElement(session.Snapshot()).GetProperty("status").GetString() != "音乐来源和设备已刷新。")
         throw new Exception("Explicit inventory refresh must remain available while idle.");
+
+      session.Configure(JsonSerializer.SerializeToElement(new { cableId = "previous-device" }));
+      session.Configure(JsonSerializer.SerializeToElement(new { cableId = PlayerAudioRouting.MixerSplit }));
+      var saved = AssistantSettings.Load(Path.Combine(root, "settings.json"));
+      if (!saved.MixerSplit || saved.CableId != "previous-device")
+        throw new Exception("Remember the external mix without replacing the saved Windows endpoint with a mode name.");
+      session.Configure(JsonSerializer.SerializeToElement(new { cableId = "" }));
+      if (AssistantSettings.Load(Path.Combine(root, "settings.json")).MixerSplit)
+        throw new Exception("Selecting automatic isolation must clear the external mix choice.");
 
       // An unreadable synthetic journal exercises retries without touching device routing.
       string routes = Path.Combine(root, "routes");

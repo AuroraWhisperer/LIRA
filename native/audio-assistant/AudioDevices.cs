@@ -98,7 +98,8 @@ internal static class AudioDevices
 
   public static bool IsIsolationDevice(string name) => name.Contains("VB-Audio", StringComparison.OrdinalIgnoreCase)
     && name.Contains("CABLE", StringComparison.OrdinalIgnoreCase)
-    || name.Contains("OMEN Cam & Voice", StringComparison.OrdinalIgnoreCase);
+    || name.Contains("OMEN Cam & Voice", StringComparison.OrdinalIgnoreCase)
+    || name.EndsWith("(NVIDIA Broadcast)", StringComparison.OrdinalIgnoreCase);
 
   public static string DefaultOutputId()
   {
@@ -121,7 +122,7 @@ internal static class AudioDevices
     return ids;
   }
 
-  public static (bool Player, bool Other) EndpointUse(MMDevice device, int pid)
+  public static (bool Player, bool Other) EndpointUse(MMDevice device, int pid, int? capturePid = null)
   {
     bool player = false, other = false;
     var sessions = device.AudioSessionManager.Sessions;
@@ -129,20 +130,84 @@ internal static class AudioDevices
     {
       using var session = sessions[i];
       if (session.State != AudioSessionState.AudioSessionStateActive) continue;
-      if (session.GetProcessID == pid) player = true;
-      else other = true;
+      int sessionPid = (int)session.GetProcessID;
+      if (sessionPid == pid) player = true;
+      else if (sessionPid != capturePid && !BroadcastForwarding.IsReceiver(device, sessionPid)) other = true;
       if (player && other) break;
     }
     return (player, other);
   }
 
-  public static void CheckIsolation(MMDeviceEnumerator devices, MMDevice endpoint, int pid, bool automatic)
+  public static void CheckIsolation(MMDeviceEnumerator devices, MMDevice endpoint, int pid, bool automatic, int? capturePid = null)
   {
     if (automatic && DefaultRenderIds(devices, out _).Contains(endpoint.ID))
       throw new InvalidOperationException("没有空闲的独立原声通道。所选通道已成为系统默认输出，请重新开启。");
-    if (EndpointUse(endpoint, pid).Other)
-      throw new InvalidOperationException("原声通道正被其他程序使用，请选择空闲的独立通道。");
+    if (EndpointUse(endpoint, pid, capturePid).Other)
+      throw new InvalidOperationException("原声通道正被其他活跃音频会话占用，请选择空闲的独立通道。"
+        + OccupiedChannelDetails(devices, endpoint.ID, pid, capturePid: capturePid));
   }
+
+  public static string OccupiedChannelDetails(MMDeviceEnumerator devices, string endpointId, int pid, string? name = null, int? capturePid = null)
+  {
+    var owners = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+    string endpointName = name ?? EndpointName(devices, endpointId);
+    try
+    {
+      using var endpoint = devices.GetDevice(endpointId);
+      var sessions = endpoint.AudioSessionManager.Sessions;
+      for (int i = 0; i < sessions.Count; i++)
+      {
+        using var session = sessions[i];
+        if (session.State != AudioSessionState.AudioSessionStateActive) continue;
+        int sessionPid = (int)session.GetProcessID;
+        if (sessionPid == pid || sessionPid == capturePid || BroadcastForwarding.IsReceiver(endpoint, sessionPid)) continue;
+        string owner = sessionPid == 0 && session.IsSystemSoundsSession ? "系统音频会话（PID 0）"
+          : $"未知进程的音频会话（PID {sessionPid}）";
+        if (sessionPid > 0)
+        {
+          try
+          {
+            using var process = Process.GetProcessById(sessionPid);
+            owner = $"{process.ProcessName}（PID {sessionPid}）";
+          }
+          catch { } // The process can exit or deny access after Windows reports its session.
+        }
+        owners.Add(DiagnosticText(owner));
+      }
+    }
+    catch { owners.Add("部分会话暂不可读取"); }
+    string active = owners.Count > 0 ? string.Join("、", owners) : "占用会话已结束或暂不可读取";
+    return $" 通道信息：所选原声通道：{DiagnosticText(endpointName)}；Windows 活跃音频会话：{active}。活跃会话不代表正在发声。";
+  }
+
+  public static string MigrationDetails(int pid, string endpointId, AudioDeviceNames names)
+  {
+    string selected = endpointId, actual = "暂不可读取";
+    try
+    {
+      using var devices = new MMDeviceEnumerator();
+      selected = EndpointName(devices, endpointId, names);
+      string[] endpoints = SessionEndpoints(pid);
+      actual = endpoints.Length > 0 ? string.Join("、", endpoints.Select(id => EndpointName(devices, id, names)))
+        : "未检测到活跃音频会话";
+    }
+    catch { } // Failure diagnostics must not replace the routing error during exit or unplug.
+    return $" 通道信息：所选原声通道：{selected}；播放器活跃会话所在通道：{actual}。";
+  }
+
+  static string EndpointName(MMDeviceEnumerator devices, string id, AudioDeviceNames? names = null)
+  {
+    string ReadName()
+    {
+      using var device = devices.GetDevice(id);
+      return device.FriendlyName;
+    }
+    try { return DiagnosticText(names?.Get(id, ReadName) ?? ReadName()); }
+    catch { return $"{id}（名称暂不可读取）"; }
+  }
+
+  // Guard readiness uses a single line; device names must not introduce protocol lines.
+  static string DiagnosticText(string value) => value.Replace('\r', ' ').Replace('\n', ' ');
 
   public static string[] SessionEndpoints(int pid)
   {
@@ -204,13 +269,18 @@ internal sealed class AudioDeviceNames : IMMNotificationClient, IDisposable
   public bool IsMuted(string endpointId)
   {
     using var device = enumerator.GetDevice(endpointId);
-    return device.AudioEndpointVolume.Mute;
+    if (!device.AudioEndpointVolume.Mute) return false;
+    if (!BroadcastForwarding.IsDevice(device)) return true;
+    var forward = BroadcastForwarding.Find(enumerator, device);
+    return forward != null && BroadcastForwarding.IsMuted(enumerator, forward);
   }
 
   public void CheckIsolation(string endpointId, int pid, bool automatic)
   {
     using var endpoint = enumerator.GetDevice(endpointId);
-    AudioDevices.CheckIsolation(enumerator, endpoint, pid, automatic);
+    // During playback our only renderer is on the separate final output. Windows
+    // can list our process-loopback capture as active on the player's endpoint.
+    AudioDevices.CheckIsolation(enumerator, endpoint, pid, automatic, capturePid: Environment.ProcessId);
   }
 
   public string Get(string id, Func<string> readName)

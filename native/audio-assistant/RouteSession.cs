@@ -12,6 +12,7 @@ internal sealed class RouteSession : IDisposable
   readonly long playerStarted;
   bool disposed;
   public string EndpointId { get; }
+  public PlayerRouteMode Mode { get; }
   public bool PlayerExited => !IsSameProcess(playerPid, playerStarted);
   static string DirectoryPath => Path.Combine(Program.DataDirectory, "routes");
 
@@ -26,7 +27,7 @@ internal sealed class RouteSession : IDisposable
         var record = ReadRecord(path);
         pending = true;
         // Only a live guard with a restored endpoint can finish quietly in the background.
-        deferred &= record.Restoring && record.MutedEndpoint == null && !record.RoutingRestored
+        deferred &= record.Restoring && record.MutedEndpoint == null && record.BroadcastReturn == null && !record.RoutingRestored
           && record.RecoveryError == null && record.Previous is { Length: 3 }
           && !string.IsNullOrWhiteSpace(record.Executable) && !string.IsNullOrWhiteSpace(record.Endpoint)
           && IsSameProcess(record.GuardPid, record.GuardStarted);
@@ -37,15 +38,16 @@ internal sealed class RouteSession : IDisposable
     return (pending, pending && deferred);
   }
 
-  RouteSession(Process helper, string endpointId, int playerPid, long playerStarted)
+  RouteSession(Process helper, PlayerRoute pair, int playerPid, long playerStarted)
   {
-    this.helper = helper; EndpointId = endpointId;
+    this.helper = helper; EndpointId = pair.IsolationId; Mode = pair.Mode;
     this.playerPid = playerPid; this.playerStarted = playerStarted;
     readiness = helper.StandardOutput.ReadLineAsync();
   }
 
-  public static async Task<RouteSession> Start(int pid, string endpointId, bool automatic, CancellationToken cancellation)
+  public static async Task<RouteSession> Start(int pid, PlayerRoute pair, bool automatic, CancellationToken cancellation)
   {
+    string endpointId = pair.IsolationId;
     long started;
     using (var target = Process.GetProcessById(pid))
     {
@@ -65,10 +67,12 @@ internal sealed class RouteSession : IDisposable
     info.ArgumentList.Add("--route-guard");
     info.ArgumentList.Add(pid.ToString());
     info.ArgumentList.Add(endpointId);
-    if (automatic) info.ArgumentList.Add("--automatic");
+    if (pair.Mode == PlayerRouteMode.MixerSplit) info.ArgumentList.Add("--mixer-split");
+    else if (pair.Mode == PlayerRouteMode.AlreadyMuted) info.ArgumentList.Add("--already-muted");
+    else if (automatic) info.ArgumentList.Add("--automatic");
     cancellation.ThrowIfCancellationRequested();
     var helper = StartHelper(info) ?? throw new InvalidOperationException("无法启动原声恢复助手。");
-    var session = new RouteSession(helper, endpointId, pid, started);
+    var session = new RouteSession(helper, pair, pid, started);
     try
     {
       string? response = await session.readiness.WaitAsync(TimeSpan.FromSeconds(8), cancellation);
@@ -78,6 +82,7 @@ internal sealed class RouteSession : IDisposable
     catch (Exception error)
     {
       try { session.Dispose(); }
+      catch (Exception recovery) when (recovery.Message == error.Message) { }
       catch (Exception recovery) { throw new AggregateException(error.Message + "\n" + recovery.Message, error, recovery); }
       throw;
     }
@@ -110,7 +115,7 @@ internal sealed class RouteSession : IDisposable
     finally { helper.Dispose(); }
   }
 
-  public static void RunGuard(int pid, string endpointId, bool automatic, WaitHandle installationExit)
+  public static void RunGuard(int pid, string endpointId, string? option, WaitHandle installationExit)
   {
     string? path = null;
     RouteRecord? record = null;
@@ -125,32 +130,57 @@ internal sealed class RouteSession : IDisposable
       if (HasPendingEndpoint(endpointId)) throw new InvalidOperationException("原声通道仍有待恢复状态，请先恢复原声。");
       using var devices = new MMDeviceEnumerator();
       using var endpoint = devices.GetDevice(endpointId);
-      AudioDevices.CheckIsolation(devices, endpoint, pid, automatic);
+      var activeOutputs = AudioDevices.SessionEndpoints(pid);
+      bool alreadyOnChannel = activeOutputs.Length == 1 && Same(activeOutputs[0], endpointId);
+      if (option is "--mixer-split" or "--already-muted")
+      {
+        if (!alreadyOnChannel) throw new InvalidOperationException("播放器已退出或音频通道发生变化。");
+        if (option == "--already-muted" && !endpoint.AudioEndpointVolume.Mute)
+          throw new InvalidOperationException("原声通道被解除静音，已停止处理，避免重复播放。");
+        WaitForStop(process, installationExit);
+        return;
+      }
+      AudioDevices.CheckIsolation(devices, endpoint, pid, option == "--automatic");
       using var current = Process.GetCurrentProcess();
-      using var policy = new AppAudioRoute();
+      using var policy = alreadyOnChannel ? null : new AppAudioRoute();
       if (installationExit.WaitOne(0)) return;
       record = new RouteRecord {
         Pid = pid, Started = process.StartTime.ToUniversalTime().Ticks, Executable = executable,
         GuardPid = Environment.ProcessId, GuardStarted = current.StartTime.ToUniversalTime().Ticks,
         Endpoint = AppAudioRoute.Encode(endpointId),
-        Previous = Enumerable.Range(0, 3).Select(role => policy.Get(pid, role)).ToArray(),
+        Previous = policy == null ? new string?[3] : Enumerable.Range(0, 3).Select(role => policy.Get(pid, role)).ToArray(),
+        RoutingRestored = alreadyOnChannel,
         MutedEndpoint = endpointId, PreviousMute = endpoint.AudioEndpointVolume.Mute,
       };
       Directory.CreateDirectory(DirectoryPath);
       path = Path.Combine(DirectoryPath, $"{Guid.NewGuid():N}.json");
       Save(path, record); // Durable undo information must precede every Windows mutation.
-      // Process loopback is before endpoint master mute. Silence the raw endpoint,
-      // not the player's session, so virtual-device forwarding cannot bypass DSP.
+      // Process loopback continues receiving audio before endpoint master mute.
       endpoint.AudioEndpointVolume.Mute = true;
       if (!endpoint.AudioEndpointVolume.Mute) throw new InvalidOperationException("无法关闭原声通道直通，已取消接管。");
-      for (int role = 0; role < 3; role++) policy.Set(pid, role, record.Endpoint);
-      for (int role = 0; role < 3; role++)
-        if (!Same(policy.Get(pid, role), record.Endpoint)) throw new InvalidOperationException("Windows 未应用播放器隔离路由。");
-      Console.WriteLine("ready");
-      Console.Out.Flush();
-      // Restore even if the player exits before the UI notices. EOF also covers UI crashes.
-      Task.WhenAny(Task.Run(() => Console.ReadLine()), process.WaitForExitAsync(),
-        Task.Run(() => installationExit.WaitOne())).GetAwaiter().GetResult();
+      if (policy != null)
+      {
+        for (int role = 0; role < 3; role++) policy.Set(pid, role, record.Endpoint);
+        for (int role = 0; role < 3; role++)
+          if (!Same(policy.Get(pid, role), record.Endpoint)) throw new InvalidOperationException("Windows 未应用播放器隔离路由。");
+      }
+      if (BroadcastForwarding.IsDevice(endpoint))
+      {
+        BroadcastForwarding.Target? forward = null;
+        for (int attempt = 0; attempt < 15 && forward == null; attempt++)
+        {
+          if (installationExit.WaitOne(150) || process.HasExited) return;
+          forward = BroadcastForwarding.Find(devices, endpoint);
+        }
+        if (forward == null) throw new InvalidOperationException("无法确认 NVIDIA Broadcast 的扬声器转发通道，请在 Broadcast 中选择实际使用的扬声器。");
+        if (!BroadcastForwarding.IsMuted(devices, forward))
+        {
+          record.BroadcastReturn = forward;
+          Save(path, record);
+          BroadcastForwarding.Mute(devices, forward);
+        }
+      }
+      WaitForStop(process, installationExit);
     }
     catch (Exception error)
     {
@@ -164,6 +194,15 @@ internal sealed class RouteSession : IDisposable
       try { if (path != null && record != null) RestoreUntilDone(path, record, installationExit, endpointOwnership); }
       finally { endpointOwnership?.Dispose(); ownership?.Dispose(); }
     }
+  }
+
+  static void WaitForStop(Process process, WaitHandle installationExit)
+  {
+    Console.WriteLine("ready");
+    Console.Out.Flush();
+    // EOF covers UI crashes. A player exit or installation signal also releases ownership.
+    Task.WhenAny(Task.Run(() => Console.ReadLine()), process.WaitForExitAsync(),
+      Task.Run(() => installationExit.WaitOne())).GetAwaiter().GetResult();
   }
 
   public static string[] RecoverPending()
@@ -211,7 +250,8 @@ internal sealed class RouteSession : IDisposable
 
   static void RestoreUntilDone(string path, RouteRecord record, WaitHandle installationExit, Ownership? endpointOwnership = null)
   {
-    endpointOwnership ??= record.MutedEndpoint == null ? null : new Ownership("endpoint:" + record.MutedEndpoint);
+    string? source = record.MutedEndpoint ?? record.BroadcastReturn?.SourceId;
+    endpointOwnership ??= source == null ? null : new Ownership("endpoint:" + source);
     try
     {
       record.Restoring = true;
@@ -223,7 +263,8 @@ internal sealed class RouteSession : IDisposable
         string? error = RestoreRecord(path, record);
         // A closed player may need deferred routing recovery, but must not keep
         // the shared endpoint muted or locked after processing has stopped.
-        if (record.MutedEndpoint == null) { endpointOwnership?.Dispose(); endpointOwnership = null; }
+        bool deviceRestored = record.MutedEndpoint == null && record.BroadcastReturn == null;
+        if (deviceRestored) { endpointOwnership?.Dispose(); endpointOwnership = null; }
         bool pending = File.Exists(path);
         if (pending && error != record.RecoveryError) { record.RecoveryError = error; Save(path, record); }
         if (!replied)
@@ -234,8 +275,8 @@ internal sealed class RouteSession : IDisposable
         }
         // Installers may replace this binary only after the endpoint is safe.
         // Keep deferred player undo information for recovery by the next version.
-        if (record.MutedEndpoint == null && installationExit.WaitOne(0)) return;
-        if (pending && record.MutedEndpoint != null) Thread.Sleep(500);
+        if (deviceRestored && installationExit.WaitOne(0)) return;
+        if (pending && !deviceRestored) Thread.Sleep(500);
         else if (pending)
         {
           if (installationExit.WaitOne(deferredDelay)) return;
@@ -254,13 +295,23 @@ internal sealed class RouteSession : IDisposable
 
   static bool HasPendingEndpoint(string endpointId) => Directory.Exists(DirectoryPath)
     && Directory.GetFiles(DirectoryPath, "*.json").Any(path => {
-      try { return Same(ReadRecord(path).MutedEndpoint, endpointId); }
+      try { var record = ReadRecord(path); return Same(record.MutedEndpoint ?? record.BroadcastReturn?.SourceId, endpointId); }
       catch (FileNotFoundException) { return false; }
     });
 
   static string? RestoreRecord(string path, RouteRecord record)
   {
     string? failure = null;
+    if (record.BroadcastReturn != null)
+    {
+      try
+      {
+        using var devices = new MMDeviceEnumerator();
+        if (BroadcastForwarding.Restore(devices, record.BroadcastReturn)) { record.BroadcastReturn = null; Save(path, record); }
+        else failure = "NVIDIA Broadcast 转发仍待恢复，请打开 Broadcast 并连接原来的扬声器。";
+      }
+      catch (Exception error) { failure = "NVIDIA Broadcast 转发恢复未完成：" + error.Message; }
+    }
     if (record.MutedEndpoint != null)
     {
       try
@@ -296,7 +347,7 @@ internal sealed class RouteSession : IDisposable
       }
       finally { foreach (var process in candidates) process.Dispose(); }
     }
-    if (record.RoutingRestored && record.MutedEndpoint == null) { File.Delete(path); return null; }
+    if (record.RoutingRestored && record.MutedEndpoint == null && record.BroadcastReturn == null) { File.Delete(path); return null; }
     return failure; // A closed player is deferred, not an instruction to reopen it.
   }
 
@@ -372,6 +423,7 @@ internal sealed class RouteSession : IDisposable
     public string Endpoint { get; set; } = "";
     public string?[] Previous { get; set; } = Array.Empty<string?>();
     public string? MutedEndpoint { get; set; }
+    public BroadcastForwarding.Target? BroadcastReturn { get; set; }
     public bool PreviousMute { get; set; }
     public bool RoutingRestored { get; set; }
   }

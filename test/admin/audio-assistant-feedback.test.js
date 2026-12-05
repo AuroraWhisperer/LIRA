@@ -152,23 +152,35 @@ test('a closed player with restored channels needs no warning or manual restart'
 
 test('command failures and repeated background states produce one toast, while an explicit retry can notify again', async () => {
   const { createAudioFeedback } = await loadModuleExports(entry);
-  const notices = [];
-  const feedback = createAudioFeedback((message, options) => notices.push({ message, options }));
-  const state = { ready: true, pendingRecovery: true,
-    status: `${missingChannel}\n已停止；后台将在播放器下次启动时恢复原声。` };
-  feedback.begin();
-  feedback.receive(state);
-  feedback.receive(state);
-  assert.equal(notices.length, 0, 'Wait for the pending operation result instead of announcing its state twice');
-  feedback.finish('start', { ok: false, error: missingChannel });
-  for (let i = 0; i < 30; i++) feedback.receive(state);
-  feedback.receive({ ...state, status: '后台将在播放器下次启动时恢复原声。' });
-  assert.equal(notices.length, 1, 'Recovery polling must not replace the failure toast or restart its timer');
-  assert.equal(notices[0].options.type, 'error');
-  feedback.begin();
-  feedback.receive(state);
-  feedback.finish('start', { ok: false, error: missingChannel });
-  assert.equal(notices.length, 2, 'A fresh attempt must give feedback even after the old toast expires');
+  const occupied = '原声通道正被其他活跃音频会话占用。 通道信息：所选原声通道：隔离输出；'
+    + 'Windows 活跃音频会话：QQMusic（PID 52）、系统音频会话（PID 0）、未知进程的音频会话（PID 71）。活跃会话不代表正在发声。';
+  const migration = '播放器未切入原声通道。 通道信息：所选原声通道：隔离输出；'
+    + '播放器活跃会话所在通道：扬声器 A、耳机 B。\nC:\\private\\player.exe';
+  for (const [error, facts] of [
+    [missingChannel, []],
+    [occupied, ['隔离输出', 'QQMusic（PID 52）', '系统音频会话（PID 0）', '未知进程的音频会话（PID 71）']],
+    [migration, ['隔离输出', '扬声器 A', '耳机 B']],
+  ]) {
+    const notices = [];
+    const feedback = createAudioFeedback((message, options) => notices.push({ message, options }));
+    const state = { ready: true, pendingRecovery: true,
+      status: `${error}\n已停止；后台将在播放器下次启动时恢复原声。` };
+    feedback.begin();
+    feedback.receive(state);
+    feedback.receive(state);
+    assert.equal(notices.length, 0, 'Wait for the pending operation result instead of announcing its state twice');
+    feedback.finish('start', { ok: false, error });
+    for (let i = 0; i < 30; i++) feedback.receive(state);
+    feedback.receive({ ...state, status: '后台将在播放器下次启动时恢复原声。' });
+    assert.equal(notices.length, 1, 'Recovery polling must not replace the failure toast or restart its timer');
+    assert.equal(notices[0].options.type, 'error');
+    for (const fact of facts) assert.ok(notices[0].message.includes(fact), `The failure must retain ${fact}`);
+    assert.doesNotMatch(notices[0].message, /private|player\.exe/);
+    feedback.begin();
+    feedback.receive(state);
+    feedback.finish('start', { ok: false, error });
+    assert.equal(notices.length, 2, 'A fresh attempt must give feedback even after the old toast expires');
+  }
 });
 
 test('asynchronous failures, safe automatic stops and deferred recovery notify without a failed command', async () => {

@@ -109,16 +109,22 @@
 <p>在「声音来源」选择要处理的声音：播放器音乐、本地歌曲，或麦克风、线路和声卡回送。每次处理一路来源，下面分别说明设置方法。</p>
 <p>实时处理播放器声音需要 Windows 10 2004 或更新版本，也支持 Windows 11；LIRA 内置播放同样适用。较早的 Win10 请更新 Windows，或选择「本地文件」直接处理歌曲。</p>
 <div class="usage-guide-feature-list"><article class="usage-guide-feature"><div class="usage-guide-feature-head"><h5 class="usage-guide-task-title"><strong>6.3.1 自动选择播放器通道</strong></h5></div>
-<p>用 QQ 音乐、网易云音乐、酷狗音乐或 LIRA 内置播放器放一首歌，再打开<strong class="usage-guide-keyword">「百宝箱 → 主播工具 → 电音助手」</strong>。保留「自动选择原声通道」和「自动跟随播放器原输出」，开启「当前歌曲」即可。</p>
-<p>助手会根据播放器当前输出和通道占用情况自动配对，避开系统正常输出和其他程序使用的通道。原声通道在处理期间静音，处理后的音乐从最终输出播放；OBS 或哔哩哔哩直播姬也采集最终输出。只有一个可用播放输出，或没有空闲独立通道时，可接入或启用另一条输出，也可选「本地文件」。</p>
+<p>用 QQ 音乐、网易云音乐、酷狗音乐或 LIRA 内置播放器放一首歌，再打开<strong class="usage-guide-keyword">「百宝箱 → 主播工具 → 电音助手」</strong>。保留「自动选择原声通道」和「自动跟随播放器原输出」，开启「当前歌曲」即可；歌曲已经播放到中途也可开启。</p>
+<p>使用 NVIDIA Broadcast 时，保持 Windows 默认输出为平时听歌的扬声器或耳机，电音助手的两项通道都可保持自动。如果提示找不到转发通道，在 NVIDIA Broadcast 的「扬声器」页选择这副扬声器或耳机，再开启「当前歌曲」。</p>
+<p>播放器已经独自使用 Virtual Out 等独立虚拟通道，且这条通道不是系统默认输出时，助手优先沿用它，将处理后的音乐送到 Windows 默认输出，无需重设播放器。需要隔离原声时，助手会避开系统默认输出和其他程序使用的通道，临时静音所选原声通道。OBS 或哔哩哔哩直播姬采集最终输出。只有一个可用播放输出，或没有空闲独立通道时，可接入或启用另一条输出，也可选「本地文件」。</p>
+<details class="usage-guide-foldout"><summary>直播调音台已经分开原声</summary>
+<p>如果已经在声卡调音台、OBS 或哔哩哔哩直播姬等软件中，将播放器原唱从<strong>监听和直播混音两处</strong>排除，可在「原声通道」一次选好<strong>调音台已分开原声</strong>。「最终输出」可选<strong>自动选择独立最终输出</strong>，也可手动指定另一条接入监听和直播的播放通道。保持播放器原来的输出，开启「当前歌曲」处理正在播放的歌。</p>
+<p>助手只处理所选播放器的声音，切歌或换播放器仍会停止；播放器、调音台和其他程序的设置保持原样。关闭「当前歌曲」只停止处理，原唱是否进入监听和直播仍由你的调音台配置决定。若原唱没有真正从这两处排除，原唱与处理后的音乐仍会叠在一起。</p>
+</details>
 <details class="usage-guide-foldout"><summary>手动指定通道与排查问题</summary>
 <p>需要固定监听或直播设备时，可手动选择「最终输出」。也可指定一条能单独静音的「原声通道」，空闲或仅由当前播放器使用均可。停止处理后，可随时把原声通道切回「自动选择原声通道」。</p>
+<p>播放器当前通道已经在 Windows 中静音时，助手可以保留这份静音，将处理结果送到另一条最终输出；停止后原通道仍保持静音。处理中若该通道被解除静音，助手会停止，避免叠音。这里指播放设备本身静音，播放器音量为零或仅把播放器静音不属于这种接法。如果 OBS 或哔哩哔哩直播姬另外采集了这条原声通道，仍需把它从直播混音中移除。</p>
 <p>播放器已经在独立原声通道放歌时，自动最终输出会使用 Windows 默认输出。播放器同时向多个设备播放时，助手优先选择其中的 Windows 默认输出；无法确定最终输出时，再手动选择。使用 ASIO 作为最终输出且助手未找到独立原声通道时，请手动指定与它独立的原声通道。</p>
 <figure class="usage-guide-figure usage-guide-figure--compact">
 <img alt="电音助手的原声通道选 Virtual Out 1/2，最终输出选 Analog Out 1/2，两个通道来自同一张声卡" class="usage-guide-image" decoding="async" height="226" loading="lazy" src="/img/usage-guide/E/audio-assistant-routing.webp" style="--usage-guide-image-width: 588px" width="588"/>
 <figcaption>手动指定的示例：同一张声卡用 Virtual Out 1/2 接收原声，处理后的声音送到 Analog Out 1/2。自动模式无需照图选择。</figcaption>
 </figure>
-<p>如果一直在确认最终输出，请让歌曲继续播放。若播放器的声音没有切到原声通道，请把播放器改为系统默认输出，关闭独占播放或 ASIO，再放歌重试。LIRA 内置播放器的默认选项就叫「系统默认输出」。详见<a data-usage-guide-link href="#ug-playback-output">内置播放器输出</a>。</p>
+<p>如果一直在确认最终输出，请让歌曲继续播放。若提示通道占用或播放器未切入，请先看提示中的设备名和进程信息，并保留完整提示。活跃音频会话可能只是监听，不一定正在发声。播放器固定在原来的独立 Virtual Out 放歌时，可手选该原声通道和另一条最终输出；只有需要迁往其他通道时，才将播放器改为系统默认输出、关闭独占播放或 ASIO 后重试。LIRA 内置播放器的默认选项就叫「系统默认输出」。详见<a data-usage-guide-link href="#ug-playback-output">内置播放器输出</a>。</p>
 <figure class="usage-guide-figure usage-guide-figure--compact">
 <img alt="播放器的输出设备设置，当前选择 Wasapi:Virtual Out 1/2，后面是声卡名称" class="usage-guide-image" decoding="async" height="160" loading="lazy" src="/img/usage-guide/E/music-player-output-device.webp" style="--usage-guide-image-width: 579px" width="579"/>
 <figcaption>看设备名时，认准 Virtual Out 1/2 这样的通道名和后面的声卡名。WASAPI、DirectSound、WaveOut 前缀表示播放方式，同一设备换个前缀仍是同一个通道。</figcaption>

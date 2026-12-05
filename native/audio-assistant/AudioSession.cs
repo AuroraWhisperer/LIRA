@@ -129,7 +129,13 @@ internal sealed class AudioSession : IDisposable
       settings.DeviceSource = DeviceSource ? source : "";
     }
     if (values.TryGetProperty("outputId", out var output)) { RequireIdle(); settings.OutputId = output.GetString()!; }
-    if (values.TryGetProperty("cableId", out var cable)) { RequireIdle(); settings.CableId = cable.GetString()!; }
+    if (values.TryGetProperty("cableId", out var cable))
+    {
+      RequireIdle();
+      string selection = cable.GetString()!;
+      settings.MixerSplit = selection == PlayerAudioRouting.MixerSplit;
+      if (!settings.MixerSplit) settings.CableId = selection;
+    }
     if (values.TryGetProperty("inputId", out var input))
     {
       RequireIdle();
@@ -219,7 +225,8 @@ internal sealed class AudioSession : IDisposable
         throw new InvalidOperationException("采集的播放设备与最终输出不能相同，请另选输出设备，避免声音循环回送。");
       if (external)
       {
-        var pair = await PlayerAudioRouting.Resolve(app!.Pid, settings.CableId, outputId, outputBackend == "asio", names, cancellation.Token);
+        string isolation = settings.MixerSplit ? PlayerAudioRouting.MixerSplit : settings.CableId;
+        var pair = await PlayerAudioRouting.Resolve(app!.Pid, isolation, outputId, outputBackend == "asio", names, cancellation.Token);
         outputId = pair.OutputId;
         status = "正在识别播放器的当前歌曲。";
         Changed?.Invoke();
@@ -228,10 +235,12 @@ internal sealed class AudioSession : IDisposable
         status = "正在检查播放器通道；可随时关闭当前歌曲处理。";
         Changed?.Invoke();
         bool automaticIsolation = settings.CableId.Length == 0;
-        route = await RouteSession.Start(app.Pid, pair.IsolationId, automaticIsolation, cancellation.Token);
+        route = await RouteSession.Start(app.Pid, pair, automaticIsolation, cancellation.Token);
         cancellation.Token.ThrowIfCancellationRequested();
-        if (!await AudioDevices.WaitForIsolation(app.Pid, pair.IsolationId, automaticIsolation, cancellation.Token))
-          throw new InvalidOperationException("播放器未切入原声通道，已恢复。请将播放器输出设为系统默认，并关闭独占 / ASIO 后重试。");
+        if (pair.Mode == PlayerRouteMode.Isolate
+          && !await AudioDevices.WaitForIsolation(app.Pid, pair.IsolationId, automaticIsolation, cancellation.Token))
+          throw new InvalidOperationException("播放器未切入原声通道。"
+            + AudioDevices.MigrationDetails(app.Pid, pair.IsolationId, names));
         if (await song.HasChanged(cancellation.Token)) throw new InvalidOperationException("歌曲已切换，请重新开启当前歌曲处理。");
       }
       cancellation.Token.ThrowIfCancellationRequested();
@@ -277,7 +286,7 @@ internal sealed class AudioSession : IDisposable
     UpdateRecoveryState(errors.Count > 0);
     status = errors.Count > 0 ? "已停止，原声恢复需要检查：" + string.Join("\n", errors)
       : pendingRecovery ? RecoveryStatus
-      : previousRoute == null ? "当前歌曲处理已关闭" : "当前歌曲处理已关闭，播放器输出已还原";
+      : previousRoute?.Mode == PlayerRouteMode.Isolate ? "当前歌曲处理已关闭，播放器输出已还原" : "当前歌曲处理已关闭";
     Changed?.Invoke();
   }
 
@@ -328,7 +337,7 @@ internal sealed class AudioSession : IDisposable
     bool refreshed = ticks % 8 == 0 && PlayerSource;
     if (route?.PlayerExited == true) { Stop(); return; }
     if (refreshed) apps = AudioDevices.Apps(names, PlaybackProcessId);
-    if (route != null && !names.IsMuted(route.EndpointId))
+    if (route != null && route.Mode != PlayerRouteMode.MixerSplit && !names.IsMuted(route.EndpointId))
     {
       Fail(new InvalidOperationException("原声通道被解除静音，已停止处理，避免重复播放。")); return;
     }
@@ -351,7 +360,8 @@ internal sealed class AudioSession : IDisposable
       }
       if (route != null)
       {
-        names.CheckIsolation(route.EndpointId, activePid.Value, settings.CableId.Length == 0);
+        if (route.Mode == PlayerRouteMode.Isolate)
+          names.CheckIsolation(route.EndpointId, activePid.Value, settings.CableId.Length == 0);
         var active = apps.FirstOrDefault(a => a.Pid == activePid);
         if (active == null || active.ActiveEndpoints.Any(id => !string.Equals(id, route.EndpointId, StringComparison.OrdinalIgnoreCase)))
         {
@@ -360,10 +370,12 @@ internal sealed class AudioSession : IDisposable
       }
     }
     (inputLevel, outputLevel) = engine.Dsp.TakePeaks();
-    status = DeviceSource ? inputLevel > 0.00001f ? original ? "正在试听原声" : "正在处理输入声音" : "正在等待输入声音"
-      : source == "file" ? original ? "正在试听原声" : "正在处理本地歌曲"
-      : inputLevel > 0.00001f ? original ? "原声已隔离 · 原声对比" : "原声已隔离 · 正在输出处理后的音乐"
-      : "原声已隔离 · 等待播放器声音";
+    bool audible = inputLevel > 0.00001f;
+    if (DeviceSource) status = !audible ? "正在等待输入声音" : original ? "正在试听原声" : "正在处理输入声音";
+    else if (source == "file") status = original ? "正在试听原声" : "正在处理本地歌曲";
+    else if (route?.Mode == PlayerRouteMode.MixerSplit)
+      status = !audible ? "正在等待播放器声音" : original ? "正在试听原声" : "正在处理当前歌曲";
+    else status = !audible ? "原声已隔离 · 等待播放器声音" : original ? "原声已隔离 · 原声对比" : "原声已隔离 · 正在输出处理后的音乐";
     if (publishLevels == null) Changed?.Invoke();
     else publishLevels();
   }

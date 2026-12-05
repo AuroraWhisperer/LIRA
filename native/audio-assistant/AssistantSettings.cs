@@ -8,6 +8,7 @@ internal sealed class AssistantSettings
   public int Volume { get; set; } = 70;
   public string OutputId { get; set; } = "";
   public string CableId { get; set; } = "";
+  public bool MixerSplit { get; set; }
   public bool External { get; set; } = true;
   public string DeviceSource { get; set; } = "";
   public string InputId { get; set; } = "";

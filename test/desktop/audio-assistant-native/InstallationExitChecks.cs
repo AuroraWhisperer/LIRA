@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using NAudio.CoreAudioApi;
 
 internal static class InstallationExitChecks
 {
@@ -10,6 +11,8 @@ internal static class InstallationExitChecks
     try
     {
       await CheckGuardEncoding(executable, root);
+      await CheckBroadcastReturnRecovery(root, Start);
+      await CheckReadOnlyGuards(root, Start);
       using (var bridge = Start("--bridge"))
       {
         try
@@ -26,8 +29,21 @@ internal static class InstallationExitChecks
       string journal = Path.Combine(root, "routes", "deferred.json");
       var record = new RouteSession.RouteRecord {
         Executable = Path.Combine(root, "absent-player.exe"), Previous = new string?[] { null, "original", null },
-        Endpoint = "fixture-route", Restoring = true, GuardPid = int.MaxValue,
+        Endpoint = "fixture-route", Restoring = true, GuardPid = int.MaxValue, RoutingRestored = true,
       };
+      File.WriteAllText(journal, JsonSerializer.Serialize(record));
+      using (var recovery = Start("--recover-route", journal))
+      {
+        try
+        {
+          string? response = await recovery.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5));
+          await ExpectExit(recovery);
+          if (response != "restored" || File.Exists(journal))
+            throw new Exception("A closed player with restored routing must clear its completed recovery immediately.");
+        }
+        finally { StopFixture(recovery); }
+      }
+      record.RoutingRestored = false;
       File.WriteAllText(journal, JsonSerializer.Serialize(record));
       // Two successive versions can take ownership without losing the undo data.
       for (int attempt = 0; attempt < 2; attempt++)
@@ -80,7 +96,7 @@ internal static class InstallationExitChecks
         }
         finally { StopFixture(recovery); }
       }
-      Console.WriteLine("Installation exit checks passed: bridge, deferred recovery, restart and failed endpoint restore.");
+      Console.WriteLine("Installation exit checks passed: read-only guards, bridge, completed/deferred recovery, restart and failed endpoint/forwarder restore.");
     }
     finally
     {
@@ -98,6 +114,194 @@ internal static class InstallationExitChecks
       foreach (string arg in args) info.ArgumentList.Add(arg);
       return RouteSession.StartHelper(info) ?? throw new Exception("Failed to start isolated audio helper.");
     }
+  }
+
+  internal static async Task CheckBroadcastReturnRecovery(string root, Func<string[], Process> start)
+  {
+    string routes = Path.Combine(root, "routes");
+    Directory.CreateDirectory(routes);
+    string journal = Path.Combine(routes, "broadcast-return.json");
+    string contenderJournal = Path.Combine(routes, "broadcast-contender.json");
+    var target = new BroadcastForwarding.Target("lira-missing-return-" + Guid.NewGuid().ToString("N"),
+      "fixture-session", "fixture-instance", int.MaxValue, 1, "lira-missing-source-" + Guid.NewGuid().ToString("N"));
+    var record = new RouteSession.RouteRecord {
+      Executable = Path.Combine(root, "absent-broadcast-player.exe"), Previous = new string?[3],
+      Endpoint = "fixture-route", RoutingRestored = true, BroadcastReturn = target,
+      GuardPid = int.MaxValue, GuardStarted = 1,
+    };
+    File.WriteAllText(journal, JsonSerializer.Serialize(record));
+    try
+    {
+      using (var recovery = start(["--recover-route", journal]))
+      {
+        try
+        {
+          await ExpectPending(recovery);
+          string? originalDirectory = Environment.GetEnvironmentVariable("LIRA_AUDIO_DATA_DIR");
+          try
+          {
+            Environment.SetEnvironmentVariable("LIRA_AUDIO_DATA_DIR", root);
+            var state = RouteSession.ReadRecoveryState();
+            if (!state.Pending || state.Deferred)
+              throw new Exception("Unrestored Broadcast forwarding must block normal operation, not become safe deferred player recovery.");
+          }
+          finally { Environment.SetEnvironmentVariable("LIRA_AUDIO_DATA_DIR", originalDirectory); }
+          RequestExit(recovery);
+          await Task.Delay(1200);
+          var retained = RouteSession.ReadRecord(journal);
+          if (recovery.HasExited || retained.BroadcastReturn != target || retained.RecoveryError == null)
+            throw new Exception("Installation must retain the forwarding restore guard and its durable session identity.");
+
+          // The source lock must survive an installation signal even after its master mute was restored.
+          var contenderRecord = new RouteSession.RouteRecord {
+            Executable = Path.Combine(root, "another-absent-player.exe"), Previous = new string?[3],
+            Endpoint = "another-fixture-route", RoutingRestored = true, BroadcastReturn = target,
+            GuardPid = int.MaxValue, GuardStarted = 1,
+          };
+          File.WriteAllText(contenderJournal, JsonSerializer.Serialize(contenderRecord));
+          using var contender = start(["--recover-route", contenderJournal]);
+          try
+          {
+            await contender.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            if (contender.ExitCode == 0) throw new Exception("Another player acquired a source with unfinished Broadcast recovery.");
+          }
+          finally { StopFixture(contender); File.Delete(contenderJournal); }
+        }
+        finally { StopFixture(recovery); }
+      }
+
+      // These deliberately nonexistent endpoints never touched hardware, so ending this fixture is safe.
+      using (var restarted = start(["--recover-route", journal]))
+      {
+        try
+        {
+          await ExpectPending(restarted);
+          var retained = RouteSession.ReadRecord(journal);
+          if (retained.BroadcastReturn != target || retained.GuardPid != restarted.Id)
+            throw new Exception("A replacement recovery helper lost the pending Broadcast session identity.");
+        }
+        finally { StopFixture(restarted); }
+      }
+      record = RouteSession.ReadRecord(journal);
+      record.BroadcastReturn = null; // Simulate the completed restore acknowledgement in this synthetic journal only.
+      File.WriteAllText(journal, JsonSerializer.Serialize(record));
+      using var completed = start(["--recover-route", journal]);
+      try
+      {
+        string? response = await completed.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        await ExpectExit(completed);
+        if (response != "restored" || File.Exists(journal))
+          throw new Exception("The completed forwarding recovery must release its durable journal.");
+      }
+      finally { StopFixture(completed); }
+    }
+    finally { File.Delete(contenderJournal); File.Delete(journal); }
+  }
+
+  static async Task CheckReadOnlyGuards(string root, Func<string[], Process> start)
+  {
+    using var devices = new MMDeviceEnumerator();
+    if (devices.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active).Count == 0)
+    {
+      Console.WriteLine("Read-only guard checks skipped: no active render endpoint.");
+      return;
+    }
+    using var endpoint = devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+    bool originalMute = endpoint.AudioEndpointVolume.Mute;
+    float originalVolume = endpoint.AudioEndpointVolume.MasterVolumeLevelScalar;
+    string?[] ReadRoutes()
+    {
+      using var policy = new AppAudioRoute();
+      return Enumerable.Range(0, 3).Select(role => policy.Get(Environment.ProcessId, role)).ToArray();
+    }
+    string?[] originalRoutes = ReadRoutes();
+    void CheckUnchanged()
+    {
+      if (!ReadRoutes().SequenceEqual(originalRoutes)
+        || endpoint.AudioEndpointVolume.Mute != originalMute
+        || endpoint.AudioEndpointVolume.MasterVolumeLevelScalar != originalVolume)
+        throw new Exception("A read-only guard changed the fixture's route or the endpoint mute/volume.");
+      string routes = Path.Combine(root, "routes");
+      if (Directory.Exists(routes) && Directory.EnumerateFiles(routes).Any())
+        throw new Exception("A read-only guard must not create recovery records.");
+    }
+
+    using var stopRender = new CancellationTokenSource();
+    var renderReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    Task rendering = Task.Run(() => RenderSilence(endpoint.ID, renderReady, stopRender.Token));
+    try
+    {
+      await renderReady.Task.WaitAsync(TimeSpan.FromSeconds(5));
+      string[] active = AudioDevices.SessionEndpoints(Environment.ProcessId);
+      if (active.Length != 1 || !string.Equals(active[0], endpoint.ID, StringComparison.OrdinalIgnoreCase))
+        throw new Exception("The isolated silent fixture must be active on exactly its selected endpoint.");
+      using (var guard = start(["--route-guard", Environment.ProcessId.ToString(), endpoint.ID, "--mixer-split"]))
+      {
+        try
+        {
+          string? response = await guard.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5));
+          if (response != "ready") throw new Exception("The mixer-split guard did not accept the active silent fixture: " + response);
+          CheckUnchanged();
+          if (guard.HasExited) throw new Exception("The mixer-split guard exited before Stop.");
+          guard.StandardInput.Close();
+          await ExpectExit(guard);
+          CheckUnchanged();
+        }
+        finally { StopFixture(guard); }
+      }
+
+      if (originalMute) Console.WriteLine("Unmuted-endpoint rejection skipped: the endpoint was already muted.");
+      else
+      {
+        using var guard = start(["--route-guard", Environment.ProcessId.ToString(), endpoint.ID, "--already-muted"]);
+        try
+        {
+          var stdout = guard.StandardOutput.ReadToEndAsync();
+          var stderr = guard.StandardError.ReadToEndAsync();
+          await guard.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+          if (guard.ExitCode == 0 || !(await stdout).StartsWith("error:", StringComparison.Ordinal)
+            || string.IsNullOrWhiteSpace(await stderr))
+            throw new Exception("The already-muted guard must reject an unmuted endpoint before taking ownership of audio settings.");
+          CheckUnchanged();
+        }
+        finally { StopFixture(guard); }
+      }
+    }
+    finally
+    {
+      stopRender.Cancel();
+      await rendering.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+    CheckUnchanged();
+  }
+
+  static void RenderSilence(string endpointId, TaskCompletionSource ready, CancellationToken cancellation)
+  {
+    try
+    {
+      using var devices = new MMDeviceEnumerator();
+      using var endpoint = devices.GetDevice(endpointId);
+      using var client = endpoint.AudioClient;
+      client.Initialize(AudioClientShareMode.Shared, AudioClientStreamFlags.NoPersist,
+        1000000, 0, client.MixFormat, Guid.NewGuid());
+      var render = client.AudioRenderClient;
+      void Fill()
+      {
+        int frames = client.BufferSize - client.CurrentPadding;
+        if (frames <= 0) return;
+        render.GetBuffer(frames);
+        render.ReleaseBuffer(frames, AudioClientBufferFlags.Silent);
+      }
+      Fill();
+      client.Start();
+      try
+      {
+        ready.TrySetResult();
+        while (!cancellation.WaitHandle.WaitOne(5)) Fill();
+      }
+      finally { client.Stop(); }
+    }
+    catch (Exception error) { ready.TrySetException(error); throw; }
   }
 
   static async Task CheckGuardEncoding(string executable, string root)
