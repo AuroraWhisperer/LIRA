@@ -97,7 +97,7 @@
 }
 
 #pkScoreTarget::-webkit-inner-spin-button {
-  height: 24px;
+  display: none;
 }
 
 .pk-score-conditions {
