@@ -8,6 +8,18 @@ const entry = path.resolve('public/js/admin/audio-assistant-feedback.js');
 
 const missingChannel = '没有空闲的独立原声通道；没有可用通道时可使用本地歌曲。';
 
+test('a running player reports output only once its processed signal reaches the meter', async () => {
+  const { formatAudioStatus, audioMeterPercent } = await loadModuleExports(entry);
+  const player = { ready: true, running: true, source: 'auto', status: '正在处理当前歌曲', inputLevel: 0, level: 0 };
+  assert.match(formatAudioStatus(player), /等待播放器声音/);
+  player.inputLevel = 0.004;
+  assert.match(formatAudioStatus(player), /暂无输出信号/);
+  player.level = 0.0027;
+  assert.ok(audioMeterPercent(player.level) > 0);
+  assert.match(formatAudioStatus(player), /正在实时输出/);
+  assert.match(formatAudioStatus({ ...player, settings: { volume: 0 } }), /音量为 0/);
+});
+
 test('component errors keep their specific guidance without exposing native diagnostics', async () => {
   const { formatAudioFailure } = await loadModuleExports(entry);
   const diagnostic = 'private-fixture-path/worker.exe';

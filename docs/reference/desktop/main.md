@@ -318,7 +318,7 @@ Windows 查询关机、重启或注销时，主窗口在 `query-session-end` 发
 
 实时进程采集（含 LIRA 内置播放）最低支持 Windows 10 2004（Build 19041，由 `ProcessCapture.SupportsWindowsVersion` 定义并在改动设备路由前检查；本地文件不经过该检查）。
 
-本地文件变速播放到结尾时，`DspSource.ReadAudio` 继续读取 DSP 中的剩余样本，直到填满本次请求或排空尾音。WaveOut 的合成音频检查测量的是交给 NAudio 的样本数。[AudioEngine.cs](../../../native/audio-assistant/AudioEngine.cs)
+本地文件升降调播放到结尾时，`DspSource.ReadAudio` 继续读取 DSP 中的剩余样本，直到填满本次请求或排空尾音。WaveOut 的合成音频检查测量的是交给 NAudio 的样本数。[AudioEngine.cs](../../../native/audio-assistant/AudioEngine.cs)
 
 - **启动与组件准备**　`main.js` 装配 `audio-assistant.js` 与受限 IPC，仅在打开电音助手设置面板（百宝箱激活且面板未隐藏）或启用入口时惰性启动单个原生工作程序，经标准输入/输出通信，不开放网络端口。无窗口 C# 工作程序负责音频人声分离、升降调、WASAPI 采集输出及路由守护，渲染进程只接收统一会话状态。主窗口首帧已显示且已授权时才自动准备组件。助手或播放输出按需启动新进程时，经 `getExecutable()` 加入进行中的准备任务，或在交付路径前重新校验。助手在收到 `start` 及工作程序就绪后分别确认授权。等待期间收到 `stop` 会取消这次启动，重新授权后须再次启动。完整的本地安装无需下载。内置清单固定包路径、大小与 SHA-256，下载连续 5 分钟没有写入新字节才超时，解包逐项校验 ZIP 条目（禁止多余或重复文件、符号链接与路径穿越）后才原子发布版本目录。下载失败可手动重试，关闭时取消准备任务。 [音频组件文件](../backend/storage.md#音频组件文件) · [CDN 指南](../../guides/cdn-resources.md#音频组件独立交付)
 - **设备采集与路由约束**：`AudioDevices` 枚举活跃播放与录音端点，`input` 走 WASAPI 共享录音、`loopback` 走播放端点回送（[DeviceCapture.cs](../../../native/audio-assistant/DeviceCapture.cs) 统一转为 48 kHz 双声道浮点）；不支持采集 ASIO 独占模式或驱动未暴露的硬件内部混音。设备来源不启动播放器路由守护、静音端点或切歌监测，禁止回送端点与最终输出相同；硬件回送的内部混音需在声卡侧自行排除最终输出，不能仅凭端点 ID 不同就认为不会产生回声反馈。

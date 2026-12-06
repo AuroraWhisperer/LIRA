@@ -4,7 +4,8 @@ internal sealed class AssistantSettings
 {
   public int Strength { get; set; } = 80;
   public int Semitones { get; set; }
-  public int SpeedPercent { get; set; } = 100;
+  // Older settings and clients used this field. Always report the source rate.
+  public int SpeedPercent => 100;
   public int Volume { get; set; } = 70;
   public string OutputId { get; set; } = "";
   public string CableId { get; set; } = "";
@@ -25,7 +26,6 @@ internal sealed class AssistantSettings
       var settings = JsonSerializer.Deserialize<AssistantSettings>(File.ReadAllText(path), Json) ?? new();
       settings.Strength = Math.Clamp(settings.Strength, -100, 100);
       settings.Semitones = Math.Clamp(settings.Semitones, -12, 12);
-      settings.SpeedPercent = Math.Clamp(settings.SpeedPercent, 50, 200);
       settings.Volume = Math.Clamp(settings.Volume, 0, 200);
       settings.OutputId ??= "";
       settings.CableId ??= "";

@@ -1,19 +1,18 @@
 'use strict';
 
-import { createAudioFeedback, formatAudioStatus } from './audio-assistant-feedback.js';
+import { audioMeterPercent, createAudioFeedback, formatAudioStatus } from './audio-assistant-feedback.js';
 import { withPlaybackOutputLocked } from '../playback/features/output-device.js';
 import { initParameterRanges, refreshParameterRange, disposeParameterRanges } from '../shared/parameter-range.js';
+import { toast } from '../shared/toast.js';
 
 const FIELDS = [
   { key: 'strength', label: '人声 / 伴奏比例', min: -100, max: 100, value: 80, presets: [[-100, '人声'], [0, '原唱'], [100, '伴奏']], help: '调整歌声与伴奏的比例，去人声后仍可能残留少量歌声。如果全民 K 歌播放的已经是伴奏，无需再去人声，选择「原唱」即可；仍可单独升降调。' },
-  { key: 'speedPercent', label: '变速', min: 50, max: 200, value: 100, unit: '%', presets: [[50, '0.5×'], [100, '正常'], [150, '1.5×'], [200, '2.0×']], help: '100% 为原速。使用内置播放器或本地音频文件时，可在 0.5–2 倍速之间变速不变调（开启「当前歌曲」后生效）；实时采集外部播放器时不支持变速。' },
   { key: 'semitones', label: '升降调', min: -12, max: 12, value: 0, presets: [[-12, '−12'], [-6, '−6'], [0, '原调'], [6, '+6'], [12, '+12']], help: '每调整 1 格就改变 1 个半音；只改变音高，不影响速度。' },
   { key: 'volume', label: '输出音量', min: 0, max: 200, value: 70, presets: [], help: '0% 为静音，100% 为原音量，超过 100% 会继续放大音量（原曲本身很响时拉太高可能会爆音）。' },
 ];
 
 export function formatAudioParameter(key, value) {
   if (key === 'strength') return value === 0 ? '原唱' : `${value < 0 ? '人声' : '伴奏'} ${Math.abs(value)}%`;
-  if (key === 'speedPercent') return `${(value / 100).toFixed(2)}×`;
   if (key === 'semitones') return `${value > 0 ? '+' : ''}${value} 半音`;
   return `${value}%`;
 }
@@ -45,19 +44,9 @@ function createControls(root) {
     if (!compact) {
       const numeric = document.createElement('input');
       Object.assign(numeric, { type: 'number', min: String(field.min), max: String(field.max), step: '1', value: String(field.value) });
-      numeric.setAttribute('aria-label', `${field.label}数值${field.unit || ''}`);
+      numeric.setAttribute('aria-label', `${field.label}数值`);
       numeric.dataset.audioSetting = field.key;
-      const track = group.querySelector('.audio-assistant-slider-track');
-      if (field.unit) {
-        const numberField = document.createElement('span');
-        numberField.className = 'lira-number-field';
-        const unit = document.createElement('span');
-        unit.className = 'lira-number-field-unit';
-        unit.setAttribute('aria-hidden', 'true');
-        unit.textContent = field.unit;
-        numberField.append(numeric, unit);
-        track.append(numberField);
-      } else track.append(numeric);
+      group.querySelector('.audio-assistant-slider-track').append(numeric);
     }
     for (const [value, label] of field.presets) {
       const button = document.createElement('button');
@@ -169,7 +158,7 @@ export function initAudioAssistantControls({ enabled, signal, bridge = window.au
   const resetTitle = page.querySelector('[data-audio-action="reset"]').title;
   const controls = roots.flatMap((root) => [...root.querySelectorAll('[data-audio-controls]')]);
   for (const root of controls) createControls(root);
-  const feedback = createAudioFeedback();
+  const feedback = createAudioFeedback(toast, useAutomaticRouting);
   let state = { ready: false, settings: Object.fromEntries(FIELDS.map((field) => [field.key, field.value])), source: 'auto' };
   const changes = createAudioParameterQueue((patch) => invoke('configure', patch), render);
   const optimistic = changes.pending;
@@ -190,7 +179,8 @@ export function initAudioAssistantControls({ enabled, signal, bridge = window.au
     if (!fullPage && !quickPanel) return;
     // Public state callbacks include inventories even for level/position samples.
     const { revision, inputLevel, level, position, duration, ...config } = state;
-    const signature = JSON.stringify(config);
+    const message = formatAudioStatus(state);
+    const signature = JSON.stringify([config, message]);
     if (fullPage) renderMeters();
     if (meterUpdate && renderedConfig === signature) return;
     renderedConfig = signature;
@@ -200,9 +190,7 @@ export function initAudioAssistantControls({ enabled, signal, bridge = window.au
     const deviceSource = selectedSource === 'input' || selectedSource === 'loopback';
     const musicAvailable = !deviceSource || settings.inputMusic === true;
     const busy = state.running || state.starting;
-    const speedAvailable = local || (optimistic.source === undefined && state.internalSource === true);
     const preparing = state.ready ? '' : '音频组件尚未就绪，请稍候；仍不可用时，请重新打开电音助手。';
-    const speedHint = speedAvailable ? '' : '当前来源为外部实时采集，固定原速。变速请使用 LIRA 内置播放或本地歌曲文件。';
     const routingHints = {
       source: '请先关闭「当前歌曲」，停止处理后再切换音乐来源。',
       cableId: '请先关闭「当前歌曲」，停止处理后再切换原声通道。',
@@ -259,28 +247,26 @@ export function initAudioAssistantControls({ enabled, signal, bridge = window.au
         const key = input.dataset.audioSetting;
         if (input.type === 'checkbox') input.checked = key === 'original' ? optimistic.original ?? state.original ?? false : settings[key] === true;
         else if (input.tagName !== 'SELECT') {
-          const value = String(key === 'strength' && !musicAvailable ? 0 : key === 'speedPercent' && !speedAvailable ? 100 : settings[key] ?? '');
+          const value = String(key === 'strength' && !musicAvailable ? 0 : settings[key] ?? '');
           if (input.value !== value) {
             input.value = value;
             if (input.type === 'range') refreshParameterRange(input);
           }
         }
         const title = preparing || (key === 'strength' && !musicAvailable ? '当前保留输入人声。需要处理音乐时，先停止，再启用「音乐处理」。' : '')
-          || (key === 'speedPercent' ? speedHint : '') || (busy ? routingHints[key] || '' : '');
+          || (busy ? routingHints[key] || '' : '');
         if (input.title !== title) input.title = title;
         if (input.disabled !== Boolean(title)) input.disabled = Boolean(title);
       }
       for (const output of root.querySelectorAll('[data-audio-value]')) {
         const key = output.dataset.audioValue;
-        output.textContent = key === 'strength' && !musicAvailable ? '保留输入人声'
-          : formatAudioParameter(key, key === 'speedPercent' && !speedAvailable ? 100 : settings[key]);
+        output.textContent = key === 'strength' && !musicAvailable ? '保留输入人声' : formatAudioParameter(key, settings[key]);
       }
       for (const button of root.querySelectorAll('[data-audio-preset]')) {
         const key = button.dataset.audioPreset;
-        button.title = preparing || (key === 'strength' && !musicAvailable ? '需要处理音乐时，先停止，再启用「音乐处理」。' : '')
-          || (key === 'speedPercent' ? speedHint : '');
+        button.title = preparing || (key === 'strength' && !musicAvailable ? '需要处理音乐时，先停止，再启用「音乐处理」。' : '');
         button.disabled = Boolean(button.title);
-        button.setAttribute('aria-pressed', String(Number(button.dataset.value) === (key === 'speedPercent' && !speedAvailable ? 100 : settings[key])));
+        button.setAttribute('aria-pressed', String(Number(button.dataset.value) === settings[key]));
       }
       for (const toggle of root.querySelectorAll('[data-audio-active]')) {
         toggle.checked = Boolean(busy);
@@ -289,7 +275,6 @@ export function initAudioAssistantControls({ enabled, signal, bridge = window.au
       }
       for (const song of root.querySelectorAll('[data-audio-song]')) { song.textContent = state.song || '等待播放器播放歌曲'; song.title = song.textContent; }
       for (const status of root.querySelectorAll('[data-audio-status]')) {
-        const message = formatAudioStatus(state);
         if (status.textContent !== message) status.textContent = message;
       }
       for (const button of root.querySelectorAll('[data-audio-action]')) {
@@ -299,13 +284,12 @@ export function initAudioAssistantControls({ enabled, signal, bridge = window.au
         button.title = disabledHint || (action === 'reset' ? resetTitle : '');
         button.disabled = Boolean(disabledHint);
       }
-      for (const group of root.querySelectorAll('[data-audio-group="speedPercent"]')) group.classList.toggle('is-unavailable', !speedAvailable);
       for (const group of root.querySelectorAll('[data-audio-group="strength"]')) group.classList.toggle('is-unavailable', !musicAvailable);
     }
   }
   function renderMeters() {
     for (const meter of meters) {
-      const level = Math.round(Math.min(1, Math.max(0, state[meter.dataset.audioLevel] || 0)) * 100);
+      const level = audioMeterPercent(state[meter.dataset.audioLevel]);
       if (meter.getAttribute('aria-valuenow') === String(level)) continue;
       meter.setAttribute('aria-valuenow', String(level));
       meter.firstElementChild.style.width = `${level}%`;
@@ -343,6 +327,17 @@ export function initAudioAssistantControls({ enabled, signal, bridge = window.au
   function flush() {
     clearTimeout(timer);
     return changes.flush();
+  }
+
+  function useAutomaticRouting(failedState) {
+    if (disposed || !state.ready || state.starting || state.running || state.settings.mixerSplit
+      || (optimistic.source ?? state.source) !== failedState.source
+      || (optimistic.cableId ?? state.settings.cableId) !== failedState.settings.cableId
+      || (optimistic.outputId ?? state.settings.outputId) !== failedState.settings.outputId) return;
+    changes.change('cableId', '');
+    changes.change('outputId', '');
+    render();
+    return flush();
   }
 
   function change(key, value) {
@@ -399,7 +394,7 @@ export function initAudioAssistantControls({ enabled, signal, bridge = window.au
       if (!action) return;
       if (action === 'refresh') { await refreshInventory(); return; }
       if (action === 'reset') {
-        for (const [key, value] of Object.entries({ strength: 0, speedPercent: 100, semitones: 0, volume: 60, original: false })) {
+        for (const [key, value] of Object.entries({ strength: 0, semitones: 0, volume: 60, original: false })) {
           changes.change(key, value);
         }
         render();

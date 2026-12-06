@@ -10,20 +10,13 @@ internal sealed class RubberBandProcessor : IDisposable
   readonly IntPtr[] pointers = new IntPtr[2];
   IntPtr state;
   int skip;
-  long emittedFrames;
-  double expectedFrames;
-  double tempo = 1;
+  long pendingFrames;
   int semitones;
 
   static RubberBandProcessor()
   {
     NativeLibrary.SetDllImportResolver(typeof(RubberBandProcessor).Assembly, (name, _, _) => name == "rubberband"
       ? NativeLibrary.Load(Path.Combine(AppContext.BaseDirectory, "vendor", "rubberband-x64.dll")) : IntPtr.Zero);
-  }
-
-  public double Tempo
-  {
-    set { tempo = value; if (state != IntPtr.Zero) SetTimeRatio(state, 1 / value); }
   }
 
   public int PitchSemiTones
@@ -33,8 +26,8 @@ internal sealed class RubberBandProcessor : IDisposable
 
   void Initialize()
   {
-    state = New(48000, 2, Options, 1 / tempo, Math.Pow(2, semitones / 12d));
-    if (state == IntPtr.Zero) throw new InvalidOperationException("变速变调引擎初始化失败。");
+    state = New(48000, 2, Options, 1, Math.Pow(2, semitones / 12d));
+    if (state == IntPtr.Zero) throw new InvalidOperationException("变调引擎初始化失败。");
     try
     {
       for (int channel = 0; channel < 2; channel++)
@@ -68,7 +61,7 @@ internal sealed class RubberBandProcessor : IDisposable
         channels[1][i] = samples[(offset + i) * 2 + 1];
       }
       Process(state, pointers, (uint)count, 0);
-      expectedFrames += count / tempo;
+      pendingFrames += count;
     }
   }
 
@@ -85,7 +78,7 @@ internal sealed class RubberBandProcessor : IDisposable
         skip -= (int)Retrieve(state, pointers, (uint)count);
         continue;
       }
-      count = (int)Math.Min(Math.Min(count, frames), Math.Max(0, (long)Math.Round(expectedFrames) - emittedFrames));
+      count = (int)Math.Min(Math.Min(count, frames), pendingFrames);
       if (count == 0) return 0;
       count = (int)Retrieve(state, pointers, (uint)count);
       for (int i = 0; i < count; i++)
@@ -93,7 +86,7 @@ internal sealed class RubberBandProcessor : IDisposable
         destination[i * 2] = channels[0][i];
         destination[i * 2 + 1] = channels[1][i];
       }
-      emittedFrames += count;
+      pendingFrames -= count;
       return count;
     }
   }
@@ -114,8 +107,6 @@ internal sealed class RubberBandProcessor : IDisposable
   static extern IntPtr New(uint rate, uint channels, int options, double timeRatio, double pitchScale);
   [DllImport("rubberband", EntryPoint = "rubberband_delete", CallingConvention = CallingConvention.Cdecl)]
   static extern void Delete(IntPtr state);
-  [DllImport("rubberband", EntryPoint = "rubberband_set_time_ratio", CallingConvention = CallingConvention.Cdecl)]
-  static extern void SetTimeRatio(IntPtr state, double ratio);
   [DllImport("rubberband", EntryPoint = "rubberband_set_pitch_scale", CallingConvention = CallingConvention.Cdecl)]
   static extern void SetPitchScale(IntPtr state, double scale);
   [DllImport("rubberband", EntryPoint = "rubberband_get_preferred_start_pad", CallingConvention = CallingConvention.Cdecl)]

@@ -65,7 +65,7 @@ playbackControls → audio.load()/play()
 
 **唯一播放实现**：[features/playback-controls.js](../../../public/js/playback/features/playback-controls.js) 处理实际播放命令；全屏歌词组件仅检查歌词时间是否处于可播放区间，并通过初始化器注入的回调提出跳转请求。播放按钮和歌词点击共用控制模块的恢复逻辑，输出设备准备期间切入全民 K 歌或换曲会使旧恢复请求失效；手动恢复仍允许在切音质或下一首解析期间继续播放当前音频。
 
-电音助手的[内部倍速适配](../../../public/js/playback/features/audio-assistant-speed.js)由 `core/initializer.js` 绑定一次，只读取桌面会话状态。主进程确认当前采集来源属于本实例、且当前歌曲正在处理时，将保存的 0.5–2 倍速应用到现有 audio 的 `playbackRate`，保持 `preservesPitch` 开启；不重复请求音源或对实时采集再变速。原声对比、停止、工作程序退出和页面销毁恢复 1×；换曲的 `loadstart` 立即恢复并请求停止，停止完成前不接受旧运行状态重新加速新曲。`ratechange` 更新系统媒体状态并强制发布歌词状态；歌词位置仍使用歌曲时间，`playbackRate` 单独控制时钟与逐字动画的推进。
+电音助手处理本实例内置播放时，[换曲监听](../../../public/js/playback/features/audio-assistant-track-guard.js)记录当前曲目标识。曲目变更时请求停止当前歌曲的处理。播放器自身的 `ratechange` 事件继续更新系统媒体状态和歌词时钟。
 
 | 操作 | 行为 |
 | --- | --- |

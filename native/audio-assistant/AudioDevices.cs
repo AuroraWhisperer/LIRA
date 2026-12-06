@@ -41,7 +41,7 @@ internal static class AudioDevices
             else if (name is "LiraAudioDemo" or "LiraAudioAssistant") continue;
             var title = previous?.Title ?? process!.MainWindowTitle;
             bool playing = session.AudioMeterInformation.MasterPeakValue > 0.0001f;
-            deviceName ??= names?.Get(deviceId, () => device.FriendlyName) ?? device.FriendlyName;
+            deviceName ??= FriendlyName(deviceId, names);
             result.Add(new AudioApp(pid, name, string.IsNullOrWhiteSpace(title) ? $"PID {pid}" : title, playing, deviceName, deviceId,
               session.State == AudioSessionState.AudioSessionStateActive));
           }
@@ -74,7 +74,7 @@ internal static class AudioDevices
       using (device)
       {
         string id = device.ID;
-        return (id, names?.Get(id, () => device.FriendlyName) ?? device.FriendlyName);
+        return (id, FriendlyName(id, names));
       }
     }).ToList();
   }
@@ -89,11 +89,17 @@ internal static class AudioDevices
       ? "输出设备不可用，请检查连接后重新选择。" : "输入设备不可用，请检查连接后重新选择。");
   }
 
+  public static string FriendlyName(string id, AudioDeviceNames? names = null)
+  {
+    string Read() => AudioEndpointNames.Read(id, PropertyKeys.PKEY_Device_FriendlyName);
+    return names == null ? Read() : names.Get(id, Read);
+  }
+
   public static AudioInputDevice DescribeInput(string id, bool loopback)
   {
     using var device = OpenEndpoint(id, loopback ? DataFlow.Render : DataFlow.Capture);
     var format = device.AudioClient.MixFormat;
-    return new(device.ID, device.FriendlyName, format.Channels, format.SampleRate, format.BitsPerSample);
+    return new(device.ID, FriendlyName(device.ID), format.Channels, format.SampleRate, format.BitsPerSample);
   }
 
   public static bool IsIsolationDevice(string name) => name.Contains("VB-Audio", StringComparison.OrdinalIgnoreCase)
@@ -150,7 +156,7 @@ internal static class AudioDevices
   public static string OccupiedChannelDetails(MMDeviceEnumerator devices, string endpointId, int pid, string? name = null, int? capturePid = null)
   {
     var owners = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
-    string endpointName = name ?? EndpointName(devices, endpointId);
+    string endpointName = name ?? EndpointName(endpointId);
     try
     {
       using var endpoint = devices.GetDevice(endpointId);
@@ -185,24 +191,18 @@ internal static class AudioDevices
     string selected = endpointId, actual = "暂不可读取";
     try
     {
-      using var devices = new MMDeviceEnumerator();
-      selected = EndpointName(devices, endpointId, names);
+      selected = EndpointName(endpointId, names);
       string[] endpoints = SessionEndpoints(pid);
-      actual = endpoints.Length > 0 ? string.Join("、", endpoints.Select(id => EndpointName(devices, id, names)))
+      actual = endpoints.Length > 0 ? string.Join("、", endpoints.Select(id => EndpointName(id, names)))
         : "未检测到活跃音频会话";
     }
     catch { } // Failure diagnostics must not replace the routing error during exit or unplug.
     return $" 通道信息：所选原声通道：{selected}；播放器活跃会话所在通道：{actual}。";
   }
 
-  static string EndpointName(MMDeviceEnumerator devices, string id, AudioDeviceNames? names = null)
+  static string EndpointName(string id, AudioDeviceNames? names = null)
   {
-    string ReadName()
-    {
-      using var device = devices.GetDevice(id);
-      return device.FriendlyName;
-    }
-    try { return DiagnosticText(names?.Get(id, ReadName) ?? ReadName()); }
+    try { return DiagnosticText(FriendlyName(id, names)); }
     catch { return $"{id}（名称暂不可读取）"; }
   }
 
@@ -237,19 +237,21 @@ internal static class AudioDevices
     using var process = Process.GetProcessById(pid);
     using var devices = new MMDeviceEnumerator();
     using var endpoint = devices.GetDevice(endpointId);
-    for (int attempt = 0; attempt < 12;)
+    for (int retries = 0; ;)
     {
-      await Task.Delay(400, cancellation);
+      cancellation.ThrowIfCancellationRequested();
       if (process.HasExited) return false;
       CheckIsolation(devices, endpoint, pid, automatic);
       string[] endpoints = SessionEndpoints(pid);
       // A paused player can release every stream. Wait for playback without
       // spending the device-migration timeout; Stop still cancels and restores.
-      if (endpoints.Length == 0) continue;
-      if (endpoints.All(id => string.Equals(id, endpointId, StringComparison.OrdinalIgnoreCase))) return true;
-      attempt++;
+      if (endpoints.Length > 0)
+      {
+        if (endpoints.All(id => string.Equals(id, endpointId, StringComparison.OrdinalIgnoreCase))) return true;
+        if (retries++ == 12) return false;
+      }
+      await Task.Delay(400, cancellation);
     }
-    return false;
   }
 
 }

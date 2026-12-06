@@ -340,27 +340,20 @@ internal static class NativeChecks
   static object CheckBypassAndPitch()
   {
     var results = new List<object>();
-    foreach (var mode in new[] { ("original", -100, 12, true, 50), ("zero", 0, 0, false, 100),
-      ("down", 0, -12, false, 100), ("up", 0, 12, false, 100), ("slow", 0, 0, false, 50),
-      ("fast", 0, 0, false, 200), ("fast-up", 0, 12, false, 200), ("slow-down", 0, -12, false, 50) })
+    foreach (var (mode, strength, semitones, original) in new[] {
+      ("original", -100, 12, true), ("zero", 0, 0, false), ("down", 0, -12, false), ("up", 0, 12, false) })
     {
       var tone = new SignalGenerator(48000, 2) { Frequency = 440, Gain = 0.2, Type = SignalGeneratorType.Sin };
       var reference = new SignalGenerator(48000, 2) { Frequency = 440, Gain = 0.2, Type = SignalGeneratorType.Sin };
       using var dsp = new DspSource(tone.Take(TimeSpan.FromSeconds(4))) {
-        StrengthPercent = mode.Item2, Semitones = mode.Item3, Original = mode.Item4, SpeedPercent = mode.Item5, OutputVolume = 1,
+        StrengthPercent = strength, Semitones = semitones, Original = original, OutputVolume = 1,
       };
-      // WaveOut requests 50 ms of stereo PCM per device buffer at 48 kHz.
-      bool waveOutSlow = mode.Item1 == "slow";
-      float[] buffer = new float[waveOutSlow ? 2400 * 2 : 2048], expected = new float[buffer.Length];
-      int previousRead = buffer.Length;
+      float[] buffer = new float[2048], expected = new float[buffer.Length];
       int total = 0, crossings = 0, count;
       float previous = 0;
       double maximumDifference = 0;
       while ((count = dsp.Read(buffer, 0, buffer.Length)) > 0)
       {
-        if (waveOutSlow && previousRead < buffer.Length)
-          throw new Exception($"Half-speed WaveOut read {previousRead / 2} of 2400 frames, then returned another {count / 2} frames.");
-        previousRead = count;
         reference.Read(expected, 0, count);
         for (int i = 0; i < count; i++)
         {
@@ -373,13 +366,13 @@ internal static class NativeChecks
         }
         total += count;
       }
-      double expectedHz = mode.Item4 ? 440 : 440 * Math.Pow(2, mode.Item3 / 12d);
-      int expectedFrames = (int)(48000 * 4 / (mode.Item4 ? 1 : mode.Item5 / 100d));
+      double expectedHz = original ? 440 : 440 * Math.Pow(2, semitones / 12d);
+      const int expectedFrames = 48000 * 4;
       if (Math.Abs(crossings - expectedHz) > 3 || total != expectedFrames * 2)
-        throw new Exception($"DSP pitch/duration regression: {mode.Item1}, {crossings} Hz, {total / 2}/{expectedFrames} frames");
-      bool bypass = mode.Item1 is "original" or "zero";
+        throw new Exception($"DSP pitch/duration regression: {mode}, {crossings} Hz, {total / 2}/{expectedFrames} frames");
+      bool bypass = mode is "original" or "zero";
       if (bypass && maximumDifference != 0) throw new Exception("Disabled effects must preserve every sample.");
-      results.Add(new { mode = mode.Item1, frequency = crossings, frames = total / 2, expectedFrames, exactBypass = bypass ? maximumDifference == 0 : (bool?)null });
+      results.Add(new { mode, frequency = crossings, frames = total / 2, expectedFrames, exactBypass = bypass ? maximumDifference == 0 : (bool?)null });
     }
     // Returning to zero must retain queued music instead of clearing the pitch engine.
     var changingTone = new SignalGenerator(48000, 2) { Frequency = 440, Gain = 0.2, Type = SignalGeneratorType.Sin };
@@ -391,29 +384,14 @@ internal static class NativeChecks
       totalFrames += read / 2;
       changing.Semitones = totalFrames < 48000 ? 0 : totalFrames < 96000 ? 12 : totalFrames < 144000 ? 0 : totalFrames < 192000 ? -12 : 0;
     }
-    if (Math.Abs(totalFrames - 48000 * 8) > 512) throw new Exception("Changing pitch dropped or duplicated music.");
-    var changingSpeedTone = new SignalGenerator(48000, 2) { Frequency = 440, Gain = 0.2, Type = SignalGeneratorType.Sin };
-    using var changingSpeed = new DspSource(changingSpeedTone.Take(TimeSpan.FromSeconds(8))) { OutputVolume = 1 };
-    double expectedSpeedFrames = 0;
-    int speedFrames = 0;
-    while (true)
-    {
-      long before = changingSpeed.InputFrames;
-      int speed = before < 48000 ? 100 : before < 96000 ? 50 : before < 192000 ? 200 : 100;
-      changingSpeed.SpeedPercent = speed;
-      int count = changingSpeed.Read(scratch, 0, scratch.Length);
-      expectedSpeedFrames += (changingSpeed.InputFrames - before) * 100d / speed;
-      speedFrames += count / 2;
-      if (count == 0) break;
-    }
-    if (Math.Abs(speedFrames - expectedSpeedFrames) > 1) throw new Exception("Changing speed dropped or duplicated music.");
+    if (totalFrames != 48000 * 8) throw new Exception("Changing pitch dropped or duplicated music.");
     var tails = new List<object>();
     foreach (int frames in new[] { 64, 1025 })
-    foreach (int speed in new[] { 50, 200 })
+    foreach (int semitones in new[] { -12, 12 })
     {
       var samples = new float[frames * 2];
       for (int i = 0; i < frames; i++) samples[i * 2] = samples[i * 2 + 1] = 0.2f;
-      using var processor = new RubberBandProcessor { PitchSemiTones = speed == 50 ? -12 : 12, Tempo = speed / 100d };
+      using var processor = new RubberBandProcessor { PitchSemiTones = semitones };
       processor.PutSamples(samples, frames); processor.Flush();
       int tailFrames = 0, count;
       while ((count = processor.ReceiveSamples(scratch, scratch.Length / 2)) > 0)
@@ -421,11 +399,10 @@ internal static class NativeChecks
         if (scratch.Take(count * 2).Any(value => !float.IsFinite(value))) throw new Exception("Native pitch tail contains invalid samples.");
         tailFrames += count;
       }
-      if (tailFrames != (int)Math.Round(frames * 100d / speed)) throw new Exception($"Native pitch tail length is wrong: {frames}, {speed}, {tailFrames}.");
-      tails.Add(new { frames, speed, outputFrames = tailFrames });
+      if (tailFrames != frames) throw new Exception($"Native pitch tail length is wrong: {frames}, {semitones}, {tailFrames}.");
+      tails.Add(new { frames, semitones, outputFrames = tailFrames });
     }
-    return new { modes = results, switchingPitchFrames = totalFrames, expectedSwitchingFrames = 48000 * 8,
-      switchingSpeedFrames = speedFrames, expectedSpeedFrames, tails };
+    return new { modes = results, switchingPitchFrames = totalFrames, expectedSwitchingFrames = 48000 * 8, tails };
   }
 
 }

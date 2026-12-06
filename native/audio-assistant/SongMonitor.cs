@@ -37,7 +37,7 @@ internal sealed class SongMonitor(Func<CancellationToken, Task<SongIdentity?>> r
     catch (Exception error) when (error is not OperationCanceledException) { manager = null; }
     IEnumerable<string> ReadPlayingPlayers() => manager == null ? Array.Empty<string>() : manager.GetSessions()
       .Where(item => !MatchesApp(item.SourceAppUserModelId, app.Name)
-        && AudioDevices.IsMusicPlayer(Path.GetFileNameWithoutExtension(item.SourceAppUserModelId))
+        && AudioDevices.IsMusicPlayer(MediaAppName(item.SourceAppUserModelId))
         && item.GetPlaybackInfo().PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
       .Select(item => item.SourceAppUserModelId);
     async Task<SongIdentity?> ReadMedia(CancellationToken token)
@@ -70,10 +70,13 @@ internal sealed class SongMonitor(Func<CancellationToken, Task<SongIdentity?>> r
     return new SongMonitor(_ => Task.FromResult(readWindow()), windowSong, readPlayers);
   }
 
-  internal static bool MatchesApp(string appId, string name) =>
-    Path.GetFileNameWithoutExtension(appId).Equals(name, StringComparison.OrdinalIgnoreCase)
-    || name.Equals("LIRA", StringComparison.OrdinalIgnoreCase)
-      && appId.Equals("com.aurorawhisperer.lira", StringComparison.OrdinalIgnoreCase);
+  static string MediaAppName(string appId)
+  {
+    if (appId.Equals("Tencent.QQMusic", StringComparison.OrdinalIgnoreCase)) return "QQMusic";
+    if (appId.Equals("com.aurorawhisperer.lira", StringComparison.OrdinalIgnoreCase)) return "LIRA";
+    return appId.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? Path.GetFileNameWithoutExtension(appId) : appId;
+  }
+  internal static bool MatchesApp(string appId, string name) => MediaAppName(appId).Equals(name, StringComparison.OrdinalIgnoreCase);
 
   static SongIdentity? ReadWindow(AudioApp app)
   {

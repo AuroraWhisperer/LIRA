@@ -84,6 +84,9 @@ internal static class DeviceInputChecks
       if (endpoints.Count == 0) continue;
       using var endpoint = AudioDevices.OpenEndpoint(endpoints[0].Id, flow);
       if (endpoint.DataFlow != flow) throw new Exception("Opening an endpoint must preserve its direction.");
+      if (endpoints[0].Name != endpoint.FriendlyName
+        || AudioEndpointNames.Read(endpoint.ID, PropertyKeys.PKEY_DeviceInterface_FriendlyName) != endpoint.DeviceFriendlyName)
+        throw new Exception("Endpoint labels and adapter identities must match the Windows property store.");
       var opposite = flow == DataFlow.Capture ? DataFlow.Render : DataFlow.Capture;
       try
       {

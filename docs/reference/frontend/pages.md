@@ -331,7 +331,7 @@ bindCopyUrl(button);
 | `css/admin/workspace/song.css` | 按原顺序导入 `song-management.css` 与 `song-layout.css` |
 | `css/overlays/desktop.css` | 桌面样式入口，组合滚动条、`css/desktop/theme.css`、`update.css`、`shell.css` |
 
-带单位输入框从 `styles-admin.css` 加载（单位写入 `aria-label`，装饰后缀加 `aria-hidden="true"`；默认 `--number-field-unit-space: 36px`、`--number-field-unit-inset: 12px`，调用方按单位长度覆盖，如点歌规则双列用 28px/8px、小时数用 40px/10px；广泛用于通知金额、礼物触发金额、播放器外观、加班时长、基础歌词与电音助手变速）：
+带单位输入框从 `styles-admin.css` 加载（单位写入 `aria-label`，装饰后缀加 `aria-hidden="true"`；默认 `--number-field-unit-space: 36px`、`--number-field-unit-inset: 12px`，调用方按单位长度覆盖，如点歌规则双列用 28px/8px、小时数用 40px/10px；广泛用于通知金额、礼物触发金额、播放器外观、加班时长与基础歌词）：
 
 ```html
 <span class="lira-number-field">

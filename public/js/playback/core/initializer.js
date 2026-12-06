@@ -2,7 +2,7 @@
 // 初始化模块
 'use strict';
 
-import { bindAudioAssistantSpeed } from '../features/audio-assistant-speed.js';
+import { bindAudioAssistantTrackGuard } from '../features/audio-assistant-track-guard.js';
 import { getPlaybackOutput } from '../features/output-device.js';
 import { getPlaybackMediaLimit } from '../utils.js';
 
@@ -76,11 +76,11 @@ export function createInitializer(deps) {
   }
 
   function setupAudioEventListeners(audio) {
-    const disposeAssistantSpeed = bindAudioAssistantSpeed({
+    const disposeTrackGuard = bindAudioAssistantTrackGuard({
       audio,
       getTrackKey: () => playbackState.current ? `${playbackState.current.source}:${playbackState.current.id}` : '',
     });
-    window.addEventListener('pagehide', disposeAssistantSpeed, { once: true });
+    window.addEventListener('pagehide', disposeTrackGuard, { once: true });
     audio.addEventListener('ratechange', () => {
       updatePlaybackMediaSession();
       renderFullscreenPlayer();

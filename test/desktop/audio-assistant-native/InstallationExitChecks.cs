@@ -12,7 +12,7 @@ internal static class InstallationExitChecks
     {
       await CheckGuardEncoding(executable, root);
       await CheckBroadcastReturnRecovery(root, Start);
-      await CheckReadOnlyGuards(root, Start);
+      await CheckSilentPlayer(root, Start);
       using (var bridge = Start("--bridge"))
       {
         try
@@ -198,12 +198,12 @@ internal static class InstallationExitChecks
     finally { File.Delete(contenderJournal); File.Delete(journal); }
   }
 
-  static async Task CheckReadOnlyGuards(string root, Func<string[], Process> start)
+  static async Task CheckSilentPlayer(string root, Func<string[], Process> start)
   {
     using var devices = new MMDeviceEnumerator();
     if (devices.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active).Count == 0)
     {
-      Console.WriteLine("Read-only guard checks skipped: no active render endpoint.");
+      Console.WriteLine("Silent player checks skipped: no active render endpoint.");
       return;
     }
     using var endpoint = devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
@@ -266,12 +266,21 @@ internal static class InstallationExitChecks
         }
         finally { StopFixture(guard); }
       }
+
+      // Capture only our silent fixture, then stop both streams with this process still alive.
+      using var capture = new ProcessCapture();
+      var received = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+      capture.Data += (_, _) => received.TrySetResult();
+      await capture.Start(Environment.ProcessId);
+      await received.Task.WaitAsync(TimeSpan.FromSeconds(5));
     }
     finally
     {
       stopRender.Cancel();
       await rendering.WaitAsync(TimeSpan.FromSeconds(5));
     }
+    if (AudioDevices.SessionEndpoints(Environment.ProcessId).Length != 0)
+      throw new Exception("Stopping capture must release the endpoint for the next song without waiting for GC or process exit.");
     CheckUnchanged();
   }
 

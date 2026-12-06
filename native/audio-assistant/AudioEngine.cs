@@ -105,12 +105,10 @@ internal sealed class DspSource : ISampleProvider, IDisposable
   bool pitchActive;
   bool drainingPitch;
   int appliedSemitones = int.MinValue;
-  int appliedSpeed;
   float appliedStrength;
   bool strengthNeedsUpdate = true;
   public volatile int StrengthPercent;
   public volatile int Semitones;
-  public volatile int SpeedPercent = 100;
   readonly object meterGate = new();
   float windowInputPeak, windowOutputPeak;
   public volatile float OutputVolume = 0.7f;
@@ -167,23 +165,16 @@ internal sealed class DspSource : ISampleProvider, IDisposable
         pitch = new();
         drainingPitch = pitchActive = false;
         appliedSemitones = int.MinValue;
-        appliedSpeed = 0;
       }
       int semitones = original ? 0 : Semitones;
-      int speed = original ? 100 : Math.Clamp(SpeedPercent, 50, 200);
       // Ordinary parameter edits keep the same stream, including a return to zero.
-      if (semitones != 0 || speed != 100) pitchActive = true;
+      if (semitones != 0) pitchActive = true;
       var activeSeparator = separator;
       if (!original && StrengthPercent != 0 && activeSeparator != null) separationActive = true;
       if (semitones != appliedSemitones)
       {
         pitch.PitchSemiTones = semitones;
         appliedSemitones = semitones;
-      }
-      if (speed != appliedSpeed)
-      {
-        pitch.Tempo = speed / 100d;
-        appliedSpeed = speed;
       }
       if (original != wasOriginal)
       {

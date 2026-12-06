@@ -6,7 +6,7 @@ const test = require('node:test');
 const { loadModuleExports } = require('../helpers/frontend-modules');
 const entry = path.resolve('public/js/admin/audio-assistant-controls.js');
 
-async function createControlsFixture({ enabled = false, selected = false, visible = false, outputSwitch = null, configure } = {}) {
+async function createControlsFixture({ enabled = false, selected = false, visible = false, outputSwitch = null, configure, start, toast = () => {} } = {}) {
   const nodes = new Map();
   function getElementById(id) {
     if (!nodes.has(id)) nodes.set(id, Object.assign(new EventTarget(), {
@@ -40,13 +40,14 @@ async function createControlsFixture({ enabled = false, selected = false, visibl
       observe(target, options) { observed.set(target, options.attributeFilter); }
       disconnect() { observed.clear(); }
     },
-  }, { moduleFixtures: new Map([[path.resolve('public/js/shared/toast.js'), { toast() {} }]]) });
+  }, { moduleFixtures: new Map([[path.resolve('public/js/shared/toast.js'), { toast }]]) });
   const controls = initAudioAssistantControls({ enabled: () => enabled, signal: new AbortController().signal,
     bridge: {
       onState(listener) { receiveState = listener; subscriptions++; return () => subscriptions--; },
       async invoke({ op, value }) {
         calls.push(op);
         if (op === 'configure' && configure) return { ok: await configure(value) };
+        if (op === 'start' && start) return start();
         return { ok: true, state: { ready: true, status: '音乐来源和设备已刷新。' } };
       },
     },
@@ -159,6 +160,36 @@ test('switching the saved mixer selection back to automatic survives refresh wit
   assert.equal(cable.value, '');
   assert.equal(cable.children.find(option => option.value === '').disabled, false);
   assert.equal(fixture.node('audioAssistantOutput').value, 'monitor');
+});
+
+test('a routing conflict lets the user release both selections together before retrying', async (t) => {
+  const patches = [];
+  const notices = [];
+  const state = { ready: true, source: 'auto', settings: { cableId: 'realtek', outputId: 'directsound:broadcast' },
+    status: '原声通道正被其他活跃音频会话占用。 通道信息：所选原声通道：Realtek；Windows 活跃音频会话：NVIDIA Broadcast。' };
+  const fixture = await createControlsFixture({
+    enabled: true,
+    start: () => ({ ok: false, error: state.status, state }),
+    configure: patch => { patches.push({ ...patch }); return true; },
+    toast: (_, options) => { notices.push(options); },
+  });
+  t.after(() => fixture.controls.dispose());
+  fixture.setActive(true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(fixture.calls, ['get', 'start'], 'A failure alone must not change the selected devices');
+  assert.equal(typeof notices.at(-1).onClick, 'function');
+  await notices.at(-1).onClick();
+  assert.deepEqual(patches, [{ cableId: '', outputId: '' }]);
+  assert.deepEqual(fixture.calls, ['get', 'start', 'configure'], 'Playback is still started by the user');
+
+  const noSpare = { ...state, settings: { ...state.settings, cableId: '' }, status: '没有空闲的独立原声通道。' };
+  fixture.receive(noSpare);
+  const previousAction = notices.at(-1).onClick;
+  assert.equal(typeof previousAction, 'function', 'Changing just the original channel can leave the final output pinned');
+  fixture.receive({ ...noSpare, settings: { cableId: '', outputId: '' } });
+  assert.equal(notices.at(-1).onClick, undefined, 'Already automatic selections need different guidance');
+  await previousAction();
+  assert.equal(patches.length, 1, 'An old notice must not overwrite a newer routing choice');
 });
 
 test('disabled audio assistant stays idle when login restores its selection inside the hidden toolbox', async (t) => {

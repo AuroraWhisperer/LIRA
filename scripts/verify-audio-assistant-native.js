@@ -62,7 +62,7 @@ async function checkBridge() {
     assert.equal(restored.ok, true);
     assert.equal(restored.state.settings.strength, -37);
     assert.equal(restored.state.settings.semitones, -4);
-    assert.equal(restored.state.settings.speedPercent, 150);
+    assert.equal(restored.state.settings.speedPercent, 100, 'Legacy speed requests leave the file at its source rate');
     assert.equal(restored.state.settings.volume, 200, 'Amplified volume must survive settings reload');
     assert.equal(restored.state.running, false, 'Restoring settings must not start a song');
     assert.equal((await assistant.invoke('stop')).ok, true);

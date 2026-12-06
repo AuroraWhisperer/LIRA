@@ -21,6 +21,9 @@ const NORMAL_STATUSES = new Set([
   '正在处理输入声音', '正在等待输入声音', '正在等待播放器声音',
 ]);
 
+const OCCUPIED_CHANNEL = /原声通道正被|其他程序开始使用原声通道/;
+const NO_SPARE_CHANNEL = /没有空闲的独立原声通道/;
+
 const FAILURE_MESSAGES = [
   [/输入设备不可用|输入设备已停止/, '输入设备已断开或不可用。请检查连接和 Windows 麦克风访问设置，刷新设备后重新选择并开启「处理声音」。'],
   [/输入声道无效|所选输入声道不可用/, '所选声道无法使用。请刷新设备，将「输入声道」改为「自动」，或重新选择声卡上实际可用的声道。'],
@@ -29,11 +32,11 @@ const FAILURE_MESSAGES = [
   [/0x8889000A|AUDCLNT_E_DEVICE_IN_USE/i, '音频设备正被其他程序独占使用。请关闭该程序的独占输出，或选择其他设备后重试。'],
   [/请从 Windows 桌面客户端/, '请在 Windows 版 LIRA 客户端中打开电音助手。'],
   [/仅检测到一个可用播放通道/, '当前只有一个可用的播放输出，无法同时隔离原声和输出处理后的音乐。请接入或启用另一条独立输出，或改用「本地文件」。'],
-  [/没有空闲的独立原声通道/, '暂时没有可独立静音的空闲通道。请停止其他程序在备用通道上的播放，或启用另一条独立输出后重试；也可改用「本地文件」。'],
+  [NO_SPARE_CHANNEL, '暂时没有可独立静音的空闲通道。请停止其他程序在备用通道上的播放，或启用另一条独立输出后重试；也可改用「本地文件」。'],
   [/所选原声通道已断开/, '所选原声通道已断开。请检查连接、刷新设备，或切回「自动选择原声通道」后重试。'],
   [/ASIO 最终输出需要指定独立原声通道/, '使用 ASIO 作为最终输出时，请手动指定一条与它独立、可单独静音的原声通道；也可将「最终输出」切回自动。'],
   [/原声通道与最终输出不能相同/, '原声通道与最终输出是同一个设备。请在「最终输出」选择另一条用来监听或直播的通道，可以来自同一张声卡。'],
-  [/原声通道正被|其他程序开始使用原声通道/, '原声通道还有其他音频会话。可切回「自动选择原声通道」。若调音台已将原唱排除在监听和直播混音之外，可选「调音台已分开原声」继续处理当前歌曲。'],
+  [OCCUPIED_CHANNEL, '原声通道还有其他音频会话。可切回「自动选择原声通道」。若调音台已将原唱排除在监听和直播混音之外，可选「调音台已分开原声」继续处理当前歌曲。'],
   [/分轨需要播放器仅在一条原声通道播放/, '播放器正在向多条通道输出。使用「调音台已分开原声」时，请确认原唱只走一条独立通道。'],
   [/请先关闭当前歌曲的处理/, '声音还在处理中。请先关闭处理开关，再切换声音来源或设备。'],
   [/仍在处理或恢复中|另一个窗口正在处理或恢复|此前的恢复助手仍在运行/, '播放器或原声通道正在被另一个窗口使用或恢复。请先停止那个窗口的处理，等待原声恢复后再试。'],
@@ -56,7 +59,7 @@ const FAILURE_MESSAGES = [
   [/下载音频组件需要 LIRA 账号授权/, '下载音频组件需要 LIRA 账号授权，请确认授权后重试。'],
   [/这台设备不支持音频组件/, '这台设备不支持音频组件。'],
   [/音频组件准备失败/, '音频组件准备失败。请打开「百宝箱 → 设置 → 系统与关于」，在音频组件下载任务旁点击「重试」。'],
-  [/音频组件未就绪|人声分离模型校验失败|缺少电音助手数据目录|未知电音助手启动方式|变速变调引擎初始化失败/, '音频处理组件缺失或损坏。请重新安装完整的 LIRA 客户端后再试。'],
+  [/音频组件未就绪|人声分离模型校验失败|缺少电音助手数据目录|未知电音助手启动方式|变调引擎初始化失败/, '音频处理组件缺失或损坏。请重新安装完整的 LIRA 客户端后再试。'],
   [/音频组件启动超时/, '音频组件启动超时。请重新打开电音助手；仍无法启动时，请重启客户端。'],
   [/音频操作超时/, '本次音频操作等待超时。请关闭「当前歌曲」，点击「恢复原声」后重试。'],
   [/打开播放器音频超时|没有获取到播放器音频/, '未能获取播放器的声音。请确认歌曲正在播放，关闭播放器的独占模式后重试。'],
@@ -87,8 +90,12 @@ export function formatAudioFailure(error, op = 'state', state = {}, startupStatu
   const detail = String(error || '').split(/\r?\n/).filter((line) => !NORMAL_STATUSES.has(line)).join('\n');
   const reason = detail.split(' 通道信息：')[0];
   const match = FAILURE_MESSAGES.find(([pattern]) => pattern.test(reason));
+  const fixedOutputConflict = (match?.[0] === OCCUPIED_CHANNEL || match?.[0] === NO_SPARE_CHANNEL)
+    && Boolean(state.settings?.outputId) && !state.settings.mixerSplit;
   let message = match?.[1] || OPERATION_FAILURES[op] || OPERATION_FAILURES.state;
-  if (!match && (state.source === 'input' || state.source === 'loopback') && (op === 'start' || op === 'state')) {
+  if (fixedOutputConflict) {
+    message = '当前通道组合无法单独静音原声。原声通道选「自动选择原声通道」，最终输出选「自动跟随播放器原输出」，再开启「当前歌曲」。';
+  } else if (!match && (state.source === 'input' || state.source === 'loopback') && (op === 'start' || op === 'state')) {
     message = '未能处理输入声音。请检查输入设备、声道和最终输出；设备被其他程序独占时，先关闭独占再重试。';
   } else if (!match && op === 'start') {
     const phase = START_PHASES.get(startupStatus);
@@ -97,25 +104,36 @@ export function formatAudioFailure(error, op = 'state', state = {}, startupStatu
     if (code) message += `系统错误码：0x${code.slice(2).toUpperCase()}。`;
     message += '请保留此提示截图以便排查。';
   }
-  if (/原声通道正被|其他程序开始使用原声通道|播放器未切入原声通道/.test(reason)) {
+  if (match?.[0] === OCCUPIED_CHANNEL || /播放器未切入原声通道/.test(reason)) {
     const channelInfo = detail.match(/ 通道信息：([^\r\n]+)/)?.[1];
     if (channelInfo) message += ` ${channelInfo}`;
   }
   if (needsRecovery(state) && !message.includes('恢复原声')) {
     message += ' 原声仍待恢复，可点击「恢复原声」重试。';
   }
-  return { message, type: match?.[2] || 'error' };
+  return { message, type: match?.[2] || 'error', offerAutomaticRouting: fixedOutputConflict && !needsRecovery(state) };
+}
+
+// Show quiet signals on a decibel scale. Use the native meter's silence threshold.
+export function audioMeterPercent(peak) {
+  if (!(peak > 0.00001)) return 0;
+  const db = 20 * Math.log10(Math.min(1, peak));
+  return Math.max(1, Math.round((db + 60) / 60 * 100));
 }
 
 export function formatAudioStatus(state = {}) {
   if (!state.ready) return '音频组件未就绪';
-  if (state.starting) return state.status?.startsWith('正在确认最终输出') ? '正在等待播放器声音' : '正在开启处理…';
+  if (state.starting) return state.status?.startsWith('正在确认最终输出') ? '正在确认输出通道，请保持播放器播放'
+    : `正在${START_PHASES.get(state.status) || '开启处理'}…`;
   if (state.running) {
+    if (state.source !== 'file' && state.source !== 'input' && state.source !== 'loopback') {
+      if (state.settings?.volume === 0) return '已开启 · 输出音量为 0';
+      if (audioMeterPercent(state.level)) return state.original ? '原声对比 · 正在输出' : '正在实时输出处理后的音乐';
+      return audioMeterPercent(state.inputLevel) ? '已收到播放器声音 · 暂无输出信号' : '等待播放器声音';
+    }
     if (state.status === '正在等待输入声音') return '正在等待输入声音';
-    if (state.status?.includes('等待播放器声音')) return '正在等待播放器声音';
     if (state.original) return '正在试听原声';
-    return state.source === 'input' || state.source === 'loopback' ? '正在处理输入声音'
-      : state.source === 'file' ? '正在处理本地歌曲' : '正在处理当前歌曲';
+    return state.source === 'file' ? '正在处理本地歌曲' : '正在处理输入声音';
   }
   return needsRecovery(state) ? '等待恢复原声' : state.source === 'input' || state.source === 'loopback' ? '声音处理已关闭' : '当前歌曲处理已关闭';
 }
@@ -130,7 +148,7 @@ function stateNotice(state) {
   return null;
 }
 
-export function createAudioFeedback(notify = toast) {
+export function createAudioFeedback(notify = toast, useAutomaticRouting) {
   let state = {};
   let startupStatus = '';
   let pending = 0;
@@ -140,8 +158,15 @@ export function createAudioFeedback(notify = toast) {
   let disposed = false;
 
   function show(notice) {
+    const failedState = state;
     handle = notify(notice.message, { key: 'audio-assistant-feedback', title: '电音助手',
-      type: notice.type, className: 'toast-icon-top', update: true, duration: 10000, urgent: notice.type === 'error', topLayer: true });
+      type: notice.type, className: 'toast-icon-top', update: true, duration: 10000, urgent: notice.type === 'error', topLayer: true,
+      ...(notice.offerAutomaticRouting && useAutomaticRouting ? {
+        actionLabel: '两项改为自动', onClick: () => {
+          if (!disposed && !pending && !needsRecovery(state)) return useAutomaticRouting(failedState);
+        },
+      } : {}),
+    });
   }
 
   function reportState() {

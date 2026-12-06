@@ -55,7 +55,7 @@
           <span id="audioAssistantSourceDevice" class="hint"></span>
         </div>
         <div id="audioAssistantIsolation" class="audio-assistant-field">
-          <div class="audio-assistant-label"><label for="audioAssistantCable">原声通道</label><lira-help label="原声通道说明" tooltip-id="audioAssistantCableHint">开播或放歌途中都可以开启「当前歌曲」。自动模式会隔离播放器原声，保留直播使用的输出。若调音台已经把播放器原唱排除在耳机和直播混音之外，可选「调音台已分开原声」，把伴奏送到另一条输出。原唱仍进混音时请保持自动，否则会听到两份音乐。</lira-help></div>
+          <div class="audio-assistant-label"><label for="audioAssistantCable">原声通道</label><lira-help label="原声通道说明" tooltip-id="audioAssistantCableHint">处理正在播放的歌曲时，助手需要一条可单独静音的原声通道。听伴奏的扬声器或耳机选在「最终输出」。若调音台已经把播放器原唱排除在耳机和直播混音之外，可选「调音台已分开原声」，把伴奏送到另一条输出。原唱仍进混音时请保持自动，否则会听到两份音乐。</lira-help></div>
           <select id="audioAssistantCable" data-audio-setting="cableId" aria-describedby="audioAssistantCableHint"><option value="" selected>自动选择原声通道</option></select>
         </div>
         <div class="audio-assistant-field">
@@ -84,7 +84,7 @@
           </div>
         </div>
         <div data-audio-controls="full"></div>
-        <label class="audio-assistant-original"><input type="checkbox" data-audio-setting="original" /><span>原声对比</span><lira-help label="原声对比说明">勾选后临时听一下未处理的原声（跳过消人声、变速和升降调，仅保留输出音量），方便对比效果。</lira-help></label>
+        <label class="audio-assistant-original"><input type="checkbox" data-audio-setting="original" /><span>原声对比</span><lira-help label="原声对比说明">勾选后可试听处理前的声音，保留输出音量。</lira-help></label>
       </section>
     </div>
   </div>

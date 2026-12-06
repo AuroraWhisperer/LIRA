@@ -40,6 +40,7 @@ function registerAudioAssistantIpc({ ipcMain, assistant, component, getMainWindo
     if (Object.keys(args[0]).some((key) => key !== 'op' && key !== 'value')) return { ok: false, error: 'IPC_ARGUMENTS_INVALID' };
     if (op === 'configure') {
       if (!validConfiguration(value)) return { ok: false, error: 'IPC_ARGUMENTS_INVALID' };
+      if (Object.hasOwn(value, 'speedPercent')) return assistant.invoke(op, { ...value, speedPercent: 100 });
     } else if (op === 'file') {
       if (typeof value !== 'string' || value.length > 32768 || !isPathAllowedForLocalMedia(value))
         return { ok: false, error: '请通过选择歌曲按钮打开本地音频。' };

@@ -1,13 +1,13 @@
 {
   "schema": 1,
-  "id": "0fb1f3d5e9549f0ad48066c8",
+  "id": "8c3995c4aaa050880084f32f",
   "platform": "win32",
   "arch": "x64",
   "entry": "LiraAudioAssistant.exe",
   "archive": {
-    "path": "client/resources/audio/audio-win-x64-0ef3005596ee26797145d4ce.zip",
-    "size": 69722097,
-    "sha256": "0ef3005596ee26797145d4cebefa08ddd805f1ace289210148ec093b1e3a08c7"
+    "path": "client/resources/audio/audio-win-x64-6d5b5649d57dc6c7ca73a785.zip",
+    "size": 69722282,
+    "sha256": "6d5b5649d57dc6c7ca73a785d9b6e06ddd7d759b5f29b3a6dd6f9a192c0d8af9"
   },
   "files": [
     {
@@ -23,12 +23,12 @@
     {
       "path": "LiraAudioAssistant.dll",
       "size": 155648,
-      "sha256": "b93ba9cace248891b99d3e03dfe95e6f101c7efd92ade5c95672598e97939875"
+      "sha256": "432f589bea5f32ea9bae6afa881cd5b0190ac0d5825c6db0e648a33e29e878fc"
     },
     {
       "path": "LiraAudioAssistant.exe",
       "size": 162816,
-      "sha256": "e26e306b3c18eebee4cb3bcd7cb26581803bc27e388f70f26ffba4bdd5f2aa16"
+      "sha256": "ab1d629c75f0311d8aa9afa18e593bfcf2f8ba85ac1f7a552993474fd2a76dd2"
     },
     {
       "path": "LiraAudioAssistant.runtimeconfig.json",

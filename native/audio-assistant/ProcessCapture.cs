@@ -69,10 +69,15 @@ public sealed class ProcessCapture : IDisposable
       Marshal.StructureToPtr(new BlobVariant { Type = 65, Size = Marshal.SizeOf<ActivationParameters>(), Data = data }, variant, false);
       var iid = typeof(IAudioClient).GUID;
       Marshal.ThrowExceptionForHR(ActivateAudioInterfaceAsync("VAD\\Process_Loopback", ref iid, variant, completed, out var operation));
-      if (!completed.Done.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException("打开播放器音频超时。");
-      GC.KeepAlive(operation);
-      Marshal.ThrowExceptionForHR(completed.Result);
-      return new AudioClient((IAudioClient)(completed.Client ?? throw new InvalidOperationException("没有获取到播放器音频。")));
+      try
+      {
+        if (!completed.Done.Task.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException("打开播放器音频超时。");
+        Marshal.ThrowExceptionForHR(operation.GetActivateResult(out int result, out var client));
+        Marshal.ThrowExceptionForHR(result);
+        return new AudioClient((IAudioClient)(client ?? throw new InvalidOperationException("没有获取到播放器音频。")));
+      }
+      // The operation retains the client. Waiting for GC leaves the player's endpoint occupied after Stop.
+      finally { Marshal.ReleaseComObject(operation); }
     }
     finally { Marshal.FreeHGlobal(variant); Marshal.FreeHGlobal(data); }
   }
@@ -97,20 +102,16 @@ public sealed class ProcessCapture : IDisposable
     [PreserveSig] int GetActivateResult(out int result, [MarshalAs(UnmanagedType.IUnknown)] out object instance);
   }
   [ComVisible(true), Guid("41D949AB-9862-444A-80F6-C261334DA5EB"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-  public interface ICompletion { [PreserveSig] int ActivateCompleted(IOperation operation); }
+  public interface ICompletion { [PreserveSig] int ActivateCompleted(IntPtr operation); }
   [ComVisible(true), Guid("94EA2B94-E9CC-49E0-C0FF-EE64CA8F5B90"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
   public interface IAgileObject { }
   [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
   public class Completion : ICompletion, IAgileObject
   {
-    public readonly ManualResetEventSlim Done = new();
-    public int Result;
-    public object? Client;
-    public int ActivateCompleted(IOperation operation)
+    public readonly TaskCompletionSource Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public int ActivateCompleted(IntPtr operation)
     {
-      try { int hr = operation.GetActivateResult(out Result, out var client); if (hr < 0) Result = hr; Client = client; }
-      catch (Exception error) { Result = error.HResult; }
-      finally { Done.Set(); }
+      Done.TrySetResult();
       return 0;
     }
   }

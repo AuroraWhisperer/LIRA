@@ -45,13 +45,14 @@ test('audio IPC is restricted to the authorized main frame and selected local au
   // The shared source matrix is owned by legacy-ipc-source.test.js.
   assert.equal((await invoke({ ...event, senderFrame: { ...frame } }, { op: 'get' })).error, 'IPC_SOURCE_INVALID');
   assert.equal((await invoke(event, { op: 'file', value: 'private.txt' })).ok, false);
-  for (const request of [{ op: 'start', value: 1 }, { op: 'close' }, { op: 'get', command: 'arbitrary' }, { op: 'configure', value: { volume: 201 } }])
+  for (const request of [{ op: 'start', value: 1 }, { op: 'close' }, { op: 'get', command: 'arbitrary' }, { op: 'configure', value: { volume: 201 } },
+    { op: 'playerSpeed', value: { sessionId: 'a'.repeat(32), percent: 150 } }])
     assert.equal((await invoke(event, request)).ok, false);
   assert.equal(calls.length, 0);
   await invoke(event, { op: 'file', value: 'selected.wav' });
-  await invoke(event, { op: 'configure', value: { volume: 200 } });
+  await invoke(event, { op: 'configure', value: { volume: 200, speedPercent: 150 } });
   await invoke(event, { op: 'mixer' });
-  assert.deepEqual(calls, [['file', 'selected.wav'], ['configure', { volume: 200 }], ['external', 'ms-settings:apps-volume']]);
+  assert.deepEqual(calls, [['file', 'selected.wav'], ['configure', { volume: 200, speedPercent: 100 }], ['external', 'ms-settings:apps-volume']]);
   const retry = handlers.get('audio-component:retry');
   assert.equal((await retry(event, { url: 'https://untrusted.example/component.zip' })).error, 'IPC_ARGUMENTS_INVALID');
   assert.equal((await retry({ ...event, senderFrame: { ...frame } })).error, 'IPC_SOURCE_INVALID');

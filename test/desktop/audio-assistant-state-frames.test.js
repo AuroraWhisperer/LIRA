@@ -13,7 +13,7 @@ const { createAudioStateSender, registerAudioAssistantIpc } = require('../../src
 const listKeys = ['apps', 'outputs', 'outputChoices', 'inputs'];
 const seed = {
   ready: true, running: true, starting: false, sourceProcessId: 17, status: 'playing', level: 0,
-  settings: { speedPercent: 125 }, apps: [{ id: 'pid:17', name: 'Test · Track' }],
+  settings: { semitones: 2 }, apps: [{ id: 'pid:17', name: 'Test · Track' }],
   outputs: [{ id: 'out', name: 'Output' }], outputChoices: [{ id: 'asio:Studio', name: 'ASIO：Studio' }],
   inputs: [{ id: 'in', name: 'Input' }],
 };
@@ -127,12 +127,12 @@ test('device changes, emptied lists and legacy full frames replace state without
   await turn();
   await f.api.invoke({ op: 'get' });
   const changed = { ...seed, outputs: [{ id: 'out', name: 'Renamed' }], inputs: [], outputChoices: [],
-    settings: { speedPercent: 150 }, sourceProcessId: null };
+    settings: { semitones: -4 }, sourceProcessId: null };
   f.workers[0].send(full(changed));
   const notification = states.at(-1);
   assert.deepEqual(listContent(notification), listContent(changed));
   assert.equal(notification.internalSource, false);
-  assert.equal(notification.settings.speedPercent, 150);
+  assert.equal(notification.settings.semitones, -4);
   assert.equal(Object.hasOwn(tickBody(f.frames.at(-1)), 'apps'), false);
   assert.deepEqual(listContent((await f.api.invoke({ op: 'get' })).state), listContent(changed));
   // Earlier component versions that provide outputs only still use those choices in the UI.

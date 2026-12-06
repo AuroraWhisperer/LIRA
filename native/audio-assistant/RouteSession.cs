@@ -167,9 +167,9 @@ internal sealed class RouteSession : IDisposable
       if (BroadcastForwarding.IsDevice(endpoint))
       {
         BroadcastForwarding.Target? forward = null;
-        for (int attempt = 0; attempt < 15 && forward == null; attempt++)
+        for (int attempt = 0; attempt <= 15 && forward == null; attempt++)
         {
-          if (installationExit.WaitOne(150) || process.HasExited) return;
+          if (installationExit.WaitOne(attempt == 0 ? 0 : 150) || process.HasExited) return;
           forward = BroadcastForwarding.Find(devices, endpoint);
         }
         if (forward == null) throw new InvalidOperationException("无法确认 NVIDIA Broadcast 的扬声器转发通道，请在 Broadcast 中选择实际使用的扬声器。");

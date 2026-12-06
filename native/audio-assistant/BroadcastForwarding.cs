@@ -16,7 +16,7 @@ internal static class BroadcastForwarding
     try
     {
       return device.DataFlow == DataFlow.Render
-        && string.Equals(device.DeviceFriendlyName, "NVIDIA Broadcast", StringComparison.OrdinalIgnoreCase);
+        && Same(AudioEndpointNames.Read(device.ID, PropertyKeys.PKEY_DeviceInterface_FriendlyName), "NVIDIA Broadcast");
     }
     catch (Exception error) when (Unavailable(error)) { return false; }
   }

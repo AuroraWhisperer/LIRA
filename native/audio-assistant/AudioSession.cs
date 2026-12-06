@@ -167,7 +167,6 @@ internal sealed class AudioSession : IDisposable
     settings.Strength = nextStrength;
     original = nextOriginal;
     if (values.TryGetProperty("semitones", out var semitones)) settings.Semitones = Math.Clamp(semitones.GetInt32(), -12, 12);
-    if (values.TryGetProperty("speedPercent", out var speed)) settings.SpeedPercent = Math.Clamp(speed.GetInt32(), 50, 200);
     if (values.TryGetProperty("volume", out var volume)) settings.Volume = Math.Clamp(volume.GetInt32(), 0, 200);
     ApplyControls();
     Save();
@@ -186,7 +185,6 @@ internal sealed class AudioSession : IDisposable
     int strength = DeviceSource && !settings.InputMusic ? 0 : settings.Strength;
     engine.Dsp.StrengthPercent = strength;
     engine.Dsp.Semitones = settings.Semitones;
-    engine.Dsp.SpeedPercent = source == "file" ? settings.SpeedPercent : 100;
     engine.Dsp.OutputVolume = settings.Volume / 100f;
     engine.Dsp.Original = original;
   }
@@ -235,6 +233,10 @@ internal sealed class AudioSession : IDisposable
         status = "正在检查播放器通道；可随时关闭当前歌曲处理。";
         Changed?.Invoke();
         bool automaticIsolation = settings.CableId.Length == 0;
+        // Open the silent render stream while the player's output device is still awake.
+        // Start capture and playback only after the guard confirms isolation and song identity.
+        if (outputBackend == "wasapi" && pair.Mode == PlayerRouteMode.Isolate)
+          engine = new AudioEngine(null, app.Pid, outputId);
         route = await RouteSession.Start(app.Pid, pair, automaticIsolation, cancellation.Token);
         cancellation.Token.ThrowIfCancellationRequested();
         if (pair.Mode == PlayerRouteMode.Isolate
@@ -246,9 +248,8 @@ internal sealed class AudioSession : IDisposable
       cancellation.Token.ThrowIfCancellationRequested();
       status = "正在启动音频处理…";
       Changed?.Invoke();
-      var created = new AudioEngine(source == "file" ? filePath : null, external ? app!.Pid : null, outputId,
+      var created = engine ??= new AudioEngine(source == "file" ? filePath : null, external ? app!.Pid : null, outputId,
         DeviceSource ? inputDevice : null, source == "loopback", settings.InputChannels, outputBackend);
-      engine = created;
       activePid = external ? app!.Pid : null;
       created.Stopped += error => dispatch(() => {
         if (engine != created) return;

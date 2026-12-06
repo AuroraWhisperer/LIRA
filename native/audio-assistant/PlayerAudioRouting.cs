@@ -26,7 +26,7 @@ internal static class PlayerAudioRouting
         {
           string id = device.ID;
           var use = AudioDevices.EndpointUse(device, pid);
-          endpoints.Add(new(id, names.Get(id, () => device.FriendlyName), use.Player, use.Other, defaults.Contains(id),
+          endpoints.Add(new(id, AudioDevices.FriendlyName(id, names), use.Player, use.Other, defaults.Contains(id),
             use.Player && device.AudioEndpointVolume.Mute && !BroadcastForwarding.IsDevice(device)));
         }
       }

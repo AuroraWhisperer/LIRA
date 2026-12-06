@@ -22,7 +22,7 @@ internal static class SyntheticStreamChecks
     try
     {
       Environment.SetEnvironmentVariable("LIRA_AUDIO_DATA_DIR", root);
-      foreach (Action run in new Action[] { CaptureDrift, WaveOutReads, OriginalImpulse, AsioChannels, AsioBufferCallback })
+      foreach (Action run in new Action[] { CaptureDrift, () => WaveOutReads(root), OriginalImpulse, AsioChannels, AsioBufferCallback })
         try { run(); } catch (Exception error) { errors.Add(error); }
       try { await MeterWindows(root); } catch (Exception error) { errors.Add(error); }
       try { await AsioEnd(root); } catch (Exception error) { errors.Add(error); }
@@ -70,18 +70,28 @@ internal static class SyntheticStreamChecks
     }
   }
 
-  static void WaveOutReads()
+  static void WaveOutReads(string root)
   {
+    string settingsPath = Path.Combine(root, "settings.json");
+    File.WriteAllText(settingsPath, """{"external":false,"strength":0,"semitones":7,"speedPercent":50}""");
     var tone = new SignalGenerator(48000, 2) { Type = SignalGeneratorType.Sin, Frequency = 440, Gain = .25 };
-    using var dsp = new DspSource(tone.Take(TimeSpan.FromSeconds(1))) { SpeedPercent = 50, OutputVolume = 1 };
+    using var dsp = new DspSource(tone.Take(TimeSpan.FromSeconds(1)));
+    using var engine = Bare<AudioEngine>(); Set(engine, "dsp", dsp);
+    var session = Session("file", root, engine);
+    Set(session, "settings", AssistantSettings.Load(settingsPath));
+    session.Configure(JsonSerializer.SerializeToElement(new { volume = 100 }));
     var pcm = new float[2400 * 2];
     int count, previous = pcm.Length, padding = 0, frames = 0, reads = 0;
     while ((count = dsp.Read(pcm, 0, pcm.Length)) != 0)
     {
       padding += (pcm.Length - previous) / 2; // excludes the legitimate final short buffer
       previous = count; frames += count / 2; reads++;
+      if (reads == 1) session.Configure(JsonSerializer.SerializeToElement(new { speedPercent = 150 }));
     }
-    Check(frames == 96000 && padding == 0, $"0.5x finite PCM: {frames} frames, {reads} nonempty reads, {padding} interior WaveOut padding frames");
+    Check(frames == 48000 && padding == 0, $"Legacy 50% settings and 150% live request: {frames} frames, {reads} nonempty reads, {padding} interior WaveOut padding frames");
+    using var saved = JsonDocument.Parse(File.ReadAllText(settingsPath));
+    Check(saved.RootElement.GetProperty("speedPercent").GetInt32() == 100 && dsp.Semitones == 7,
+      "Saving legacy file settings records 100% and preserves the configured pitch.");
   }
 
   sealed class Signal(Func<int, float> at) : ISampleProvider

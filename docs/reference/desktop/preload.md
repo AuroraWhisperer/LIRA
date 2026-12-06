@@ -232,11 +232,13 @@
 | `op` | `value` 与行为 |
 | --- | --- |
 | `get` | 无参数；惰性启动并获取统一会话快照 |
-| `configure` | 仅允许 [本机参数](../backend/storage.md#电音助手本机数据) 的 `strength` / `semitones` / `speedPercent` / `volume` / `outputId` / `cableId` / `inputId` / `loopbackId` / `inputChannels` / `inputMusic`，以及 `original: boolean`、`source: auto\|file\|pid:正整数\|input\|loopback`；数值为范围内整数，设备 ID `≤ 1024` 字符且禁 NUL，声道索引 `0–127`，未知键拒绝（`deviceSource` 由原生会话派生，不可直接提交） |
+| `configure` | 仅允许 [本机参数](../backend/storage.md#电音助手本机数据) 的 `strength` / `semitones` / `volume` / `outputId` / `cableId` / `inputId` / `loopbackId` / `inputChannels` / `inputMusic`，以及 `original: boolean`、`source: auto\|file\|pid:正整数\|input\|loopback`；数值为范围内整数，设备 ID `≤ 1024` 字符且禁 NUL，声道索引 `0–127`，未知键拒绝（`deviceSource` 由原生会话派生，不可直接提交） |
 | `file` | 仅限已通过 `musicAPI.selectLocalFiles` 授权的音频路径（复用 `local-media` 允许列表） |
 | `start` / `stop` | 无参数；启停所选歌曲或设备声音，停止可取消进行中的启动 |
 | `refresh` / `recover` | 无参数；空闲时刷新来源与设备 / 恢复遗留原声路由 |
 | `mixer` | 无参数；仅打开固定的 Windows 音量混合器设置 URI |
+
+为兼容旧界面，`configure` 仍接受 50～200 的整数 `speedPercent`，并在转交工作程序前将其固定为 `100`。
 
 快照包含 `ready`、`running`、`starting`、`source`、`sourceProcessId`、`internalSource`、`settings`、`original`、`status`、`song`、`sourceDevice`、`fileName`、`apps`、`outputs`、`outputChoices`、`inputs`、`inputDevice`、`inputError`、`inputLevel`、`level`、`position`、`duration`、`pendingRecovery`、`recoveryDeferred`、`revision`（渲染进程按 `revision` 接收更新）。`internalSource` 由主进程依据本实例 PID 与 `app.getAppMetrics()` 判定；`pendingRecovery` 表示仍有恢复工作，`recoveryDeferred=true` 表示剩余记录由存活守护负责、通道静音已归还且无错误，界面不显示恢复警告（主进程生命周期见 [main.md](main.md#电音助手生命周期)）。
 
