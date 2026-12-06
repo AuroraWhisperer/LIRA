@@ -243,12 +243,6 @@
   display: none;
 }
 
-.audio-assistant-sound > .audio-assistant-original {
-  width: 100%;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-}
-
 @container (min-width: 380px) {
   .audio-assistant-sound .audio-assistant-slider {
     display: grid;

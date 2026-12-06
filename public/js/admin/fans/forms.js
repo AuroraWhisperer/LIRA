@@ -548,8 +548,7 @@ export function settingsForm(settings) {
             <div class="fan-settings-row-copy">
               <div class="fan-settings-row-head">
                 <label class="fan-settings-row-title" for="fanAutoSyncGuardRoster">每日定时同步</label>
-                <span class="fan-settings-time-tag">00:10</span>
-                <lira-help label="每日定时同步说明">北京时间每天 00:10 核对名单，并按 UID 更新名单外未归档档案的昵称和头像。可确认下舰时移除身份标记；神秘人成员跳过。错过后，当天首次打开软件时补更新。</lira-help>
+                <lira-help label="每日定时同步说明">每天核对名单，并按 UID 更新名单外未归档档案的昵称和头像。可确认下舰时移除身份标记；神秘人成员跳过。错过后，当天首次打开软件时补更新。</lira-help>
               </div>
               <label class="fan-settings-row-desc" for="fanAutoSyncGuardRoster">名单、昵称、头像与陪伴天数</label>
             </div>

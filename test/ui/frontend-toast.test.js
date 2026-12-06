@@ -89,6 +89,18 @@ test('small windows retain errors, enforce height and queue system results until
   assert.equal(container.children.length, 0);
 });
 
+test('updates keep a toast in its insertion order instead of moving it by severity', async () => {
+  const { stack } = await setup();
+  const first = stack.show({ key: 'first', title: '第一条', type: 'success' });
+  const second = stack.show({ key: 'second', title: '第二条', type: 'success' });
+  assert.equal(second.node.style.order, 0);
+  assert.equal(first.node.style.order, 1);
+
+  first.update({ type: 'error', message: '第一条失败', onClick: () => {} });
+  assert.equal(second.node.style.order, 0);
+  assert.equal(first.node.style.order, 1);
+});
+
 test('gifts do not interrupt status announcements and reduce mode removes synchronously', async () => {
   const { stack, documentRef, windowRef } = await setup();
   stack.show({ key: 'result', message: '已保存', type: 'success' });

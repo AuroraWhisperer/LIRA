@@ -24,6 +24,21 @@ export function formatAudioDeviceName(name) {
   return name.replace(/^Speakers?\b/i, '扬声器').replace(/^Headphones?\b/i, '耳机');
 }
 
+function windowsEndpoint(id) {
+  return id.startsWith('asio:') ? '' : id.replace(/^(?:wasapi|directsound|waveout):/i, '').toLowerCase();
+}
+
+function markConflict(option, conflict, reason) {
+  return conflict ? { ...option, disabled: true, name: `${option.name}（${reason}）` } : option;
+}
+
+function finalOutputOption({ id, name }) {
+  if (id.startsWith('asio:')) return { id, name: name.replace(/（(?:驱动，)?连接待检查）$/, '') };
+  const backend = id.startsWith('directsound:') ? 'DirectSound' : id.startsWith('waveout:') ? 'WaveOut' : 'WASAPI';
+  const device = name.replace(/^(?:WASAPI|DirectSound|WaveOut)[：:]\s*/i, '');
+  return { id, name: `${backend}：${formatAudioDeviceName(device)}` };
+}
+
 function createControls(root) {
   const compact = root.dataset.audioControls === 'compact';
   for (const field of FIELDS.filter((item) => !compact || item.key !== 'volume')) {
@@ -214,18 +229,38 @@ export function initAudioAssistantControls({ enabled, signal, bridge = window.au
       const outputs = (state.outputs || []).map((device) => ({ ...device, name: formatAudioDeviceName(device.name) }));
       updateOptions(document.getElementById('audioAssistantSource'), getAudioSourceOptions(state.apps, selectedSource),
         selectedSource, '未找到之前的来源，请重新选择');
-      const originalChannel = optimistic.cableId ?? (settings.mixerSplit ? 'mixer-split' : settings.cableId || '');
+      const playerSource = !local && !deviceSource;
+      const loopback = selectedSource === 'loopback';
+      const originalChannel = optimistic.cableId ?? (settings.mixerSplit ? '' : settings.cableId || '');
+      const selectedOutput = settings.outputId || '';
+      // Only a default loopback snapshot identifies the actual Windows default endpoint.
+      const systemDefault = state.source === 'loopback' && !state.settings.loopbackId
+        ? state.inputDevice?.id?.toLowerCase() || 'default' : 'default';
+      const endpointFor = (id) => {
+        const endpoint = windowsEndpoint(id);
+        return endpoint === 'default' || (!id && !playerSource) ? systemDefault : endpoint;
+      };
+      const finalEndpoint = endpointFor(selectedOutput);
+      const originalEndpoint = playerSource ? originalChannel.toLowerCase() : '';
+      const capturedEndpoint = loopback ? (settings.loopbackId?.toLowerCase() || systemDefault) : '';
       updateOptions(document.getElementById('audioAssistantCable'), [
-        { id: '', name: '自动选择原声通道' }, ...outputs, { id: 'mixer-split', name: '调音台已分开原声' },
+        { id: '', name: '自动选择原声通道' },
+        ...outputs.map(item => markConflict(item, item.id.toLowerCase() === finalEndpoint, '已作最终输出')),
       ], originalChannel);
-      const outputChoices = state.outputChoices || outputs;
-      const defaultOutput = local || deviceSource ? 'Windows 默认输出'
-        : originalChannel === 'mixer-split' ? '自动选择独立最终输出' : '自动跟随播放器原输出';
-      updateOptions(document.getElementById('audioAssistantOutput'), [{ id: '', name: defaultOutput }, ...outputChoices], settings.outputId || '');
+      const outputChoices = state.outputChoices ?? state.outputs ?? [];
+      const defaultOutput = playerSource ? '自动跟随播放器原输出' : 'WASAPI：系统默认输出';
+      const blockedEndpoint = originalEndpoint || capturedEndpoint;
+      const choices = [{ id: '', name: defaultOutput }, ...outputChoices
+        .filter(item => playerSource || item.id !== 'wasapi:default').map(finalOutputOption)];
+      updateOptions(document.getElementById('audioAssistantOutput'), choices.map(item =>
+        markConflict(item, blockedEndpoint && endpointFor(item.id) === blockedEndpoint, loopback ? '已作采集设备' : '已作原声通道')),
+      !playerSource && selectedOutput === 'wasapi:default' ? '' : selectedOutput);
       const inputSelect = document.getElementById('audioAssistantInput');
-      const inputKey = selectedSource === 'loopback' ? 'loopbackId' : 'inputId';
+      const inputKey = loopback ? 'loopbackId' : 'inputId';
       inputSelect.dataset.audioSetting = inputKey;
-      updateOptions(inputSelect, [{ id: '', name: 'Windows 默认设备' }, ...(selectedSource === 'loopback' ? outputs : state.inputs || [])], settings[inputKey] || '');
+      const inputs = [{ id: '', name: 'Windows 默认设备' }, ...(loopback ? outputs : state.inputs || [])];
+      updateOptions(inputSelect, loopback ? inputs.map(item =>
+        markConflict(item, (item.id.toLowerCase() || systemDefault) === finalEndpoint, '已作最终输出')) : inputs, settings[inputKey] || '');
       updateOptions(document.getElementById('audioAssistantInputChannels'), getAudioInputChannels(state.inputDevice?.channels),
         settings.inputChannels || 'auto', '之前的声道不可用，请重新选择');
       document.getElementById('audioAssistantDeviceInput').hidden = !deviceSource;
@@ -245,7 +280,7 @@ export function initAudioAssistantControls({ enabled, signal, bridge = window.au
       for (const label of root.querySelectorAll('[data-audio-source-label]')) label.textContent = deviceSource ? '当前来源' : '当前歌曲';
       for (const input of root.querySelectorAll('[data-audio-setting]')) {
         const key = input.dataset.audioSetting;
-        if (input.type === 'checkbox') input.checked = key === 'original' ? optimistic.original ?? state.original ?? false : settings[key] === true;
+        if (input.type === 'checkbox') input.checked = settings[key] === true;
         else if (input.tagName !== 'SELECT') {
           const value = String(key === 'strength' && !musicAvailable ? 0 : settings[key] ?? '');
           if (input.value !== value) {
@@ -308,9 +343,22 @@ export function initAudioAssistantControls({ enabled, signal, bridge = window.au
     const action = op === 'start' || op === 'stop' ? ++processingAction : processingAction;
     feedback.begin();
     try {
-      const request = () => op === 'start' && (disposed || !enabled() || action !== processingAction)
-        ? { ok: true }
-        : bridge.invoke({ op, ...(value === undefined ? {} : { value }) });
+      const cancelled = () => disposed || !enabled() || action !== processingAction;
+      const request = async () => {
+        if (op === 'start') {
+          if (cancelled()) return { ok: true };
+          // A released worker can still have either retired panel option active.
+          if (state.settings.mixerSplit || state.original) {
+            const patch = {};
+            if (state.settings.mixerSplit) patch.cableId = '';
+            if (state.original) patch.original = false;
+            const saved = await bridge.invoke({ op: 'configure', value: patch });
+            if (!saved.ok) return saved;
+            if (cancelled()) return { ok: true };
+          }
+        }
+        return bridge.invoke({ op, ...(value === undefined ? {} : { value }) });
+      };
       const result = await (op === 'start'
         ? withPlaybackOutputLocked(document.getElementById('music-player'), request)
         : request());

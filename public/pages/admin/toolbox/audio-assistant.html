@@ -55,11 +55,11 @@
           <span id="audioAssistantSourceDevice" class="hint"></span>
         </div>
         <div id="audioAssistantIsolation" class="audio-assistant-field">
-          <div class="audio-assistant-label"><label for="audioAssistantCable">原声通道</label><lira-help label="原声通道说明" tooltip-id="audioAssistantCableHint">处理正在播放的歌曲时，助手需要一条可单独静音的原声通道。听伴奏的扬声器或耳机选在「最终输出」。若调音台已经把播放器原唱排除在耳机和直播混音之外，可选「调音台已分开原声」，把伴奏送到另一条输出。原唱仍进混音时请保持自动，否则会听到两份音乐。</lira-help></div>
+          <div class="audio-assistant-label"><label for="audioAssistantCable">原声通道</label><lira-help label="原声通道说明" tooltip-id="audioAssistantCableHint">通常选自动。手选时，选一条能单独静音的播放通道，让助手隔离播放器的原声。</lira-help></div>
           <select id="audioAssistantCable" data-audio-setting="cableId" aria-describedby="audioAssistantCableHint"><option value="" selected>自动选择原声通道</option></select>
         </div>
         <div class="audio-assistant-field">
-          <div class="audio-assistant-label"><label for="audioAssistantOutput">最终输出</label><lira-help label="最终输出说明" tooltip-id="audioAssistantOutputHint">通常保留「自动跟随播放器原输出」。播放器已在独立原声通道放歌时，助手会使用 Windows 默认输出；同时向多个设备播放时，也优先选择其中的 Windows 默认输出。无法确定时再手动选择。使用「播放设备里的声音」时，最终输出要与采集设备分开。</lira-help></div>
+          <div class="audio-assistant-label"><label for="audioAssistantOutput">最终输出</label><lira-help label="最终输出说明" tooltip-id="audioAssistantOutputHint">处理后的声音从这里播放。选你监听或直播采集的设备，与原声通道或采集的播放设备分开。</lira-help></div>
           <select id="audioAssistantOutput" data-audio-setting="outputId" aria-describedby="audioAssistantOutputHint"><option value="">自动跟随播放器原输出</option></select>
         </div>
         <div class="audio-assistant-device-actions">
@@ -84,7 +84,6 @@
           </div>
         </div>
         <div data-audio-controls="full"></div>
-        <label class="audio-assistant-original"><input type="checkbox" data-audio-setting="original" /><span>原声对比</span><lira-help label="原声对比说明">勾选后可试听处理前的声音，保留输出音量。</lira-help></label>
       </section>
     </div>
   </div>

@@ -119,7 +119,7 @@ test('device source rendering maps each source to its setting without losing mis
   assert.equal(fixture.node('audioAssistantInput').value, 'unplugged');
 });
 
-test('switching the saved mixer selection back to automatic survives refresh without changing the final output', async (t) => {
+test('manually choosing an original channel over a retired mixer setting survives a stale inventory', async (t) => {
   const saved = Promise.withResolvers();
   const patches = [];
   const fixture = await createControlsFixture({ selected: true, visible: true, configure: async (patch) => {
@@ -139,10 +139,10 @@ test('switching the saved mixer selection back to automatic survives refresh wit
   assert.equal(cable.value, 'original');
   const mixerState = { ...state, settings: { ...state.settings, mixerSplit: true } };
   fixture.receive(mixerState);
-  assert.equal(cable.value, 'mixer-split');
-  assert.equal(cable.children.find(option => option.value === 'mixer-split').disabled, false);
+  assert.equal(cable.value, '');
+  assert.ok(!cable.children.some(option => option.value === 'mixer-split'));
 
-  cable.value = '';
+  cable.value = 'original';
   cable.dataset.audioSetting = 'cableId';
   cable.matches = selector => selector === 'select[data-audio-setting], input[type="checkbox"][data-audio-setting]';
   const change = new Event('change');
@@ -150,16 +150,50 @@ test('switching the saved mixer selection back to automatic survives refresh wit
   fixture.node('otherAudioAssistantFeature').dispatchEvent(change);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(patches.length, 1);
-  assert.equal(patches[0].cableId, '');
+  assert.equal(patches[0].cableId, 'original');
   assert.equal(Object.keys(patches[0]).length, 1);
   fixture.receive({ ...mixerState, revision: 2 });
-  assert.equal(cable.value, '', 'A stale inventory must not overwrite the pending automatic selection');
-  fixture.receive({ ...state, settings: { ...state.settings, cableId: '' }, revision: 3 });
+  assert.equal(cable.value, 'original', 'A stale inventory must not overwrite the pending manual selection');
+  fixture.receive({ ...state, revision: 3 });
   saved.resolve();
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(cable.value, '');
-  assert.equal(cable.children.find(option => option.value === '').disabled, false);
+  assert.equal(cable.value, 'original');
   assert.equal(fixture.node('audioAssistantOutput').value, 'monitor');
+});
+
+test('starting with retired options clears them together and requires a successful save', async (t) => {
+  for (const ok of [true, false]) {
+    const patches = [];
+    const fixture = await createControlsFixture({ enabled: true, configure: patch => { patches.push({ ...patch }); return ok; } });
+    t.after(() => fixture.controls.dispose());
+    await new Promise(resolve => setImmediate(resolve));
+    fixture.receive({ ready: true, original: true, settings: { mixerSplit: true, cableId: 'old', outputId: 'monitor' } });
+    fixture.setActive(true);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(patches, [{ cableId: '', original: false }]);
+    assert.deepEqual(fixture.calls, ok ? ['get', 'configure', 'start'] : ['get', 'configure']);
+  }
+});
+
+test('routing menus list the available interfaces and disallow the same endpoint across interfaces', async (t) => {
+  const fixture = await createControlsFixture({ selected: true, visible: true });
+  t.after(() => fixture.controls.dispose());
+  const outputs = [{ id: 'A', name: 'Speakers' }, { id: 'B', name: 'Speakers' }];
+  const outputChoices = [...outputs, { id: 'wasapi:default', name: 'WASAPI：系统默认输出' },
+    { id: 'directsound:a', name: 'DirectSound：Speakers' }, { id: 'waveout:b', name: 'WaveOut：Speakers' }];
+  const option = (control, value) => fixture.node(control).children.find(item => item.value === value);
+  const state = { ready: true, source: 'auto', outputs, outputChoices, settings: { cableId: 'A', outputId: 'waveout:b' } };
+  fixture.receive(state);
+  assert.equal(option('audioAssistantCable', 'B').disabled, true);
+  assert.equal(option('audioAssistantOutput', 'A').disabled, true);
+  assert.equal(option('audioAssistantOutput', 'directsound:a').disabled, true);
+  assert.equal(option('audioAssistantOutput', 'waveout:b').disabled, false, 'Matching device names are not matching endpoints');
+  fixture.receive({ ...state, source: 'loopback', inputDevice: { id: 'B', channels: 2, sampleRate: 48000 },
+    settings: { ...state.settings, loopbackId: '', outputId: 'wasapi:default' } });
+  assert.equal(option('audioAssistantOutput', '').disabled, true);
+  assert.equal(option('audioAssistantOutput', 'waveout:b').disabled, true);
+  assert.equal(option('audioAssistantInput', 'B').disabled, true);
+  assert.equal(option('audioAssistantOutput', 'A').disabled, false, 'A hidden original channel does not constrain loopback');
 });
 
 test('a routing conflict lets the user release both selections together before retrying', async (t) => {
@@ -316,7 +350,7 @@ test('audio parameter queue reports failed changes before a caller starts playba
   assert.equal(await queue.flush(), true);
 });
 
-test('a saved ASIO channel on an unprobed driver is pending, while a missing driver or known missing channel is unavailable', async t => {
+test('an installed ASIO driver and its saved channel remain selectable, while missing channels are unavailable', async t => {
   const f = await createControlsFixture({ selected: true, visible: true });
   t.after(() => f.controls.dispose());
   for (const [choices, disabled] of [
@@ -327,7 +361,8 @@ test('a saved ASIO channel on an unprobed driver is pending, while a missing dri
   ]) {
     f.receive({ ready: true, settings: { outputId: 'asio:Studio|2' }, outputChoices: choices });
     const selected = f.node('audioAssistantOutput').children.find(item => item.value === 'asio:Studio|2');
-    assert.match(selected.textContent, disabled ? /已断开/ : /3.*4.*待检查/);
+    assert.match(selected.textContent, disabled ? /已断开/ : /3.*4/);
+    assert.ok(!f.node('audioAssistantOutput').children.some(item => item.textContent.includes('待检查')));
     assert.equal(selected.disabled, disabled);
   }
 });

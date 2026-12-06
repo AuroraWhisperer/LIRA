@@ -65,7 +65,6 @@ export function createToastStack({
       (a, b) =>
         Number(b.focused || b.hovered) - Number(a.focused || a.hovered) ||
         Number(a.gift) - Number(b.gift) ||
-        Number(b.type === 'error' || !!b.options.onClick) - Number(a.type === 'error' || !!a.options.onClick) ||
         b.order - a.order,
     );
     const oldTops = new Map(sorted.filter((e) => e.visible).map((e) => [e, e.node.getBoundingClientRect().top]));
@@ -73,22 +72,37 @@ export function createToastStack({
     sorted.forEach((entry, index) => {
       entry.node.style.order = index;
     });
+    // Importance decides which entries survive a small viewport, not where an
+    // existing entry moves after an update. Visual order stays tied to the
+    // entry's insertion sequence so state changes cannot reshuffle the stack.
+    const visibilityOrder = [...entries.values()].sort(
+      (a, b) =>
+        Number(b.focused || b.hovered) - Number(a.focused || a.hovered) ||
+        Number(a.gift) - Number(b.gift) ||
+        Number(b.type === 'error' || !!b.options.onClick) - Number(a.type === 'error' || !!a.options.onClick) ||
+        b.order - a.order,
+    );
+    const visibleEntries = new Set();
     let height = 0;
     let systems = 0;
     let gifts = 0;
     const top = container.getBoundingClientRect().top;
     const budget = Math.max(0, (windowRef?.innerHeight || 720) - top - 16);
-    for (const entry of sorted) {
-      entry.node.hidden = false;
+    for (const entry of entries.values()) entry.node.hidden = false;
+    for (const entry of visibilityOrder) {
       const size = entry.node.getBoundingClientRect().height;
       const fitsCount = entry.gift ? gifts < giftLimit : systems < systemLimit;
       const visible = fitsCount && height + size <= budget;
-      entry.node.hidden = !visible;
       if (visible) {
+        visibleEntries.add(entry);
         height += size + 10;
         if (entry.gift) gifts += 1;
         else systems += 1;
       }
+    }
+    for (const entry of sorted) {
+      const visible = visibleEntries.has(entry);
+      entry.node.hidden = !visible;
       if (!visible) pause(entry);
       entry.visible = visible;
       if (visible) {
