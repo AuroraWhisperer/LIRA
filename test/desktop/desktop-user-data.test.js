@@ -104,13 +104,17 @@ test('a missing legacy source does not create a directory or acquire its instanc
   assert.equal(fs.existsSync(targetDir), false);
 });
 
-test('a target published concurrently is preserved and the temporary source lock is released', (t) => {
+function legacyPublishFixture(t) {
   const root = createScratchDirectory('legacy-data-publish-', t);
   const sourceDir = path.join(root, 'legacy');
   const targetDir = path.join(root, 'install', 'data');
   fs.mkdirSync(sourceDir);
   fs.writeFileSync(path.join(sourceDir, 'settings'), 'legacy');
-  const app = migrationApp();
+  return { sourceDir, targetDir, app: migrationApp() };
+}
+
+test('a target published concurrently is preserved and the temporary source lock is released', (t) => {
+  const { sourceDir, targetDir, app } = legacyPublishFixture(t);
   const result = migrateLegacyUserData({ app, sourceDir, targetDir, fileSystem: {
     ...fs,
     cpSync(from, to, options) {
@@ -168,12 +172,7 @@ test('a failed copy does not publish a partial durable destination', () => {
 
 for (const scenario of ['temporary', 'target-race', 'persistent', 'other-error']) {
   test(`legacy data publish handles ${scenario} while holding the source identity`, (t) => {
-    const root = createScratchDirectory('legacy-data-publish-lock-', t);
-    const sourceDir = path.join(root, 'legacy');
-    const targetDir = path.join(root, 'install', 'data');
-    fs.mkdirSync(sourceDir);
-    fs.writeFileSync(path.join(sourceDir, 'settings'), 'legacy');
-    const app = migrationApp();
+    const { sourceDir, targetDir, app } = legacyPublishFixture(t);
     const failure = Object.assign(new Error('injected directory publish failure'), {
       code: scenario === 'other-error' ? 'EIO' : scenario === 'persistent' ? 'EBUSY' : 'EPERM',
     });
@@ -266,17 +265,23 @@ for (const marker of ['invalid JSON', '{"pid":0}']) {
   });
 }
 
+function legacyPartitions(t) {
+  const root = createScratchDirectory('legacy-partitions-', t);
+  const appData = path.join(root, 'appdata');
+  const userData = path.join(root, 'browser');
+  const source = path.join(appData, 'LIRA', 'Partitions');
+  const target = path.join(userData, 'Partitions');
+  const app = { getPath: name => name === 'appData' ? appData : userData, getName: () => 'LIRA' };
+  fs.mkdirSync(source, { recursive: true });
+  fs.mkdirSync(userData);
+  return { app, userData, source, target };
+}
+
 for (const stage of ['copy', 'publish']) {
   test(`failed legacy partition ${stage} leaves no active target and a later launch retries`, (t) => {
-    const root = createScratchDirectory('legacy-partitions-', t);
-    const appData = path.join(root, 'appdata');
-    const userData = path.join(root, 'browser');
-    const source = path.join(appData, 'LIRA', 'Partitions');
-    const target = path.join(userData, 'Partitions');
-    const app = { getPath: name => name === 'appData' ? appData : userData, getName: () => 'LIRA' };
-    fs.mkdirSync(path.join(source, 'music-qq'), { recursive: true });
-    fs.mkdirSync(path.join(source, 'bilibili'), { recursive: true });
-    fs.mkdirSync(userData);
+    const { app, userData, source, target } = legacyPartitions(t);
+    fs.mkdirSync(path.join(source, 'music-qq'));
+    fs.mkdirSync(path.join(source, 'bilibili'));
     fs.writeFileSync(path.join(source, 'music-qq', 'fixture'), 'music');
     fs.writeFileSync(path.join(source, 'bilibili', 'fixture'), 'bilibili');
     const failure = Object.assign(new Error('injected migration failure'), stage === 'publish' ? { code: 'EPERM' } : {});
@@ -304,14 +309,7 @@ for (const stage of ['copy', 'publish']) {
 }
 
 test('a temporary legacy partition publish lock retries the prepared copy without recopying', (t) => {
-  const root = createScratchDirectory('legacy-partitions-locked-', t);
-  const appData = path.join(root, 'appdata');
-  const userData = path.join(root, 'browser');
-  const source = path.join(appData, 'LIRA', 'Partitions');
-  const target = path.join(userData, 'Partitions');
-  const app = { getPath: name => name === 'appData' ? appData : userData, getName: () => 'LIRA' };
-  fs.mkdirSync(source, { recursive: true });
-  fs.mkdirSync(userData);
+  const { app, source, target } = legacyPartitions(t);
   fs.writeFileSync(path.join(source, 'fixture'), 'original');
   let copies = 0;
   let publishes = 0;
@@ -331,20 +329,12 @@ test('a temporary legacy partition publish lock retries the prepared copy withou
 });
 
 test('existing browser partitions keep their current state without merging legacy data', (t) => {
-  const root = createScratchDirectory('legacy-partitions-existing-', t);
-  const appData = path.join(root, 'appdata');
-  const userData = path.join(root, 'browser');
-  const source = path.join(appData, 'LIRA', 'Partitions');
-  const target = path.join(userData, 'Partitions');
-  fs.mkdirSync(source, { recursive: true });
-  fs.mkdirSync(target, { recursive: true });
+  const { app, source, target } = legacyPartitions(t);
+  fs.mkdirSync(target);
   fs.writeFileSync(path.join(source, 'shared'), 'legacy');
   fs.writeFileSync(path.join(source, 'legacy-only'), 'legacy');
   fs.writeFileSync(path.join(target, 'shared'), 'current');
-  migrateLegacyPartitions({
-    app: { getPath: name => name === 'appData' ? appData : userData, getName: () => 'LIRA' },
-    writeLog() {},
-  });
+  migrateLegacyPartitions({ app, writeLog() {} });
   assert.equal(fs.readFileSync(path.join(target, 'shared'), 'utf8'), 'current');
   assert.equal(fs.existsSync(path.join(target, 'legacy-only')), false);
 });

@@ -789,7 +789,8 @@ if (require.main === module) {
   process.once('SIGINT', () => shutdownApplication());
   process.once('SIGTERM', () => shutdownApplication());
   process.once('SIGHUP', () => shutdownApplication());
-  startServer().catch((error) => {
+  const dataDir = process.env.SONG_PLUGIN_DATA_DIR || path.join(ROOT_DIR, 'data', 'node-debug', 'data');
+  startServer({ dataDir }).catch((error) => {
     console.error(error);
     process.exit(1);
   });

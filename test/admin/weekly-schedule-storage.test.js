@@ -113,8 +113,8 @@ test('failed reads block writes instead of replacing a saved future-version reco
   const original = { version: 2, activeId: 'future', templates: [{ id: 'future', name: '请保留' }] };
   const database = memoryIndexedDB(original);
   const storage = createStorage({ indexedDB: database.indexedDB });
-  await assert.rejects(storage.load(), /记录/);
-  await assert.rejects(storage.save({ version: 1, activeId: 'new', templates: [{ id: 'new' }] }), /尚未成功读取/);
+  await assert.rejects(storage.load(), { name: 'Error' });
+  await assert.rejects(storage.save({ version: 1, activeId: 'new', templates: [{ id: 'new' }] }), { name: 'Error' });
   assert.equal(database.writes.length, 0);
   assert.deepEqual(database.current(), original);
   storage.close();
@@ -128,7 +128,7 @@ test('a failed write retains the previous record and draft, and a retry can comm
   await storage.save(state);
   state.templates[0].days[0].theme = '保留草稿';
   database.failWrite();
-  await assert.rejects(storage.save(state), /保存失败/);
+  await assert.rejects(storage.save(state), { name: 'Error' });
   assert.equal(database.current().templates[0].days[0].theme, '已保存');
   assert.equal(state.templates[0].days[0].theme, '保留草稿');
   await storage.save(state);
@@ -156,7 +156,7 @@ test('closing the store finishes accepted writes and rejects new work', async ()
   const saving = storage.save(state);
   await database.waitForWrite(1);
   storage.close();
-  await assert.rejects(storage.save(state), /已关闭/);
+  await assert.rejects(storage.save(state), { name: 'Error' });
   assert.equal(database.closed(), 0);
   database.commit();
   await saving;

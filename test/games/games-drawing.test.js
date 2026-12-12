@@ -6,6 +6,7 @@ const path = require('node:path');
 const { loadModuleExports } = require('../helpers/frontend-modules');
 const { createGameSessionService } = require('../../src/games/game-session-service');
 const { chooseGameWord } = require('../helpers/draw-guess');
+const { invokeBodyRoute } = require('../helpers/route-invoke');
 const { routes } = require('../../src/server/routes/game-routes');
 
 async function createDrawingFixture(t, confirmClear) {
@@ -129,19 +130,9 @@ async function createDrawingFixture(t, confirmClear) {
           assert.equal(options.method, 'POST');
           const operation = JSON.parse(options.body);
           requests.push(operation);
-          let payload;
-          await routes['POST /api/games/session/draw'](
-            { games },
-            { body: async () => operation },
-            {
-              writeHead() {},
-              end: (body) => {
-                payload = JSON.parse(body);
-              },
-            },
-          );
-          responses.push(payload);
-          return { json: async () => payload };
+          const response = await invokeBodyRoute(routes['POST /api/games/session/draw'], { games }, operation);
+          responses.push(response);
+          return { json: async () => response.body };
         },
       },
       confirmClear ? { moduleFixtures: new Map([
@@ -315,7 +306,7 @@ test('draw undo confirmation redraws the initiating canvas and other subscribers
   fixture.host.undo();
   await fixture.flushRequests();
   assert.deepEqual(fixture.requests, [{ action: 'undo', clientId: 'draw-host', sessionId: fixture.games.getSession().sessionId, round: 1 }]);
-  assert.deepEqual(fixture.responses, [{ ok: true, data: { revision: 3 } }]);
+  assert.deepEqual(fixture.responses, [{ status: 200, body: { ok: true, data: { revision: 3 } } }]);
   assert.equal(fixture.host.canvas().strokes.length, 2);
 
   fixture.deliver(fixture.broadcasts[0]);
@@ -400,7 +391,7 @@ test('a rejected undo recovers the initiating canvas from the existing snapshot 
   fixture.broadcasts.length = 0;
   fixture.host.undo();
   await fixture.flushRequests();
-  assert.equal(fixture.responses[0].ok, false);
+  assert.equal(fixture.responses[0].body.ok, false);
   assert.equal(fixture.broadcasts.length, 0);
   assert.equal(fixture.host.loadSnapshot.mock.callCount(), 1);
   assert.deepEqual(fixture.host.canvas(), fixture.games.getSession().state.canvas);

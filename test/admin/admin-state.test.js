@@ -129,16 +129,20 @@ test('admin initial song loading does not request application state again', asyn
   assert.deepEqual(service.getSongs(), songs);
 });
 
+async function createStateReloadHarness() {
+  const requests = [];
+  const globals = createGlobals(() => {
+    const request = Promise.withResolvers();
+    requests.push(request);
+    return request.promise;
+  });
+  const { StateService } = await loadModuleExports(STATE_PATH, globals);
+  return { service: new StateService(), requests };
+}
+
 for (const newerFirst of [false, true]) {
   test(`overlapping state reloads resolve with the accepted snapshot (newerFirst=${newerFirst})`, async () => {
-    const requests = [];
-    const globals = createGlobals(() => {
-      const request = Promise.withResolvers();
-      requests.push(request);
-      return request.promise;
-    });
-    const { StateService } = await loadModuleExports(STATE_PATH, globals);
-    const service = new StateService();
+    const { service, requests } = await createStateReloadHarness();
     const older = service.reloadState();
     const newer = service.reloadState();
     const resolve = (index) => requests[index].resolve({ json: async () => ({ ok: true, data: { settings: { size: index + 1 } } }) });
@@ -153,30 +157,17 @@ for (const newerFirst of [false, true]) {
 }
 
 test('superseded state reloads settle with the newer failure instead of returning stale state', async () => {
-  const requests = [];
-  const globals = createGlobals(() => {
-    const request = Promise.withResolvers();
-    requests.push(request);
-    return request.promise;
-  });
-  const { StateService } = await loadModuleExports(STATE_PATH, globals);
-  const service = new StateService();
+  const { service, requests } = await createStateReloadHarness();
+  const failure = new Error('最新读取失败');
   const results = Promise.allSettled([service.reloadState(), service.reloadState()]);
   requests[0].resolve({ json: async () => ({ ok: true, data: { settings: { size: 1 } } }) });
-  requests[1].reject(new Error('最新读取失败'));
-  assert.ok((await results).every((result) => result.status === 'rejected' && result.reason.message === '最新读取失败'));
+  requests[1].reject(failure);
+  assert.ok((await results).every((result) => result.status === 'rejected' && result.reason === failure));
   assert.equal(service.getAppState(), null);
 });
 
 test('overlapping state reloads return settings received through WS while loading', async () => {
-  const requests = [];
-  const globals = createGlobals(() => {
-    const request = Promise.withResolvers();
-    requests.push(request);
-    return request.promise;
-  });
-  const { StateService } = await loadModuleExports(STATE_PATH, globals);
-  const service = new StateService();
+  const { service, requests } = await createStateReloadHarness();
   service.connectSocket();
   const reading = Promise.all([service.reloadState(), service.reloadState()]);
   service.ws.emit('message', { data: JSON.stringify({ type: 'snapshot', state: { settings: { size: 3 } } }) });

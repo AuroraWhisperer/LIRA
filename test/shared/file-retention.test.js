@@ -30,8 +30,11 @@ test('file retention refuses linked directories and files, and tolerates locked 
   assert.equal(pruneManagedFiles(root, path.join(root, 'linked'), policy).files, 0);
   assert.equal(pruneManagedFiles(root, outside, policy).files, 0);
   fs.symlinkSync(outside, path.join(root, 'link.tmp'), 'junction');
-  fs.writeFileSync(path.join(root, 'locked.tmp'), 'locked');
-  t.mock.method(fs, 'unlinkSync', () => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); });
+  const locked = path.join(root, 'locked.tmp');
+  fs.writeFileSync(locked, 'locked');
+  fs.utimesSync(locked, 1, 1);
+  const unlink = t.mock.method(fs, 'unlinkSync', () => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); });
   assert.equal(pruneManagedFiles(root, root, policy).files, 0);
+  assert.deepEqual(unlink.mock.calls.map((call) => call.arguments[0]), [locked]);
   assert.equal(fs.readFileSync(path.join(outside, 'old.tmp'), 'utf8'), 'keep');
 });

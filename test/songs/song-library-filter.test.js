@@ -2,21 +2,11 @@
 
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { DatabaseSync } = require('node:sqlite');
 const test = require('node:test');
 const { loadModuleExports } = require('../helpers/frontend-modules');
-const { SONG_SCHEMA } = require('../../src/storage/schema');
-const { createSongStore } = require('../../src/storage/song-store');
+const { createTestSongStore } = require('../helpers/song-database');
 const songService = require('../../src/music/song-service');
 const ROOT_DIR = path.join(__dirname, '../..');
-
-function createTestSongStore(t) {
-  const db = new DatabaseSync(':memory:');
-  t.after(() => db.close());
-  db.exec('PRAGMA foreign_keys = ON');
-  db.exec(SONG_SCHEMA);
-  return createSongStore(db);
-}
 
 async function loadCategoryFilterModule() {
   const filePath = path.join(__dirname, '../..', 'public', 'js', 'admin', 'song-library-filters.js');

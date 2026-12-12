@@ -238,6 +238,8 @@ flowchart LR
 | 桌面 | `npm run desktop` | `'1'` | Electron 主进程 + Server 同进程 | 完整功能：分区登录、Cookie 注入、自动更新 |
 | 开发桌面 | `electron .`（直接运行） | `'1'` | 同上 | 同上；未打包环境下调试桌面功能 |
 
+开发桌面以仓库 `data/` 为设备根，业务数据按账号工作区隔离。`npm start` 默认使用 `data/node-debug/data/`，日志位于 `data/node-debug/logs/`；显式设置 `SONG_PLUGIN_DATA_DIR` 可覆盖调试数据目录。
+
 `ELECTRON_DESKTOP` 由 Electron 主进程启动早期写为 `'1'`，`/api/health` 的 `desktop` 字段据此上报；环境变量（`HOST` / `PORT` / `SONG_PLUGIN_DATA_DIR` / `AUTO_OPEN_ADMIN`）见 [backend/server-core.md](../backend/server-core.md) §3。
 
 ## 9. 版本管理

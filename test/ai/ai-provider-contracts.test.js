@@ -96,10 +96,10 @@ test('DeepSeek reports an incomplete Responses API output precisely', async () =
   );
 });
 
-test('DeepSeek success logs retain metrics without request or response content', async () => {
+test('DeepSeek logs success once with metrics and redaction secrets but no request or response content', async () => {
   const events = [];
   const client = createModelClient({
-    logEvent: async (event) => events.push(event),
+    logEvent: async (event, options) => events.push({ event, options }),
     fetchImpl: async () =>
       jsonResponse({
         choices: [{ message: { content: 'PRIVATE MODEL ANSWER' } }],
@@ -119,13 +119,13 @@ test('DeepSeek success logs retain metrics without request or response content',
   });
 
   assert.equal(events.length, 1);
-  assert.equal(events[0].type, 'request_succeeded');
-  assert.equal(events[0].inputTokens, 7);
-  assert.equal(events[0].outputTokens, 3);
+  const [{ event, options }] = events;
+  assert.equal(event.type, 'request_succeeded');
+  assert.equal(event.inputTokens, 7);
+  assert.equal(event.outputTokens, 3);
+  assert.deepEqual(options.secrets, ['secret']);
   const serialized = JSON.stringify(events);
-  assert.doesNotMatch(serialized, /PRIVATE PRESET/);
-  assert.doesNotMatch(serialized, /PRIVATE USER PROMPT/);
-  assert.doesNotMatch(serialized, /PRIVATE MODEL ANSWER/);
+  assert.doesNotMatch(serialized, /PRIVATE PRESET|PRIVATE USER PROMPT|PRIVATE MODEL ANSWER/);
   assert.doesNotMatch(serialized, /"(?:body|payload|rawText|result)"/);
 });
 
@@ -159,33 +159,6 @@ test('DeepSeek chat adapter exposes web search as a local function tool', async 
 
   assert.equal(body.tools[0].type, 'function');
   assert.equal(body.tools[0].function.name, 'web_search');
-});
-
-test('DeepSeek client emits one metadata-only success event', async () => {
-  const events = [];
-  const client = createModelClient({
-    fetchImpl: async () => jsonResponse({ id: 'resp_1', output_text: 'ok' }),
-    logEvent: async (event, options) => events.push({ event, options }),
-  });
-  const config = {
-    deepseekResponsesUrl: 'https://gateway.example.test/responses',
-    deepseekApiKey: 'secret-key',
-    model: 'custom-model',
-    requestTimeoutMs: 3000,
-  };
-
-  await client.createResponse({
-    config,
-    purpose: 'generation',
-    input: 'hello',
-  });
-
-  assert.deepEqual(
-    events.map(({ event }) => event.type),
-    ['request_succeeded'],
-  );
-  assert.doesNotMatch(JSON.stringify(events), /"(?:body|payload|rawText|result)"/);
-  assert.deepEqual(events[0].options.secrets, ['secret-key']);
 });
 
 test('DeepSeek client emits one safe failure event at the owning boundary', async () => {

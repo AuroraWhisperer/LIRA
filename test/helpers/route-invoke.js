@@ -1,19 +1,23 @@
 'use strict';
 
-// Calls a route-table handler directly and captures its JSON response.
-async function invokeRoute(handler, context, request) {
-  let status = 0;
-  let body = null;
-  const response = {
-    writeHead(nextStatus) {
-      status = nextStatus;
+function createResponse() {
+  return {
+    status: 0,
+    payload: null,
+    writeHead(status) {
+      this.status = status;
     },
-    end(content) {
-      body = JSON.parse(content);
+    end(body) {
+      this.payload = JSON.parse(body);
     },
   };
+}
+
+// Calls a route-table handler directly and captures its JSON response.
+async function invokeRoute(handler, context, request) {
+  const response = createResponse();
   await handler(context, request, response);
-  return { status, body };
+  return { status: response.status, body: response.payload };
 }
 
 function invokeBodyRoute(handler, context, body) {
@@ -24,4 +28,4 @@ function invokeQueryRoute(handler, context, query) {
   return invokeRoute(handler, context, { query: new URLSearchParams(query) });
 }
 
-module.exports = { invokeBodyRoute, invokeQueryRoute };
+module.exports = { createResponse, invokeBodyRoute, invokeQueryRoute };

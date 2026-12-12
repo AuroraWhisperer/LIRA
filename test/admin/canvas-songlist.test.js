@@ -105,12 +105,9 @@ test('song board parameters reach the canvas renderer and persist into the live 
   assert.equal(fixture.runtime.settings.songBoardCategory, '流行');
   assert.equal(fixture.runtime.settings.scrollSeconds, '15');
   assert.equal(fixture.runtime.settings.songBoardFontWeight, '400');
-  const source = fixture.service.getSource(saved.document.id);
-  const outputUrl = `${fixture.origin}/scene?id=${source.id}#token=${source.token}`;
-  assert.equal((await fetch(outputUrl)).status, 200);
   const output = await browser.newPage();
   output.on('pageerror', error => errors.push(error.message));
-  await output.goto(outputUrl);
+  await fixture.openOutput(output, saved.document.id);
   const rendered = output.frameLocator('.scene-version:not(.is-staging) iframe');
   await rendered.getByText('我的展示板', { exact: true }).waitFor();
   await rendered.getByText('真实歌曲', { exact: true }).waitFor();

@@ -2,27 +2,55 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const path = require('node:path');
 const { expect } = require('playwright/test');
 const { useSharedBrowser } = require('../helpers/shared-browser');
 const { launchElectron } = require('../helpers/shared-electron');
 const { createScratchDirectory, removeScratchDirectory } = require('../helpers/scratch-directory');
 const { installResourceStyles, mountResourceStylePage } = require('../helpers/resource-style-fixture');
-const { readAdminFragmentHtml, readAdminHtml } = require('../helpers/admin-html');
+const { readAdminFragmentHtml } = require('../helpers/admin-html');
 
 const openBrowserSession = useSharedBrowser();
 
-test('overtime canvas changes the real desktop countdown and saved output in both directions', { timeout: 60000 }, async t => {
+async function openDesktop(t, { installStyles = false, args = [] } = {}) {
   const root = path.resolve(__dirname, '../..');
-  const directory = createScratchDirectory('overtime-canvas-electron-');
+  const directory = createScratchDirectory('shared-canvas-electron-');
   const browser = openBrowserSession();
   let app;
-  t.after(async () => { await browser.close(); await app?.close(); removeScratchDirectory(directory); });
-  app = await launchElectron({ cwd: root, args: ['test/fixtures/danmaku-canvas-editor.cjs', directory, '--overtime'], timeout: 15000 });
-  const desktop = await app.firstWindow(); desktop.setDefaultTimeout(8000);
-  await desktop.locator('#liveComponentsPage #danmakuParameterFields > .danmaku-parameter-section').first().waitFor({ state: 'attached' });
-  const errors = []; desktop.on('pageerror', error => errors.push(error.message));
+  t.after(() => browser.close());
+  t.after(() => app?.close());
+  t.after(() => removeScratchDirectory(directory));
+  if (installStyles) await installResourceStyles(directory);
+  app = await launchElectron({ cwd: root, args: ['test/fixtures/danmaku-canvas-editor.cjs', directory, ...args], timeout: 15000 });
+  const desktop = await app.firstWindow();
+  desktop.setDefaultTimeout(8000);
+  const errors = [];
+  desktop.on('pageerror', error => errors.push(error.message));
+  if (!installStyles) {
+    await desktop.locator('#liveComponentsPage #danmakuParameterFields > .danmaku-parameter-section').first().waitFor({ state: 'attached' });
+  }
+  async function openCanvas() {
+    const address = () => app.evaluate(() => global.canvasTest.externalUrls.at(-1));
+    await expect.poll(address).toBeTruthy();
+    const url = await address();
+    assert.equal((await fetch(url)).status, 200);
+    const canvas = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+    canvas.setDefaultTimeout(8000);
+    canvas.on('pageerror', error => errors.push(error.message));
+    await canvas.goto(url);
+    return canvas;
+  }
+  return { app, desktop, browser, openCanvas, errors };
+}
+
+async function saveCanvas(canvas) {
+  const save = canvas.getByRole('button', { name: '保存并应用', exact: true });
+  await save.click();
+  await save.click({ trial: true });
+}
+
+test('overtime canvas changes the real desktop countdown and saved output in both directions', { timeout: 60000 }, async t => {
+  const { app, desktop, openCanvas, errors } = await openDesktop(t, { args: ['--overtime'] });
   const initial = await app.evaluate(() => {
     const overtime = global.canvasTest.overtime;
     overtime.setTime({ initialSeconds: 900, remainingSeconds: 900 });
@@ -41,16 +69,8 @@ test('overtime canvas changes the real desktop countdown and saved output in bot
     stateService.connectSocket();
     const { openComponentPreview } = await import('/js/admin/component-preview-dialog.js');
     openComponentPreview();
-  }, { markup: fs.readFileSync(path.join(root, 'public/pages/admin/toolbox/overtime.html'), 'utf8'), initial });
-  let url;
-  for (let i = 0; i < 100 && !url; i++) {
-    url = await app.evaluate(() => global.canvasTest.externalUrls.at(-1));
-    if (!url) await new Promise(resolve => setTimeout(resolve, 25));
-  }
-  assert.equal((await fetch(url)).status, 200);
-  const canvas = await browser.newPage({ viewport: { width: 1600, height: 1000 } }); canvas.setDefaultTimeout(8000);
-  canvas.on('pageerror', error => errors.push(error.message));
-  await canvas.goto(url);
+  }, { markup: readAdminFragmentHtml('pages/admin/toolbox/overtime.html'), initial });
+  const canvas = await openCanvas();
   await canvas.getByRole('button', { name: '添加组件', exact: true }).click();
   await canvas.locator('[data-category="overtime"]').click();
   await canvas.locator('.preview-picker-style').first().click();
@@ -84,9 +104,7 @@ test('overtime canvas changes the real desktop countdown and saved output in bot
   await canvas.getByRole('option', { name: '深夜票券', exact: true }).click();
   await canvas.getByRole('button', { name: '适配', exact: true }).click();
   await canvas.getByRole('option', { name: '拉伸', exact: true }).click();
-  const save = canvas.getByRole('button', { name: '保存并应用', exact: true });
-  await save.click();
-  await save.click({ trial: true });
+  await saveCanvas(canvas);
   assert.equal(await app.evaluate(() => global.canvasTest.scene().publishedVersion), 1);
   assert.equal(await desktop.locator('#overtimeBackgroundFit').inputValue(), 'fill');
   await desktop.getByRole('button', { name: '适配', exact: true }).click();
@@ -105,15 +123,7 @@ test('overtime canvas changes the real desktop countdown and saved output in bot
 });
 
 test('desktop and canvas share local settings and imported resources across instances and reopening', { timeout: 90000 }, async t => {
-  const root = path.resolve(__dirname, '../..');
-  const directory = createScratchDirectory('shared-canvas-electron-');
-  const browser = openBrowserSession();
-  let app;
-  t.after(async () => { await browser.close(); await app?.close(); removeScratchDirectory(directory); });
-  await installResourceStyles(directory);
-  app = await launchElectron({ cwd: root, args: ['test/fixtures/danmaku-canvas-editor.cjs', directory], timeout: 15000 });
-  const desktop = await app.firstWindow(); desktop.setDefaultTimeout(8000);
-  const errors = []; desktop.on('pageerror', error => errors.push(error.message));
+  const { app, desktop, browser, openCanvas, errors } = await openDesktop(t, { installStyles: true });
   await app.evaluate(() => Object.assign(global.canvasTest.openingSettings, { songBoardSyncTheme: 'false', songBoardTitle: '客户端已保存',
     nowPlayingAppearance: JSON.stringify({ style: 'vinyl', nowPlayingTitleFontSize: 44 }) }));
   await app.evaluate(() => { global.canvasTest.nowPlaying = { trackTitle: '双组件实播歌曲', artists: ['合成歌手'], playing: true }; });
@@ -139,17 +149,10 @@ test('desktop and canvas share local settings and imported resources across inst
     initNowPlaying();
     const { openComponentPreview } = await import('/js/admin/component-preview-dialog.js');
     openComponentPreview();
-  }, readAdminHtml());
+  }, ['song/shell-start', 'song/song-board', 'live-components/now-playing']
+    .map(name => readAdminFragmentHtml(`pages/admin/${name}.html`)).join('\n'));
   await desktop.waitForFunction(() => document.getElementById('songBoardTitle').value === '客户端已保存');
-  let url;
-  for (let i = 0; i < 100 && !url; i++) {
-    url = await app.evaluate(() => global.canvasTest.externalUrls.at(-1));
-    if (!url) await new Promise(resolve => setTimeout(resolve, 25));
-  }
-  assert.equal((await fetch(url)).status, 200);
-  const canvas = await browser.newPage({ viewport: { width: 1600, height: 1000 } }); canvas.setDefaultTimeout(8000);
-  canvas.on('pageerror', error => errors.push(error.message));
-  await canvas.goto(url);
+  const canvas = await openCanvas();
   async function add(type, name) {
     await canvas.getByRole('button', { name: '添加组件', exact: true }).click();
     await canvas.locator(`[data-category="${type}"]`).click();
@@ -215,9 +218,7 @@ test('desktop and canvas share local settings and imported resources across inst
   await desktop.waitForFunction(() => document.querySelector('[data-resource-style-settings]:not([hidden]) [data-component-parameter="nameFontSize"]').value === '62');
   await desktopSize.fill('70'); await desktopSize.dispatchEvent('change');
   await canvas.waitForFunction(() => document.querySelector('[data-component-parameter="nameFontSize"]').value === '70');
-  const save = canvas.getByRole('button', { name: '保存并应用', exact: true });
-  await save.click();
-  await save.click({ trial: true });
+  await saveCanvas(canvas);
   assert.equal(await app.evaluate(() => global.canvasTest.scene().publishedVersion), 1);
   const songWidgets = await app.evaluate(() => global.canvasTest.output().document.items.filter(item => item.type === 'now-playing'));
   const recordWidget = songWidgets.find(item => item.appearance.config.nowPlayingPart === 'record');
@@ -250,15 +251,7 @@ test('desktop and canvas share local settings and imported resources across inst
 });
 
 test('heart box backgrounds save from desktop and canvas into the published appearance', { timeout: 40000 }, async t => {
-  const root = path.resolve(__dirname, '../..');
-  const directory = createScratchDirectory('heart-backgrounds-electron-');
-  const browser = openBrowserSession();
-  let app;
-  t.after(async () => { await browser.close(); await app?.close(); removeScratchDirectory(directory); });
-  app = await launchElectron({ cwd: root, args: ['test/fixtures/danmaku-canvas-editor.cjs', directory], timeout: 15000 });
-  const desktop = await app.firstWindow(); desktop.setDefaultTimeout(8000);
-  await desktop.locator('#liveComponentsPage #danmakuParameterFields > .danmaku-parameter-section').first().waitFor({ state: 'attached' });
-  const errors = []; desktop.on('pageerror', error => errors.push(error.message));
+  const { app, desktop, openCanvas, errors } = await openDesktop(t);
   await desktop.evaluate(async markup => {
     const source = new DOMParser().parseFromString(markup, 'text/html');
     const panel = source.body.firstElementChild;
@@ -276,15 +269,7 @@ test('heart box backgrounds save from desktop and canvas into the published appe
     desktop.getByLabel('背景样式', { exact: true }).selectOption('sakura'),
   ]);
   await desktop.getByRole('button', { name: '在画布中调整', exact: true }).click();
-  let url;
-  for (let i = 0; i < 100 && !url; i++) {
-    url = await app.evaluate(() => global.canvasTest.externalUrls.at(-1));
-    if (!url) await new Promise(resolve => setTimeout(resolve, 25));
-  }
-  assert.equal((await fetch(url)).status, 200);
-  const canvas = await browser.newPage({ viewport: { width: 1600, height: 1000 } }); canvas.setDefaultTimeout(8000);
-  canvas.on('pageerror', error => errors.push(error.message));
-  await canvas.goto(url);
+  const canvas = await openCanvas();
   await canvas.waitForFunction(() => document.querySelector('[data-component-parameter="backgroundStyle"]')?.value === 'sakura');
   const preview = canvas.frameLocator('.scene-editor-item[data-component="heart-box-collection"] iframe');
   await preview.locator('.heart-collection[data-background="sakura"]').waitFor();
@@ -294,9 +279,7 @@ test('heart box backgrounds save from desktop and canvas into the published appe
   await canvasSaved;
   await desktop.waitForFunction(() => document.getElementById('heartBoxCollectionBackgroundStyle').value === 'midnight');
   await preview.locator('.heart-collection[data-background="midnight"]').waitFor();
-  const save = canvas.getByRole('button', { name: '保存并应用', exact: true });
-  await save.click();
-  await save.click({ trial: true });
+  await saveCanvas(canvas);
   assert.equal(await app.evaluate(() => global.canvasTest.scene().publishedVersion), 1);
   const output = await app.evaluate(() => global.canvasTest.output());
   const item = output.document.items.find(item => item.type === 'heart-box-collection');
@@ -307,15 +290,7 @@ test('heart box backgrounds save from desktop and canvas into the published appe
 });
 
 test('motion, advanced lyrics and shared viewing controls save through desktop and canvas without replacing layers', { timeout: 90000 }, async t => {
-  const root = path.resolve(__dirname, '../..');
-  const directory = createScratchDirectory('aligned-parameters-electron-');
-  const browser = openBrowserSession();
-  let app;
-  t.after(async () => { await browser.close(); await app?.close(); removeScratchDirectory(directory); });
-  app = await launchElectron({ cwd: root, args: ['test/fixtures/danmaku-canvas-editor.cjs', directory], timeout: 15000 });
-  const desktop = await app.firstWindow(); desktop.setDefaultTimeout(8000);
-  await desktop.locator('#liveComponentsPage #danmakuParameterFields > .danmaku-parameter-section').first().waitFor({ state: 'attached' });
-  const errors = []; desktop.on('pageerror', error => errors.push(error.message));
+  const { app, desktop, openCanvas, errors } = await openDesktop(t);
   const rows = Array.from({ length: 50 }, (_, index) => ({ rank: index + 1, roomId: String(index + 1), name: `主播 ${index + 1}`, score: 10000 - index }));
   await desktop.route('**/api/bilibili/live-rankings*', route => route.fulfill({ json: {
     ok: true, data: { status: 'ready', room: { roomId: '15' }, boards: [{ id: 'hot', title: '热门全站', unit: '热度值', limit: 100,
@@ -347,15 +322,7 @@ test('motion, advanced lyrics and shared viewing controls save through desktop a
     const { stateService } = await import('/js/admin/state.js'); stateService.connectSocket();
     const { openComponentPreview } = await import('/js/admin/component-preview-dialog.js'); openComponentPreview();
   }, markup);
-  let url;
-  for (let i = 0; i < 100 && !url; i++) {
-    url = await app.evaluate(() => global.canvasTest.externalUrls.at(-1));
-    if (!url) await new Promise(resolve => setTimeout(resolve, 25));
-  }
-  assert.equal((await fetch(url)).status, 200);
-  const canvas = await browser.newPage({ viewport: { width: 1600, height: 1000 } }); canvas.setDefaultTimeout(8000);
-  canvas.on('pageerror', error => errors.push(error.message));
-  await canvas.goto(url);
+  const canvas = await openCanvas();
   async function add(type, name) {
     await canvas.getByRole('button', { name: '添加组件', exact: true }).click();
     await canvas.locator(`[data-category="${type}"]`).click();
@@ -444,9 +411,7 @@ test('motion, advanced lyrics and shared viewing controls save through desktop a
   assert.equal(await rankingList.locator('.ranking-place').first().textContent(), '1', 'desktop keeps the complete list when canvas follows the current room');
   assert.equal(await rankingList.locator('.ranking-place').last().textContent(), String(rows.length));
   assert.equal(await rankingList.locator('.is-current').count(), 1);
-  const save = canvas.getByRole('button', { name: '保存并应用', exact: true });
-  await save.click();
-  await save.click({ trial: true });
+  await saveCanvas(canvas);
   assert.equal(await app.evaluate(() => global.canvasTest.scene().publishedVersion), 1);
   const output = await app.evaluate(() => global.canvasTest.output());
   const appearance = type => output.appearances[output.document.items.find(item => item.type === type).id];
@@ -582,9 +547,7 @@ test('gift wish ribbon survives concurrent desktop and canvas edits, publishing 
   await expectRibbon(preview, 'star', true);
   await expectRibbon(standalone, 'star', true);
 
-  const save = canvas.getByRole('button', { name: '保存并应用', exact: true });
-  await save.click();
-  await save.click({ trial: true });
+  await saveCanvas(canvas);
   assert.equal(await app.evaluate(() => global.canvasTest.scene().publishedVersion), 1);
   await canvas.getByRole('button', { name: '复制场景地址', exact: true }).click();
   const sceneAddress = canvas.locator('#previewCanvasSource');

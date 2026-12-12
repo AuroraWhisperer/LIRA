@@ -15,10 +15,6 @@ function createProvider() {
   });
 }
 
-function encryptedQrc(text) {
-  return encryptQrc(text);
-}
-
 function qrcXml(content) {
   return `<?xml version="1.0" encoding="utf-8"?>\n<QrcInfos><LyricInfo><Lyric_1 LyricType="1" LyricContent="${content}"/></LyricInfo></QrcInfos>`;
 }
@@ -32,31 +28,20 @@ test('QQ online search distinguishes an HTTP 200 business failure from an empty 
   assert.deepEqual(await provider.searchTracks('synthetic'), []);
 });
 
-test('QQ provider tells logged-out users to sign in when no stream is available', async () => {
-  const provider = new QQMusicProvider({
+test('QQ distinguishes missing login from denied playback rights when no stream is available', async () => {
+  const guest = new QQMusicProvider({
     getAuthState: () => ({ loggedIn: false }),
     getCookieHeader: () => '',
   });
-  let requestBody;
-  provider.requestMusicu = async (body) => {
-    requestBody = body;
-    return { req_0: { data: { midurlinfo: [{ purl: '' }], sip: [] } } };
-  };
-
-  await assert.rejects(provider.resolvePlayableUrl({ sourceTrackId: 'paid-song-mid' }), /请先登录 QQ 音乐/);
-  assert.deepEqual(requestBody.req_0.param.songtype, [0]);
-});
-
-test('QQ provider distinguishes logged-in playback rights from login failure', async () => {
-  const provider = createProvider();
-  provider.requestMusicu = async () => ({
-    req_0: { data: { midurlinfo: [{ purl: '' }], sip: [] } },
-  });
-
-  await assert.rejects(
-    provider.resolvePlayableUrl({ sourceTrackId: 'paid-song-mid' }),
-    /没有该歌曲的完整播放或试听权益/,
-  );
+  for (const [provider, reason] of [[guest, /登录/], [createProvider(), /权益|版权|VIP/]]) {
+    provider.requestMusicu = async (body) => {
+      assert.deepEqual(body.req_0.param.songtype, [0]);
+      return { req_0: { data: { midurlinfo: [{ purl: '' }], sip: [] } } };
+    };
+    await assert.rejects(provider.resolvePlayableUrl({ sourceTrackId: 'paid-song-mid' }), {
+      statusCode: 501, publicMessage: reason,
+    });
+  }
 });
 
 test('QQ provider requests the selected quality and falls back to the best playable stream', async () => {
@@ -114,10 +99,10 @@ test('QQ provider requests, decrypts, and aligns translated and romanized lyrics
           code: 0,
           data: {
             crypt: 1,
-            lyric: encryptedQrc(qrcXml('[00:01.00]甲乙\n[00:04.00]丙')),
-            qrc: encryptedQrc(qrcXml('[1004,1900]甲(1004,900)乙(1904,1000)\n[4004,1000]丙(4004,1000)')),
-            trans: encryptedQrc('[00:01.05]翻译一\n[00:04.04]翻译二'),
-            roma: encryptedQrc(qrcXml('[1001,1900]jia (1001,900)yi(1901,1000)\n[4001,1000]bing(4001,1000)')),
+            lyric: encryptQrc(qrcXml('[00:01.00]甲乙\n[00:04.00]丙')),
+            qrc: encryptQrc(qrcXml('[1004,1900]甲(1004,900)乙(1904,1000)\n[4004,1000]丙(4004,1000)')),
+            trans: encryptQrc('[00:01.05]翻译一\n[00:04.04]翻译二'),
+            roma: encryptQrc(qrcXml('[1001,1900]jia (1001,900)yi(1901,1000)\n[4001,1000]bing(4001,1000)')),
           },
         },
       }),
@@ -212,10 +197,10 @@ test('QQ provider treats numeric qrc as a flag and keeps rich lyric translations
       code: 0,
       data: {
         crypt: 1,
-        lyric: encryptedQrc(qrcXml('[1000,1900]甲(1000,900)乙(1900,1000)')),
+        lyric: encryptQrc(qrcXml('[1000,1900]甲(1000,900)乙(1900,1000)')),
         qrc: 1,
-        trans: encryptedQrc('[00:01.05]翻译一'),
-        roma: encryptedQrc(qrcXml('[1001,1900]jia (1001,900)yi(1901,1000)')),
+        trans: encryptQrc('[00:01.05]翻译一'),
+        roma: encryptQrc(qrcXml('[1001,1900]jia (1001,900)yi(1901,1000)')),
       },
     },
   });

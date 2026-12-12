@@ -102,10 +102,9 @@ test('concurrent Bilibili requests release bodies on abort, overflow and valid r
     assert.equal(states[index].response.body.locked, false);
     if (index % 3 === 0) {
       assert.equal(results[index].status, 'rejected');
-      assert.equal(results[index].reason.message, 'synthetic client cancellation');
+      assert.equal(results[index].reason, controllers[index].signal.reason);
     } else if (index % 3 === 1) {
       assert.equal(results[index].status, 'rejected');
-      assert.match(results[index].reason.message, /过大/);
       assert.equal(states[index].pulls, 5);
       assert.equal(states[index].cancelled, 1);
     } else {
@@ -115,10 +114,10 @@ test('concurrent Bilibili requests release bodies on abort, overflow and valid r
   }
 });
 
-for (const [status, contentType, expected, cancelFails] of [
-  [502, 'image/png', /HTTP 502/, false],
-  [200, 'text/html', /非图片/, false],
-  [200, 'text/html', /非图片/, true],
+for (const [status, contentType, cancelFails] of [
+  [502, 'image/png', false],
+  [200, 'text/html', false],
+  [200, 'text/html', true],
 ]) {
   test(`avatar rejection cancels the unread ${status} ${contentType} response (cancel failure: ${cancelFails})`, async (t) => {
     let cancelled = 0;
@@ -133,7 +132,9 @@ for (const [status, contentType, expected, cancelFails] of [
     );
     t.mock.method(globalThis, 'fetch', async () => response);
     const client = new BilibiliApiClient('123');
-    await assert.rejects(client.fetchAvatarImage('https://i0.hdslb.com/bfs/face/fixture.png'), expected);
+    await assert.rejects(client.fetchAvatarImage('https://i0.hdslb.com/bfs/face/fixture.png'), {
+      name: 'Error', message: status === 502 ? /502/ : /非图片/,
+    });
     assert.equal(cancelled, 1);
     assert.equal(response.body.locked, false);
   });

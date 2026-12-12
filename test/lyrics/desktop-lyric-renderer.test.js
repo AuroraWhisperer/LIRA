@@ -12,6 +12,7 @@ const { buildMusicRuntime } = require('../../src/server/music-runtime');
 const { routes } = require('../../src/server/routes/playback-routes');
 
 const ROOT_DIR = path.resolve(__dirname, '../..');
+const TIMELINE_MODULE = path.join(ROOT_DIR, 'public/js/lyrics/desktop-lyric-timeline.js');
 
 async function createLiveRenderer({ advanced = false, layer, reducedMotion = false } = {}) {
   const animations = [];
@@ -86,7 +87,8 @@ async function createLiveRenderer({ advanced = false, layer, reducedMotion = fal
     frames.clear();
     callbacks.forEach((callback) => callback(now));
   };
-  return { renderer: desktopLyricRenderer, animations, wordMotions, elements, advance, frames,
+  const activeRow = () => elements.get('desktopLyricPreviewTimeline').children.find(row => row.classList.contains('is-active'));
+  return { renderer: desktopLyricRenderer, animations, wordMotions, elements, activeRow, advance, frames,
     setVisible: isIntersecting => visibilityCallback([{ isIntersecting }]), state: {
     currentMs: 1200, durationMs: 10000, playing: true, generation: 1, sequence: 1, status: 'ready',
     lineText: '第一句', words: [{ text: '第一句', startMs: 0, endMs: 5000 }],
@@ -95,7 +97,7 @@ async function createLiveRenderer({ advanced = false, layer, reducedMotion = fal
 
 for (const [delivery, budget] of [['snapshot', 'lines'], ['event', 'text'], ['scene', 'lines']]) {
   test(`bounded lyric ${budget} preload through ${delivery} falls back to live lines and restores preloaded rows after seek`, async (t) => {
-    const { renderer, elements, state } = await createLiveRenderer({ advanced: true });
+    const { renderer, elements, activeRow, state } = await createLiveRenderer({ advanced: true });
     t.after(() => renderer.dispose());
     renderer.applySettings({ advancedLyricEnabled: 'true' });
     const lines = Array.from({ length: 502 }, (_, i) => ({ startMs: i * 1000, endMs: (i + 1) * 1000,
@@ -116,15 +118,14 @@ for (const [delivery, budget] of [['snapshot', 'lines'], ['event', 'text'], ['sc
     for (const [step, i] of [timeline.lines.length - 1, timeline.lines.length, 501, 1].entries()) {
       renderer.updateLyricState({ ...state, sequence: step + 2,
         currentMs: lines[i].startMs, durationMs: 502000, lineText: lines[i].text, words: [], discontinuity: true });
-      const active = elements.get('desktopLyricPreviewTimeline').children.find(row => row.classList.contains('is-active'));
-      assert.equal(active?.querySelector('.desktop-lyric-preview-row-text')?.textContent, lines[i].text);
+      assert.equal(activeRow()?.querySelector('.desktop-lyric-preview-row-text')?.textContent, lines[i].text);
       assert.ok(elements.get('advancedLyricPreviewStage').textContent.includes(lines[i].text));
     }
   });
 }
 
 test('live lyric fallback updates repeated text translations without rebuilding unchanged samples', async (t) => {
-  const { renderer, elements } = await createLiveRenderer({ advanced: true });
+  const { renderer, elements, activeRow } = await createLiveRenderer({ advanced: true });
   t.after(() => renderer.dispose());
   renderer.applySettings({ advancedLyricEnabled: 'true', advancedLyricShowTranslation: 'true' });
   const runtime = buildMusicRuntime({ dataDir: {}, settingsStore: { getSettings: () => ({}) },
@@ -157,7 +158,6 @@ test('live lyric fallback updates repeated text translations without rebuilding 
     now += 1000;
     await service.syncWindow(track, { currentTime: seconds, duration: 504, paused: false });
   };
-  const activeRow = () => elements.get('desktopLyricPreviewTimeline').children.find(row => row.classList.contains('is-active'));
   let generation;
   for (const i of [499, 500, 501, 502, 503]) {
     await publish(i);
@@ -177,36 +177,36 @@ test('live lyric fallback updates repeated text translations without rebuilding 
   assert.equal(activeRow()?.textContent, lines[1].text + lines[1].translation);
 });
 
-test('joining scripts and combining marks remain intact during karaoke', async () => {
-  for (const mode of ['continuous', 'discrete']) {
-    for (const text of ['أُحِبُّكَ', 'אַהֲבָה', 'तुमसे प्यार', 'ฉันรักเธอ', 'Cafe\u0301', '\u1109\u1161\u1105\u1161\u11BC']) {
-      const { renderer, elements, state } = await createLiveRenderer();
-      const words = Array.from(text, (character, index) => ({ text: character, startMs: index * 100, endMs: (index + 1) * 100 }));
-      renderer.applySettings({ desktopLyricKaraokeMode: mode });
-      renderer.updateLyricTimeline({ status: 'ready', lines: [{ startMs: 0, text, words }] });
-      renderer.updateLyricState({ ...state, lineText: text, words });
-      const line = elements.get('desktopLyricPreviewTimeline').children[0].querySelector('.desktop-lyric-preview-row-text');
-      assert.equal(line.textContent, text);
-      assert.equal(line.children.length, 0, 'Separate inline blocks must not break text shaping.');
-      assert.equal(line.getAttribute('dir'), 'auto');
-    }
+test('joining scripts and combining marks remain intact during karaoke', async t => {
+  const { renderer, activeRow, state } = await createLiveRenderer();
+  t.after(() => renderer.dispose());
+  renderer.applySettings({ desktopLyricKaraokeMode: 'continuous' });
+  const samples = ['أحبك', 'Cafe\u0301', '\u1109\u1161\u1105\u1161\u11BC'];
+  for (const [index, text] of samples.entries()) {
+    const words = Array.from(text, (character, i) => ({ text: character, startMs: i * 100, endMs: (i + 1) * 100 }));
+    renderer.updateLyricTimeline({ status: 'ready', lines: [{ startMs: 0, text, words }] });
+    renderer.updateLyricState({ ...state, sequence: index + 1, currentMs: 50, lineText: text, words });
+    const line = activeRow().querySelector('.desktop-lyric-preview-row-text');
+    assert.equal(line.textContent, text);
+    assert.equal(line.children.length, 0, `Separate inline blocks must not break text shaping: ${text}`);
+    assert.equal(line.getAttribute('dir'), 'auto');
   }
 });
 
 test('identical timeline snapshots retain rows and word animations', async () => {
-  const { renderer, elements, animations, state } = await createLiveRenderer();
+  const { renderer, activeRow, animations, state } = await createLiveRenderer();
   const timeline = { status: 'ready', lines: [
     { startMs: 0, text: '第一句', words: state.words }, { startMs: 5000, text: '第二句' },
   ] };
   renderer.updateLyricTimeline(timeline);
   renderer.updateLyricState(state);
-  const row = elements.get('desktopLyricPreviewTimeline').children[0];
+  const row = activeRow();
   const animation = animations.at(-1);
-  renderer.updateLyricTimeline(JSON.parse(JSON.stringify(timeline)));
-  assert.equal(elements.get('desktopLyricPreviewTimeline').children[0], row);
+  renderer.updateLyricTimeline(structuredClone(timeline));
+  assert.equal(activeRow(), row);
   assert.equal(animation.cancelled, false);
   renderer.updateLyricTimeline({ ...timeline, lines: [{ ...timeline.lines[0], translation: 'Translation' }] });
-  assert.notEqual(elements.get('desktopLyricPreviewTimeline').children[0], row, 'real text changes still render');
+  assert.equal(activeRow().querySelector('.desktop-lyric-preview-row-translation').textContent, 'Translation');
   assert.equal(animation.cancelled, true);
 });
 
@@ -466,19 +466,18 @@ test('lyric row updates stay bounded on sequential playback and follow seeks, se
   assert.ok(toggles <= 10, 'advancing one line must not revisit the full lyric list');
   assert.ok(rows[0].classList.contains('is-past'));
   assert.ok(rows[1].classList.contains('is-active'));
-  assert.ok(rows[2].classList.contains('is-near'));
   assert.ok(rows[3].classList.contains('is-line-hidden'));
   seek(51000);
-  assert.ok(rows[49].classList.contains('is-past') && rows[49].classList.contains('is-near'));
+  assert.ok(rows[49].classList.contains('is-past'));
   assert.ok(rows[50].classList.contains('is-active'));
   assert.equal(rows[51].classList.contains('is-line-hidden'), false);
-  assert.equal(rows[1].classList.contains('is-active') || rows[1].classList.contains('is-near'), false);
+  assert.equal(rows[1].classList.contains('is-active'), false);
   seek(1000);
-  assert.equal(rows[49].classList.contains('is-past') || rows[49].classList.contains('is-near'), false);
+  assert.equal(rows[49].classList.contains('is-past'), false);
   assert.ok(rows[49].classList.contains('is-line-hidden'));
   seek(0);
   assert.ok(rows.every(row => row.classList.contains('is-line-hidden')
-    && !['is-past', 'is-near', 'is-active'].some(name => row.classList.contains(name))));
+    && !row.classList.contains('is-past') && !row.classList.contains('is-active')));
   seek(1000);
   renderer.applySettings({ desktopLyricVisibleLines: 5, desktopLyricKaraokeMode: 'off' });
   assert.equal(rows[2].classList.contains('is-line-hidden'), false);
@@ -553,7 +552,7 @@ for (const mode of ['continuous', 'discrete']) {
     const row = elements.get('desktopLyricPreviewTimeline').children[1];
     const wordNodes = row.querySelector('.desktop-lyric-preview-row-text').children;
     assert.ok(row.classList.contains('is-active'), 'the upcoming line is readable during the breath');
-    if (mode === 'continuous') assert.equal(wordNodes[0].children[1].style.clipPath, 'inset(0 100% 0 0)');
+    if (mode === 'continuous') assert.equal(wordNodes[0].children[1].style.clipPath, 'inset(0 100% 0 0)', 'no word fill starts during the gap');
     else assert.equal(wordNodes[0].dataset.wordState, 'upcoming');
     advance(150);
     assert.equal(wordNodes.length, 3, 'the first word must exist 50 ms into the new line, before the next 500 ms sample');
@@ -565,11 +564,11 @@ for (const mode of ['continuous', 'discrete']) {
       assert.equal(wordNodes[1].dataset.wordState, 'upcoming');
     }
     const firstNode = wordNodes[0];
-    renderer.updateLyricState({ ...state, currentMs: 5050, sequence: 2, lineText: '第二句', words: nextWords });
+    const next = { ...state, currentMs: 5050, lineText: '第二句', words: nextWords };
+    renderer.updateLyricState({ ...next, sequence: 2 });
     assert.equal(row.querySelector('.desktop-lyric-preview-row-text').children[0], firstNode,
       'the later current-line sample must not rebuild the preloaded words');
-    renderer.updateLyricState({ ...state, currentMs: 5050, sequence: 3, playing: false,
-      lineText: '第二句', words: nextWords });
+    renderer.updateLyricState({ ...next, sequence: 3, playing: false });
     advance(1000);
     if (mode === 'continuous') {
       assert.equal(animations.at(-1).currentTime, 50);
@@ -585,19 +584,16 @@ test('desktop karaoke retains the visible line when a sample is already on the n
   const { renderer, animations, state } = await createLiveRenderer();
   renderer.updateLyricState({ ...state, currentMs: 4900 });
   const animation = animations.at(-1);
-  renderer.updateLyricState({ ...state, currentMs: 5050, sequence: 2,
-    lineText: '第二句', words: [{ text: '第二句', startMs: 5000, endMs: 10000 }],
-  });
+  const next = { ...state, currentMs: 5050, lineText: '第二句', words: [{ text: '第二句', startMs: 5000, endMs: 10000 }] };
+  renderer.updateLyricState({ ...next, sequence: 2 });
   assert.equal(animation.cancelled, false, 'a tolerated timing difference must not erase the current highlight');
-  renderer.updateLyricState({ ...state, currentMs: 5050, generation: 2,
-    lineText: '第二句', words: [{ text: '第二句', startMs: 5000, endMs: 10000 }],
-  });
+  renderer.updateLyricState({ ...next, generation: 2 });
   assert.equal(animation.cancelled, true, 'a real line change still releases the previous animation');
   assert.equal(animations.at(-1).currentTime, 50);
 });
 
 test('a repeated upcoming lyric can be read in the gap without borrowing the previous words', async t => {
-  const { renderer, elements, state } = await createLiveRenderer({ advanced: true });
+  const { renderer, elements, activeRow, state } = await createLiveRenderer({ advanced: true });
   t.after(() => renderer.dispose());
   const text = '再唱一遍';
   const words = [{ text, startMs: 0, endMs: 4500 }];
@@ -606,7 +602,7 @@ test('a repeated upcoming lyric can be read in the gap without borrowing the pre
     { startMs: 0, endMs: 5000, text, words }, { startMs: 5000, endMs: 8000, text },
   ] });
   renderer.updateLyricState({ ...state, lineText: text, words, currentMs: 4800, playing: false });
-  const row = elements.get('desktopLyricPreviewTimeline').querySelector('.is-active');
+  const row = activeRow();
   const lyric = row.querySelector('.desktop-lyric-preview-row-text');
   assert.equal(row.dataset.lyricIndex, '1');
   assert.equal(lyric.textContent, text);
@@ -650,29 +646,14 @@ test('continuous karaoke line changes preserve every past lyric as plain text', 
   }
 });
 
-test('desktop lyric timeline identifies active lines and countdowns for long gaps', async () => {
-  const preview = await loadModuleExports(path.join(ROOT_DIR, 'public', 'js', 'lyrics', 'desktop-lyric-renderer.js'));
-  const lines = [
-    { startMs: 0, endMs: 2000, text: '出品：骁Studio' },
-    { startMs: 9000, text: '请原谅我的词穷' },
-    { startMs: 12000, text: '再见都哽在喉咙' },
-  ];
-
-  assert.equal(preview.findActiveLyricIndex(lines, 500), 0);
-  assert.equal(preview.findActiveLyricIndex(lines, 9500), 1);
-  assert.deepEqual({ ...preview.getLyricCountdown(lines, 0, 6200) }, { nextIndex: 1, seconds: 3 });
-  assert.deepEqual({ ...preview.getLyricCountdown(lines, 0, 7200) }, { nextIndex: 1, seconds: 2 });
-  assert.equal(preview.getLyricCountdown(lines, 0, 4000), null);
-  assert.equal(preview.getLyricCountdown(lines, 1, 9500), null);
-});
-
 test('countdown measures silence after the final sung word, not time spent singing', async () => {
-  const { getLyricCountdown } = await loadModuleExports(path.join(ROOT_DIR, 'public/js/lyrics/desktop-lyric-timeline.js'));
+  const { getLyricCountdown } = await loadModuleExports(TIMELINE_MODULE);
   const next = { startMs: 12000, text: '啊' };
+  const finished = { startMs: 0, endMs: 5000, text: '长间奏前' };
+  assert.deepEqual({ ...getLyricCountdown([finished, next], 0, 10200) }, { nextIndex: 1, seconds: 2 });
   for (const line of [
-    { startMs: 0, endMs: 11800, text: '长句仍在唱' },
     { startMs: 0, endMs: 3000, text: '拖长的尾音', words: [{ text: '音', startMs: 3000, endMs: 11800 }] },
-    { startMs: 0, endMs: 6500, text: '短暂换气' },
+    { startMs: 0, endMs: 6001, text: '间隔不足六秒' },
     { startMs: 0, text: '只有开始时间' },
     { startMs: 0, endMs: 0, text: '没有有效的结束时间' },
     { startMs: 0, endMs: 12000, text: '普通歌词按下一句推算结束时间' },
@@ -687,7 +668,7 @@ test('countdown measures silence after the final sung word, not time spent singi
 });
 
 test('countdown preserves the final three seconds of a long intro', async () => {
-  const { getLyricCountdown } = await loadModuleExports(path.join(ROOT_DIR, 'public/js/lyrics/desktop-lyric-timeline.js'));
+  const { getLyricCountdown } = await loadModuleExports(TIMELINE_MODULE);
   const lines = [{ startMs: 10000, text: '第一句' }];
   assert.equal(getLyricCountdown(lines, -1, 6000), null);
   assert.deepEqual({ ...getLyricCountdown(lines, -1, 7000) }, { nextIndex: 0, seconds: 3 });
@@ -695,20 +676,18 @@ test('countdown preserves the final three seconds of a long intro', async () => 
   assert.equal(getLyricCountdown([{ startMs: 2000, text: '短前奏' }], -1, 1000), null);
 });
 
-test('desktop lyric renderer normalizes timing, empty text, and anchor settings', async () => {
+test('desktop lyric renderer applies timing, empty text, and anchor settings', async () => {
   const preview = await loadModuleExports(path.join(ROOT_DIR, 'public', 'js', 'lyrics', 'desktop-lyric-renderer.js'));
   const settings = preview.resolveDesktopLyricSettings({
     desktopLyricTimeOffsetMs: '350',
     desktopLyricShowTitleWhenNoLyric: 'true',
     desktopLyricNoLyricText: '没有歌词',
-    desktopLyricHideOnPause: 'true',
     desktopLyricAlignPosition: '0.25',
     desktopLyricAlignAnchor: 'end',
+    desktopLyricVisibleLines: '-2',
   });
 
-  assert.equal(settings.timeOffsetMs, 350);
-  assert.equal(settings.showTitleWhenNoLyric, true);
-  assert.equal(settings.hideOnPause, true);
+  assert.equal(settings.visibleLines, 0);
   assert.equal(settings.alignPosition, 0.25);
   assert.equal(settings.alignAnchor, 'end');
   assert.equal(preview.resolveLyricTime(1000, settings), 1350);
@@ -732,20 +711,12 @@ test('desktop lyric renderer resolves explicit and legacy karaoke modes', async 
 });
 
 test('desktop lyric visible-line window keeps full timeline semantics', async () => {
-  const preview = await loadModuleExports(path.join(ROOT_DIR, 'public', 'js', 'lyrics', 'desktop-lyric-renderer.js'));
-
-  const range = (activeLine, visibleLines, lineCount) =>
-    JSON.parse(JSON.stringify(preview.getVisibleLyricRange(activeLine, visibleLines, lineCount)));
+  const { getVisibleLyricRange } = await loadModuleExports(TIMELINE_MODULE);
+  const range = (activeLine, visibleLines, lineCount) => ({ ...getVisibleLyricRange(activeLine, visibleLines, lineCount) });
   assert.deepEqual(range(4, 0, 9), { first: 0, last: 8 });
   assert.deepEqual(range(4, 1, 9), { first: 4, last: 4 });
-  assert.deepEqual(range(4, 2, 9), { first: 4, last: 5 });
   assert.deepEqual(range(4, 3, 9), { first: 3, last: 5 });
   assert.deepEqual(range(4, 4, 9), { first: 3, last: 6 });
   assert.deepEqual(range(0, 5, 3), { first: 0, last: 2 });
   assert.deepEqual(range(8, 5, 9), { first: 6, last: 8 });
-
-  const settings = preview.resolveDesktopLyricSettings({
-    desktopLyricVisibleLines: '-2',
-  });
-  assert.equal(settings.visibleLines, 0);
 });

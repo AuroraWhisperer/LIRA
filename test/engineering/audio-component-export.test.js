@@ -6,10 +6,10 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const { exportAudioComponent } = require('../../scripts/export-audio-component');
 const { verifyAudioDirectory, extractAudioComponent } = require('../../src/electron/audio-component-files');
+const { createScratchDirectory } = require('../helpers/scratch-directory');
 
 test('audio export is reproducible, independently versioned, and installs exactly its declared production files', async t => {
-  const root = await fs.mkdtemp(path.resolve(__dirname, '../../tmp/audio-export-test-'));
-  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const root = createScratchDirectory('audio-export-test-', t);
   const source = path.join(root, 'source');
   const output = path.join(root, 'output');
   const descriptor = path.join(root, 'manifest.json');

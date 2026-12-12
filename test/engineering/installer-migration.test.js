@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 
-const { resolveInstallerTools } = require('../helpers/installer-tools');
+const { resolveInstallerTools, createInstallerEnv } = require('../helpers/installer-tools');
 const { compiler, plugins } = resolveInstallerTools();
 const definePath = (value) => value.replaceAll('$', () => '$$');
 
@@ -219,6 +219,7 @@ test(
           assert.equal(build.error, undefined);
           assert.equal(build.status, 0, build.stdout + build.stderr);
           const run = spawnSync(path.join(root, 'fixture.exe'), ['/S'], {
+            env: createInstallerEnv(root),
             windowsHide: true,
             timeout: 30000,
           });

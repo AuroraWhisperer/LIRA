@@ -5,16 +5,7 @@ const test = require('node:test');
 const { LicenseState } = require('../../src/electron/license/license-manager');
 const { RemoteLicenseError } = require('../../src/electron/license/remote-license-client');
 const { createHarness } = require('../helpers/license-manager-harness');
-
-function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((yes, no) => {
-    resolve = yes;
-    reject = no;
-  });
-  return { promise, resolve, reject };
-}
+const { pendingRequest } = require('../helpers/pending-request');
 
 function createAccountHarness(t) {
   const accounts = {
@@ -60,18 +51,14 @@ function assertCurrentAccount(manager, accountName = 'beta') {
 }
 
 test('authentication waits for build info and stops if disposed while hashing', async (t) => {
-  const entered = deferred();
-  const build = deferred();
+  const build = pendingRequest();
   const { manager, calls } = createHarness({
     identity: { deviceId: 'device-a' },
-    buildInfoProvider: () => {
-      entered.resolve();
-      return build.promise;
-    },
+    buildInfoProvider: build.start,
   });
   t.after(() => manager.dispose());
   const pending = manager.bootstrap();
-  await entered.promise;
+  await build.started;
   assert.equal(calls.challenges, 0);
   manager.dispose();
   build.resolve({ appVersion: '3.7.11', buildId: 'fixture', integrityStatus: 'verified' });
@@ -94,24 +81,19 @@ test('authentication signs the resolved asynchronous build info', async (t) => {
 });
 
 test('renewal cannot send a challenge after disposal during build hashing', async (t) => {
-  const entered = deferred();
-  const delayed = deferred();
+  const delayed = pendingRequest();
   const build = { appVersion: '3.7.11', buildId: 'fixture', integrityStatus: 'verified' };
   let readingRenewal = false;
   const { manager, calls } = createHarness({
     identity: { deviceId: 'device-a' },
     verifyExpiresIn: () => '0s',
-    buildInfoProvider: () => {
-      if (!readingRenewal) return build;
-      entered.resolve();
-      return delayed.promise;
-    },
+    buildInfoProvider: () => readingRenewal ? delayed.start() : build,
   });
   t.after(() => manager.dispose());
   await manager.bootstrap();
   readingRenewal = true;
   const pending = assert.rejects(manager.ensureAuthorized(), /LICENSE_NOT_AUTHORIZED/);
-  await entered.promise;
+  await delayed.started;
   manager.dispose();
   delayed.resolve(build);
   await pending;
@@ -123,14 +105,14 @@ test('renewal cannot send a challenge after disposal during build hashing', asyn
 test('new-account profile reads never join an old in-flight profile', async (t) => {
   const harness = createAccountHarness(t);
   await harness.manager.bootstrap();
-  const delayed = deferred();
+  const delayed = pendingRequest();
   const calls = [];
   harness.remote.profile = async (token) => {
     calls.push(token);
-    return token === 'token-alpha' ? delayed.promise : { streamer: { accountName: 'beta' } };
+    return token === 'token-alpha' ? delayed.start() : { streamer: { accountName: 'beta' } };
   };
   const rejected = assert.rejects(harness.manager.getProfile(), { code: 'LICENSE_NOT_AUTHORIZED' });
-  await new Promise(setImmediate);
+  await delayed.started;
   await activateAccount(harness);
   assert.equal((await harness.manager.getProfile()).streamer.accountName, 'beta');
   delayed.resolve({ streamer: { accountName: 'alpha' } });
@@ -143,17 +125,15 @@ test('late invalid-token writes never retry under the next account', async (t) =
   const harness = createAccountHarness(t);
   const { manager, remote } = harness;
   await manager.bootstrap();
-  const entered = deferred();
-  const delayed = deferred();
+  const delayed = pendingRequest();
   const calls = [];
   remote.syncSongs = (songs, token) => {
     calls.push({ songs, token });
-    entered.resolve();
-    return delayed.promise;
+    return delayed.start();
   };
   const pending = manager.syncSongs([{ name: 'Alpha song', artist: 'Synthetic' }]);
   const rejected = assert.rejects(pending, { code: 'DEVICE_TOKEN_INVALID' });
-  await entered.promise;
+  await delayed.started;
   await activateAccount(harness);
   delayed.reject(
     new RemoteLicenseError('DEVICE_TOKEN_INVALID', 'invalid', {
@@ -175,20 +155,16 @@ for (const method of ['getProfile', 'getCloudSongs', 'getBilibiliCredentialsInte
     const harness = createAccountHarness(t);
     const { manager, remote } = harness;
     await manager.bootstrap();
-    const entered = deferred();
-    const delayed = deferred();
+    const delayed = pendingRequest();
     const remoteMethod = {
       getProfile: 'profile',
       getCloudSongs: 'getCloudSongs',
       getBilibiliCredentialsInternal: 'getBilibiliCredentials',
     }[method];
-    remote[remoteMethod] = () => {
-      entered.resolve();
-      return delayed.promise;
-    };
+    remote[remoteMethod] = delayed.start;
     const pending = manager[method]();
     const rejected = assert.rejects(pending, { code: 'LICENSE_NOT_AUTHORIZED' });
-    await entered.promise;
+    await delayed.started;
     await activateAccount(harness);
     delayed.resolve({ streamer: { accountName: 'alpha' }, cookie: 'synthetic' });
     await rejected;
@@ -206,15 +182,11 @@ for (const failure of [
     const harness = createAccountHarness(t);
     const { manager, remote } = harness;
     await manager.bootstrap();
-    const entered = deferred();
-    const delayed = deferred();
-    remote.getCloudSongs = () => {
-      entered.resolve();
-      return delayed.promise;
-    };
+    const delayed = pendingRequest();
+    remote.getCloudSongs = delayed.start;
     const pending = manager.getCloudSongs();
     const rejected = assert.rejects(pending, (error) => error === failure);
-    await entered.promise;
+    await delayed.started;
     await activateAccount(harness);
     const snapshots = [];
     manager.onStateChanged((snapshot) => snapshots.push(snapshot));
@@ -243,19 +215,13 @@ test('returning to the same account and token does not revive old requests', asy
   const harness = createAccountHarness(t);
   const { manager, remote } = harness;
   await manager.bootstrap();
-  const profileEntered = deferred();
-  const writeEntered = deferred();
-  const profileReply = deferred();
-  const writeReply = deferred();
+  const profileReply = pendingRequest();
+  const writeReply = pendingRequest();
   const tokens = [];
-  remote.profile = () => {
-    profileEntered.resolve();
-    return profileReply.promise;
-  };
+  remote.profile = profileReply.start;
   remote.syncSongs = (_songs, token) => {
     tokens.push(token);
-    writeEntered.resolve();
-    return writeReply.promise;
+    return writeReply.start();
   };
   const profileRejected = assert.rejects(manager.getProfile(), {
     code: 'LICENSE_NOT_AUTHORIZED',
@@ -263,7 +229,7 @@ test('returning to the same account and token does not revive old requests', asy
   const writeRejected = assert.rejects(manager.syncSongs([]), {
     code: 'DEVICE_TOKEN_INVALID',
   });
-  await Promise.all([profileEntered.promise, writeEntered.promise]);
+  await Promise.all([profileReply.started, writeReply.started]);
   await activateAccount(harness);
   await activateAccount(harness, 'alpha');
   profileReply.resolve({ streamer: { accountName: 'stale-alpha' } });
@@ -278,8 +244,7 @@ test('a delayed invalid-token write can retry after renewal of the same owner', 
   const harness = createAccountHarness(t);
   const { manager, remote, calls } = harness;
   await manager.bootstrap();
-  const entered = deferred();
-  const delayed = deferred();
+  const delayed = pendingRequest();
   const tokens = [];
   const verify = remote.verify;
   remote.verify = async (input) => ({
@@ -289,15 +254,14 @@ test('a delayed invalid-token write can retry after renewal of the same owner', 
   remote.syncSongs = (_songs, token) => {
     tokens.push(token);
     if (token !== 'token-alpha') return { ok: true, count: _songs.length };
-    entered.resolve();
-    return delayed.promise;
+    return delayed.start();
   };
   remote.getCloudSongs = async (token) => {
     if (token === 'token-alpha') throw new RemoteLicenseError('DEVICE_TOKEN_INVALID');
     return { songs: [] };
   };
   const pending = manager.syncSongs([]);
-  await entered.promise;
+  await delayed.started;
   await manager.getCloudSongs();
   delayed.reject(new RemoteLicenseError('DEVICE_TOKEN_INVALID'));
   assert.deepEqual(await pending, { ok: true, count: 0 });
@@ -312,14 +276,9 @@ for (const outcome of ['success', 'revoked', 'unavailable']) {
     const harness = createAccountHarness(t);
     const { manager, remote } = harness;
     await manager.bootstrap();
-    const entered = deferred();
-    const delayed = deferred();
+    const delayed = pendingRequest();
     const verify = remote.verify;
-    remote.verify = (input) => {
-      if (input.deviceId !== 'device-a') return verify(input);
-      entered.resolve();
-      return delayed.promise;
-    };
+    remote.verify = input => input.deviceId === 'device-a' ? delayed.start() : verify(input);
     const tokens = [];
     remote.syncSongs = async (_songs, token) => {
       tokens.push(token);
@@ -328,7 +287,7 @@ for (const outcome of ['success', 'revoked', 'unavailable']) {
     };
     const pendingWrite = manager.syncSongs([]);
     const writeRejected = assert.rejects(pendingWrite);
-    await entered.promise;
+    await delayed.started;
     const pendingRead = manager.getCloudSongs();
     const readRejected = assert.rejects(pendingRead);
     await activateAccount(harness);
@@ -355,14 +314,10 @@ for (const endSession of ['dispose', 'block']) {
     const harness = createAccountHarness(t);
     const { manager, remote } = harness;
     await manager.bootstrap();
-    const entered = deferred();
-    const delayed = deferred();
-    remote.profile = () => {
-      entered.resolve();
-      return delayed.promise;
-    };
+    const delayed = pendingRequest();
+    remote.profile = delayed.start;
     const rejected = assert.rejects(manager.getProfile(), { code: 'LICENSE_NOT_AUTHORIZED' });
-    await entered.promise;
+    await delayed.started;
     if (endSession === 'dispose') manager.dispose();
     else {
       remote.getCloudSongs = async () => {
@@ -384,21 +339,15 @@ test('old renewal cleanup cannot detach the next account shared renewal', async 
   const harness = createAccountHarness(t);
   const { manager, remote, calls } = harness;
   await manager.bootstrap();
-  const alphaEntered = deferred();
-  const betaEntered = deferred();
-  const alphaReply = deferred();
-  const betaReply = deferred();
+  const alphaReply = pendingRequest();
+  const betaReply = pendingRequest();
   const verify = remote.verify;
   let betaVerifies = 0;
   remote.verify = (input) => {
-    if (input.deviceId === 'device-a') {
-      alphaEntered.resolve();
-      return alphaReply.promise;
-    }
+    if (input.deviceId === 'device-a') return alphaReply.start();
     betaVerifies += 1;
     if (betaVerifies === 1) return verify(input);
-    betaEntered.resolve();
-    return betaReply.promise;
+    return betaReply.start();
   };
   remote.syncSongs = async (_songs, token) => {
     calls.syncTokens.push(token);
@@ -408,10 +357,10 @@ test('old renewal cleanup cannot detach the next account shared renewal', async 
   const oldWriteRejected = assert.rejects(manager.syncSongs([]), {
     code: 'DEVICE_TOKEN_INVALID',
   });
-  await alphaEntered.promise;
+  await alphaReply.started;
   await activateAccount(harness);
   const newWrite = manager.syncSongs([]);
-  await betaEntered.promise;
+  await betaReply.started;
   alphaReply.resolve(await verify({ deviceId: 'device-a' }));
   await oldWriteRejected;
   const pendingRead = manager.getCloudSongs();
@@ -432,21 +381,18 @@ test('new account heartbeat is independent of the old heartbeat completion', asy
   const harness = createAccountHarness(t);
   const { manager, remote } = harness;
   await manager.bootstrap();
-  const alphaEntered = deferred();
-  const betaEntered = deferred();
-  const alphaReply = deferred();
-  const betaReply = deferred();
+  const alphaReply = pendingRequest();
+  const betaReply = pendingRequest();
   const tokens = [];
   remote.heartbeat = (token) => {
     tokens.push(token);
-    (token === 'token-alpha' ? alphaEntered : betaEntered).resolve();
-    return (token === 'token-alpha' ? alphaReply : betaReply).promise;
+    return (token === 'token-alpha' ? alphaReply : betaReply).start();
   };
   const oldResume = manager.resume();
-  await alphaEntered.promise;
+  await alphaReply.started;
   await activateAccount(harness);
   const newResume = manager.resume();
-  await betaEntered.promise;
+  await betaReply.started;
   alphaReply.reject(new RemoteLicenseError('DEVICE_REVOKED'));
   assert.equal(await oldResume, false);
   const sharedResume = manager.resume();

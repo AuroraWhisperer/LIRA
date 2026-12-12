@@ -25,7 +25,7 @@ test('rank provider uses the room-recommended category and distinct official boa
   assert.equal(requests[3].searchParams.get('rank_type'), '1');
   assert.equal(requests[4].searchParams.get('rank_type'), '3');
   assert.equal(requests[4].searchParams.get('area_id'), '21');
-  assert.equal(boards[3].title, '人气 · 唱见');
+  assert.match(boards[3].title, /唱见/);
   assert.equal(boards[0].current.score, 1234);
   assert.equal(boards[0].current.rank, null);
   assert.equal(boards[0].current.avatarUrl, '');

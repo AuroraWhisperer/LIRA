@@ -5,30 +5,18 @@ const assert = require('node:assert/strict');
 const { routes } = require('../../src/server/routes/gift-wish-routes');
 const { isOverlayRequestAllowed } = require('../../src/server/access-policy');
 const { projectOverlayResponse } = require('../../src/server/overlay-projection');
-
-function response() {
-  return {
-    setHeader() {},
-    writeHead(status) {
-      this.status = status;
-    },
-    end(body) {
-      this.payload = JSON.parse(body);
-    },
-  };
-}
+const { invokeBodyRoute, invokeQueryRoute } = require('../helpers/route-invoke');
 
 test('wishes API rejects client source selection and maps stale and invalid writes', async () => {
   const read = routes['GET /api/gifts/wishes'];
+  const save = routes['POST /api/gifts/wishes/save'];
   const context = { giftWishes: { getSnapshot: ({ includeSession = true } = {}) => ({ session: includeSession ? { state: 'live' } : null }) } };
   for (const [query, state] of [['', 'live'], ['includeSession=0', null]]) {
-    const res = response();
-    await read(context, { query: new URLSearchParams(query) }, res);
-    assert.equal(res.payload.data.session?.state ?? null, state);
+    const res = await invokeQueryRoute(read, context, query);
+    assert.equal(res.body.data.session?.state ?? null, state);
   }
   for (const key of ['sourceId', 'source_id']) {
-    const res = response();
-    await read({}, { query: new URLSearchParams(`includeSession=0&${key}=1`) }, res);
+    const res = await invokeQueryRoute(read, {}, `includeSession=0&${key}=1`);
     assert.equal(res.status, 400);
   }
   for (const [code, status] of [
@@ -36,35 +24,17 @@ test('wishes API rejects client source selection and maps stale and invalid writ
     ['GIFT_VIEW_STALE', 409],
     ['GIFT_SOURCE_UNAVAILABLE', 409],
   ]) {
-    const res = response();
-    await routes['POST /api/gifts/wishes/save'](
-      {
-        giftWishes: {
-          save() {
-            throw Object.assign(new Error('bad'), { code });
-          },
-        },
-      },
-      { body: async () => ({ target: 1 }) },
-      res,
-    );
+    const res = await invokeBodyRoute(save, {
+      giftWishes: { save() { throw Object.assign(new Error('bad'), { code }); } },
+    }, { target: 1 });
     assert.equal(res.status, status);
+    assert.equal(res.body.code, code);
   }
-  const res = response();
   const calls = [];
-  await routes['POST /api/gifts/wishes/save'](
-    {
-      giftWishes: {
-        save: (value) => {
-          calls.push(value);
-          return { id: 'one' };
-        },
-      },
-      broadcastSnapshot: (reason) => calls.push(reason),
-    },
-    { body: async () => ({ target: 3 }) },
-    res,
-  );
+  const res = await invokeBodyRoute(save, {
+    giftWishes: { save(value) { calls.push(value); return { id: 'one' }; } },
+    broadcastSnapshot: (reason) => calls.push(reason),
+  }, { target: 3 });
   assert.equal(res.status, 200);
   assert.deepEqual(calls, [{ target: 3 }, 'gift:wishes']);
 });
@@ -116,16 +86,13 @@ test('wish overlay can read only its progress and never mutate or expose source 
 test('heart-box overlay reads only public progress and cannot adjust it', async () => {
   const path = '/api/gifts/heart-box-collection';
   const handler = routes[`GET ${path}`];
-  const rejected = response();
-  await handler({}, { query: new URLSearchParams('sourceId=9') }, rejected);
+  const rejected = await invokeQueryRoute(handler, {}, 'sourceId=9');
   assert.equal(rejected.status, 400);
-  const res = response();
-  await handler({ heartBoxCollection: { getSnapshot: () => ({ count: 37 }) } }, { query: new URLSearchParams() }, res);
-  assert.equal(res.payload.data.count, 37);
-  const unavailable = response();
-  await handler({ heartBoxCollection: { getSnapshot() {
+  const res = await invokeQueryRoute(handler, { heartBoxCollection: { getSnapshot: () => ({ count: 37 }) } });
+  assert.equal(res.body.data.count, 37);
+  const unavailable = await invokeQueryRoute(handler, { heartBoxCollection: { getSnapshot() {
     throw Object.assign(new Error('unavailable'), { code: 'GIFT_SOURCE_UNAVAILABLE' });
-  } } }, { query: new URLSearchParams() }, unavailable);
+  } } });
   assert.equal(unavailable.status, 409);
   assert.equal(isOverlayRequestAllowed('heart-box-collection', 'GET', path), true);
   assert.equal(isOverlayRequestAllowed('heart-box-collection', 'POST', path), false);
@@ -149,19 +116,16 @@ test('heart-box adjustment rejects source selection and reports write conflicts 
     heartBoxCollection: { adjust: () => { writes++; return { count: 12 }; } },
     broadcastSnapshot: (reason) => reasons.push(reason),
   };
-  const rejected = response();
-  await handler(context, { body: async () => ({ sourceId: 9, count: 12 }) }, rejected);
+  const rejected = await invokeBodyRoute(handler, context, { sourceId: 9, count: 12 });
   assert.equal(rejected.status, 400);
   assert.equal(writes, 0);
-  const saved = response();
-  await handler(context, { body: async () => ({ count: 12 }) }, saved);
+  const saved = await invokeBodyRoute(handler, context, { count: 12 });
   assert.equal(saved.status, 200);
   assert.equal(writes, 1);
   assert.deepEqual(reasons, ['gift:heart-box-collection']);
   for (const [code, status] of [['INVALID_HEART_BOX_PROGRESS', 400], ['GIFT_VIEW_STALE', 409]]) {
     context.heartBoxCollection.adjust = () => { throw Object.assign(new Error('rejected'), { code }); };
-    const result = response();
-    await handler(context, { body: async () => ({ count: 12 }) }, result);
+    const result = await invokeBodyRoute(handler, context, { count: 12 });
     assert.equal(result.status, status);
   }
   assert.equal(reasons.length, 1);

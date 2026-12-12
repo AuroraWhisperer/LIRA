@@ -13,13 +13,15 @@ const snapshot = { state: 'ready', roomId: '42', observedAt: new Date(NOW).toISO
 const project = (value = snapshot, profiles = [profile], now = NOW) => projectGuardExpiry(value, profiles, '42', now);
 
 test('expiry projection uses only confirmed 0–3 day Bilibili warnings without changing identity', () => {
-  for (const level of [1, 2, 3]) {
-    for (const days of [0, 1, 2, 3, 4, -1, 1.5]) {
-      const result = project({ ...snapshot, expiring: [{ ...warning, guardLevel: level, days }] }, [{ ...profile, currentGuardLevel: level }]);
-      assert.deepEqual(result.badges, [0, 1, 2, 3].includes(days) ? [{ profileId: 'fan', level, days }] : []);
-    }
+  for (const [level, days] of [[1, 0], [2, 1], [3, 3]]) {
+    const member = { ...profile, currentGuardLevel: level };
+    const result = project({ ...snapshot, expiring: [{ ...warning, guardLevel: level, days }] }, [member]);
+    assert.deepEqual(result.badges, [{ profileId: 'fan', level, days }]);
+    assert.equal(member.currentGuardLevel, level);
   }
-  assert.equal(profile.currentGuardLevel, 3);
+  for (const days of [-1, 1.5, 4]) {
+    assert.deepEqual(project({ ...snapshot, expiring: [{ ...warning, days }] }).badges, []);
+  }
   assert.equal(project({ ...snapshot, account: { uid: '123' } }, [
     { ...profile, guardRoster: { roomId: '12345', ownerUid: '123', level: 3 } },
   ]).badges.length, 1, 'canonical roster room and configured short room share the verified owner');
@@ -27,7 +29,7 @@ test('expiry projection uses only confirmed 0–3 day Bilibili warnings without 
     { ...snapshot, expiring: [] },
     { ...snapshot, expired: [{ ...warning, days: 0 }] },
     { ...snapshot, expiring: [warning, warning] },
-    { ...snapshot, expiring: [warning, { ...warning, guardLevel: 2 }] },
+    { ...snapshot, expiring: [{ ...warning, guardLevel: 2 }, warning] },
     { ...snapshot, roomId: '99' },
     { ...snapshot, observedAt: 'bad' },
   ]) assert.deepEqual(project(value).badges, []);

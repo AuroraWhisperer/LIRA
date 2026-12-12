@@ -136,13 +136,12 @@ test('QQ liked bypasses the uncertified v2 drawer cache even while a failing ref
   const state = { selectedSource: 'qq' };
   const cacheManager = new CacheManager();
   const home = new HomeService({ state, contentLoader: new ContentLoader({ state, cacheManager }) });
-  const opening = home.loadContent('liked').catch(error => error);
+  const opening = home.loadContent('liked');
   await new Promise(resolve => setImmediate(resolve));
   const whileLoading = Array.from(home.getHomeState().items, item => item.id);
   reply.resolve(Response.json({ ok: false, error: '缺少系统收藏' }, { status: 501 }));
-  const failed = await opening;
+  await assert.rejects(opening, { status: 501 });
   assert.deepEqual(whileLoading, []);
-  assert.match(failed.message, /缺少系统收藏/);
   assert.equal(home.getHomeState().items.length, 0);
 
   reply = Promise.withResolvers();

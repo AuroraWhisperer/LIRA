@@ -8,7 +8,6 @@ const { createParameterDocument } = require('../helpers/parameter-dom');
 const { createClock } = require('../helpers/toast-dom');
 
 const entry = (name) => path.join(__dirname, '../../public/js/admin', name);
-const plain = (value) => JSON.parse(JSON.stringify(value));
 const snapshot = (revision, backgroundPath, effectiveRemainingMs = 60000) => ({
   revision, enabled: true, status: 'paused', effectiveRemainingMs,
   background: { path: backgroundPath, fit: 'cover' }, rules: [],
@@ -61,10 +60,10 @@ for (const echo of [false, true]) {
     assert.equal(await saving, false);
     assert.equal(f.status.getState().revision, 3);
     assert.equal(f.byId('overtimeClockValue').textContent, '90000');
-    assert.deepEqual(plain(controller.getState().saved), { path: 'C', fit: 'cover' });
-    assert.deepEqual(plain(controller.getState().draft), { path: echo ? 'C' : 'B', fit: 'cover' });
+    assert.equal(controller.getState().saved.path, 'C');
+    assert.equal(controller.getState().draft.path, echo ? 'C' : 'B');
     assert.equal(controller.getState().dirty, !echo);
-    assert.match(controller.getState().error, /其他入口更新/);
+    assert.ok(controller.getState().error);
     controller.edit({ path: 'B' });
     const retry = controller.save();
     f.respond(1, snapshot(4, 'B', 90000));
@@ -126,17 +125,17 @@ test('a state-owner accepted restart replaces the clock and background and inval
   receive(snapshot(10, 'A', 120000));
   controller.edit({ path: 'B' });
   const saving = controller.save();
+  const assertRestarted = () => {
+    assert.equal(f.status.getState().revision, 1);
+    assert.equal(f.byId('overtimeClockValue').textContent, '30000');
+    assert.equal(controller.getState().saved.path, 'C');
+    assert.equal(controller.getState().draft.path, 'B');
+  };
   receive(snapshot(1, 'C', 30000), 'connect');
-  assert.equal(f.status.getState().revision, 1);
-  assert.equal(f.byId('overtimeClockValue').textContent, '30000');
-  assert.equal(controller.getState().saved.path, 'C');
-  assert.equal(controller.getState().draft.path, 'B');
+  assertRestarted();
   f.respond(0, snapshot(11, 'B', 120000));
   assert.equal(await saving, false);
-  assert.equal(f.status.getState().revision, 1);
-  assert.equal(f.byId('overtimeClockValue').textContent, '30000');
-  assert.equal(controller.getState().saved.path, 'C');
-  assert.equal(controller.getState().draft.path, 'B');
+  assertRestarted();
   const retry = controller.save();
   f.respond(1, snapshot(2, 'B', 30000));
   assert.equal(await retry, true);

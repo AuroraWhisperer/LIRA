@@ -16,21 +16,23 @@ test.before(async () => {
 });
 
 test('corrupt current records block writes even when older records are valid', () => {
-  const stored = new Map([
-    [STORAGE_KEY, '{broken'],
-    [PREVIOUS_STORAGE_KEY, JSON.stringify({ version: 2, tasks: [{ title: '旧待办' }], notes: [] })],
-    [LEGACY_STORAGE_KEY, JSON.stringify([{ title: '更旧的待办' }])],
-  ]);
-  const original = [...stored];
-  const storage = createStorage(() => ({
-    getItem: (key) => stored.get(key) ?? null,
-    setItem: (key, value) => stored.set(key, value),
-  }));
-  const planner = storage.read();
-  assert.equal(planner.tasks.length, 0);
-  assert.equal(storage.getStatus().readFailed, true);
-  assert.equal(storage.write(planner), false);
-  assert.deepEqual([...stored], original);
+  for (const damaged of ['{broken', '{}', 'null']) {
+    const stored = new Map([
+      [STORAGE_KEY, damaged],
+      [PREVIOUS_STORAGE_KEY, JSON.stringify({ version: 2, tasks: [{ title: '旧待办' }], notes: [] })],
+      [LEGACY_STORAGE_KEY, JSON.stringify([{ title: '更旧的待办' }])],
+    ]);
+    let writes = 0;
+    const storage = createStorage(() => ({
+      getItem: (key) => stored.get(key) ?? null,
+      setItem() { writes++; },
+    }));
+    const planner = storage.read();
+    assert.equal(planner.tasks.length, 0, damaged);
+    assert.equal(storage.getStatus().readFailed, true, damaged);
+    assert.equal(storage.write(planner), false, damaged);
+    assert.equal(writes, 0, damaged);
+  }
 });
 
 test('storage access failure keeps writes blocked for the current workbench', () => {

@@ -201,23 +201,9 @@ test('extracted danmaku client keeps runtime dependencies and diagnostics', asyn
     assert.notEqual(diagnostics.lastPacketAt, '');
     assert.equal(diagnostics.commandCounts.TEST_COMMAND, 1);
 
-    const timestamp = Date.now();
-    assert.equal(
-      client.rememberCommandMessage({
-        uid: 'viewer',
-        message: '点歌 测试',
-        timestampMs: timestamp,
-      }),
-      true,
-    );
-    assert.equal(
-      client.rememberCommandMessage({
-        uid: 'viewer',
-        message: '点歌 测试',
-        timestampMs: timestamp,
-      }),
-      false,
-    );
+    const command = { uid: 'viewer', message: '点歌 测试', timestampMs: Date.now() };
+    assert.equal(client.rememberCommandMessage(command), true);
+    assert.equal(client.rememberCommandMessage(command), false);
   } finally {
     client?.stop();
     global.fetch = originalFetch;

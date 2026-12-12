@@ -9,12 +9,10 @@ const yauzl = require('yauzl');
 const { collectCdnResources, exportCdnResources } = require('../../scripts/export-cdn-resources');
 const { isLegacyResource, createResourcePackages, packagePath } = require('../../src/resources/resource-packages');
 const { fonts } = require('../../src/fonts/catalog.json');
+const { createScratchDirectory } = require('../helpers/scratch-directory');
 
 async function resourceFixture(t) {
-  const scratch = path.resolve(__dirname, '../../tmp/cdn-export-tests');
-  await fs.mkdir(scratch, { recursive: true });
-  const directory = await fs.mkdtemp(path.join(scratch, 'export-'));
-  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const directory = createScratchDirectory('cdn-export-', t);
   const publicDir = path.join(directory, 'public');
   for (const file of require('../../src/resources/catalog.json').files) {
     const filename = path.join(publicDir, file.path);

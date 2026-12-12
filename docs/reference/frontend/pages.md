@@ -245,7 +245,7 @@ bindCopyUrl(button);
 | `danmaku-gift-thanks.js` / `gift-thanks-library.js` / `gift-thanks-text-editor.js` | 礼物及三档大航海候选文案、普通／@ 切换、原子中文参数块与预览 | [app.md](app.md) §6 |
 | `ai-assistant-settings.js` / `ai-assistant-config-view.js` / `ai-assistant-personas.js` | AI 互动助手：模型配置、自动保存、角色包管理与可选工具开关 | [app.md](app.md) §6 |
 | `overtime.js` | 加班机控制台、初始时间、礼物规则与背景；礼物选择与图片 key 内聚于 `overtime-gift-picker.js` | [app.md](app.md) §6 |
-| `streamer-planner.js` / `streamer-planner-view.js` | 主播工作台的本机存储、日程和提醒。页头与日历按同一日期刷新。日程写入成功后才更新视图并同步系统提醒 | [app.md](app.md) §6 |
+| `streamer-planner.js` / `streamer-planner-view.js` | 主播工作台的账号同步、本机旧记录认领、冲突处理和提醒。页头与日历按同一日期刷新。日程写入成功后才更新视图并同步系统提醒 | [app.md](app.md#主播工作台同步) |
 | `toolbox-navigation.js` | 组件与百宝箱共用导航（独立实例与记忆项，不承载业务） | [app.md](app.md) §6 |
 | `song-statistics.js` / `song-statistics-insights.js` | 「百宝箱 → 主播工具 → 歌曲统计」明细与分析共用关键词、日期和渠道；更多筛选含方式、歌库归属多选及可搜索的历史曲风和标签。逐笔明细每页 50 条，可跳页、勾选确认删除，展示歌库标价与 SC 标记。分析展示趋势与上期差值、偏好、渠道、热门排行、时段及观众参与。趋势以底色标识记录不完整区间，不将缺失值连为零。三类排行按键进入明细，返回时恢复分析范围。库外歌曲榜按点歌人数展示指定点歌。歌曲榜两种排序、小时柱和星期热力图使用同次查询结果。趋势、时段与渠道支持悬停、固定读数和键盘操作。颜色跟随客户端主题，动效遵循系统偏好。 | [点歌队列接口](../backend/api.md#8-播放队列域queue) |
 | `desktop-lyric.js` / `desktop-lyric-preview.js` / `advanced-lyric-editor.js` / `now-playing.js` | 音乐展示：基础/高级直播歌词、独立桌面悬浮歌词与歌曲信息设置 | [app.md](app.md#6-组件与百宝箱) |

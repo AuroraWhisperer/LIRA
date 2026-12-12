@@ -6,17 +6,9 @@ const { routes } = require('../../src/server/routes/interaction-routes');
 const { createPublicError } = require('../../src/shared/public-error');
 const { projectOverlayResponse, projectWebSocketPayload } = require('../../src/server/overlay-projection');
 const { OVERLAY_PAGES, isOverlayRequestAllowed } = require('../../src/server/access-policy');
+const { invokeBodyRoute } = require('../helpers/route-invoke');
 
-test('interaction routes require session identity and propagate conflict/validation statuses', async () => {
-  let status, payload;
-  const res = {
-    writeHead(value) {
-      status = value;
-    },
-    end(value) {
-      payload = JSON.parse(value);
-    },
-  };
+test('finishing an interaction passes the session identity and propagates conflicts', async () => {
   const context = {
     interactions: {
       finish(id) {
@@ -25,9 +17,9 @@ test('interaction routes require session identity and propagate conflict/validat
       },
     },
   };
-  await routes['POST /api/interactions/session/finish'](context, { body: async () => ({ sessionId: 'old' }) }, res);
+  const { status, body } = await invokeBodyRoute(routes['POST /api/interactions/session/finish'], context, { sessionId: 'old' });
   assert.equal(status, 409);
-  assert.equal(payload.ok, false);
+  assert.equal(body.ok, false);
 });
 
 test('interaction projections remove secrets and suppress unrevealed rating even if owner accidentally includes fields', () => {

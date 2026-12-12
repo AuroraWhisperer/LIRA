@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
+const { createResponse: response } = require('../helpers/route-invoke');
 const { createScratchDirectory, removeScratchDirectory } = require('../helpers/scratch-directory');
 
 const root = createScratchDirectory('lira-clear-runtime-');
@@ -78,19 +79,6 @@ function fixture(t) {
     closeDatabases(db);
   });
   return { db, services, context, timers, broadcasts, syncs, requestSong };
-}
-
-function response() {
-  return {
-    status: 0,
-    payload: null,
-    writeHead(status) {
-      this.status = status;
-    },
-    end(body) {
-      this.payload = JSON.parse(body);
-    },
-  };
 }
 
 function request() {

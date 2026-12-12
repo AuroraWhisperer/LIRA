@@ -30,20 +30,13 @@ test('a one-letter title typo selects the related song instead of an unrelated p
   assert.equal(results[0].autoAccept, false);
 });
 
-test('matching artist, duration and album cannot substitute for a related song title', () => {
+test('matching metadata cannot rescue an unrelated title or auto-accept a typo', () => {
+  const metadata = { artists: ['歌手'], album: '专辑', durationMs: 180000 };
   const { results } = matchMusicTrackCandidates({
     songName: 'born me down', artist: '歌手', durationMs: 180000,
-    candidates: [{ title: 'Another Song', artists: ['歌手'], album: '专辑', durationMs: 180000 }],
+    candidates: [{ ...metadata, title: 'Another Song' }, { ...metadata, title: 'Burn Me Down' }],
   });
-  assert.deepEqual(results, []);
-});
-
-test('a guessed title still requires confirmation when the artist and duration match', () => {
-  const { results } = matchMusicTrackCandidates({
-    songName: 'born me down', artist: '歌手', durationMs: 180000,
-    candidates: [{ title: 'Burn Me Down', artists: ['歌手'], album: '专辑', durationMs: 180000 }],
-  });
-  assert.equal(results.length, 1);
+  assert.deepEqual(results.map(({ track }) => track.title), ['Burn Me Down']);
   assert.equal(results[0].autoAccept, false);
 });
 

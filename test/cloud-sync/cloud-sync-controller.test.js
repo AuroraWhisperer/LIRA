@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createRemoteLicenseClient } = require('../../src/electron/license/remote-license-client');
+const { pendingRequest } = require('../helpers/pending-request');
 const {
   createFixture,
   LOCAL_BLIND_BOX_CONFIG,
@@ -167,62 +168,31 @@ test('a settings upload applies the server-assigned custom id and mapping state'
   fixture.controller.dispose();
 });
 
-test('an older initialized cloud state preserves and seeds the local blind-box config', async () => {
-  const fixture = createFixture({
+function createBlindBoxFixture(values) {
+  return createFixture({
     licenseManager: {
       getCloudState: async () => ({
-        settings: {
-          initialized: true,
-          revision: 2,
-          values: {
-            roomId: '123',
-            enableBilibili: true,
-            paused: false,
-            queueLimit: 50,
-            userCooldownSeconds: 0,
-            onlyFromLibrary: false,
-            allowDuplicate: true,
-          },
-        },
+        settings: { initialized: true, revision: 2, values },
         songs: { initialized: true, revision: 3 },
         bilibili: { initialized: true, revision: 4, loggedIn: true },
       }),
     },
   });
+}
 
+test('an older initialized cloud state preserves and seeds the local blind-box config', async () => {
+  const fixture = createBlindBoxFixture({});
   await fixture.controller.start();
 
   const applied = fixture.calls.find((call) => call[0] === 'apply-settings');
-  assert.equal(Object.prototype.hasOwnProperty.call(applied[1], 'giftBlindBoxConfig'), false);
+  assert.equal(Object.hasOwn(applied[1], 'giftBlindBoxConfig'), false);
   const seeded = fixture.calls.find((call) => call[0] === 'push-settings');
   assert.deepEqual(seeded[1].giftBlindBoxConfig, LOCAL_BLIND_BOX_CONFIG);
   fixture.controller.dispose();
 });
 
 test('an explicit empty cloud blind-box config is applied without reseeding', async () => {
-  const fixture = createFixture({
-    licenseManager: {
-      getCloudState: async () => ({
-        settings: {
-          initialized: true,
-          revision: 2,
-          values: {
-            roomId: '123',
-            enableBilibili: true,
-            paused: false,
-            queueLimit: 50,
-            userCooldownSeconds: 0,
-            onlyFromLibrary: false,
-            allowDuplicate: true,
-            giftBlindBoxConfig: [],
-          },
-        },
-        songs: { initialized: true, revision: 3 },
-        bilibili: { initialized: true, revision: 4, loggedIn: true },
-      }),
-    },
-  });
-
+  const fixture = createBlindBoxFixture({ giftBlindBoxConfig: [] });
   await fixture.controller.start();
 
   assert.deepEqual(fixture.calls.find((call) => call[0] === 'apply-settings')[1].giftBlindBoxConfig, []);
@@ -316,24 +286,14 @@ test('an uninitialized summary cannot reseed a pending upload that just failed i
 
 test('a mutation during upload remains dirty and uploads the newer snapshot', async () => {
   let localSongs = [{ name: 'First local song' }];
-  let releaseFirstUpload;
-  let signalFirstUpload;
   let attempts = 0;
-  const firstUploadStarted = new Promise((resolve) => {
-    signalFirstUpload = resolve;
-  });
-  const firstUploadBlocked = new Promise((resolve) => {
-    releaseFirstUpload = resolve;
-  });
+  const firstUpload = pendingRequest();
   const fixture = createFixture({
     licenseManager: {
       syncSongs: async (songs) => {
         attempts += 1;
         fixture.calls.push(['push-songs', songs]);
-        if (attempts === 1) {
-          signalFirstUpload();
-          await firstUploadBlocked;
-        }
+        if (attempts === 1) await firstUpload.start();
         return { initialized: true, revision: 5 + attempts };
       },
     },
@@ -343,10 +303,10 @@ test('a mutation during upload remains dirty and uploads the newer snapshot', as
   });
 
   fixture.emitLocal('songs');
-  await firstUploadStarted;
+  await firstUpload.started;
   localSongs = [{ name: 'Newer local song' }];
   fixture.emitLocal('songs');
-  releaseFirstUpload();
+  firstUpload.resolve();
   await fixture.controller.whenIdle();
 
   assert.deepEqual(
@@ -358,36 +318,19 @@ test('a mutation during upload remains dirty and uploads the newer snapshot', as
 
 test('a local song mutation during a cloud pull blocks the stale replacement', async () => {
   let localSongs = [{ name: 'Original local song' }];
-  let releaseCloudSongs;
-  let signalCloudSongs;
-  const cloudSongsStarted = new Promise((resolve) => {
-    signalCloudSongs = resolve;
-  });
-  const cloudSongsBlocked = new Promise((resolve) => {
-    releaseCloudSongs = resolve;
-  });
+  const cloudSongs = pendingRequest();
   const fixture = createFixture({
-    licenseManager: {
-      getCloudSongs: async () => {
-        signalCloudSongs();
-        await cloudSongsBlocked;
-        return {
-          songs: [{ title: 'Stale cloud song', artist: 'Cloud' }],
-          initialized: true,
-          revision: 3,
-        };
-      },
-    },
+    licenseManager: { getCloudSongs: cloudSongs.start },
     runtime: {
       getCloudSongsSnapshot: () => localSongs,
     },
   });
 
   const initialSync = fixture.controller.start();
-  await cloudSongsStarted;
+  await cloudSongs.started;
   localSongs = [{ name: 'New local song' }];
   fixture.emitLocal('songs');
-  releaseCloudSongs();
+  cloudSongs.resolve({ songs: [{ title: 'Stale cloud song', artist: 'Cloud' }], initialized: true, revision: 3 });
   await initialSync;
   await fixture.controller.whenIdle();
 
@@ -399,40 +342,44 @@ test('a local song mutation during a cloud pull blocks the stale replacement', a
   fixture.controller.dispose();
 });
 
+test('only a completed Bilibili login uploads cloud credentials', async t => {
+  let result = { cancelled: true, state: { loggedIn: false } };
+  const cookie = 'DedeUserID=42; SESSDATA=local; bili_jct=local-csrf';
+  const { controller, calls } = createFixture({ bilibiliAuth: {
+    login: async () => result,
+    getUploadCookie: async () => cookie,
+  } });
+  t.after(() => controller.dispose());
+  const writes = () => calls.filter(([op]) => op === 'push-bilibili' || op === 'clear-bilibili');
+  await controller.start();
+  await controller.loginBilibili();
+  await controller.whenIdle();
+  assert.deepEqual(writes(), []);
+
+  result = { state: { loggedIn: true } };
+  await controller.loginBilibili();
+  await controller.whenIdle();
+  assert.deepEqual(writes(), [['push-bilibili', cookie]]);
+});
+
 test('a local Bilibili mutation during a cloud pull blocks stale credentials', async () => {
   let localCookie = 'DedeUserID=288594073; SESSDATA=local-new';
-  let releaseCloudCredentials;
-  let signalCloudCredentials;
-  const cloudCredentialsStarted = new Promise((resolve) => {
-    signalCloudCredentials = resolve;
-  });
-  const cloudCredentialsBlocked = new Promise((resolve) => {
-    releaseCloudCredentials = resolve;
-  });
+  const cloudCredentials = pendingRequest();
   const fixture = createFixture({
-    licenseManager: {
-      getBilibiliCredentialsInternal: async () => {
-        signalCloudCredentials();
-        await cloudCredentialsBlocked;
-        return {
-          initialized: true,
-          revision: 4,
-          loggedIn: true,
-          uid: '288594073',
-          cookie: 'DedeUserID=288594073; SESSDATA=stale-cloud',
-        };
-      },
-    },
+    licenseManager: { getBilibiliCredentialsInternal: cloudCredentials.start },
     bilibiliAuth: {
       getUploadCookie: async () => localCookie,
     },
   });
 
   const initialSync = fixture.controller.start();
-  await cloudCredentialsStarted;
+  await cloudCredentials.started;
   localCookie = 'DedeUserID=288594073; SESSDATA=local-latest';
   fixture.emitLocal('bilibili');
-  releaseCloudCredentials();
+  cloudCredentials.resolve({
+    initialized: true, revision: 4, loggedIn: true, uid: '288594073',
+    cookie: 'DedeUserID=288594073; SESSDATA=stale-cloud',
+  });
   await initialSync;
   await fixture.controller.whenIdle();
 
@@ -448,17 +395,16 @@ test('a local Bilibili mutation during a cloud pull blocks stale credentials', a
 });
 
 test('a Bilibili session change during the partition read discards the captured upload', async t => {
-  const reading = Promise.withResolvers();
-  const cookie = Promise.withResolvers();
+  const cookie = pendingRequest();
   let revision = 1;
   const f = createFixture({ bilibiliAuth: {
     getSessionRevision: () => revision,
-    getUploadCookie() { reading.resolve(); return cookie.promise; },
+    getUploadCookie: cookie.start,
   } });
   t.after(() => f.controller.dispose());
   await f.controller.start();
   f.emitLocal('bilibili');
-  await reading.promise;
+  await cookie.started;
   revision++;
   cookie.resolve('old-synthetic-cookie');
   await f.controller.whenIdle();
@@ -481,51 +427,25 @@ test('authorization loss stops polling and dispose removes both subscriptions', 
 });
 
 test('stopping a cloud read prevents late settings and song writes', async () => {
-  let resolveRead;
-  let entered;
-  const reading = new Promise((resolve) => {
-    entered = resolve;
-  });
-  const fixture = createFixture({
-    licenseManager: {
-      getCloudState: () => {
-        entered();
-        return new Promise((resolve) => {
-          resolveRead = resolve;
-        });
-      },
-    },
-  });
+  const read = pendingRequest();
+  const fixture = createFixture({ licenseManager: { getCloudState: read.start } });
   const task = fixture.controller.start();
-  await reading;
+  await read.started;
   fixture.controller.stop();
-  resolveRead({ settings: { initialized: true, revision: 99, values: {} } });
+  read.resolve({ settings: { initialized: true, revision: 99, values: {} } });
   await task;
   assert.deepEqual(fixture.calls, []);
   fixture.controller.dispose();
 });
 
 test('disposing during a song fetch prevents applying its late response', async () => {
-  let resolveRead;
-  let entered;
-  const reading = new Promise((resolve) => {
-    entered = resolve;
-  });
-  const fixture = createFixture({
-    licenseManager: {
-      getCloudSongs: () => {
-        entered();
-        return new Promise((resolve) => {
-          resolveRead = resolve;
-        });
-      },
-    },
-  });
+  const read = pendingRequest();
+  const fixture = createFixture({ licenseManager: { getCloudSongs: read.start } });
   const task = fixture.controller.start();
-  await reading;
+  await read.started;
   fixture.controller.dispose();
   const before = fixture.calls.length;
-  resolveRead({ songs: [{ title: 'late' }], revision: 3 });
+  read.resolve({ songs: [{ title: 'late' }], revision: 3 });
   await task;
   assert.equal(fixture.calls.length, before);
 });

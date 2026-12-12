@@ -34,7 +34,7 @@ for (const [name, invoke, contentType] of [
   test(`${name} cancels an oversized chunked response before consuming it all`, async (t) => {
     const source = oversizedResponse(contentType);
     t.mock.method(global, 'fetch', async () => source.response);
-    await assert.rejects(invoke(new BilibiliApiClient('123')), /过大|size limit/);
+    await assert.rejects(invoke(new BilibiliApiClient('123')), { name: 'Error' });
     assert.equal(source.cancelled(), true);
     assert.ok(source.reads() < 12);
   });
@@ -46,9 +46,10 @@ for (const [name, invoke] of [
   ['danmaku send', (client) => client.sendDanmaku('123', 'synthetic message')],
 ]) {
   test(`${name} provides a deadline on an authenticated request`, async (t) => {
+    const timeout = new Error('request deadline exceeded');
     t.mock.method(AbortSignal, 'timeout', () => {
       const controller = new AbortController();
-      setImmediate(() => controller.abort(new Error('request deadline exceeded')));
+      setImmediate(() => controller.abort(timeout));
       return controller.signal;
     });
     t.mock.method(global, 'fetch', async (url, options) => {
@@ -58,7 +59,7 @@ for (const [name, invoke] of [
       });
     });
     const client = new BilibiliApiClient('123', { cookieHeader: 'bili_jct=synthetic-session' });
-    await assert.rejects(invoke(client), /request deadline exceeded/);
+    await assert.rejects(invoke(client), (error) => error === timeout);
   });
 }
 

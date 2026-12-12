@@ -1,58 +1,18 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const path = require('node:path');
 const test = require('node:test');
-const { loadModuleExports } = require('../helpers/frontend-modules');
+const { recentGiftCards } = require('../helpers/recent-gift-cards');
 const { readServerFixture } = require('../../scripts/verify-server-contract');
 const heartBox = readServerFixture('test/fixtures/heart-blind-box-events.json');
 
 test('heart-box output cards require source identity evidence for artwork and preserve signed profit', async () => {
-  const list = {
-    innerHTML: '',
-    classList: { toggle() {} },
-    querySelectorAll: () => [],
-  };
-  const globals = {
-    AbortController,
-    window: {
-      AdminApp: {
-        utils: {
-          escapeHtml: (value) => String(value),
-          formatTime: () => '12:00:00',
-          formatMoney: (value) => `¥${Number(value).toFixed(2)}`,
-        },
-      },
-      fetch: async () => ({
-        ok: true,
-        json: async () => ({
-          ok: true,
-          data: {
-            gifts: [
-              {
-                id: heartBox.box.id,
-                name: heartBox.box.name,
-                imagePath: '/overtime-gift-images/32251.webp',
-              },
-              ...heartBox.outputs.map((item) => ({
-                id: item.id,
-                name: item.name,
-                imagePath: `/overtime-gift-images/${item.id}.webp`,
-              })),
-            ],
-          },
-        }),
-      }),
-      getComputedStyle: () => ({ gridTemplateColumns: '270px' }),
-    },
-    document: { getElementById: () => list },
-  };
-  const [{ giftRecent: recent }, artwork] = await loadModuleExports([
-    path.join(__dirname, '../../public/js/admin/gifts/recent.js'),
-    path.join(__dirname, '../../public/js/admin/gifts/artwork-catalog.js'),
-  ],
-    globals,
-  );
+  const gifts = [heartBox.box, ...heartBox.outputs].map(({ id, name }) => ({
+    id, name, imagePath: `/overtime-gift-images/${id}.webp`,
+  }));
+  const { list, giftRecent: recent, artwork } = await recentGiftCards({
+    fetch: async () => Response.json({ ok: true, data: { gifts } }),
+  });
   await artwork.loadGiftArtworkCatalog();
   for (const name of [heartBox.box.name, '']) {
     for (const item of heartBox.outputs) {
@@ -73,10 +33,7 @@ test('heart-box output cards require source identity evidence for artwork and pr
         name ? /src="\/overtime-gift-images\/32251.webp"/ : /src="\/img\/gift-placeholder.png"/,
       );
       assert.ok(!list.innerHTML.includes(`/overtime-gift-images/${item.id}.webp`));
-      assert.match(
-        list.innerHTML,
-        item.profit < 0 ? /class="profit-down">-¥6\.00<\/span>/ : /class="profit-up">\+¥1\.00<\/span>/,
-      );
+      assert.match(list.innerHTML, item.profit < 0 ? /-¥6\.00/ : /\+¥1\.00/);
     }
   }
   recent.renderGiftRecentList([

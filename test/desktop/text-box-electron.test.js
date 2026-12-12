@@ -4,6 +4,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { readAdminFragmentHtml } = require('../helpers/admin-html');
+const { SCRATCH_ROOT, createScratchDirectory, removeScratchDirectory } = require('../helpers/scratch-directory');
 const { launchElectron } = require('../helpers/shared-electron');
 const { useSharedBrowser } = require('../helpers/shared-browser');
 
@@ -11,15 +13,13 @@ const openBrowserSession = useSharedBrowser();
 
 async function openTextBoxDesktop(t) {
   const root = path.resolve(__dirname, '../..');
-  const scratchRoot = path.join(root, 'tmp');
-  await fs.mkdir(scratchRoot, { recursive: true });
-  const directory = await fs.mkdtemp(path.join(scratchRoot, 'text-box-electron-test-'));
-  const markup = await fs.readFile(path.join(root, 'public/pages/admin/toolbox/text-box.html'), 'utf8');
+  const markup = readAdminFragmentHtml('pages/admin/toolbox/text-box.html');
+  const directory = createScratchDirectory('text-box-electron-test-');
   let app;
+  t.after(() => app?.close());
   t.after(async () => {
-    await app?.close();
-    assert.equal(path.dirname(await fs.realpath(directory)), await fs.realpath(scratchRoot));
-    await fs.rm(directory, { recursive: true, force: true });
+    assert.equal(path.dirname(await fs.realpath(directory)), await fs.realpath(SCRATCH_ROOT));
+    removeScratchDirectory(directory);
   });
   app = await launchElectron({ cwd: root, args: ['test/fixtures/danmaku-canvas-editor.cjs', directory], timeout: 15000 });
   const desktop = await app.firstWindow();
@@ -149,6 +149,7 @@ test('canvas height-only edits resize the open desktop text preview and preserve
 
 test('desktop text formatting survives undo, publication and reopening', { timeout: 60000 }, async t => {
   const { app, desktop, openTextBoxes, errors } = await openTextBoxDesktop(t);
+  const savedStatus = desktop.locator('[data-text-box="status"][data-state="saved"]');
   await desktop.evaluate(async () => {
     const { prepareComponentPreviews } = await import('/js/admin/component-preview-registry.js');
     window.textBoxCanvas = (await prepareComponentPreviews()).find(component => component.id === 'canvas');
@@ -216,7 +217,7 @@ test('desktop text formatting survives undo, publication and reopening', { timeo
   const frame = desktop.frames().find(frame => new URL(frame.url()).pathname === '/text-box');
   await frame.waitForFunction(() => getComputedStyle(document.querySelector('#textBox > span')).textDecorationLine === 'underline');
   await desktop.locator('[data-text-box="save"]').click({ force: true });
-  await desktop.waitForFunction(() => document.querySelector('[data-text-box="status"]').textContent === '已保存');
+  await savedStatus.waitFor();
   const saved = await app.evaluate(() => global.canvasTest.scene());
   assert.equal(saved.document.items[0].appearance.config.nodes[0].underline, true);
   assert.equal(saved.document.items[0].appearance.config.nodes[0].fontFamily, '"Lira Xiaolai"');
@@ -241,7 +242,7 @@ test('desktop text formatting survives undo, publication and reopening', { timeo
   assert.equal(await desktop.evaluate(() => textBoxCanvas.controller.getState().dirty), false);
   assert.equal((await readPublished()).canvas.width, published.canvas.width, 'saving a scene does not apply the new layout');
   await desktop.locator('[data-text-box="save"]').click({ force: true });
-  await desktop.waitForFunction(() => document.querySelector('[data-text-box="status"]').textContent === '已保存');
+  await savedStatus.waitFor();
   assert.equal((await readPublished()).canvas.width, published.canvas.width + 100,
     'text-box publication applies the saved non-text layout too');
   const hasTextBox = () => textBoxCanvas.controller.getState().draft.document.items.some(item => item.type === 'text-box');
@@ -267,8 +268,9 @@ test('desktop text formatting survives undo, publication and reopening', { timeo
   await desktop.locator('[data-text-box="add"]').click({ force: true });
   await desktop.waitForFunction(() => document.querySelectorAll('[data-text-box="list"] [aria-pressed]').length === 1);
   await desktop.locator('[data-text-box="save"]').click({ force: true });
-  await desktop.waitForFunction(() => document.querySelector('[data-text-box="status"]').textContent === '已保存');
-  assert.equal((await app.evaluate(() => global.canvasTest.scene())).document.items.length, 1);
+  await savedStatus.waitFor();
+  const originalScene = await app.evaluate(() => global.canvasTest.scene().document);
+  assert.equal(originalScene.items.length, 1);
   await desktop.evaluate(async () => {
     const { prepareComponentPreviews } = await import('/js/admin/component-preview-registry.js');
     const canvas = (await prepareComponentPreviews()).find(component => component.id === 'canvas');
@@ -278,15 +280,17 @@ test('desktop text formatting survives undo, publication and reopening', { timeo
   await desktop.getByRole('dialog', { name: '应用整个场景？' }).waitFor();
   await desktop.locator('.lira-confirm-cancel').click({ force: true });
   await desktop.locator('.lira-confirm-backdrop').waitFor({ state: 'detached' });
-  assert.match(await desktop.locator('[data-text-box="scene"]').textContent(), /当前输出：场景 1/);
-  await desktop.locator('[data-text-box="save"]').click({ force: true });
-  await desktop.locator('.lira-confirm-confirm').click({ force: true });
-  await desktop.waitForFunction(() => document.querySelector('[data-text-box="status"]').textContent === '已保存');
-  assert.equal(await desktop.evaluate(async () => {
+  const activeScene = () => desktop.evaluate(async () => {
     const { prepareComponentPreviews } = await import('/js/admin/component-preview-registry.js');
     const state = (await prepareComponentPreviews()).find(component => component.id === 'canvas').controller.getState();
-    return state.activeSceneId === state.draft.document.id;
-  }), true, 'confirming applies the edited scene');
+    return { active: state.activeSceneId, draft: state.draft.document.id };
+  });
+  assert.equal((await activeScene()).active, originalScene.id);
+  await desktop.locator('[data-text-box="save"]').click({ force: true });
+  await desktop.locator('.lira-confirm-confirm').click({ force: true });
+  await savedStatus.waitFor();
+  const applied = await activeScene();
+  assert.equal(applied.active, applied.draft, 'confirming applies the edited scene');
   const originalId = await desktop.locator('.text-box-list-item[aria-pressed="true"]').getAttribute('data-item-id');
   const originalText = await editor.textContent();
   assert.equal(await desktop.locator('[data-text-box="scene-context"]').isVisible(), false);
@@ -295,7 +299,7 @@ test('desktop text formatting survives undo, publication and reopening', { timeo
   assert.equal(await desktop.locator('[data-text-box="source-bar"]').getAttribute('data-source-state'), 'pending');
   await editor.fill('副本的独立内容');
   await desktop.locator('[data-text-box="source-publish"]').click({ force: true });
-  await desktop.waitForFunction(() => document.querySelector('[data-text-box="status"]').textContent === '已保存');
+  await savedStatus.waitFor();
   assert.equal(await desktop.locator('[data-text-box="source-bar"]').getAttribute('data-source-state'), 'ready');
   await desktop.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
     configurable: true, value: { async writeText(value) { window.copiedTextBoxSource = value; } },

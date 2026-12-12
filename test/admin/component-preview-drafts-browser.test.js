@@ -43,15 +43,31 @@ test('each revoked canvas tab shows the last preset it received', { timeout: 300
   }
 });
 
-test('expired mixed recovery renders every component with no live provider or complete owner cache', { timeout: 45000 }, async t => {
+async function setupDraftPages(t) {
   const fixture = await startCanvasOutputFixture();
   const browser = openBrowserSession();
+  const errors = [];
+  t.after(async () => { await browser.close(); await fixture.close(); assert.deepEqual(errors, []); });
   const desktop = await browser.newPage();
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  page.setDefaultTimeout(5000);
+  for (const target of [desktop, page]) target.on('pageerror', error => errors.push(error.message));
+  return { fixture, desktop, page };
+}
+
+async function openClockDraft(desktop, fixture, page) {
+  const url = await openCanvasDesktop(desktop, fixture);
+  assert.equal((await fetch(url)).status, 200);
+  await page.goto(url);
+  await page.getByRole('button', { name: '添加组件', exact: true }).click();
+  await page.locator('[data-category="clock"]').click();
+  await page.locator('.preview-picker-style').first().click();
+  return url;
+}
+
+test('expired mixed recovery renders every component with no live provider or complete owner cache', { timeout: 45000 }, async t => {
+  const { fixture, desktop, page } = await setupDraftPages(t);
   page.setDefaultTimeout(6000);
-  const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
-  t.after(async () => { await browser.close(); await fixture.close(); assert.deepEqual(errors, []); });
   const created = fixture.service.create({ title: '恢复全部组件', canvas: { width: 1920, height: 1080 } });
   const types = ['clock', 'queue', 'danmaku', 'overtime'];
   const document = { ...created.document, items: types.map((type, index) => ({ id: randomUUID(), type, name: type,
@@ -85,19 +101,11 @@ test('expired mixed recovery renders every component with no live provider or co
   assert.equal(await page.locator('.scene-editor-stage-host').evaluate(node => node.inert), true);
   assert.equal(writes, 0);
   assert.equal(fixture.service.list()[0].publishedVersion, 0);
-  assert.deepEqual(errors, []);
 });
 
 test('refresh keeps desktop-owned drafts editable and saves later changes once', { timeout: 30000 }, async t => {
-  const fixture = await startCanvasOutputFixture();
-  const browser = openBrowserSession();
-  const desktop = await browser.newPage();
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  page.setDefaultTimeout(5000);
-  const errors = [];
+  const { fixture, desktop, page } = await setupDraftPages(t);
   const commands = [];
-  t.after(async () => { await browser.close(); await fixture.close(); assert.deepEqual(errors, []); });
-  for (const target of [desktop, page]) target.on('pageerror', error => errors.push(error.message));
   page.on('request', request => {
     if (new URL(request.url()).pathname === '/api/component-preview') commands.push(request.postDataJSON());
   });
@@ -106,12 +114,7 @@ test('refresh keeps desktop-owned drafts editable and saves later changes once',
       if (event.data?.type === 'component-preview:resize') window.previewSize = event.data.size;
     });
   });
-  const url = await openCanvasDesktop(desktop, fixture);
-  assert.equal((await fetch(url)).status, 200);
-  await page.goto(url);
-  await page.getByRole('button', { name: '添加组件', exact: true }).click();
-  await page.locator('[data-category="clock"]').click();
-  await page.locator('.preview-picker-style').first().click();
+  await openClockDraft(desktop, fixture, page);
   const width = page.getByRole('spinbutton', { name: '宽度', exact: true });
   const label = page.locator('[data-preview-field="clockCustomLabel"]');
   await width.fill('777');
@@ -147,14 +150,7 @@ test('refresh keeps desktop-owned drafts editable and saves later changes once',
 });
 
 test('reopening a retained clock draft after a saved settings update allows editing without recovery', { timeout: 30000 }, async t => {
-  const fixture = await startCanvasOutputFixture();
-  const browser = openBrowserSession();
-  const desktop = await browser.newPage();
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  page.setDefaultTimeout(5000);
-  const errors = [];
-  t.after(async () => { await browser.close(); await fixture.close(); assert.deepEqual(errors, []); });
-  for (const target of [desktop, page]) target.on('pageerror', error => errors.push(error.message));
+  const { fixture, desktop, page } = await setupDraftPages(t);
   const url = await openCanvasDesktop(desktop, fixture, 'clock');
   assert.equal((await fetch(url)).status, 200);
   await page.goto(url);
@@ -184,12 +180,7 @@ test('reopening a retained clock draft after a saved settings update allows edit
 });
 
 test('refresh recovers unsent edits and does not repeat a publication whose response was lost', { timeout: 30000 }, async t => {
-  const fixture = await startCanvasOutputFixture();
-  const browser = openBrowserSession();
-  const desktop = await browser.newPage();
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  page.setDefaultTimeout(5000);
-  const errors = [];
+  const { fixture, desktop, page } = await setupDraftPages(t);
   let blockEdits = false;
   let blockedAttachment;
   let losePublication = false;
@@ -203,8 +194,6 @@ test('refresh recovers unsent edits and does not repeat a publication whose resp
       if (event.data?.type === 'component-preview:resize') window.previewSize = event.data.size;
     });
   });
-  t.after(async () => { await browser.close(); await fixture.close(); assert.deepEqual(errors, []); });
-  for (const target of [desktop, page]) target.on('pageerror', error => errors.push(error.message));
   await page.route('**/api/component-preview', async route => {
     const command = route.request().postDataJSON();
     if (blockEdits && command.action === 'edit') {
@@ -223,12 +212,7 @@ test('refresh recovers unsent edits and does not repeat a publication whose resp
       accepted();
     } else await route.continue();
   });
-  const url = await openCanvasDesktop(desktop, fixture);
-  assert.equal((await fetch(url)).status, 200);
-  await page.goto(url);
-  await page.getByRole('button', { name: '添加组件', exact: true }).click();
-  await page.locator('[data-category="clock"]').click();
-  await page.locator('.preview-picker-style').first().click();
+  const url = await openClockDraft(desktop, fixture, page);
   const save = page.getByRole('button', { name: '保存并应用', exact: true });
   const status = page.locator('.preview-canvas-status');
   await page.waitForFunction(() => window.previewSize);
@@ -268,25 +252,13 @@ test('refresh recovers unsent edits and does not repeat a publication whose resp
 });
 
 test('revoked refresh retains unsaved layout and parameters, and reopening restores without publishing', { timeout: 45000 }, async t => {
-  const fixture = await startCanvasOutputFixture();
-  const browser = openBrowserSession();
-  const desktop = await browser.newPage();
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  page.setDefaultTimeout(5000);
-  const errors = [];
+  const { fixture, desktop, page } = await setupDraftPages(t);
   let blockEdits = false;
-  t.after(async () => { await browser.close(); await fixture.close(); assert.deepEqual(errors, []); });
-  for (const target of [desktop, page]) target.on('pageerror', error => errors.push(error.message));
   await page.route('**/api/component-preview', async route => {
     if (blockEdits && route.request().postDataJSON().action === 'edit') await route.abort('connectionfailed');
     else await route.continue();
   });
-  const url = await openCanvasDesktop(desktop, fixture);
-  assert.equal((await fetch(url)).status, 200);
-  await page.goto(url);
-  await page.getByRole('button', { name: '添加组件', exact: true }).click();
-  await page.locator('[data-category="clock"]').click();
-  await page.locator('.preview-picker-style').first().click();
+  const url = await openClockDraft(desktop, fixture, page);
   const width = page.getByRole('spinbutton', { name: '宽度', exact: true });
   const label = page.locator('[data-preview-field="clockCustomLabel"]');
   blockEdits = true;

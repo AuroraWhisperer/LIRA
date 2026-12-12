@@ -116,18 +116,25 @@ test('guard roster rejects partial pages, changing totals, and another room owne
     ],
     [{ info: { num: 1 }, top3: [], list: [member(1, { ruid: 88 })] }],
   ]) {
-    await assert.rejects(fetchGuardRoster('42', fixture(pages)), /名单|房主/);
+    const f = fixture(pages);
+    await assert.rejects(fetchGuardRoster('42', f), { name: 'Error' });
+    assert.equal(f.requests.length, 1 + pages.length);
   }
 });
 
-test('guard roster rejects invalid IDs, upstream errors, and cancellation', async () => {
-  await assert.rejects(fetchGuardRoster('https://untrusted.example'), /直播间/);
-  await assert.rejects(fetchGuardRoster('42', { fetchImpl: async () => ({ ok: false, status: 412 }) }), /B站/);
-  await assert.rejects(
-    fetchGuardRoster('42', { fetchImpl: async () => new Response(JSON.stringify({ code: -352 })) }),
-    /B站/,
-  );
+test('guard roster rejects invalid IDs and cancellation before requesting room data', async () => {
+  const f = fixture([]);
+  await assert.rejects(fetchGuardRoster('https://untrusted.example', f), { name: 'Error' });
   const abort = new AbortController();
   abort.abort();
-  await assert.rejects(fetchGuardRoster('42', { ...fixture([]), signal: abort.signal }));
+  await assert.rejects(fetchGuardRoster('42', { ...f, signal: abort.signal }), { name: 'AbortError' });
+  assert.equal(f.requests.length, 0);
+});
+
+test('guard roster stops on HTTP and upstream business errors even with valid room data', async (t) => {
+  for (const [status, code] of [[412, 0], [200, -352]]) {
+    const fetchImpl = t.mock.fn(async () => Response.json({ code, data: { room_id: 1234, uid: 99 } }, { status }));
+    await assert.rejects(fetchGuardRoster('42', { fetchImpl }), { name: 'Error' });
+    assert.equal(fetchImpl.mock.callCount(), 1);
+  }
 });

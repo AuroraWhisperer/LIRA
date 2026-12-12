@@ -122,7 +122,14 @@ export function renderTodoAgenda(view) {
   );
 }
 
+const renderedTasks = new WeakMap();
+
+export function getRenderedTask(input) {
+  return renderedTasks.get(input);
+}
+
 function setTaskTitle(task, title, check, remove) {
+  renderedTasks.set(title, task);
   title.value = title.title = task.title;
   check.setAttribute('aria-label', `${task.done ? '恢复待办' : '完成'}：${task.title}`);
   remove.title = `删除待办：${task.title}`;
@@ -211,8 +218,46 @@ export function renderTodoNotes(view) {
   );
 }
 
+function describeVersion(collection, item) {
+  if (!item) return '已删除';
+  if (collection === 'notes') return `${NOTE_LABELS[item.type]}${item.pinned ? ' · 已置顶' : ''}${item.promotedTaskId ? ' · 已转为待办' : ''}：${item.body}`;
+  if (collection === 'tasks') {
+    const stage = { before: '开播前', live: '直播中', after: '下播后' }[item.stage];
+    return `${stage} · ${item.done ? '已完成' : '未完成'}：${item.title}`;
+  }
+  const reminder = item.reminderTime ? ` · ${item.reminderTime} 提醒` : '';
+  return `${EVENT_LABELS[item.type]} · ${item.date} ${item.time || '全天'}${reminder}：${item.title}\n${item.detail}`;
+}
+
+function renderSyncChoices({ canImport, accountName, importError, conflict }) {
+  byId('plannerImport').hidden = !canImport && !importError;
+  byId('plannerImportMessage').textContent = importError ? '本机旧记录读取失败，原记录已保留。' : canImport
+    ? `发现未关联账号的本机旧记录。确认属于你，并合并到「${accountName}」？` : '';
+  byId('plannerImportConfirm').hidden = !canImport;
+  byId('plannerImportSkip').hidden = !canImport;
+  byId('plannerConflict').hidden = !conflict;
+  const label = { tasks: '待办', events: '日程', notes: '备忘' }[conflict?.collection];
+  byId('plannerConflictTitle').textContent = conflict ? `这条${label}在两端都有修改，选择要保留的版本（待处理 ${conflict.count} 条）` : '';
+  byId('plannerLocalVersion').textContent = conflict ? `本机 · ${describeVersion(conflict.collection, conflict.local)}` : '';
+  byId('plannerRemoteVersion').textContent = conflict ? `云端 · ${describeVersion(conflict.collection, conflict.remote)}` : '';
+}
+
 export function renderPlannerSaveState(view) {
   const status = byId('plannerSaveState');
+  if (view.cloudState) {
+    renderSyncChoices(view);
+    if (!view.readFailed && !view.saveFailed) {
+      const states = {
+        unavailable: ['loading', '等待确认当前账号'],
+        offline: ['pending', '已保存到本机，等待重连'],
+        syncing: ['saving', '正在同步…'],
+        synced: view.conflict ? ['pending', '有冲突待处理'] : ['saved', '已同步到主播中心'],
+        PLANNER_LIMIT: ['error', '已保存到本机，超出云端容量'],
+        INVALID_PLANNER: ['error', '已保存到本机，请检查未同步的内容'],
+      };
+      return renderSaveStatus(status, ...states[view.cloudState]);
+    }
+  }
   const message = view.readFailed
     ? '本机记录读取失败，已暂停写入'
     : view.saveFailed
@@ -221,13 +266,13 @@ export function renderPlannerSaveState(view) {
   renderSaveStatus(status, view.readFailed || view.saveFailed ? 'error' : 'saved', message);
 }
 
-export function renderTodo(view) {
+export function renderTodo(view, keepTaskDraft = false) {
   if (!byId('streamerPlanner')) return;
   renderPlannerSaveState(view);
   renderTodoCalendar(view);
   renderTodoAgenda(view);
   renderTodoNotes(view);
-  renderTodoTasks(view);
+  if (!keepTaskDraft) renderTodoTasks(view);
 }
 
 export function readTodoAction(target) {

@@ -46,7 +46,7 @@ test('roster companion observations survive restart and backup without inventing
   assert.equal(saved.guardAccompany.days, 494);
   const malformed = structuredClone(backup);
   malformed.profiles[0].guardAccompany.days = -1;
-  assert.throws(() => f.run('preview-restore', { backup: malformed }), /陪伴天数/);
+  assert.throws(() => f.run('preview-restore', { backup: malformed }), { statusCode: 400 });
 });
 
 test('calendar dates appear three Beijing days ahead, follow edits and never create duplicate manual events', (t) => {
@@ -61,16 +61,17 @@ test('calendar dates appear three Beijing days ahead, follow edits and never cre
   const events = f.run('calendar');
   assert.equal(events.length, 4);
   assert.equal(new Set(events.map((item) => item.id)).size, 4);
-  assert.deepEqual(f.run('calendar'), events);
+  assert.deepEqual(f.run('calendar').map(item => item.id), events.map(item => item.id));
   assert.ok(events.every((item) => item.readonly));
+  const original = events.find(item => item.key === `anniversary:${anniversary.id}`);
   const changed = f.run('save-record', {
     profileId: p.id, id: anniversary.id, revision: anniversary.revision,
     data: { ...anniversary.data, date: '2026-10-03' },
   }).record;
-  assert.equal(f.run('calendar').some((item) => item.title.includes('初次见面')), false);
+  assert.equal(f.run('calendar').some(item => item.key === original.key), false);
   f.setNow('2026-09-29T16:00:00.000Z');
-  const shifted = f.run('calendar').find((item) => item.title.includes('初次见面'));
-  assert.equal(shifted.id, events.find((item) => item.title.includes('初次见面')).id);
+  const shifted = f.run('calendar').find(item => item.key === original.key);
+  assert.equal(shifted.id, original.id);
   assert.equal(shifted.date, '2026-10-03');
   f.run('reminder-state', { profileId: p.id, key: shifted.key, status: 'snoozed' });
   assert.equal(f.run('calendar').some((item) => item.id === shifted.id), false);
@@ -81,7 +82,7 @@ test('calendar dates appear three Beijing days ahead, follow edits and never cre
   f.run('save-record', { profileId: p.id, id: changed.id, revision: changed.revision, data: { ...changed.data, archived: true } });
   const current = f.detail(p.id);
   f.run('save', { id: p.id, revision: current.revision, birthday: null });
-  assert.equal(f.run('calendar').some((item) => item.title.includes('生日')), false);
+  assert.equal(f.run('calendar').some(item => item.key === 'birthday:2026'), false);
   f.setNow('2026-10-03T04:00:00.000Z');
   assert.equal(f.run('calendar').length, 0);
 });
@@ -259,8 +260,8 @@ test('settings and scope govern calendar projections, with Beijing dates and no 
   const plan = f.run('preview-restore', { backup });
   f.run('restore', { backup, ...plan, conflicts: 'keep' });
   assert.equal(f.run('calendar').length, 1);
-  for (const accompanyMilestones of [[NaN], [-1], [1.5], [100001], Array(11).fill(100)]) {
-    assert.throws(() => f.run('configure', { autoCreate: true, autoUpdate: true, accompanyMilestones }), /陪伴纪念日/);
+  for (const accompanyMilestones of [[0], [1.5], [100001], Array(11).fill(100)]) {
+    assert.throws(() => f.run('configure', { autoCreate: true, autoUpdate: true, accompanyMilestones }), { statusCode: 400 });
   }
 });
 
@@ -269,7 +270,7 @@ test('invalid roster observation rolls back and changing a bound identity clears
   const p = f.create();
   f.service.importGuardRoster(SCOPE, roster(0));
   assert.equal(f.detail(p.id).guardAccompany.days, 0);
-  assert.throws(() => f.service.importGuardRoster(SCOPE, roster('100')), /陪伴天数/);
+  assert.throws(() => f.service.importGuardRoster(SCOPE, roster('100')), { statusCode: 400 });
   const prior = f.detail(p.id);
   const saved = f.run('save', { id: p.id, revision: prior.revision, identity: { ...IDENTITY, value: '42' } });
   assert.equal(saved.guardAccompany, null);

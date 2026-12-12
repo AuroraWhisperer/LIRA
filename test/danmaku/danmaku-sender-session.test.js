@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createDanmakuSenderService } = require('../../src/bilibili/danmaku/sender-service');
+const { invokeBodyRoute } = require('../helpers/route-invoke');
 
 test('danmaku route forwards optional sendSession and retains its existing failure shape', async () => {
   const { routes } = require('../../src/server/routes/bilibili-routes');
@@ -13,9 +14,8 @@ test('danmaku route forwards optional sendSession and retains its existing failu
     return { message: input.message };
   } } };
   for (const sendSession of [undefined, 'old-session', null, false]) {
-    const response = { writeHead(status) { this.status = status; }, end(body) { this.body = JSON.parse(body); } };
-    await routes['POST /api/bilibili/danmaku/send'](context,
-      { body: async () => ({ message: 'hello', ...(sendSession === undefined ? {} : { sendSession }) }) }, response);
+    const response = await invokeBodyRoute(routes['POST /api/bilibili/danmaku/send'], context,
+      { message: 'hello', ...(sendSession === undefined ? {} : { sendSession }) });
     assert.equal(response.status, sendSession === undefined ? 200 : 502);
     assert.equal(Object.hasOwn(calls.at(-1), 'sendSession'), sendSession !== undefined);
     if (sendSession !== undefined) {

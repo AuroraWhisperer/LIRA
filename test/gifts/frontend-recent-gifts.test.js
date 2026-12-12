@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const test = require('node:test');
 const { loadModuleExports } = require('../helpers/frontend-modules');
+const { recentGiftCards } = require('../helpers/recent-gift-cards');
 
 const ROOT_DIR = path.join(__dirname, '../..');
 
@@ -67,11 +68,7 @@ test('recent gifts build six visible rows and recover the latest records across 
 });
 
 test('recent gift cards render escaped metadata and retain blind-box results', async () => {
-  const list = { innerHTML: '', classList: { toggle() {} }, querySelectorAll: () => [] };
-  const { giftRecent } = await loadModuleExports(path.join(ROOT_DIR, 'public/js/admin/gifts/recent.js'), {
-    window: { getComputedStyle: () => ({ gridTemplateColumns: '1fr' }) },
-    document: { getElementById: () => list },
-  });
+  const { list, giftRecent } = await recentGiftCards();
   const gift = {
     gift_name: '<花花>', user_name: '<观众>', num: 2, total_price: 20,
     created_at: new Date(2026, 9, 3, 12, 34, 56).toISOString(),
@@ -80,125 +77,46 @@ test('recent gift cards render escaped metadata and retain blind-box results', a
     giftRecent.renderGiftRecentList([{ ...gift, is_blind_box: isBlindBox, blind_profit: -3 }]);
     assert.ok(list.innerHTML.includes('&lt;花花&gt; x2'));
     assert.ok(list.innerHTML.includes('&lt;观众&gt;'));
-    if (isBlindBox) assert.match(list.innerHTML, /class="profit-down">-¥3\.00</);
+    assert.equal(list.innerHTML.includes('-¥3.00'), isBlindBox);
   }
 });
 
 test('recent gift artwork refreshes from live catalog events without a slow fetch rollback', async () => {
-  const list = {
-    classList: { toggle() {} },
-    querySelectorAll: () => [],
-    innerHTML: '',
-  };
-  let resolveFetch;
-  const fetchPromise = new Promise((resolve) => {
-    resolveFetch = resolve;
+  const slow = Promise.withResolvers();
+  const { list, giftRecent, artwork, eventBus } = await recentGiftCards({ fetch: () => slow.promise });
+  const gift = { id: '35792', name: '宸星定情' };
+  const publish = (version, imagePath) => eventBus.emit('gift:catalog_updated', {
+    snapshot: { source: 'server', version, gifts: [{ ...gift, imagePath }] },
   });
-  const sandbox = {
-    AbortController,
-    window: {
-      AdminApp: {
-        utils: {
-          escapeHtml: (value) => String(value),
-          formatTime: (value) => String(value),
-          formatMoney: (value) => String(value),
-        },
-      },
-      fetch: () => fetchPromise,
-      getComputedStyle: () => ({ gridTemplateColumns: '270px' }),
-    },
-    document: { getElementById: () => list },
-  };
-
-  const [{ giftRecent: recent }, { eventBus }, artwork] = await loadModuleExports([
-    path.join(ROOT_DIR, 'public/js/admin/gifts/recent.js'), path.join(ROOT_DIR, 'public/js/shared/event-bus.js'),
-    path.join(ROOT_DIR, 'public/js/admin/gifts/artwork-catalog.js'),
-  ],
-    sandbox,
-  );
-  artwork.initGiftArtworkCatalog(recent.refreshArtwork);
-  recent.renderGiftRecentList([
-    {
-      gift_id: '35792',
-      gift_name: '宸星定情',
-      user_name: 'Alice',
-      num: 1,
-      unit_price: 1200,
-      total_price: 1200,
-    },
-  ]);
+  artwork.initGiftArtworkCatalog(giftRecent.refreshArtwork);
+  giftRecent.renderGiftRecentList([{ gift_id: gift.id, gift_name: gift.name, num: 1, unit_price: 1200, total_price: 1200 }]);
   const initialPromise = artwork.loadGiftArtworkCatalog();
 
-  eventBus.emit('gift:catalog_updated', {
-    snapshot: {
-      source: 'server',
-      version: 'v2',
-      gifts: [
-        {
-          id: '35792',
-          name: '宸星定情',
-          imagePath: '/overtime-gift-images/35792-new.webp',
-        },
-      ],
-    },
-  });
+  publish('v2', '/overtime-gift-images/35792-new.webp');
   assert.match(list.innerHTML, /\/overtime-gift-images\/35792-new\.webp/);
 
-  resolveFetch({
-    ok: true,
-    json: async () => ({
-      ok: true,
-      data: {
-        gifts: [
-          {
-            id: '35792',
-            name: '宸星定情',
-            imagePath: '/overtime-gift-images/35792-old.webp',
-          },
-        ],
-      },
-    }),
-  });
+  slow.resolve(Response.json({ ok: true, data: {
+    gifts: [{ ...gift, imagePath: '/overtime-gift-images/35792-old.webp' }],
+  } }));
   await initialPromise;
 
   assert.match(list.innerHTML, /\/overtime-gift-images\/35792-new\.webp/);
   assert.doesNotMatch(list.innerHTML, /\/overtime-gift-images\/35792-old\.webp/);
 
-  eventBus.emit('gift:catalog_updated', {
-    snapshot: {
-      source: 'server',
-      version: 'v3',
-      gifts: [
-        {
-          id: '35792',
-          name: '宸星定情',
-          imagePath: 'https://example.test/gift.webp',
-        },
-      ],
-    },
-  });
+  publish('v3', 'https://example.test/gift.webp');
   assert.match(list.innerHTML, /\/overtime-gift-images\/35792-new\.webp/);
 });
 
 test('failed gift artwork reads can retry after a bounded delay and valid empty catalogs stay cached', async () => {
   let now = 0;
   let requests = 0;
-  const list = { classList: { toggle() {} }, querySelectorAll: () => [], innerHTML: '' };
-  const [{ giftRecent }, artwork] = await loadModuleExports([
-    path.join(ROOT_DIR, 'public/js/admin/gifts/recent.js'),
-    path.join(ROOT_DIR, 'public/js/admin/gifts/artwork-catalog.js'),
-  ], {
-    AbortController,
+  const { giftRecent, artwork } = await recentGiftCards({
     Date: class extends Date { static now() { return now; } },
     console: { warn() {} },
-    window: {
-      getComputedStyle: () => ({ gridTemplateColumns: '270px' }),
-      fetch: async () => {
-        if (++requests === 1) throw new Error('offline');
-        return { ok: true, json: async () => ({ ok: true, data: { gifts: [] } }) };
-      },
+    fetch: async () => {
+      if (++requests === 1) throw new Error('offline');
+      return Response.json({ ok: true, data: { gifts: [] } });
     },
-    document: { getElementById: () => list },
   });
   await artwork.loadGiftArtworkCatalog();
   await artwork.loadGiftArtworkCatalog();
@@ -213,27 +131,7 @@ test('failed gift artwork reads can retry after a bounded delay and valid empty 
 });
 
 test('recent blind-box icon names stay escaped at the HTML attribute boundary', async () => {
-  const { escapeHtml } = await loadModuleExports(path.join(__dirname, '../../public/js/shared/html-escape.js'));
-  const list = {
-    innerHTML: '',
-    classList: { toggle() {} },
-    querySelectorAll: () => [],
-  };
-  const globals = {
-    window: {
-      AdminApp: {
-        utils: { escapeHtml, formatTime: () => '', formatMoney: String },
-      },
-      getComputedStyle: () => ({ gridTemplateColumns: '270px' }),
-    },
-    document: { getElementById: () => list },
-  };
-  const [{ giftRecent: recent }, { getBlindBoxIcon }] = await loadModuleExports([
-    path.join(__dirname, '../../public/js/admin/gifts/recent.js'),
-    path.join(__dirname, '../../public/js/admin/gifts/artwork-catalog.js'),
-  ],
-    globals,
-  );
+  const { list, giftRecent: recent, artwork: { getBlindBoxIcon } } = await recentGiftCards();
   const names = [
     {
       raw: '自定义" data-audit-probe="name',
@@ -256,10 +154,8 @@ test('recent blind-box icon names stay escaped at the HTML attribute boundary', 
 
       assert.equal(getBlindBoxIcon(row).name, raw);
       assert.equal(row[field], raw);
-      assert.ok(
-        list.innerHTML.includes(`alt="${escaped}图标" title="${escaped}"`),
-        `expected an escaped icon for ${field}: ${raw}`,
-      );
+      assert.ok(list.innerHTML.includes(`alt="${escaped}`), field);
+      assert.ok(list.innerHTML.includes(`title="${escaped}"`), field);
       assert.doesNotMatch(list.innerHTML, /" data-audit-probe="/);
       assert.doesNotMatch(list.innerHTML, /<span data-audit-probe=/);
     }
@@ -308,81 +204,17 @@ test('gift artwork lifecycle subscribes once and discards pending reads after di
 });
 
 test('recent blind-box combo batch renders cards in first-seen ascending id order while preserving outer descending order', async () => {
-  const list = { innerHTML: '', classList: { toggle() {} }, querySelectorAll: () => [] };
-  const { giftRecent } = await loadModuleExports(path.join(ROOT_DIR, 'public/js/admin/gifts/recent.js'), {
-    window: { getComputedStyle: () => ({ gridTemplateColumns: '1fr 1fr 1fr 1fr' }) },
-    document: { getElementById: () => list },
-  });
-  const comboTime = '2026-11-28T06:10:41.000Z';
+  const { list, giftRecent } = await recentGiftCards();
+  const combo = { uid: '1001', user_name: '示例观众', num: 1, is_blind_box: true,
+    blind_box_id: '35206', created_at: '2026-11-28T06:10:41.000Z' };
   giftRecent.setVisible(false);
   giftRecent.renderGiftRecentList([
-    {
-      id: 200,
-      gift_name: '粉丝团灯牌',
-      user_name: '示例观众',
-      num: 4,
-      total_price: 0.4,
-      is_blind_box: false,
-      created_at: '2026-11-28T06:11:25.000Z',
-    },
-    {
-      id: 104,
-      uid: '2002',
-      user_name: '示例观众',
-      gift_name: '花束',
-      num: 1,
-      is_blind_box: true,
-      blind_box_id: '35206',
-      created_at: comboTime,
-    },
-    {
-      id: 103,
-      gift_name: '花园',
-      uid: '1001',
-      user_name: '示例观众',
-      num: 1,
-      total_price: 5.2,
-      is_blind_box: true,
-      blind_box_id: '35206',
-      blind_box_name: '幸运盲盒',
-      blind_profit: 0.2,
-      created_at: comboTime,
-    },
-    {
-      id: 102,
-      gift_name: '柚叶',
-      uid: '1001',
-      user_name: '示例观众',
-      num: 1,
-      total_price: 5.2,
-      is_blind_box: true,
-      blind_box_id: '35206',
-      blind_box_name: '幸运盲盒',
-      blind_profit: 0.2,
-      created_at: comboTime,
-    },
-    {
-      id: 101,
-      gift_name: '星光铃铛',
-      uid: '1001',
-      user_name: '示例观众',
-      num: 2,
-      total_price: 10.4,
-      is_blind_box: true,
-      blind_box_id: '35206',
-      blind_box_name: '幸运盲盒',
-      blind_profit: 0.4,
-      created_at: comboTime,
-    },
-    {
-      id: 90,
-      gift_name: '人气票',
-      user_name: '另一位观众',
-      num: 1,
-      total_price: 0.1,
-      is_blind_box: false,
-      created_at: '2026-11-28T05:53:21.000Z',
-    },
+    { id: 200, gift_name: '粉丝团灯牌', num: 4 },
+    { ...combo, id: 104, uid: '2002', gift_name: '花束' },
+    { ...combo, id: 103, gift_name: '花园' },
+    { ...combo, id: 102, gift_name: '柚叶' },
+    { ...combo, id: 101, gift_name: '星光铃铛', num: 2 },
+    { id: 90, gift_name: '人气票', num: 1 },
   ]);
   giftRecent.setVisible(true);
   const titles = [...list.innerHTML.matchAll(/<div class="gift-name"[^>]*>([^<]+)<\/div>/g)].map((m) => m[1]);

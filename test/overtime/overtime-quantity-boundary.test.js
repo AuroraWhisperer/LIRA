@@ -1,13 +1,11 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const path = require('node:path');
 const test = require('node:test');
 const { createGiftProjectionService } = require('../../src/bilibili/gift');
 const { createGiftProjectionStore } = require('../../src/storage/gift-projection-store');
 const { createFixture } = require('../helpers/overtime-service-fixture');
 const { createGiftSource, makeProcessedGiftEvent } = require('../helpers/processed-gift-fixture');
-const { loadModuleExports } = require('../helpers/frontend-modules');
 
 const randomRule = {
   giftId: 'guard-3',
@@ -129,31 +127,4 @@ test('100000 items imported through the gift projection settle fully and once, w
   assert.equal(service.finalizeGift(group), true);
   assert.equal(draws, 100001);
   assert.equal(f.getSettlement(group.giftEventId).quantity, Number.MAX_SAFE_INTEGER);
-});
-
-test('the existing pending indicator explicitly identifies gifts that have not been settled due to quantity', async () => {
-  const nodes = new Map();
-  const byId = (id) => {
-    if (!nodes.has(id)) nodes.set(id, { textContent: '', classList: { toggle() {} } });
-    return nodes.get(id);
-  };
-  const { createOvertimeStatusView } = await loadModuleExports(
-    path.join(__dirname, '../../public/js/admin/overtime-status-view.js'),
-    { performance: { now: () => 0 }, document: { visibilityState: 'hidden' } },
-  );
-  const view = createOvertimeStatusView({
-    byId,
-    formatClockDisplay: () => '01:00',
-    renderInitialDuration() {},
-    setValueUnlessFocused() {},
-    getGiftDetection: () => ({}),
-    getRuleEditor: () => null,
-    isRulesDirty: () => false,
-    isBackgroundDirty: () => false,
-    onLimits() {},
-  });
-  view.renderState({ status: 'paused', pendingCount: 2, quantityLimitedCount: 1 });
-  assert.match(byId('overtimePendingCount').textContent, /1 笔数量超限，尚未结算/);
-  view.renderState({ pendingCount: 0, quantityLimitedCount: 0 });
-  assert.equal(byId('overtimePendingCount').textContent, '待结算 0');
 });

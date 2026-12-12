@@ -7,6 +7,29 @@ const test = require('node:test');
 const { closestTarget, createPlaybackApp, flushAsyncWork, track } = require('../helpers/playback-app');
 const { loadModuleExports } = require('../helpers/frontend-modules');
 
+async function playFirstSearchResult(app, keyword) {
+  app.element('playbackSearchKeyword').value = keyword;
+  await app.emit('playbackSearchBtn', 'click');
+  await app.emit('playbackSearchResults', 'click', {
+    target: closestTarget({ playbackSearchAction: 'play', playbackSearchIndex: '0' }, 'playback-search-action'),
+  });
+  await flushAsyncWork();
+}
+
+async function clickDrawerRow(app, index) {
+  await app.emit('playbackDrawerBody', 'click', {
+    target: closestTarget({ playbackHomeTrackRowIndex: String(index) }, 'playback-home-track-row-index'),
+  });
+  await flushAsyncWork();
+}
+
+async function jumpToPlaylistIndex(app, index) {
+  await app.emit('playbackQueueList', 'click', {
+    target: closestTarget({ playbackPlaylistJump: String(index) }, 'data-playback-playlist-jump'),
+  });
+  await flushAsyncWork();
+}
+
 test('clearing a partially published import preserves handled requests across restore', async (t) => {
   const waiting = [1, 2].map(id => ({ id, created_at: '2026-10-16T02:00:00Z', song_name: `request-${id}` }));
   const release = Promise.withResolvers();
@@ -279,18 +302,7 @@ test('playlist playback keeps one queue and loops with directly played search tr
   await app.init();
   await flushAsyncWork();
 
-  app.element('playbackSearchKeyword').value = '新点的歌';
-  await app.emit('playbackSearchBtn', 'click');
-  await app.emit('playbackSearchResults', 'click', {
-    target: closestTarget(
-      {
-        playbackSearchAction: 'play',
-        playbackSearchIndex: '0',
-      },
-      'playback-search-action',
-    ),
-  });
-  await flushAsyncWork();
+  await playFirstSearchResult(app, '新点的歌');
 
   let persisted = app.savedState();
   assert.equal(persisted.queueType, 'playlist');
@@ -341,12 +353,7 @@ test('an unavailable search play leaves playlist next and previous on the origin
   await app.init();
   await flushAsyncWork();
   await app.emit('playbackPlayPause', 'click');
-  app.element('playbackSearchKeyword').value = 'b';
-  await app.emit('playbackSearchBtn', 'click');
-  await app.emit('playbackSearchResults', 'click', {
-    target: closestTarget({ playbackSearchAction: 'play', playbackSearchIndex: '0' }, 'playback-search-action'),
-  });
-  await flushAsyncWork();
+  await playFirstSearchResult(app, 'b');
   const afterSearch = app.savedState();
   await app.emit('playbackNext', 'click');
   await flushAsyncWork();
@@ -380,18 +387,7 @@ test('playing a wanted track from radio switches to a looping history queue', as
   await app.init();
   await flushAsyncWork();
 
-  app.element('playbackSearchKeyword').value = '新想听的歌';
-  await app.emit('playbackSearchBtn', 'click');
-  await app.emit('playbackSearchResults', 'click', {
-    target: closestTarget(
-      {
-        playbackSearchAction: 'play',
-        playbackSearchIndex: '0',
-      },
-      'playback-search-action',
-    ),
-  });
-  await flushAsyncWork();
+  await playFirstSearchResult(app, '新想听的歌');
 
   let persisted = app.savedState();
   assert.equal(persisted.queueType, 'playlist');
@@ -453,10 +449,7 @@ test('clicking a drawer track replaces the queue with its visible list and prese
   });
   assert.equal(app.savedState().current.id, 'old-current', 'the menu button must not play its row');
 
-  await app.emit('playbackDrawerBody', 'click', {
-    target: closestTarget({ playbackHomeTrackRowIndex: '1' }, 'playback-home-track-row-index'),
-  });
-  await flushAsyncWork();
+  await clickDrawerRow(app, 1);
 
   const persisted = app.savedState();
   assert.equal(persisted.current.id, 'daily-2');
@@ -552,10 +545,7 @@ test('a source drawer and restored shuffle history select the original occurrenc
   await app.emit('playbackDrawerBody', 'click', { target: closestTarget({
     playbackHomeTrackAction: 'requested', playbackHomeTrackIndex: '2',
   }, 'playback-home-track-action') });
-  await app.emit('playbackDrawerBody', 'click', { target: closestTarget({
-    playbackHomeTrackRowIndex: '2',
-  }, 'playback-home-track-row-index') });
-  await flushAsyncWork();
+  await clickDrawerRow(app, 2);
   assert.deepEqual(app.savedState().normalQueueTracks.map((item) => item.id), ['A', 'R', 'B', 'R', 'T']);
   assert.equal(app.savedState().playlistIndex, 3);
   await app.emit('playbackNext', 'click');
@@ -590,29 +580,18 @@ test('reselecting recent playlist playback keeps shuffle progress, imported song
   }
   const progressed = app.savedState();
   await app.emitHomeAction();
-  await app.emit('playbackDrawerBody', 'click', {
-    target: closestTarget({ playbackHomeTrackRowIndex: '0' }, 'playback-home-track-row-index'),
-  });
-  await flushAsyncWork();
+  await clickDrawerRow(app, 0);
   const replayed = app.savedState();
   assert.deepEqual(replayed.normalQueue.map(item => item.id), ['D']);
   assert.deepEqual(replayed.shuffleOrder, progressed.shuffleOrder);
   assert.equal(replayed.shuffleCursor, progressed.shuffleCursor);
 
   await app.emit('playbackImportSongQueue', 'click');
-  app.element('playbackSearchKeyword').value = 'S';
-  await app.emit('playbackSearchBtn', 'click');
-  await app.emit('playbackSearchResults', 'click', { target: closestTarget({
-    playbackSearchAction: 'play', playbackSearchIndex: '0',
-  }, 'playback-search-action') });
-  await flushAsyncWork();
+  await playFirstSearchResult(app, 'S');
   const beforeReplay = app.savedState();
   const plays = app.audioPlayCalls();
   await app.emitHomeAction();
-  await app.emit('playbackDrawerBody', 'click', {
-    target: closestTarget({ playbackHomeTrackRowIndex: '0' }, 'playback-home-track-row-index'),
-  });
-  await flushAsyncWork();
+  await clickDrawerRow(app, 0);
   await app.emit('playbackImportSongQueue', 'click');
   const saved = app.savedState();
   assert.equal(saved.normalQueueTracks[saved.playlistIndex].id, 'searched');
@@ -635,12 +614,7 @@ test('recent replay in a normal queue preserves imported requests and their hand
   });
   await app.init();
   await flushAsyncWork();
-  app.element('playbackSearchKeyword').value = 'searched';
-  await app.emit('playbackSearchBtn', 'click');
-  await app.emit('playbackSearchResults', 'click', { target: closestTarget({
-    playbackSearchAction: 'play', playbackSearchIndex: '0',
-  }, 'playback-search-action') });
-  await flushAsyncWork();
+  await playFirstSearchResult(app, 'searched');
   await app.emit('playbackImportSongQueue', 'click');
   const before = app.savedState();
   assert.equal(before.queueType, 'queue');
@@ -649,10 +623,7 @@ test('recent replay in a normal queue preserves imported requests and their hand
   assert.equal(before.importedSongRequestKeys.length, 2);
   const plays = app.audioPlayCalls();
   await app.emitHomeAction();
-  await app.emit('playbackDrawerBody', 'click', {
-    target: closestTarget({ playbackHomeTrackRowIndex: '0' }, 'playback-home-track-row-index'),
-  });
-  await flushAsyncWork();
+  await clickDrawerRow(app, 0);
   await app.emit('playbackImportSongQueue', 'click');
   const after = app.savedState();
   assert.deepEqual(after.normalQueue, before.normalQueue);
@@ -662,10 +633,7 @@ test('recent replay in a normal queue preserves imported requests and their hand
   assert.equal(after.queueType, 'queue');
   assert.equal(app.audioPlayCalls(), plays + 1);
 
-  await app.emit('playbackDrawerBody', 'click', {
-    target: closestTarget({ playbackHomeTrackRowIndex: '1' }, 'playback-home-track-row-index'),
-  });
-  await flushAsyncWork();
+  await clickDrawerRow(app, 1);
   const switched = app.savedState();
   assert.equal(switched.current.id, 'older');
   assert.equal(switched.queueSourceKey, 'local:recent');
@@ -685,10 +653,7 @@ test('an unavailable playlist jump preserves the current song and remaining queu
   await app.emit('playbackPlayPause', 'click');
   await flushAsyncWork();
   const audioSource = app.element('music-player').src;
-  await app.emit('playbackQueueList', 'click', {
-    target: closestTarget({ playbackPlaylistJump: '2' }, 'data-playback-playlist-jump'),
-  });
-  await flushAsyncWork();
+  await jumpToPlaylistIndex(app, 2);
   const saved = app.savedState();
   assert.equal(saved.current.id, 'first');
   assert.equal(saved.playlistIndex, 0);
@@ -710,10 +675,7 @@ test('a restored history playlist can replay across tabs with its audience reque
   await app.init();
   await flushAsyncWork();
   await app.emitHomeAction();
-  await app.emit('playbackDrawerBody', 'click', {
-    target: closestTarget({ playbackHomeTrackRowIndex: '0' }, 'playback-home-track-row-index'),
-  });
-  await flushAsyncWork();
+  await clickDrawerRow(app, 0);
   const saved = app.savedState();
   assert.equal(app.element('music-player').dataset.trackId, 'A');
   assert.deepEqual(saved.normalQueue.map(row => row.id), ['Q', 'B']);
@@ -735,20 +697,14 @@ test('restored unnumbered recent replay keeps the current occurrence of repeated
   await app.init();
   await flushAsyncWork();
   await app.emitHomeAction();
-  await app.emit('playbackDrawerBody', 'click', {
-    target: closestTarget({ playbackHomeTrackRowIndex: '0' }, 'playback-home-track-row-index'),
-  });
-  await flushAsyncWork();
+  await clickDrawerRow(app, 0);
   const saved = app.savedState();
   assert.equal(saved.playlistIndex, 3);
   assert.deepEqual(saved.normalQueue.map(item => item.id), ['Q', 'C']);
   assert.deepEqual(saved.pendingRequests.map(item => item.songRequestKey), ['pending']);
   assert.deepEqual(saved.importedSongRequestKeys, ['accepted', 'pending']);
 
-  await app.emit('playbackDrawerBody', 'click', {
-    target: closestTarget({ playbackHomeTrackRowIndex: '1' }, 'playback-home-track-row-index'),
-  });
-  await flushAsyncWork();
+  await clickDrawerRow(app, 1);
   assert.equal(app.savedState().current.id, 'B');
   assert.equal(app.savedState().playlistIndex, 2);
 });
@@ -770,10 +726,7 @@ test('a restored shuffled legacy daily keeps both audience requests when selecti
   const selectSecond = async () => {
     await app.emitHomeAction();
     await flushAsyncWork();
-    await app.emit('playbackDrawerBody', 'click', {
-      target: closestTarget({ playbackHomeTrackRowIndex: '2' }, 'playback-home-track-row-index'),
-    });
-    await flushAsyncWork();
+    await clickDrawerRow(app, 2);
     return app.savedState();
   };
   const failed = await selectSecond();
@@ -809,10 +762,7 @@ test('a legacy daily starts the visible batch when source songs or their counts 
     await flushAsyncWork();
     await app.emitHomeAction();
     await flushAsyncWork();
-    await app.emit('playbackDrawerBody', 'click', {
-      target: closestTarget({ playbackHomeTrackRowIndex: '0' }, 'playback-home-track-row-index'),
-    });
-    await flushAsyncWork();
+    await clickDrawerRow(app, 0);
     assert.deepEqual(app.savedState().normalQueueTracks.map(item => item.id), ids);
     assert.equal(app.savedState().playlistIndex, 0);
   }
@@ -832,10 +782,7 @@ test('a shared daily row replaces the reordered batch and audience queue only af
   const playFirst = async () => {
     await app.emitHomeAction();
     await flushAsyncWork();
-    await app.emit('playbackDrawerBody', 'click', {
-      target: closestTarget({ playbackHomeTrackRowIndex: '0' }, 'playback-home-track-row-index'),
-    });
-    await flushAsyncWork();
+    await clickDrawerRow(app, 0);
   };
   await playFirst();
   await app.emit('playbackImportSongQueue', 'click');
@@ -882,29 +829,28 @@ test('daily drawer jumps retain mixed manual and audience insertions in playback
   await flushAsyncWork();
   await app.emitHomeAction();
   await flushAsyncWork();
-  const clickRow = async (index, action) => {
-    const target = action
-      ? closestTarget({ playbackHomeTrackAction: action, playbackHomeTrackIndex: String(index) }, 'playback-home-track-action')
-      : closestTarget({ playbackHomeTrackRowIndex: String(index) }, 'playback-home-track-row-index');
-    await app.emit('playbackDrawerBody', 'click', { target });
+  const addTrack = async (index, action) => {
+    await app.emit('playbackDrawerBody', 'click', {
+      target: closestTarget({ playbackHomeTrackAction: action, playbackHomeTrackIndex: String(index) }, 'playback-home-track-action'),
+    });
     await flushAsyncWork();
   };
   const entry = item => [item.id, item.playlistOccurrence];
   const remaining = () => app.savedState().normalQueue.map(entry);
-  await clickRow(0);
+  await clickDrawerRow(app, 0);
   await app.emit('playbackImportSongQueue', 'click');
   await flushAsyncWork();
-  await clickRow(1, 'requested');
+  await addTrack(1, 'requested');
   const expected = [['B', -2], ['Q', -1], ['B', 0]];
   assert.deepEqual(remaining(), expected);
-  await clickRow(0);
+  await clickDrawerRow(app, 0);
   assert.deepEqual(remaining(), expected);
 
-  await clickRow(1, 'normal');
-  await clickRow(0);
+  await addTrack(1, 'normal');
+  await clickDrawerRow(app, 0);
   const tail = ['B', -3];
   assert.deepEqual(remaining(), [...expected, tail]);
-  await clickRow(1);
+  await clickDrawerRow(app, 1);
   assert.deepEqual(entry(app.savedState().current), ['B', 0]);
   const afterJump = [expected[0], expected[1], tail];
   assert.deepEqual(remaining(), afterJump);
@@ -913,7 +859,7 @@ test('daily drawer jumps retain mixed manual and audience insertions in playback
     await flushAsyncWork();
     assert.deepEqual(entry(app.savedState().current), next);
   }
-  await clickRow(0);
+  await clickDrawerRow(app, 0);
   assert.deepEqual(remaining(), [['B', 0]]);
 });
 
@@ -948,16 +894,10 @@ test('only the accepted playlist jump commits its cursor and remaining queue', a
   });
   await app.init();
   await flushAsyncWork();
-  await app.emit('playbackQueueList', 'click', {
-    target: closestTarget({ playbackPlaylistJump: '2' }, 'data-playback-playlist-jump'),
-  });
-  await flushAsyncWork();
+  await jumpToPlaylistIndex(app, 2);
   assert.equal(app.resolveStreamRequestCount(), 1);
   assert.equal(app.savedState().playlistIndex, 0, 'a pending jump must not move the queue cursor');
-  await app.emit('playbackQueueList', 'click', {
-    target: closestTarget({ playbackPlaylistJump: '1' }, 'data-playback-playlist-jump'),
-  });
-  await flushAsyncWork();
+  await jumpToPlaylistIndex(app, 1);
   delayed.resolve({ url: 'https://example.test/slow.mp3' });
   await flushAsyncWork();
   const saved = app.savedState();
@@ -983,10 +923,7 @@ test('a playlist jump keeps the selected duplicate entry when a request is inser
   });
   await app.init();
   await flushAsyncWork();
-  await app.emit('playbackQueueList', 'click', {
-    target: closestTarget({ playbackPlaylistJump: '2' }, 'data-playback-playlist-jump'),
-  });
-  await flushAsyncWork();
+  await jumpToPlaylistIndex(app, 2);
   assert.equal(app.resolveStreamRequestCount(), 1);
   await app.emit('pendingConfirmAcceptBtn', 'click');
   await flushAsyncWork();

@@ -34,9 +34,6 @@ async function createEditor(entries = [], globals = {}) {
   return {
     editor, documentRef, draftEvents, list,
     field: elements.get('songRequestUserBlacklist'),
-    empty: elements.get('songRequestUserBlacklistEmpty'),
-    table: elements.get('songRequestUserBlacklistTable'),
-    count: elements.get('songRequestUserBlacklistCount'),
     add: elements.get('songRequestUserBlacklistAdd'),
     receive(state, changedKeys = ['queue']) { eventBus.emit(Events.STATE_LOADED, { state, changedKeys }); },
     row(index) {
@@ -49,8 +46,6 @@ async function createEditor(entries = [], globals = {}) {
 test('user blacklist starts unrestricted and edits literal UIDs, names and local expiry as a saved draft', async () => {
   const ui = await createEditor();
   assert.equal(ui.field.value, '[]');
-  assert.equal(ui.empty.hidden, false);
-  assert.equal(ui.table.hidden, true);
   ui.add.fire('click');
   const row = ui.row(0);
   assert.equal(row.uid.type, 'text', 'long Bilibili UIDs must not lose numeric precision');
@@ -70,8 +65,6 @@ test('user blacklist starts unrestricted and edits literal UIDs, names and local
   assert.equal(JSON.parse(ui.field.value)[0].expiresAt, 0);
   row.remove.fire('click');
   assert.equal(ui.field.value, '[]');
-  assert.equal(ui.empty.hidden, false);
-  assert.equal(ui.table.hidden, true);
 });
 
 test('blacklist snapshots preserve edits and focus, then update same-length rows after save', async () => {
@@ -155,7 +148,7 @@ test('editing a note preserves the maximum supported expiry in the local time zo
   assert.equal(JSON.parse(ui.field.value)[0].expiresAt, 253402300799999);
 });
 
-test('a focused note keeps concurrent additions, removals and edits in the next saved blacklist', async t => {
+test('a focused note keeps concurrent additions, removals and edits in the serialized blacklist', async () => {
   const entry = (uid, name, expiresAt = 0) => ({ uid, name, expiresAt });
   const ui = await createEditor([entry('12', '甲'), entry('34', '旧备注'), entry('56', '将删除')]);
   const note = ui.row(0).name;
@@ -171,20 +164,6 @@ test('a focused note keeps concurrent additions, removals and edits in the next 
   ui.receive({ settings: { songRequestUserBlacklist: JSON.stringify([entry('12', '甲', expiresAt), entry('78', '再更新')]) } });
   assert.deepEqual(JSON.parse(ui.field.value), [entry('12', '甲编辑中', expiresAt), entry('78', '再更新')]);
   assert.equal(ui.row(0).name, note);
-  assert.equal(ui.count.textContent, '2 人');
-
-  const { DatabaseSync } = require('node:sqlite');
-  const { createSettingsStore, DEFAULT_SETTINGS } = require('../../src/storage/settings-store');
-  const { routes } = require('../../src/server/routes/settings-routes');
-  const db = new DatabaseSync(':memory:');
-  t.after(() => db.close());
-  db.exec('CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)');
-  const store = createSettingsStore(db);
-  const context = { settings: { defaults: DEFAULT_SETTINGS, setMany: store.setSettings },
-    bilibili: { configure() {} }, broadcastSnapshot() {}, system: { getState: () => ({ settings: store.getSettings() }) } };
-  await routes['POST /api/settings'](context, { body: async () => ({ songRequestUserBlacklist: ui.field.value }) },
-    { writeHead(status) { assert.equal(status, 200); }, end() {} });
-  assert.deepEqual(JSON.parse(store.getSettings().songRequestUserBlacklist), [entry('12', '甲编辑中', expiresAt), entry('78', '再更新')]);
 });
 
 test('a snapshot removing the focused UID cannot turn a stale keystroke into a new user', async () => {

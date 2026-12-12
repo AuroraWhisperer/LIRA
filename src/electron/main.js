@@ -34,6 +34,7 @@ const { BilibiliApiClient } = require('../bilibili/danmaku/api-client');
 const { createDailyBotController } = require('./daily-bot-controller');
 const { createPlannerReminderController } = require('./planner-reminder-controller');
 const { registerPlannerReminderIpc } = require('./ipc/planner-reminder-ipc');
+const { registerPlannerCloudIpc } = require('./ipc/planner-cloud-ipc');
 const { createDesktopNotifications, configureNotificationIdentity } = require('./desktop-notifications');
 const { registerDesktopNotificationsIpc } = require('./ipc/desktop-notifications-ipc');
 const { registerDailyBotIpc } = require('./ipc/daily-bot-ipc');
@@ -194,6 +195,7 @@ var disposeDesktopNotificationsIpc = null;
 var disposeDiagnostics = null;
 var disposeLogMaintenance = null;
 var disposePlannerReminderIpc = null;
+var disposePlannerCloudIpc = null;
 const remoteGiftCatalogBootstrapBase = resolveConfiguredBaseUrl();
 
 const desktopWindow = createDesktopMainWindow({
@@ -372,6 +374,7 @@ async function drainBeforeRuntimeStop() {
   disposeFanProfileIpc?.();
   disposeDailyBotIpc?.();
   disposePlannerReminderIpc?.();
+  disposePlannerCloudIpc?.();
   disposeDesktopNotificationsIpc?.();
   disposeClientAppearanceIpc?.();
   disposeScreenColorPicker?.();
@@ -736,6 +739,13 @@ async function startDesktopApp() {
       login: loginBilibiliAccount,
       logout: logoutBilibiliAccount,
     },
+  });
+  disposePlannerCloudIpc = registerPlannerCloudIpc({
+    ipcMain,
+    controller: cloudSyncController.planner,
+    reminders: plannerReminderController,
+    getMainWindow: () => desktopWindow.getWindow(),
+    getDesktopBaseUrl: () => serverInfo.baseUrl,
   });
   disposeGiftInteractionIpc = registerGiftInteractionIpc({
     ipcMain,

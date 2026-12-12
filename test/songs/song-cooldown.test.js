@@ -12,6 +12,7 @@ const queue = require('../../src/music/queue-service');
 const songs = require('../../src/music/song-service');
 const { handleDanmakuMessage } = require('../../src/bilibili/bilibili-message-handler');
 const { routes } = require('../../src/server/routes/queue-routes');
+const { invokeBodyRoute } = require('../helpers/route-invoke');
 
 function fixture(t, patch = {}) {
   const directory = createScratchDirectory('song-cooldown-');
@@ -204,7 +205,7 @@ test('cooldown write failure rolls back admission and a retry can succeed', (t) 
   const f = fixture(t);
   f.db.songDb.exec(`CREATE TRIGGER fail_cooldown BEFORE INSERT ON song_cooldowns
     BEGIN SELECT RAISE(ABORT, 'synthetic cooldown failure'); END`);
-  assert.throws(() => f.add(), /synthetic cooldown failure/);
+  assert.throws(() => f.add(), { code: 'ERR_SQLITE_ERROR' });
   assert.equal(f.context.store.countActive(), 0);
   assert.equal(f.db.songDb.prepare('SELECT COUNT(*) AS n FROM requests').get().n, 0);
   f.db.songDb.exec('DROP TRIGGER fail_cooldown');
@@ -216,14 +217,7 @@ test('manual admission rejects a cooling song without broadcasting another queue
   const broadcasts = [];
   const context = { queue: { add: f.add, recordRequestResult: result => queue.recordQueueRequestResult(f.context, result) },
     broadcastSnapshot: reason => broadcasts.push(reason) };
-  async function request() {
-    const response = {
-      writeHead(status) { this.status = status; },
-      end(body) { this.body = JSON.parse(body); },
-    };
-    await routes['POST /api/queue/add'](context, { body: async () => ({ songName: '晴天' }) }, response);
-    return response;
-  }
+  const request = () => invokeBodyRoute(routes['POST /api/queue/add'], context, { songName: '晴天' });
   assert.equal((await request()).status, 200);
   const rejected = await request();
   assert.equal(rejected.status, 400);

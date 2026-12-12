@@ -18,6 +18,7 @@ const { buildAuthPayload } = require('../../src/electron/license/license-protoco
 const { RemoteLicenseError } = require('../../src/electron/license/remote-license-error');
 const { createRemoteLicenseClient } = require('../../src/electron/license/remote-license-client');
 const { createLicenseIpcFixture } = require('../helpers/license-ipc-fixture');
+const { pendingRequest } = require('../helpers/pending-request');
 const { migrateTestSongDb } = require('../helpers/song-database');
 const { workspacePort } = require('../../src/electron/account-workspace-ports');
 
@@ -428,8 +429,7 @@ test('same-account IPC login returns the authorized workspace without issuing a 
   const sessions = new DatabaseSync(':memory:');
   t.after(() => sessions.close());
   sessions.exec("CREATE TABLE device_sessions(id TEXT PRIMARY KEY, status TEXT); INSERT INTO device_sessions VALUES ('original','active')");
-  const issued = Promise.withResolvers();
-  const response = Promise.withResolvers();
+  const response = pendingRequest();
   t.after(() => response.resolve());
   let starts = 0;
   f.remote.loginStart = async () => {
@@ -439,8 +439,7 @@ test('same-account IPC login returns the authorized workspace without issuing a 
   f.remote.loginVerify = async () => {
     // Password login replaces the device's active session before its response reaches the desktop.
     sessions.exec("UPDATE device_sessions SET status='superseded' WHERE status='active'; INSERT INTO device_sessions VALUES ('candidate','active')");
-    issued.resolve();
-    await response.promise;
+    await response.start();
     return { ...session(first), sessionId: 'candidate', sessionRevokeReceipt: 'candidate-receipt' };
   };
   const revoked = [];
@@ -452,7 +451,7 @@ test('same-account IPC login returns the authorized workspace without issuing a 
   assert.equal(a.openAccountSwitcher().ok, true);
   const input = { accountName: ' ALPHA ', password: 'manually-entered-password', savePassword: true };
   const pending = page.invoke('license:login', input);
-  await Promise.race([issued.promise, pending]);
+  await Promise.race([response.started, pending]);
   a.cancelAccountSwitch();
   response.resolve();
   const result = await pending;
@@ -490,18 +489,15 @@ test('a staged switch preserves A through code-required, cancel, late verificati
   assert.equal((await a.login(password)).step, 'code_required');
   assert.equal(a.getAccessToken(), 'token-alpha');
   f.remote.loginStart = start;
-  let release;
-  const waiting = new Promise(resolve => { release = resolve; });
-  const entered = Promise.withResolvers();
+  const waiting = pendingRequest();
   f.remote.loginVerify = async request => {
-    entered.resolve();
-    await waiting;
+    await waiting.start();
     return verify(request);
   };
   const pending = a.login(password);
-  await entered.promise;
+  await waiting.started;
   a.cancelAccountSwitch();
-  release();
+  waiting.resolve();
   assert.equal((await pending).error, 'LOGIN_CONTEXT_CHANGED');
   assert.equal(a.getAccessToken(), 'token-alpha');
   assert.equal(a.listAccounts().accounts.find(item => item.current).accountAvatar, 'otter');
@@ -531,14 +527,12 @@ test('async port preparation rejects or cancels B before commit and revokes just
   const f = fixture(t);
   await f.manager(f.registry()).bootstrap();
   const { hardwareProvider, verify } = hardwareFixture(f, second);
-  const entered = Promise.withResolvers();
-  const probe = Promise.withResolvers();
+  const probe = pendingRequest();
   let portUnavailable = false;
   const a = f.manager(f.registry(), { hardwareProvider, async prepareWorkspace(next) {
     if (next.streamerId !== second.streamerId) return;
     if (portUnavailable) throw Object.assign(Error('private port detail'), { code: 'WORKSPACE_PORT_UNAVAILABLE' });
-    entered.resolve();
-    await probe.promise;
+    await probe.start();
   } });
   const revoked = [];
   f.remote.revokeDesktopCredential = async ({ receipt }) => { revoked.push(receipt); return { ok: true }; };
@@ -551,7 +545,7 @@ test('async port preparation rejects or cancels B before commit and revokes just
   await a.bootstrap();
   const input = { accountName: 'beta', password: 'fixture-password', remember: true };
   const waiting = a.login(input);
-  await entered.promise;
+  await probe.started;
   assert.deepEqual(f.registry().readStartup().active, owner(first));
   a.cancelAccountSwitch();
   probe.resolve();
@@ -566,14 +560,13 @@ test('async port preparation rejects or cancels B before commit and revokes just
 
 test('a restore cancelled during its asynchronous workspace check cannot install the old selection', async t => {
   const f = fixture(t);
-  const entered = Promise.withResolvers();
-  const probe = Promise.withResolvers();
+  const probe = pendingRequest();
   const revoked = [];
   f.remote.verify = async () => ({ ...session(first), sessionRevokeReceipt: 'discarded' });
   f.remote.revokeDesktopCredential = async ({ receipt }) => { revoked.push(receipt); return { ok: true }; };
-  const neutral = f.manager(f.registry(), { async prepareWorkspace() { entered.resolve(); await probe.promise; } });
+  const neutral = f.manager(f.registry(), { prepareWorkspace: probe.start });
   const restoring = neutral.bootstrap();
-  await entered.promise;
+  await probe.started;
   neutral.cancelCandidate();
   probe.resolve();
   await restoring;
@@ -866,21 +859,25 @@ test('the ordinary build requires the original component for an already hardware
   assert.equal(registry.activeEntry().identity.keyProtection, 'tpm');
 });
 
+function holdLegacyEnrollment(remote) {
+  remote.getDeviceCapabilities = async () => ({
+    schemaVersion: 1, accountLogin: 'legacy-only', newEnrollment: false, targetedRecovery: false,
+  });
+  const reply = pendingRequest();
+  remote.activate = reply.start;
+  return reply;
+}
+
 test('a cancelled legacy software enrollment retains only the redeemed identity and resumes after a fresh password check', async t => {
   const f = fixture(t);
   await f.manager(f.registry()).bootstrap();
   const a = f.manager(f.registry());
   await a.bootstrap();
-  f.remote.getDeviceCapabilities = async () => ({
-    schemaVersion: 1, accountLogin: 'legacy-only', newEnrollment: false, targetedRecovery: false,
-  });
-  const entered = Promise.withResolvers();
-  const reply = Promise.withResolvers();
-  f.remote.activate = async () => { entered.resolve(); return reply.promise; };
+  const reply = holdLegacyEnrollment(f.remote);
   a.openAccountSwitcher();
   const credentials = { accountName: second.accountName, password: 'fixture' };
   const pending = a.login({ ...credentials, activationCode: 'ONE-CODE' });
-  await entered.promise;
+  await reply.started;
   a.cancelAccountSwitch();
   reply.resolve({ ...second, protocolVersion: 2, streamer: { id: second.streamerId, accountName: second.accountName } });
   assert.equal((await pending).error, 'LOGIN_CONTEXT_CHANGED');
@@ -909,15 +906,10 @@ test('a software enrollment reply cannot recreate a staged identity after the ac
   const a = f.manager(f.registry(), { hardwareProvider });
   await a.bootstrap();
   const modern = f.remote.getDeviceCapabilities;
-  f.remote.getDeviceCapabilities = async () => ({
-    schemaVersion: 1, accountLogin: 'legacy-only', newEnrollment: false, targetedRecovery: false,
-  });
-  const entered = Promise.withResolvers();
-  const reply = Promise.withResolvers();
-  f.remote.activate = async () => { entered.resolve(); return reply.promise; };
+  const reply = holdLegacyEnrollment(f.remote);
   const credentials = { accountName: second.accountName, password: 'fixture' };
   const enrolling = a.login({ ...credentials, activationCode: 'ONE-CODE' });
-  await entered.promise;
+  await reply.started;
   a.cancelAccountSwitch();
   f.remote.getDeviceCapabilities = modern;
   assert.equal((await a.login(credentials)).step, 'relaunch');

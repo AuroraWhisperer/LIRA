@@ -2,15 +2,14 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const util = require('node:util');
+const { createScratchDirectory } = require('../helpers/scratch-directory');
 const { installTerminalLog } = require('../../src/electron/terminal-log');
 
 test('console and file receive the same redacted formatted message', (t) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'lira-console-redact-'));
-  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = createScratchDirectory('lira-console-redact-', t);
   const output = [];
   for (const method of ['info', 'warn', 'error']) {
     t.mock.method(console, method, (...args) => output.push(util.format(...args)));
@@ -36,8 +35,7 @@ test('console and file receive the same redacted formatted message', (t) => {
 });
 
 test('redaction or disk failures never fall back to raw console arguments', (t) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'lira-log-fallback-'));
-  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = createScratchDirectory('lira-log-fallback-', t);
   const output = [];
   t.mock.method(console, 'error', (...args) => output.push(util.format(...args)));
   fs.mkdirSync(path.join(directory, 'errors', 'terminal.log'), { recursive: true });
@@ -52,8 +50,7 @@ test('redaction or disk failures never fall back to raw console arguments', (t) 
 });
 
 test('preserves prior content and excludes ordinary info/debug output', (t) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'song-plugin-terminal-log-'));
-  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = createScratchDirectory('song-plugin-terminal-log-', t);
   for (const method of ['log', 'info', 'debug', 'warn', 'error']) t.mock.method(console, method, () => {});
   const filePath = path.join(directory, 'terminal.log');
   fs.writeFileSync(filePath, 'old session\n', 'utf8');
@@ -70,9 +67,8 @@ test('preserves prior content and excludes ordinary info/debug output', (t) => {
 });
 
 test('persists selected Bilibili diagnostics and restores the info console', (t) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'lira-diagnostics-'));
+  const directory = createScratchDirectory('lira-diagnostics-', t);
   const filePath = path.join(directory, 'terminal.log');
-  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   t.mock.method(console, 'info', () => {});
   const originalInfo = console.info;
   const restore = installTerminalLog(filePath, { runId: 'diagnostic-test' });
@@ -88,28 +84,13 @@ test('persists selected Bilibili diagnostics and restores the info console', (t)
   assert.equal(console.info, originalInfo);
 });
 
-test('bounds multibyte terminal errors after final UTF-8 encoding', () => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'song-plugin-terminal-log-'));
+test('bounds multibyte terminal errors after final UTF-8 encoding', (t) => {
+  const directory = createScratchDirectory('song-plugin-terminal-log-', t);
   const filePath = path.join(directory, 'terminal.log');
-  const originalError = console.error;
-  let restore;
-
-  try {
-    console.error = () => {};
-    restore = installTerminalLog(filePath, {
-      runId: 'run-test',
-      pid: 1234,
-      processType: 'browser',
-      now: () => '2026-08-03T15:07:34.288Z',
-    });
-    console.error('错'.repeat(10000));
-
-    const content = fs.readFileSync(path.join(directory, 'errors', 'terminal.log'), 'utf8');
-    assert.ok(Buffer.byteLength(content, 'utf8') <= 16 * 1024);
-    assert.match(content, /\[truncated\]/);
-  } finally {
-    restore?.();
-    console.error = originalError;
-    fs.rmSync(directory, { recursive: true, force: true });
-  }
+  t.mock.method(console, 'error', () => {});
+  t.after(installTerminalLog(filePath, { runId: 'run-test' }));
+  console.error('错'.repeat(10000));
+  const content = fs.readFileSync(path.join(directory, 'errors', 'terminal.log'), 'utf8');
+  assert.ok(Buffer.byteLength(content, 'utf8') <= 16 * 1024);
+  assert.match(content, /\[truncated\]/);
 });

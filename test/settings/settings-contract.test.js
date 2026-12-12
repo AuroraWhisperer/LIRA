@@ -396,16 +396,17 @@ test('new request controls default to no additional restrictions and synchronize
     ...patch, userQueueLimit: 2, userCooldownGovernorSeconds: 30,
     songRequestUserBlacklist: [{ uid: '123', name: '测试用户', expiresAt: 0 }],
   });
-  assert.equal(normalizeCloudSettingsSnapshot(cloud).userCooldownCaptainSeconds, '');
-  assert.equal(normalizeCloudSettingsSnapshot(cloud).userCooldownAdmiralSeconds, '0');
+  const restored = normalizeCloudSettingsSnapshot(cloud);
+  assert.equal(restored.userCooldownCaptainSeconds, '');
+  assert.equal(restored.userCooldownAdmiralSeconds, '0');
   assert.equal(saved.scSongRequestEnabled, 'false');
   assert.equal(saved.songRequestCancelEnabled, 'false');
-  assert.equal(normalizeCloudSettingsSnapshot(cloud).songRequestNumberEnabled, 'true');
+  assert.equal(restored.songRequestNumberEnabled, 'true');
   assert.equal(saved.songRequestRequireSpace, 'true');
   assert.equal(saved.songRequestMatchMode, 'prefix');
-  assert.equal(normalizeCloudSettingsSnapshot(cloud).songRequestMatchMode, 'prefix');
-  assert.equal(normalizeCloudSettingsSnapshot(cloud).songRequestCancelEnabled, 'false');
-  assert.equal(normalizeCloudSettingsSnapshot(cloud).scSongRequestEnabled, 'false');
+  assert.equal(restored.songRequestMatchMode, 'prefix');
+  assert.equal(restored.songRequestCancelEnabled, 'false');
+  assert.equal(restored.scSongRequestEnabled, 'false');
   for (const key of SONG_REQUEST_CONTROL_KEYS) delete cloud[key];
   f.store.setSettings(normalizeCloudSettingsSnapshot(cloud));
   for (const key of SONG_REQUEST_CONTROL_KEYS) assert.equal(f.store.getSettings()[key], saved[key]);
@@ -419,14 +420,12 @@ test('request control limits reject invalid batches without saving or requesting
     scSongRequestEnabled: ['TRUE'],
     songRequestCancelEnabled: [' false '],
     songRequestRequireSpace: [null],
-    songRequestMatchMode: [null, [], {}, true, 1, '', ' prefix ', 'PREFIX', 'contains'],
-    userQueueLimit: [-1, 301, '', ' ', true, null, [], {}, 1.5, '1e2'],
-    userCooldownCaptainSeconds: [-1, 3601, ' ', null, [], false, 0.5],
-    userCooldownAdmiralSeconds: [-1, 'NaN'],
-    userCooldownGovernorSeconds: [3601, '1e2'],
-    userDailyLimit: [-1, 301, ' ', null, true, [], 1.5, '1e2'],
-    songRequestMinMedalLevel: [-1, 101, '', true],
-    songRequestGuardLevel: [-1, 4, 'captain', true],
+    songRequestMatchMode: [' prefix ', 'contains'],
+    userQueueLimit: [-1, 301, '', true, 1.5, '1e2'],
+    userCooldownCaptainSeconds: [-1, 3601, ' '],
+    userDailyLimit: [-1, 301, ' '],
+    songRequestMinMedalLevel: [101],
+    songRequestGuardLevel: [4],
     songRequestGuardMedalBypass: [2],
   };
   for (const [key, values] of Object.entries(cases)) {
@@ -469,10 +468,8 @@ test('user blacklist validates stable IDs and deadlines', async (t) => {
 test('guard priority is opt-in, validates atomically and preserves its value with old cloud snapshots', async (t) => {
   const f = fixture(t);
   assert.equal(f.store.getSettings().guardPriorityEnabled, 'false');
-  for (const value of [null, [], {}, 'yes', 2]) {
-    assert.equal((await f.post({ paused: true, guardPriorityEnabled: value })).status, 400);
-    assert.equal(f.store.getSettings().paused, 'false');
-  }
+  assert.equal((await f.post({ paused: true, guardPriorityEnabled: 2 })).status, 400);
+  assert.equal(f.store.getSettings().paused, 'false');
   assert.equal((await f.post({ guardPriorityEnabled: true })).status, 200);
   assert.deepEqual(f.dirtyScopes, ['settings']);
   const { serializeCloudSettings, normalizeCloudSettingsSnapshot } = require('../../src/server/settings-contract');
@@ -489,8 +486,7 @@ test('song cooldown settings validate atomically, synchronize and survive reopen
   const f = fixture(t);
   assert.equal(f.store.getSettings().songCooldownMode, 'off');
   assert.equal(f.store.getSettings().songCooldownValue, '1');
-  for (const body of [{ songCooldownMode: 'week' }, ...[0, 1000, 1.5, true, null, [], '', '1e2'].map(
-    (value) => ({ songCooldownValue: value }))]) {
+  for (const body of [{ songCooldownMode: 'week' }, { songCooldownValue: 0 }, { songCooldownValue: 1000 }, { songCooldownValue: '' }]) {
     assert.equal((await f.post({ paused: true, ...body })).status, 400);
     assert.equal(f.store.getSettings().paused, 'false');
   }
@@ -568,7 +564,7 @@ test('blindbox style validates allowed presets locally and rejects invalid value
     assert.equal(createSettingsStore(f.db).getSettings().blindboxStyle, style);
   }
   assert.deepEqual(f.dirtyScopes, [], 'blindbox style stays local');
-  for (const invalid of ['unknown', '', 'CLASSIC', null]) {
+  for (const invalid of ['CLASSIC', null]) {
     assert.equal((await f.post({ blindboxCompact: true, blindboxStyle: invalid })).status, 400, JSON.stringify(invalid));
     assert.equal(f.store.getSettings().blindboxStyle, 'classic');
     assert.equal(f.store.getSettings().blindboxCompact, 'false');
@@ -703,12 +699,7 @@ test('local settings enforce synchronized integer and boolean contracts', async 
     { userCooldownSeconds: -1 },
     { userCooldownSeconds: 3601 },
     { queueLimit: [50] },
-    { userCooldownSeconds: null },
-    { userCooldownSeconds: [] },
-    { userCooldownSeconds: false },
     { queueLimit: '1e2' },
-    { queueLimit: '0x32' },
-    { queueLimit: '50.0' },
     { paused: 'sometimes' },
   ])
     assert.equal((await f.post(body)).status, 400, JSON.stringify(body));

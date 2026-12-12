@@ -140,8 +140,10 @@ test('tour waits for the saved room and an actually connected live status', asyn
 });
 
 test('saving the same room as a URL completes the guide without a settings state change', async t => {
-  const { readAdminHtml } = require('../helpers/admin-html');
+  const { readAdminFragmentHtml } = require('../helpers/admin-html');
   const { normalizeRoomInput } = require('../../src/bilibili/room-input');
+  const html = ['song/settings', 'song/request-rules', 'live-components/gift-sprint', 'live-components/danmaku', 'gifts/page']
+    .map(name => readAdminFragmentHtml(`pages/admin/${name}.html`)).join('\n');
   const page = await openTour(t);
   let roomId = '123456';
   let writes = 0;
@@ -171,7 +173,7 @@ test('saving the same room as a URL completes the guide without a settings state
     window.addEventListener('app:settings-state', () => window.settingsChanges++);
     window.tour.open();
     for (let i = 0; i < roomStep; i++) window.tour.next();
-  }, { html: readAdminHtml(), roomStep: tour.TOUR_STEPS.findIndex(step => step.id === 'room-id') });
+  }, { html, roomStep: tour.TOUR_STEPS.findIndex(step => step.id === 'room-id') });
   await page.locator('.lira-tour-status.completed').waitFor();
   await page.locator('#roomId').fill('https://live.bilibili.com/123456');
   await page.locator('.lira-tour-status.waiting').waitFor();

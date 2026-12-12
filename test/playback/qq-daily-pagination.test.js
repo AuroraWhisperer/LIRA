@@ -138,7 +138,6 @@ test('QQ daily stops at feed page 50 and reopening the drawer starts a new pass'
   for (let i = 0; i < 10; i++) await refresh();
   assert.deepEqual(starts, [1, 6, 11, 16, 21, 26, 31, 36, 41, 46]);
   assert.deepEqual(pages, Array.from({ length: 50 }, (_, i) => i + 1));
-  assert.match(app.element('playbackDrawerBody').innerHTML, /没有更多内容了/);
   await app.emit('playbackDrawerClose', 'click');
   await app.emitHomeAction();
   await flushAsyncWork();

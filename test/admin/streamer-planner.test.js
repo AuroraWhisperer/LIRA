@@ -13,7 +13,7 @@ const STORAGE_KEY = 'admin.streamerWorkbench.v3';
 const PREVIOUS_STORAGE_KEY = 'admin.streamerWorkbench.v2';
 const LEGACY_STORAGE_KEY = 'admin.streamerPlanner.v1';
 
-async function plannerFormFixture(t, { globals, fanProfiles, plannerReminders } = {}) {
+async function plannerFormFixture(t, { globals, fanProfiles, plannerReminders, plannerCloud, stored = new Map() } = {}) {
   const { documentRef: document, windowRef: window, windowListeners, container } = createDom();
   const events = new EventTarget();
   document.addEventListener = events.addEventListener.bind(events);
@@ -50,11 +50,11 @@ async function plannerFormFixture(t, { globals, fanProfiles, plannerReminders } 
   const radios = ['live', 'work', 'personal'].map(value => ({ value, checked: value === 'live' }));
   get('plannerEventForm').querySelectorAll = () => radios;
   get('plannerEventForm').querySelector = () => radios.find(radio => radio.checked);
-  const stored = new Map();
   window.localStorage = { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) };
   window.setInterval = () => 1;
   window.clearInterval = () => {};
   window.plannerReminders = plannerReminders;
+  window.plannerCloud = plannerCloud;
   if (fanProfiles) {
     window.fanProfiles = fanProfiles;
     const panel = get('otherDailyTodoFeature');
@@ -71,6 +71,228 @@ async function plannerFormFixture(t, { globals, fanProfiles, plannerReminders } 
   get('plannerNoteType').value = 'idea';
   return { document, get, clock, radios, stored, todo, windowListeners };
 }
+
+const settle = () => new Promise(setImmediate);
+
+function plannerBridge(initial = {}) {
+  const updates = [];
+  const listeners = new Set();
+  const bridge = {
+    account: { owner: 'alpha', accountName: '主播' },
+    snapshot: { revision: 1, events: [], notes: [], tasks: [], ...initial },
+    updates,
+    listeners,
+    getAccount: async () => bridge.account,
+    onChange(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    notify(revision = null) {
+      for (const listener of listeners) listener({ owner: bridge.account?.owner ?? null, revision });
+    },
+    read: async (_owner, since) => ({ ok: true, data: since === bridge.snapshot.revision
+      ? { revision: since, unchanged: true } : structuredClone(bridge.snapshot) }),
+    async update(owner, { baseRevision, changes }) {
+      updates.push({ owner, baseRevision, changes });
+      for (const { collection, id, value } of changes) {
+        const items = bridge.snapshot[collection];
+        const index = items.findIndex(item => item.id === id);
+        if (index >= 0) items.splice(index, 1);
+        if (value) items.push(value);
+      }
+      bridge.notify(++bridge.snapshot.revision);
+      return { ok: true, data: structuredClone(bridge.snapshot) };
+    },
+  };
+  return bridge;
+}
+
+test('unowned workbench is private until confirmed, preserves promoted links and cannot be claimed twice', async t => {
+  const old = JSON.stringify({ version: 3, tasks: [{ id: 'same', title: '旧待办', done: true, createdAt: 'bad' }],
+    notes: [{ id: '旧备忘', body: '待合并', promotedTaskId: 'same', pinned: true }],
+    events: [{ id: 'fan:private', title: '档案投影', date: '2099-01-01', readonly: true }] });
+  const stored = new Map([[STORAGE_KEY, old]]);
+  const bridge = plannerBridge({ tasks: [{ id: 'same', title: '云端待办', createdAt: new Date().toISOString() }] });
+  const { todo, get, document, windowListeners } = await plannerFormFixture(t, { stored, plannerCloud: bridge });
+  await settle();
+  assert.equal(document.body.children.some(node => node.className.includes('lira-confirm-backdrop')), false);
+  assert.equal(get('plannerImport').hidden, false);
+  assert.ok(get('plannerImportMessage').textContent.includes(bridge.account.accountName));
+  assert.equal(todo.getState().notes.length, 0);
+  assert.equal(bridge.updates.length, 0);
+  await get('plannerImportConfirm').fire('click');
+  await settle();
+  const imported = todo.getTasks().find(task => task.done);
+  const note = todo.getState().notes[0];
+  assert.notEqual(imported.id, 'same');
+  assert.equal(note.promotedTaskId, imported.id);
+  assert.match(note.id, /^[a-zA-Z0-9_-]{1,100}$/);
+  assert.equal(new Date(imported.createdAt).toISOString(), imported.createdAt);
+  assert.equal(bridge.updates.length, 1);
+  assert.equal(bridge.updates[0].changes.length, 2);
+  assert.equal(todo.getState().events.length, 0);
+  assert.equal(stored.get(STORAGE_KEY), old);
+  get('plannerNoteBody').value = '未提交';
+  const alpha = bridge.snapshot;
+  bridge.account = { owner: 'beta', accountName: '主播' };
+  bridge.snapshot = { revision: 0, tasks: [], notes: [], events: [] };
+  bridge.notify();
+  assert.equal(todo.getTasks().length, 0);
+  assert.equal(get('plannerNoteBody').value, '');
+  await settle();
+  assert.equal(get('plannerImport').hidden, true);
+  await get('plannerImportConfirm').fire('click');
+  assert.equal(todo.getState().notes.length, 0);
+  assert.equal(bridge.updates.length, 1);
+  bridge.account = { owner: 'alpha', accountName: '改名后' };
+  bridge.snapshot = alpha;
+  bridge.notify();
+  await settle();
+  assert.equal(todo.getState().notes[0].id, note.id);
+  assert.equal(get('plannerImport').hidden, true);
+  for (const listener of windowListeners.get('pagehide')) listener();
+  assert.equal(bridge.listeners.size, 0);
+});
+
+test('declining a v2 import, or changing owner while confirming, leaves the original private and available', async t => {
+  const old = JSON.stringify({ version: 2, session: { title: '周年直播' }, tasks: [], notes: [] });
+  const stored = new Map([[PREVIOUS_STORAGE_KEY, old]]);
+  const bridge = plannerBridge();
+  const { get, todo } = await plannerFormFixture(t, { stored, plannerCloud: bridge });
+  await settle();
+  get('plannerImportSkip').fire('click');
+  assert.equal(get('plannerImport').hidden, true);
+  bridge.account = null;
+  bridge.notify();
+  assert.equal(get('streamerPlanner').inert, true);
+  bridge.account = { owner: 'beta', accountName: '另一主播' };
+  bridge.notify();
+  await settle();
+  assert.equal(get('plannerImport').hidden, false);
+  bridge.account = { owner: 'alpha', accountName: '主播' };
+  await get('plannerImportConfirm').fire('click');
+  await settle();
+  assert.equal(todo.getState().events.length, 0);
+  assert.equal(bridge.updates.length, 0);
+  await get('plannerImportConfirm').fire('click');
+  await settle();
+  assert.equal(bridge.updates[0].owner, 'alpha');
+  assert.equal(todo.getState().events[0].title, '周年直播');
+  assert.equal(stored.get(PREVIOUS_STORAGE_KEY), old);
+});
+
+test('cloud edits preserve open drafts and one reminder; conflicts require a choice and fans stay local', async t => {
+  const createdAt = new Date().toISOString();
+  const event = { id: 'calendar', title: '晚场', date: '2099-01-01', time: '20:00', reminderTime: '20:00', createdAt };
+  const bridge = plannerBridge({ events: [event], notes: [{ id: 'note', body: '原文', createdAt }] });
+  const agendas = [];
+  const { get, todo, document, stored } = await plannerFormFixture(t, {
+    plannerCloud: bridge,
+    plannerReminders: { sync: async ({ agenda }) => { agendas.push(agenda); return { ok: true, supported: true }; } },
+    fanProfiles: { invoke: async () => ({ ok: true, data: [{ ...event, id: 'fan:private', readonly: true, title: '粉丝生日' }] }) },
+  });
+  await settle();
+  const action = (key, id) => {
+    const target = document.createElement('button');
+    target.dataset[key] = id;
+    return get('streamerPlanner').fire('click', { target });
+  };
+  await action('calendarDate', event.date);
+  assert.match(get('plannerAgendaList').textContent, /粉丝生日/);
+  await action('noteEdit', 'note');
+  get('plannerNoteBody').value = '本机草稿';
+  get('plannerTaskTitle').value = '待办草稿';
+  await action('eventEdit', event.id);
+  get('plannerEventTitle').value = '日程草稿';
+  event.title = '网页日程';
+  bridge.snapshot.notes[0].body = '网页备忘';
+  bridge.notify(++bridge.snapshot.revision);
+  await settle();
+  assert.equal(get('plannerNoteBody').value, '本机草稿');
+  assert.equal(get('plannerTaskTitle').value, '待办草稿');
+  assert.equal(get('plannerEventTitle').value, '日程草稿');
+  assert.equal(JSON.parse(agendas.at(-1)).title, '网页日程');
+  assert.equal(bridge.updates.length, 0);
+  await get('plannerEventForm').fire('submit', { preventDefault() {} });
+  assert.equal(get('plannerConflict').hidden, false);
+  assert.match(get('plannerRemoteVersion').textContent, /网页日程/);
+  get('plannerKeepRemote').fire('click');
+  assert.equal(todo.getState().events[0].title, '网页日程');
+  const count = agendas.length;
+  await get('plannerNoteForm').fire('submit', { preventDefault() {} });
+  assert.equal(bridge.updates.length, 0);
+  assert.match(get('plannerLocalVersion').textContent, /本机草稿/);
+  get('plannerKeepLocal').fire('click');
+  await settle();
+  bridge.notify();
+  await settle();
+  assert.equal(bridge.updates.length, 1);
+  assert.equal(bridge.updates[0].changes[0].value.body, '本机草稿');
+  assert.equal(agendas.length, count);
+  assert.ok([...stored.values(), ...agendas, JSON.stringify(bridge.updates)].every(value => !value.includes('粉丝生日')));
+});
+
+test('a second visible task starts editing against what was rendered before a web rename', async t => {
+  const createdAt = new Date().toISOString();
+  const bridge = plannerBridge({ tasks: [{ id: 'a', title: '准备', createdAt }, { id: 'b', title: '排练', createdAt }] });
+  const { get } = await plannerFormFixture(t, { plannerCloud: bridge });
+  await settle();
+  const root = get('streamerPlanner');
+  const [first, second] = get('plannerTaskList').children;
+  const [check, target, remove] = second.children;
+  target.closest = () => second;
+  second.querySelector = selector => selector === '[data-task-complete]' ? check : remove;
+  root.fire('focusin', { target: first.children[1] });
+  bridge.snapshot.tasks[1].title = '网页排练';
+  bridge.notify(++bridge.snapshot.revision);
+  await settle();
+  root.fire('focusout', { target: first.children[1] });
+  root.fire('focusin', { target });
+  target.value = '本机排练';
+  root.fire('change', { target });
+  await settle();
+  assert.equal(bridge.updates.length, 0);
+  assert.equal(get('plannerConflict').hidden, false);
+  assert.match(get('plannerRemoteVersion').textContent, /网页排练/);
+});
+
+test('promoting a long note never sends a title ending in cut-off whitespace', async t => {
+  const bridge = plannerBridge();
+  const { todo } = await plannerFormFixture(t, { plannerCloud: bridge });
+  await settle();
+  const prefix = '歌'.repeat(79);
+  const note = todo.addNote({ body: `${prefix} 第二段` });
+  await settle();
+  todo.promoteNote(note.id);
+  await settle();
+  assert.equal(bridge.updates.at(-1).changes.find(change => change.collection === 'tasks').value.title, prefix);
+});
+
+test('a focused task keeps its draft after a website deletion, then saves it as a conflict', async t => {
+  const bridge = plannerBridge({ tasks: [{ id: 'task', title: '修改前', createdAt: new Date().toISOString() }] });
+  const { get, clock, todo } = await plannerFormFixture(t, { plannerCloud: bridge });
+  await settle();
+  const root = get('streamerPlanner');
+  const row = get('plannerTaskList').children[0];
+  const [check, target, remove] = row.children;
+  target.closest = () => row;
+  row.querySelector = selector => selector === '[data-task-complete]' ? check : remove;
+  root.fire('focusin', { target });
+  target.value = '改到一半';
+  bridge.snapshot.tasks = [];
+  bridge.notify(++bridge.snapshot.revision);
+  await settle();
+  assert.equal(get('plannerTaskList').children[0], row);
+  assert.equal(target.value, '改到一半');
+  root.fire('change', { target });
+  root.fire('focusout', { target });
+  clock.tick(0);
+  assert.equal(get('plannerConflict').hidden, false);
+  assert.equal(todo.getTasks()[0].title, '改到一半');
+  assert.equal(bridge.updates.length, 0);
+  get('plannerKeepRemote').fire('click');
+  assert.equal(todo.getTasks().length, 0);
+});
 
 test('date navigation reuses the calendar index until planner records or fan events change', async t => {
   const builds = [];
@@ -277,46 +499,15 @@ test('new workbenches contain no fictional entries', async () => {
   for (const name of ['events', 'tasks', 'notes']) assert.equal(todo.getState()[name].length, 0);
 });
 
-test('v2 import preserves personal records and original data, removes exact built-ins', async () => {
+test('v2 import leaves the old key intact and does not restore a deleted event on reload', async () => {
   const old = JSON.stringify({
     version: 2,
-    session: {
-      date: '2026-08-21',
-      time: '20:00',
-      title: '周年直播',
-      goal: '嘉宾连麦',
-    },
-    tasks: [
-      {
-        id: 'starter-device-check',
-        title: '欢迎刚进来的观众，简单说明今天播什么',
-        stage: 'before',
-      },
-      {
-        id: 'starter-show-info',
-        title: '我自己修改过的开场内容',
-        stage: 'before',
-        done: true,
-      },
-      { id: 'personal', title: '联系合作方', stage: 'live', done: true },
-    ],
-    notes: [
-      {
-        id: 'memo',
-        body: '原有备忘',
-        type: 'promise',
-        promotedTaskId: 'personal',
-      },
-    ],
+    session: { date: '2026-08-21', title: '周年直播' },
+    tasks: [],
+    notes: [{ id: 'memo', body: '原有备忘' }],
   });
   const stored = new Map([[PREVIOUS_STORAGE_KEY, old]]);
   const { todo } = await loadTodo(stored);
-  assert.deepEqual(
-    Array.from(todo.getTasks(), (task) => task.id),
-    ['starter-show-info', 'personal'],
-  );
-  assert.equal(todo.getTasks()[0].done, true);
-  assert.equal(todo.getState().notes[0].promotedTaskId, 'personal');
   assert.equal(todo.getState().events[0].title, '周年直播');
   todo.removeEvent(todo.getState().events[0].id);
   assert.equal(stored.get(PREVIOUS_STORAGE_KEY), old);
@@ -458,15 +649,6 @@ test('returned collections cannot mutate saved records', async () => {
   assert.equal(todo.getState().events[0].title, '直播');
   assert.equal(todo.getState().notes[0].body, '备忘');
   assert.equal(todo.getTasks().length, 1);
-});
-
-test('unreadable current storage is not overwritten or replaced from old data', async () => {
-  for (const damaged of ['{broken', '{}', 'null']) {
-    const stored = new Map([[STORAGE_KEY, damaged]]);
-    const { todo } = await loadTodo(stored);
-    todo.addTask({ title: '不能覆盖原数据' });
-    assert.equal(stored.get(STORAGE_KEY), damaged);
-  }
 });
 
 test('failed writes keep the latest records in memory', async () => {

@@ -2,14 +2,13 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
+const { createScratchDirectory } = require('../helpers/scratch-directory');
 const { createDesktopLogger } = require('../../src/electron/desktop-logger');
 
 test('desktop logger bounds normal and error entries after UTF-8 encoding', (t) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-log-'));
-  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = createScratchDirectory('desktop-log-', t);
   const filePath = path.join(directory, 'desktop.log');
   const logger = createDesktopLogger({
     getLogFile: () => filePath,
@@ -29,8 +28,7 @@ test('desktop logger bounds normal and error entries after UTF-8 encoding', (t) 
 });
 
 test('desktop logger rotates a full file and keeps the new diagnostic', (t) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-log-'));
-  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = createScratchDirectory('desktop-log-', t);
   const filePath = path.join(directory, 'desktop.log');
   fs.writeFileSync(filePath, 'x'.repeat(128), 'utf8');
   const logger = createDesktopLogger({
@@ -47,8 +45,7 @@ test('desktop logger rotates a full file and keeps the new diagnostic', (t) => {
 });
 
 test('desktop logger handles circular diagnostic data without throwing', (t) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-log-circular-'));
-  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = createScratchDirectory('desktop-log-circular-', t);
   const filePath = path.join(directory, 'desktop.log');
   const value = {};
   value.self = value;

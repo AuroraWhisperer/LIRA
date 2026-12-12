@@ -14,15 +14,7 @@ const { ensureWeSingCacheDirectory } = require('../../src/music/wesing-cache');
 const { createPowerShellWeSingMonitor } = require('../../src/music/wesing-monitor');
 const { createWeSingOnlineLyricResolver } = require('../../src/music/wesing-online-lyrics');
 
-function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((yes, no) => {
-    resolve = yes;
-    reject = no;
-  });
-  return { promise, resolve, reject };
-}
+const deferred = () => Promise.withResolvers();
 
 function load(file, replacements) {
   const filename = require.resolve(`../../src/music/${file}`);

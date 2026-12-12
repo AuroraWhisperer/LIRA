@@ -269,15 +269,7 @@ function makeEvent(eventId, cursor) {
   return makeProcessedGiftEvent({ createdAt: FIXED_CREATED_AT }, { eventId, cursor });
 }
 
-function createDeferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((nextResolve, nextReject) => {
-    resolve = nextResolve;
-    reject = nextReject;
-  });
-  return { promise, resolve, reject };
-}
+const createDeferred = () => Promise.withResolvers();
 
 // Routes the controller's stream through the real license client SSE parser.
 function attachSseLicenseClient(fixture) {

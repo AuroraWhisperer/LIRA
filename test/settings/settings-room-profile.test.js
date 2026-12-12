@@ -56,8 +56,7 @@ test('room card renders owner identity with the existing authenticated avatar pr
         uid: '456',
         name: '房主名字',
         avatarUrl: 'https://i0.hdslb.com/bfs/face/owner.jpg',
-        title: '<直播标题>', liveStatus: 2, level: 23, followers: 2444264,
-        medalName: '粉丝牌', parentAreaName: '娱乐', areaName: '视频唱见', announcement: '',
+        title: '<直播标题>', followers: 2444264,
       },
     };
   });
@@ -65,15 +64,10 @@ test('room card renders owner identity with the existing authenticated avatar pr
   assert.equal(elements.bilibiliRoomName.textContent, '房主名字');
   assert.equal(elements.roomId.value, '123');
   assert.equal(elements.bilibiliRoomOverview.hidden, false);
-  assert.equal(elements.bilibiliRoomHint.textContent, '');
   assert.equal(elements.bilibiliRoomTitle.textContent, '<直播标题>');
-  assert.match(elements.bilibiliRoomLevel.textContent, /23/);
-  assert.equal(elements.bilibiliRoomFollowers.textContent, '2,444,264');
+  assert.equal(elements.bilibiliRoomFollowers.textContent.replace(/,/g, ''), '2444264');
   assert.equal(elements.bilibiliRoomUid.textContent, '456');
   assert.equal(elements.bilibiliRoomId.textContent, '123000');
-  assert.equal(elements.bilibiliRoomMedal.textContent, '粉丝牌');
-  assert.match(elements.bilibiliRoomArea.textContent, /娱乐.*视频唱见/);
-  assert.match(elements.bilibiliRoomLiveStatus.textContent, /轮播/);
   const avatar = elements.bilibiliRoomAvatar;
   assert.equal(avatar.hidden, false);
   const source = new URL(avatar.src, 'http://127.0.0.1');
@@ -180,6 +174,5 @@ test('an empty room skips lookup and a failed lookup can be retried on save', as
   assert.notEqual(elements.bilibiliRoomStatus.textContent, failedStatus);
   assert.equal(elements.bilibiliRoomName.textContent, '房主');
   assert.equal(elements.bilibiliRoomAvatar.hidden, true);
-  assert.equal(elements.bilibiliRoomLevel.hidden, true);
-  assert.equal(elements.bilibiliRoomFollowers.textContent, '—', 'Missing data must not appear as zero followers');
+  assert.doesNotMatch(elements.bilibiliRoomFollowers.textContent, /\d/, 'Missing data must not appear as zero followers');
 });

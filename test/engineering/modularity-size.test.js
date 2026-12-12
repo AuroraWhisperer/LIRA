@@ -6,14 +6,12 @@ const path = require('node:path');
 const test = require('node:test');
 const { spawnSync } = require('node:child_process');
 const { checkModularity, collectSourceFiles, countPhysicalLines } = require('../../scripts/check-modularity');
+const { createScratchDirectory } = require('../helpers/scratch-directory');
 
 const ROOT_DIR = path.resolve(__dirname, '../..');
 
 function fixture(t) {
-  const scratch = path.join(ROOT_DIR, 'tmp');
-  fs.mkdirSync(scratch, { recursive: true });
-  const root = fs.mkdtempSync(path.join(scratch, 'modularity-size-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = createScratchDirectory('modularity-size-', t);
   const write = (file, lines) => {
     const target = path.join(root, file);
     fs.mkdirSync(path.dirname(target), { recursive: true });

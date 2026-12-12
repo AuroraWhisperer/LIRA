@@ -49,6 +49,8 @@ Windows 端复用 `electron-updater.autoUpdater` 及 Electron HTTP 下载器，�
 
 缓存根目录通过 `desktop-user-data.js` 按实际可执行文件位置解析，开发版按仓库根目录解析；不依赖迁移后的 Chromium `userData`，因此浏览器目录调整不会把更新文件写进 `data`。
 
+Windows 安装版启动时，[旧下载回收](../../../src/electron/pending-update-cache.js)只检查 `updates/lira-updater/pending/`，不联网，也不依赖自动检查开关。仅当 `update-info.json` 指向严格低于运行版本的 `lira-setup-X.Y.Z.exe`、文件 SHA-512 与记录一致，且目录内没有其他任务或未知文件时，才移除旧包、该目录的块映射及下载记录。校验期间文件变化、路径含链接或旧包被占用时跳过。首次检查或下载等待本次回收结束；回收失败不阻止更新。上一级增量基包 `installer.exe` 和块映射不在回收范围内。
+
 `configureAutoUpdater({onStateChange, writeLog, updater})`（[update-manager.js](../../../src/electron/update-manager.js)）：
 
 先安装状态通知与日志回调，再惰性初始化 updater 并绑定事件。生产启动在安排检查和创建正常管理页面前完成此配置；`reportUpdateError` 委托同一状态 owner，不在桌面控制器另建状态副本。

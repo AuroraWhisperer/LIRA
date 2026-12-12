@@ -2,9 +2,9 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
+const { createScratchDirectory, removeScratchDirectory } = require('../helpers/scratch-directory');
 const { installTerminalLog } = require('../../src/electron/terminal-log');
 const { createBilibiliClient } = require('../../src/server/bilibili-client');
 const { logDanmakuCommand } = require('../../src/bilibili/bilibili-message-handler');
@@ -18,7 +18,7 @@ const {
 } = require('../../src/bilibili/diagnostics');
 
 function captureLog(t) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'lira-bilibili-diagnostic-'));
+  const directory = createScratchDirectory('lira-bilibili-diagnostic-');
   const filePath = path.join(directory, 'terminal.log');
   t.mock.method(console, 'info', () => {});
   t.mock.method(console, 'log', () => {});
@@ -26,7 +26,7 @@ function captureLog(t) {
   const restore = installTerminalLog(filePath, { runId: 'diagnostics-test' });
   t.after(() => {
     restore();
-    fs.rmSync(directory, { recursive: true, force: true });
+    removeScratchDirectory(directory);
   });
   const content = () => fs.readFileSync(filePath, 'utf8');
   return {

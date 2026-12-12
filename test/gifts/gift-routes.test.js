@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const { createResponse } = require('../helpers/route-invoke');
 const { routes } = require('../../src/server/routes/gift-routes');
 const { DEFAULT_GIFT_DISPLAY } = require('../../src/bilibili/gift/display-settings');
 
@@ -329,16 +330,3 @@ test('gift display does not acknowledge or broadcast a patch when persistence fa
   assert.equal(JSON.parse(fixture.settings.giftDisplayConfig).thresholds[0], 3000);
   assert.equal(fixture.broadcasts.length, 0);
 });
-
-function createResponse() {
-  return {
-    status: 0,
-    payload: null,
-    writeHead(status) {
-      this.status = status;
-    },
-    end(body) {
-      this.payload = JSON.parse(body);
-    },
-  };
-}

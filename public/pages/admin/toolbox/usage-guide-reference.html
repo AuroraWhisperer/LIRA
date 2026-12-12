@@ -7,6 +7,7 @@
 <p class="usage-guide-inline-title">跟着 LIRA 账号走：需要联网同步</p>
 <ul>
 <li>歌库。</li>
+<li><a data-usage-guide-link href="#ug-streamer-planner">主播工作台</a>的手动日程、备忘和待办。换机前请确认工作台显示「已同步到主播中心」。</li>
 <li>
           直播间号、弹幕监控和礼物监控。点歌规则包括点歌接收状态、接受 SC 点歌、指令必须带空格、允许观众取消点歌、歌名匹配方式、总队列与个人排队上限、不同身份的点歌间隔与每日上限、粉丝牌与大航海资格、单首歌曲冷却、大航海优先插队、只允许歌库歌曲和禁止同名点歌。
         </li>
@@ -24,9 +25,9 @@
 <li>弹幕姬外观：按当前账号保存在本机，包括样式、参数和区域随机弹幕的停留时间。完整修改自动保存，失败时保留输入并提供重试入口；只改预览不会保存。</li>
 <li>礼物导出目录、月底冲刺目标、礼物提示开关。</li>
 <li>QQ 音乐和网易云的登录状态、全民 K 歌缓存路径。换电脑后要重新登录音乐平台，重新选缓存位置。</li>
-<li>关键词回复规则、点歌回复开关、AI 互动助手配置（平台、API Key、模型与人设）、日历、备忘、待办、粉丝档案、周表生成器模板与素材、世界地图城市列表、电音助手与客户端设置、小游戏历史，以及动态抽奖最新的一场活动和所有未结束活动。</li>
+<li>关键词回复规则、点歌回复开关、AI 互动助手配置（平台、API Key、模型与人设）、未合并的工作台旧记录、粉丝档案、周表生成器模板与素材、世界地图城市列表、电音助手与客户端设置、小游戏历史，以及动态抽奖最新的一场活动和所有未结束活动。</li>
 </ul>
-<p>升级旧版时，只会恢复能确认归属的资料。来源不明的旧队列、历史和私有文件仍留在原设备的数据目录，可请原使用者或管理员在原处核对。请保留旧目录。</p>
+<p>从旧版升级后，安装目录的 <code>data</code> 下可能同时有旧数据库和 <code>account-workspaces</code> 账号文件夹。软件只把能确认归属的资料导入对应账号。旧库里可能还有其他账号的队列和历史，请保留原位，不要手动合并或删除。</p>
 <p>QQ 音乐和网易云的「我喜欢」「收藏歌单」存在音乐平台账号里，不在 LIRA。重新登录对应平台就能看到。</p>
 <p>服务器记录与持续运行的功能见<a data-usage-guide-link href="#ug-cloud-runtime">关闭客户端后的运行范围</a>。网页模拟游戏的进度保存在当前浏览器中，不随 LIRA 账号同步；清除网站数据会丢失游戏进度。登录同一账号不是整机备份。</p></article>
 <article class="usage-guide-feature" id="ug-fan-backup"><div class="usage-guide-feature-head"><h5 class="usage-guide-task-title"><strong>7.3.2 粉丝档案备份与恢复</strong></h5></div>
@@ -62,7 +63,7 @@
 </article></div>
 <h4 class="usage-guide-subsection-title">7.5 数据目录、日志与资源检查</h4>
 <div class="usage-guide-feature-list"><article class="usage-guide-feature" id="ug-directories"><div class="usage-guide-feature-head"><h5 class="usage-guide-task-title"><strong>7.5.1 数据目录、日志目录与资源检查</strong></h5></div>
-<p>打开「百宝箱 → 设置 → 系统与关于」，在「本地数据与诊断」里点「数据目录」或「日志目录」旁的「打开目录」。两者用途不同，反馈报错时按<a data-usage-guide-link href="#ug-feedback">问题反馈</a>准备提示原文、时间和日志。</p>
+<p>打开「百宝箱 → 设置 → 系统与关于 → 本地数据与诊断」。「数据目录」打开的是当前账号的资料，不是整台电脑的备份。反馈报错时请打开「日志目录」，按<a data-usage-guide-link href="#ug-feedback">问题反馈</a>准备提示原文、时间和日志。</p>
 <p>怀疑程序文件缺失或损坏时，在同一区域点「客户端资源检查」旁的「开始检查」。若检出异常，请先备份重要数据并关闭客户端，再从官方渠道（或点结果下方的「前往官方项目页面」）下载安装包覆盖重装。</p>
 <p>页面示意见<a data-usage-guide-link href="#ug-reinstall">更新、重装与卸载</a>（设置 → 系统与关于）。</p></article></div>
 <!-- admin-fragment: pages/admin/toolbox/usage-guide-shortcuts.html -->

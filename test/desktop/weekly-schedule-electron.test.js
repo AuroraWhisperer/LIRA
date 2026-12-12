@@ -49,7 +49,7 @@ async function openGroup(page, text) {
 }
 
 async function saved(page) {
-  await page.locator('[data-weekly-save-state]').filter({ hasText: '已保存到本机' }).waitFor();
+  await page.locator('[data-weekly-save-state][data-state="saved"]').waitFor();
 }
 
 async function uploadAsset(page, key, file) {
@@ -58,8 +58,8 @@ async function uploadAsset(page, key, file) {
   const input = page.locator(`[data-weekly-asset="${key}"]`);
   await input.setInputFiles(file);
   await page.waitForFunction(key => !document.querySelector(`[data-weekly-asset="${key}"]`).disabled, key);
-  const status = await page.locator(`[data-weekly-upload-slot="${key}"] .weekly-upload-status`).textContent();
-  assert.equal(status, '已上传', await page.locator('[data-weekly-error]').textContent());
+  const image = page.locator(`[data-weekly-upload-slot="${key}"] img`);
+  assert.ok(await image.getAttribute('src'), await page.locator('[data-weekly-error]').textContent());
 }
 
 async function chooseImage(page, name) {
@@ -75,7 +75,7 @@ async function chooseTemplate(page, name) {
 async function exportPng(app, page) {
   const before = await app.evaluate(() => global.weeklyScheduleTest.exports.length);
   await page.locator('[data-weekly-action="export"]').click();
-  await page.waitForFunction(() => document.querySelector('[data-weekly-action="export"]').textContent === '导出 PNG');
+  await page.locator('[data-weekly-action="export"]:enabled').waitFor();
   const results = await app.evaluate(() => global.weeklyScheduleTest.exports);
   assert.equal(results.length, before + 1);
   const result = results.at(-1);
@@ -177,7 +177,6 @@ test('expanded appearance and schedule controls persist and reach the real PNG r
   await page.locator('[data-weekly-action="apply-times"]').click();
   await page.getByRole('button', { name: '应用时间', exact: true }).click();
   await page.waitForFunction(() => document.querySelector('[data-weekly-field="days.6.time1"]').value === '19:30');
-  assert.equal(await page.locator('[data-weekly-field="days.6.time1"]').inputValue(), '19:30');
   assert.equal(await page.locator('[data-weekly-field="days.1.rest"]').isChecked(), true);
 
   await openGroup(page, '排版与配色');
@@ -258,12 +257,17 @@ test('expanded appearance and schedule controls persist and reach the real PNG r
 });
 
 test('the first calendar or checkbox click after an inline task rename takes effect', async t => {
-  const { page } = await fixture(t);
+  const { app, page } = await fixture(t);
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.handle('planner-cloud:get-account', () => ({ owner: 'isolated-planner', accountName: 'test' }));
+    ipcMain.handle('planner-cloud:read', () => ({ ok: false, error: 'CLOUD_SYNC_FAILED' }));
+  });
   await page.evaluate(async () => {
     const { other } = await import('/js/admin/toolbox-navigation.js');
     other.selectFeatureById('otherDailyTodoFeature');
     (await import('/js/admin/streamer-planner.js')).todo.init();
   });
+  await page.locator('#streamerPlanner:not([inert])').waitFor();
   await page.locator('#plannerTaskTitle').fill('original');
   await page.locator('#plannerTaskTitle').press('Enter');
   const edit = page.locator('[data-task-title]').first();
@@ -279,8 +283,7 @@ test('the first calendar or checkbox click after an inline task rename takes eff
   assert.equal(await page.locator('[data-task-complete]').first().isChecked(), true);
 });
 
-test('scrapbook PNG preserves both time glyphs beside a wrapped event label', { timeout: 45000 }, async t => {
-  const { app, page, directory } = await fixture(t);
+async function checkScrapbookHours(app, page, directory) {
   await page.locator('[data-weekly-layout="scrapbook"]').click();
   await openGroup(page, '一周安排');
   const field = key => page.locator(`[data-weekly-field="days.0.${key}"]`);
@@ -314,8 +317,8 @@ test('scrapbook PNG preserves both time glyphs beside a wrapped event label', { 
       return pixels.equals(short.crop(region).toBitmap()) && new Set(pixels).size > 12;
     });
   }, { before, filePath, regions });
-  assert.ok(visible, 'glyph pixels in each exported time slot survive the longer label');
-});
+  assert.ok(visible, 'scrapbook: glyph pixels in each exported time slot survive the longer label');
+}
 
 test('prepare-shutdown waits for a selected image and the weekly IndexedDB transaction before a single acknowledgement', async t => {
   const { app, page, assets } = await fixture(t);
@@ -394,17 +397,19 @@ test('prepare-shutdown waits for a selected image and the weekly IndexedDB trans
   assert.equal(restored, 'data:image/png;base64,' + await fs.readFile(assets.png, 'base64'));
 });
 
-test('magazine PNGs fit long program text and a wrapped badge while keeping both starting hours visible', { timeout: 45000 }, async t => {
+test('scrapbook and magazine PNGs keep both starting hours visible beside a wrapped event label', { timeout: 90000 }, async t => {
   const { app, page, assets, directory } = await fixture(t);
+  await checkScrapbookHours(app, page, directory);
+  await openGroup(page, '排版与配色');
   await page.locator('[data-weekly-layout="magazine"]').click();
   await openGroup(page, '一周安排');
   const field = key => page.locator(`[data-weekly-field="days.0.${key}"]`);
+  await field('highlight').check();
+  await field('highlightLabel').fill('周年纪念·全员特别联动直播');
   await field('theme').fill('周年纪念歌会与嘉宾合唱');
   await field('note').fill('上半场点歌，下半场合唱');
   await field('time1').fill('14:00–16:00');
   await field('time2').fill('20:00–23:00');
-  await field('highlight').check();
-  await field('highlightLabel').fill('周年纪念·全员特别联动直播');
   async function checkVisibleHour(key, value) {
     const { filePath } = await exportPng(app, page);
     const before = path.join(directory, `${key}-before.png`);
@@ -414,7 +419,7 @@ test('magazine PNGs fit long program text and a wrapped badge while keeping both
     assert.ok(await app.evaluate(({ nativeImage }, files) => {
       const [a, b] = files.map(file => nativeImage.createFromPath(file).toBitmap());
       return !a.equals(b);
-    }, [before, filePath]), `${key} must change the exported pixels`);
+    }, [before, filePath]), `magazine: ${key} must change the exported pixels`);
   }
   await checkVisibleHour('time1', '15:00–16:00');
   await openGroup(page, '图片素材');

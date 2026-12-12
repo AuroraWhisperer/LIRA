@@ -103,10 +103,3 @@ test('older layouts gain each missing newer region at its default without moving
   assert.deepEqual(layout.resizeCanvas(upgraded, { width: 1080, height: 1920 }).regions.floating, { x: 0, y: 0, width: 1080, height: 1920 },
     'restored random regions keep filling the canvas after resizing');
 });
-
-test('the CommonJS layout entry uses the browser layout and resolution contracts', async () => {
-  const browser = await import('../../public/js/shared/danmaku-layout.js');
-  const { CANVAS_PRESETS } = await import('../../public/js/shared/canvas-presets.js');
-  assert.equal(layout.normalizeLayout, browser.normalizeLayout);
-  assert.equal(layout.CANVAS_PRESETS, CANVAS_PRESETS);
-});

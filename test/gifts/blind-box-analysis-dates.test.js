@@ -5,6 +5,7 @@ const test = require('node:test');
 const { getBlindBoxAnalysis, getBlindBoxChangeToken, getBlindBoxStats } = require('../../src/bilibili/gift/blind-box-analysis');
 const { routes } = require('../../src/server/routes/gift-routes');
 const { createFixture } = require('../helpers/gift-query-fixture');
+const { invokeQueryRoute } = require('../helpers/route-invoke');
 
 test('blind box snapshots share all-box and heart-box reads and invalidate for writes, source and day', t => {
   const { createSceneExtraDisplay } = require('../../src/server/scene-extra-display');
@@ -64,7 +65,7 @@ test('blind box snapshots share all-box and heart-box reads and invalidate for w
   assert.equal(display('blindbox').summary.boxCount, 0);
 });
 
-test('blind box projections trim the cached leaderboard without changing totals or the full-list default', t => {
+test('blind box projections trim the cached leaderboard without changing totals or the full-list default', async t => {
   const fixture = createFixture();
   t.after(() => fixture.close());
   for (const [index, totalPrice] of [12, 10, 8].entries()) {
@@ -75,17 +76,22 @@ test('blind box projections trim the cached leaderboard without changing totals 
   const reads = t.mock.method(fixture.context.queryStore, 'listBlindBoxRows');
   const full = getBlindBoxStats(fixture.context);
   assert.equal(full.perUser.length, 3);
-  const summary = getBlindBoxStats(fixture.context, { top: '0', hideLoss: '1' });
+  const context = { gifts: { getBlindBoxStats: options => getBlindBoxStats(fixture.context, options) } };
+  const read = query => invokeQueryRoute(routes['GET /api/gifts/blind-box-stats'], context, query);
+  const summary = (await read('top=0')).body.data;
   assert.deepEqual(summary.perUser, []);
   assert.deepEqual(summary.summary, full.summary);
-  const top = getBlindBoxStats(fixture.context, { top: '1', hideLoss: '1' });
-  assert.deepEqual(top.perUser, full.perUser.filter(user => user.totalProfit > 0).slice(0, 1));
-  assert.deepEqual(getBlindBoxStats(fixture.context, { top: -1, hideLoss: true }).perUser,
-    full.perUser.filter(user => user.totalProfit > 0));
+  const profitable = full.perUser.filter(user => user.totalProfit > 0);
+  const top = getBlindBoxStats(fixture.context, { top: '1', hideLoss: true });
+  assert.deepEqual(top.perUser, profitable.slice(0, 1));
+  assert.deepEqual((await read('hideLoss=1')).body.data.perUser, profitable);
   top.perUser[0].totalProfit = 999;
   assert.deepEqual(getBlindBoxStats(fixture.context).perUser, full.perUser);
   assert.equal(reads.mock.callCount(), 1);
-  for (const options of [{ top: 11 }, { top: '01' }, { hideLoss: 'true' }]) {
+  const invalid = await read('top=01');
+  assert.equal(invalid.status, 400);
+  assert.equal(invalid.body.code, 'INVALID_GIFT_STATS_OPTIONS');
+  for (const options of [{ top: 11 }, { hideLoss: 'true' }]) {
     assert.throws(() => getBlindBoxStats(fixture.context, options), { code: 'INVALID_GIFT_STATS_OPTIONS' });
   }
 });
@@ -248,7 +254,7 @@ test('blind box date ranges include both local days across months in all views a
   }
 });
 
-test('single-day analysis accepts identical endpoints or one endpoint, with filters and pagination', (t) => {
+test('single-day analysis accepts identical endpoints or one endpoint, with filters and pagination', async (t) => {
   const fixture = seed(t);
   for (const dates of [
     { startDate: '2026-09-01' },
@@ -263,17 +269,22 @@ test('single-day analysis accepts identical endpoints or one endpoint, with filt
     assert.deepEqual(result.dateRange, { startDate: '2026-09-01', endDate: '2026-09-01' });
   }
   const dates = { startDate: '2026-08-31', endDate: '2026-09-01', view: 'records' };
-  const filtered = getBlindBoxAnalysis(fixture.context, { ...dates, viewer: 'name:小月', box: '心动盲盒' });
+  const context = { gifts: { getBlindBoxAnalysis: options => getBlindBoxAnalysis(fixture.context, options) } };
+  const read = query => invokeQueryRoute(routes['GET /api/gifts/blind-box-analysis'], context, query);
+  const filtered = (await read({ ...dates, viewer: 'name:小月', box: '心动盲盒' })).body.data;
   assert.deepEqual(
     filtered.items.map((item) => item.giftName),
     ['start'],
   );
-  const page = getBlindBoxAnalysis(fixture.context, { ...dates, limit: 1, page: 2 });
+  const page = (await read({ ...dates, limit: 1, page: 2 })).body.data;
   assert.deepEqual(
     page.items.map((item) => item.giftName),
     ['start'],
   );
   assert.deepEqual(page.summary, { boxCount: 2, totalCost: 18, totalValue: 20, totalProfit: 2 });
+  const invalid = await read({ startDate: '2026-02-30' });
+  assert.equal(invalid.status, 400);
+  assert.equal(invalid.body.code, 'INVALID_GIFT_FILTER');
 });
 
 test('omitted dates preserve today stats and explicit empty dates match that default', (t) => {
@@ -324,62 +335,7 @@ test('local date bounds follow daylight saving changes instead of assuming 24 ho
   assert.equal(bounds.to, '2026-11-02T05:00:00.000Z');
 });
 
-test('analysis and stats routes pass filters through and return 400 for invalid options', () => {
-  const calls = [];
-  let failure;
-  const context = { gifts: {
-    getBlindBoxAnalysis(options) {
-      calls.push(options);
-      if (failure) throw failure;
-      return { summary: { boxCount: 2 } };
-    },
-    getBlindBoxStats(options) {
-      calls.push(options);
-      if (failure) throw failure;
-      return { perUser: [] };
-    },
-  } };
-  function request(query, route = 'GET /api/gifts/blind-box-analysis') {
-    let status;
-    let payload;
-    routes[route](
-      context,
-      { query: new URLSearchParams(query) },
-      {
-        writeHead(code) {
-          status = code;
-        },
-        end(body) {
-          payload = JSON.parse(body);
-        },
-      },
-    );
-    return { status, payload };
-  }
-  const result = request('startDate=2026-08-31&endDate=2026-09-01');
-  assert.equal(result.status, 200);
-  assert.equal(result.payload.data.summary.boxCount, 2);
-  assert.deepEqual(calls.at(-1), {
-    startDate: '2026-08-31', endDate: '2026-09-01', viewer: '', box: '', view: 'users',
-    page: '1', limit: '25', sort: '', direction: 'desc',
-  });
-  failure = Object.assign(new Error('Invalid date'), { code: 'INVALID_GIFT_FILTER' });
-  const invalid = request('startDate=2026-02-30');
-  assert.equal(invalid.status, 400);
-  assert.equal(invalid.payload.code, 'INVALID_GIFT_FILTER');
-  failure = null;
-  const summary = request('top=0&hideLoss=1', 'GET /api/gifts/blind-box-stats');
-  assert.equal(summary.status, 200);
-  assert.deepEqual(summary.payload.data.perUser, []);
-  assert.deepEqual(calls.at(-1), { boxName: '', top: '0', hideLoss: '1', includeRecords: true });
-  failure = Object.assign(new Error('Invalid top'), { code: 'INVALID_GIFT_STATS_OPTIONS' });
-  const invalidTop = request('top=01', 'GET /api/gifts/blind-box-stats');
-  assert.equal(invalidTop.status, 400);
-  assert.equal(invalidTop.payload.code, 'INVALID_GIFT_STATS_OPTIONS');
-});
-
 test('summary-only admin stats omit the 500 details while preserving the 520 openings and top ten', async (t) => {
-  const { invokeQueryRoute } = require('../helpers/route-invoke');
   t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 8, 1, 12) });
   const fixture = createFixture();
   t.after(() => fixture.close());

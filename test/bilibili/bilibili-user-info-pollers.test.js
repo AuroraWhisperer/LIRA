@@ -78,12 +78,21 @@ test('history errors back off to one minute and a successful request restores th
   }
 });
 
-test('online rank merges both orderings beyond 100 viewers and uses available results through failures', async (t) => {
+function onlineRankFixture(t, apiClient) {
   t.mock.method(console, 'log', () => {});
   const service = new UserInfoService();
-  t.after(() => service.dispose());
   service.setRoom({ roomId: '100', ownerUid: '999' });
   const context = service.beginRoomRun();
+  const poller = new OnlineRankPoller(apiClient, service);
+  t.after(() => {
+    poller.stop();
+    service.dispose();
+  });
+  return { service, context, poller };
+}
+
+test('online rank merges both orderings beyond 100 viewers and uses available results through failures', async (t) => {
+  const { service, context, poller } = onlineRankFixture(t, new BilibiliApiClient('100'));
   const rows = (offset) => Array.from({ length: 100 }, (_, index) => ({
     uid: String(index + offset), name: `Viewer ${index + offset}`,
   }));
@@ -105,9 +114,6 @@ test('online rank merges both orderings beyond 100 viewers and uses available re
     const item = empty ? null : rows(sort === 'contribution_rank' ? 1 : 51);
     return new Response(JSON.stringify({ code: 0, data: { item, count: empty ? 0 : (sort === 'contribution_rank' ? 179 : 0) } }));
   });
-  const poller = new OnlineRankPoller(new BilibiliApiClient('100'), service);
-  t.after(() => poller.stop());
-
   await poller.pollOnlineRank(context);
   assert.equal(service.listOnline().length, 150);
   assert.equal(service.listOnline().find((viewer) => viewer.uid === '150').name, 'Viewer 150');
@@ -149,30 +155,22 @@ test('online rank does not treat failed or malformed responses as empty success'
   ]) await assert.rejects(api.fetchOnlineRank('100', '999'));
 });
 
-test('a manual online rank refresh waits for the existing request without another upstream read', async (t) => {
-  t.mock.method(console, 'log', () => {});
-  const service = new UserInfoService();
-  t.after(() => service.dispose());
-  service.setRoom({ roomId: '100', ownerUid: '999' });
-  const context = service.beginRoomRun();
+function pendingOnlineRank(t) {
   const reads = [];
-  let requests = 0;
-  const poller = new OnlineRankPoller(
-    {
-      fetchOnlineRank() {
-        requests += 1;
-        return new Promise((resolve) => { reads.push(resolve); });
-      },
-    },
-    service,
-  );
-  t.after(() => poller.stop());
+  const fixture = onlineRankFixture(t, {
+    fetchOnlineRank: () => new Promise((resolve) => { reads.push(resolve); }),
+  });
+  return { ...fixture, reads };
+}
+
+test('a manual online rank refresh waits for the existing request without another upstream read', async (t) => {
+  const { service, context, poller, reads } = pendingOnlineRank(t);
   const background = poller.pollOnlineRank(context);
   let manualDone = false;
   const manual = poller.pollOnlineRank(context).then(() => { manualDone = true; });
   await new Promise(setImmediate);
   assert.equal(manualDone, false);
-  assert.equal(requests, 2);
+  assert.equal(reads.length, 2);
   reads[0]({ item: [{ uid: '1', name: 'Alice' }], count: 1 });
   await new Promise(setImmediate);
   assert.equal(manualDone, false, 'manual refresh also waits for the entry-time ordering');
@@ -182,16 +180,7 @@ test('a manual online rank refresh waits for the existing request without anothe
 });
 
 test('a stopped online rank request cannot overwrite or release the next connection request', async (t) => {
-  t.mock.method(console, 'log', () => {});
-  const service = new UserInfoService();
-  t.after(() => service.dispose());
-  service.setRoom({ roomId: '100', ownerUid: '999' });
-  const oldContext = service.beginRoomRun();
-  const reads = [];
-  const poller = new OnlineRankPoller({
-    fetchOnlineRank: () => new Promise((resolve) => { reads.push(resolve); }),
-  }, service);
-  t.after(() => poller.stop());
+  const { service, context: oldContext, poller, reads } = pendingOnlineRank(t);
   const oldRequest = poller.pollOnlineRank(oldContext);
   poller.stop();
   service.endRoomRun(oldContext);

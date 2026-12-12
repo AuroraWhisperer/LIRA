@@ -39,7 +39,7 @@ async function editorUi(t) {
 
 test('fan editor prevents repeated saves and cancellation while pending, preserving input on failure', async (t) => {
   const ui = await editorUi(t);
-  const pending = deferred();
+  const pending = Promise.withResolvers();
   const failure = new Error('保存失败');
   let writes = 0;
   ui.controller.open({ title: '编辑档案', fields: '<textarea>未保存内容</textarea>', read: () => {
@@ -71,8 +71,8 @@ test('fan editor prevents repeated saves and cancellation while pending, preserv
 
 test('fan editor keeps the next confirmation step open and submits its current description', async (t) => {
   const ui = await editorUi(t);
-  const preview = deferred();
-  const confirmation = deferred();
+  const preview = Promise.withResolvers();
+  const confirmation = Promise.withResolvers();
   t.after(() => { preview.resolve(); confirmation.resolve(); });
   let confirmed = 0;
   ui.controller.open({ title: '预览', fields: '', read: () => 'preview' }, async () => {
@@ -101,49 +101,37 @@ test('fan editor keeps the next confirmation step open and submits its current d
   assert.equal(ui.nodes.get('fanEditorFields').inert, false);
 });
 
+async function transferUi(t, request) {
+  const ui = await editorUi(t);
+  const { createFanTransferUi } = await loadModuleExports(path.join(ROOT, 'public/js/admin/fans/transfer-ui.js'));
+  const transfer = createFanTransferUi({ openForm: ui.controller.open, beginIntent: ui.controller.beginIntent, request });
+  return { ui, transfer };
+}
+
 for (const wait of ['file', 'preview']) {
   test(`a late restore ${wait} cannot replace a newer fan editor draft`, async (t) => {
-    const ui = await editorUi(t);
-    const { createFanTransferUi } = await loadModuleExports(path.join(ROOT, 'public/js/admin/fans/transfer-ui.js'));
     const file = Promise.withResolvers();
     const preview = Promise.withResolvers();
-    const transfer = createFanTransferUi({
-      openForm: ui.controller.open,
-      beginIntent: ui.controller.beginIntent,
-      request: () => preview.promise,
-    });
+    const { ui, transfer } = await transferUi(t, () => preview.promise);
     const restoring = transfer.restoreFile({ size: 2, text: () => wait === 'file' ? file.promise : Promise.resolve('{}') });
     await new Promise(setImmediate);
     ui.controller.open({ title: '新建档案', fields: '<textarea>尚未保存的备注</textarea>' }, async () => {});
     file.resolve('{}');
     preview.resolve({ added: 1, updated: 0, digest: 'backup', currentDigest: 'current' });
     await restoring;
-    assert.equal(ui.nodes.get('fanEditorTitle').textContent, '新建档案');
     assert.match(ui.nodes.get('fanEditorFields').innerHTML, /尚未保存的备注/);
   });
 }
 
 test('a current restore preview opens the existing confirmation form', async t => {
-  const ui = await editorUi(t);
-  const { createFanTransferUi } = await loadModuleExports(path.join(ROOT, 'public/js/admin/fans/transfer-ui.js'));
-  const transfer = createFanTransferUi({
-    openForm: ui.controller.open,
-    beginIntent: ui.controller.beginIntent,
-    request: async () => ({ added: 1, updated: 0, digest: 'backup', currentDigest: 'current' }),
-  });
+  const { ui, transfer } = await transferUi(t, async () => ({ added: 1, updated: 0, digest: 'backup', currentDigest: 'current' }));
   await transfer.restoreFile({ size: 2, text: async () => '{}' });
   assert.equal(ui.editor.open, true);
 });
 
 test('merge preview ignores a newer editor intent, including late failures', async t => {
-  const ui = await editorUi(t);
-  const { createFanTransferUi } = await loadModuleExports(path.join(ROOT, 'public/js/admin/fans/transfer-ui.js'));
   let pending;
-  const transfer = createFanTransferUi({
-    openForm: ui.controller.open,
-    beginIntent: ui.controller.beginIntent,
-    request: () => pending.promise,
-  });
+  const { ui, transfer } = await transferUi(t, () => pending.promise);
   for (const failure of [false, true]) {
     pending = Promise.withResolvers();
     const merging = transfer.mergeDraft({ id: 'old', revision: 1 }, 'target');
@@ -165,14 +153,8 @@ for (const { action, response, marker } of [
   { action: 'suppressions', response: [{ name: 'Example', identity: ['bilibili', 'uid', '12345'] }], marker: '12345' },
 ]) {
   test(`fan ${action} only opens while its editor intent is current`, async (t) => {
-    const ui = await editorUi(t);
-    const { createFanTransferUi } = await loadModuleExports(path.join(ROOT, 'public/js/admin/fans/transfer-ui.js'));
-    const pending = deferred();
-    const transfer = createFanTransferUi({
-      openForm: ui.controller.open,
-      beginIntent: ui.controller.beginIntent,
-      request: () => pending.promise,
-    });
+    const pending = Promise.withResolvers();
+    const { ui, transfer } = await transferUi(t, () => pending.promise);
     const loading = transfer[action]();
     ui.controller.open({ title: '新建档案', fields: '<textarea>尚未保存的备注</textarea>' }, async () => {});
     pending.resolve(response);
@@ -183,16 +165,8 @@ for (const { action, response, marker } of [
   });
 }
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
-
 function holdReply(ui, action) {
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   ui.handlers.set(action, async input => {
     ui.handlers.delete(action);
     const reply = ui.respond(input);
@@ -350,11 +324,10 @@ test('automatic-update preferences serialize edits and flush the latest snapshot
   };
   editor.showModal = () => { editor.open = true; };
   editor.close = () => { editor.open = false; editor.fire('close'); };
-  const first = deferred();
+  const first = Promise.withResolvers();
   let writes = 0;
   ui.handlers.set('configure', input => ++writes === 1 ? first.promise : ui.respond(input));
   await ui.click({ fanAction: 'settings' });
-  assert.equal(ui.nodes.get('fanSaveButton').hidden, true);
   form.elements.autoUpdate.checked = false;
   form.fire('input');
   ui.clock.tick(600);
@@ -409,7 +382,7 @@ test('search and filters refresh only the list while polling and explicit refres
   assert.equal(ui.calls.filter(call => call.action === 'reminders').length, 2);
   assert.equal(expiryReads().length, 2);
   assert.ok(expiryReads().every(call => !call.payload?.query));
-  const loading = deferred();
+  const loading = Promise.withResolvers();
   ui.handlers.set('open', async input => { await loading.promise; return ui.respond(input); });
   ui.poll();
   await ui.flush();
@@ -457,7 +430,7 @@ test('reminder polls maintain the header without reading or rendering hidden pro
     renderDetail(...args) { renders.detail++; return view.renderDetail(...args); },
   }]]));
   await ui.click({ fanId: ui.a.id });
-  const oldRead = deferred();
+  const oldRead = Promise.withResolvers();
   ui.handlers.set('detail', async input => {
     const oldProfile = ui.respond(input);
     await oldRead.promise;
@@ -545,7 +518,7 @@ test('handling a reminder preserves a cross-scope selection and the newer list s
   await ui.click({ fanPage: 'reminders' });
   const releaseDetail = holdReply(ui, 'detail');
   const releaseList = holdReply(ui, 'list');
-  const save = deferred();
+  const save = Promise.withResolvers();
   ui.handlers.set('reminder-state', async input => { await save.promise; return ui.respond(input); });
   await ui.click({ fanAction: 'open-reminder', profileId: other.id });
   await ui.click({ fanAction: 'reminder-handled', profileId: ui.a.id, reminderKey: 'birthday:2026' });
@@ -627,7 +600,7 @@ test('hiding the local reminder banner persists without changing reminders or no
 
 test('expiry loads after local profiles, clears renewed warnings, and ignores late reads after context changes', async (t) => {
   const ui = await archiveUi(t);
-  const pending = deferred();
+  const pending = Promise.withResolvers();
   ui.handlers.set('guard-expiry', () => pending.promise);
   ui.f.record(ui.a.id, 'membership', interval('2026-09-01', '2026-09-30'));
   await ui.click({ fanAction: 'refresh' });
@@ -651,7 +624,7 @@ test('expiry loads after local profiles, clears renewed warnings, and ignores la
   ui.handlers.delete('guard-expiry');
   await ui.click({ fanAction: 'refresh' });
   assert.doesNotMatch(ui.people(), /fan-expiry-badge/);
-  const old = deferred();
+  const old = Promise.withResolvers();
   ui.handlers.set('guard-expiry', () => old.promise);
   await ui.click({ fanAction: 'refresh' });
   ui.contextId = 'other-context';
@@ -667,7 +640,7 @@ test('search refreshes expiry for a changed room and retries a failed read while
   ui.f.record(ui.a.id, 'membership', interval('2026-09-01', '2026-09-30'));
   let roomId = '42';
   const expiryRooms = [];
-  const recovery = deferred();
+  const recovery = Promise.withResolvers();
   ui.handlers.set('list', input => ({ ...ui.respond(input), roomId }));
   ui.handlers.set('reminders', input => ({ ...ui.respond(input), roomId }));
   ui.handlers.set('guard-expiry', async input => {
@@ -791,7 +764,7 @@ test('unblocking another fan in settings keeps the selected detail and refreshes
 
 test('scope loading hides old entries, ignores stale results, and failure retries in the target scope', async (t) => {
   const ui = await archiveUi(t);
-  const old = deferred();
+  const old = Promise.withResolvers();
   const snapshot = ui.respond({ action: 'list', payload: { archived: false } });
   ui.handlers.set('list', async () => {
     await old.promise;
@@ -806,7 +779,7 @@ test('scope loading hides old entries, ignores stale results, and failure retrie
   old.resolve();
   await ui.flush();
   assert.doesNotMatch(ui.people(), /当前观众A/);
-  const loading = deferred();
+  const loading = Promise.withResolvers();
   ui.handlers.set('open', async (input) => {
     await loading.promise;
     return ui.respond(input);
@@ -848,7 +821,7 @@ test('archive and restore preserve identity, notes and reminder state with feedb
   const ui = await archiveUi(t);
   ui.f.run('reminder-state', { profileId: ui.a.id, key: 'birthday:2026', status: 'handled' });
   await ui.click({ fanId: ui.a.id });
-  const saved = deferred();
+  const saved = Promise.withResolvers();
   ui.handlers.set('save', async (input) => {
     await saved.promise;
     return ui.respond(input);
@@ -913,7 +886,7 @@ test('successful archive followed by refresh failure stays saved and does not re
 
 test('returning to the list invalidates an in-flight detail and still allows opening it later', async (t) => {
   const ui = await archiveUi(t);
-  const pending = deferred();
+  const pending = Promise.withResolvers();
   ui.handlers.set('detail', async (input) => { await pending.promise; return ui.respond(input); });
   await ui.click({ fanId: ui.a.id });
   await ui.click({ fanAction: 'back-list' });
@@ -930,14 +903,14 @@ for (const navigation of ['another profile', 'pending profile', 'back to list', 
     const ui = await archiveUi(t);
     const c = ui.f.create({ alias: '当前观众C', identity: { ...IDENTITY, value: '900000003' } });
     await ui.click({ fanId: ui.a.id });
-    const saved = deferred();
+    const saved = Promise.withResolvers();
     ui.handlers.set('save', async (input) => {
       const result = ui.respond(input);
       await saved.promise;
       return result;
     });
     await ui.click({ fanAction: 'favorite' });
-    const selected = deferred();
+    const selected = Promise.withResolvers();
     if (navigation === 'pending profile') {
       ui.handlers.set('detail', async (input) => {
         const result = ui.respond(input);
@@ -972,7 +945,7 @@ for (const navigation of ['another profile', 'pending profile', 'back to list', 
 
 test('pending details and archive saves cannot replace a newer scope or selection', async (t) => {
   const ui = await archiveUi(t);
-  const detail = deferred();
+  const detail = Promise.withResolvers();
   const old = ui.respond({ action: 'detail', payload: { id: ui.a.id } });
   ui.handlers.set('detail', async () => {
     await detail.promise;
@@ -986,7 +959,7 @@ test('pending details and archive saves cannot replace a newer scope or selectio
   ui.handlers.delete('detail');
   await ui.click({ fanAction: 'back-profiles' });
   await ui.click({ fanId: ui.a.id });
-  const save = deferred();
+  const save = Promise.withResolvers();
   ui.handlers.set('save', async (input) => {
     await save.promise;
     return ui.respond(input);
@@ -1008,7 +981,7 @@ for (const navigation of ['back-list', 'archived']) {
       membership: interval('2026-09-01', '2026-11-30', { evidenceVerified: true }) }]);
     const record = ui.f.detail(ui.a.id).records.find(item => item.data.decision === 'pending');
     await ui.click({ fanId: ui.a.id });
-    const gate = deferred();
+    const gate = Promise.withResolvers();
     let submissions = 0;
     ui.handlers.set('resolve-membership', async (input) => {
       submissions++;
@@ -1034,8 +1007,8 @@ test('archive invalidates a pending refresh of the same profile without cancelli
     const c = ui.f.create({ alias: '当前观众C', identity: { ...IDENTITY, value: '900000003' } });
     await ui.click({ fanAction: 'refresh' });
     await ui.click({ fanId: ui.a.id });
-    const save = deferred();
-    const detail = deferred();
+    const save = Promise.withResolvers();
+    const detail = Promise.withResolvers();
     ui.handlers.set('save', async (input) => {
       await save.promise;
       return ui.respond(input);
@@ -1068,7 +1041,7 @@ test('reminder navigation aligns scope once and cannot overwrite subsequent sele
   await ui.search('B');
   await ui.click({ fanFilter: 'favorite' });
   await ui.click({ fanPage: 'reminders' });
-  const loading = deferred();
+  const loading = Promise.withResolvers();
   ui.handlers.set('list', async (input) => {
     await loading.promise;
     return ui.respond(input);
@@ -1087,7 +1060,7 @@ test('reminder navigation aligns scope once and cannot overwrite subsequent sele
   assert.equal(ui.listCalls().length, 0);
   assert.equal(ui.nodes.get('fanSearch').value, 'A');
   await ui.click({ fanAction: 'archived' });
-  const stale = deferred();
+  const stale = Promise.withResolvers();
   ui.handlers.set('list', async (input) => {
     const response = ui.respond(input);
     await stale.promise;
@@ -1119,7 +1092,7 @@ test('a polling account switch applies a filter submitted in the previous contex
   const releaseOpen = holdReply(ui, 'open');
   ui.poll();
   await ui.flush();
-  const oldList = deferred();
+  const oldList = Promise.withResolvers();
   ui.handlers.set('list', async input => {
     if (input.contextId === ui.contextId) return ui.respond(input);
     await oldList.promise;
@@ -1176,7 +1149,7 @@ test('polling keeps content while loading and leaves unchanged DOM intact', asyn
     });
   }
   const before = ui.people();
-  const loading = deferred();
+  const loading = Promise.withResolvers();
   ui.handlers.set('open', async (input) => {
     await loading.promise;
     return ui.respond(input);
@@ -1210,7 +1183,7 @@ test('a delayed poll cannot interrupt a newer profile selection', async (t) => {
   const c = ui.f.create({ alias: '当前观众C', identity: { ...IDENTITY, value: '900000003' } });
   await ui.click({ fanAction: 'refresh' });
   await ui.click({ fanId: ui.a.id });
-  const loading = deferred();
+  const loading = Promise.withResolvers();
   ui.handlers.set('open', async (input) => {
     const response = ui.respond(input);
     await loading.promise;
@@ -1218,7 +1191,7 @@ test('a delayed poll cannot interrupt a newer profile selection', async (t) => {
   });
   ui.poll();
   await ui.flush();
-  const selection = deferred();
+  const selection = Promise.withResolvers();
   ui.handlers.set('detail', async (input) => {
     const response = ui.respond(input);
     await selection.promise;

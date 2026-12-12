@@ -6,6 +6,13 @@ const { PassThrough } = require('node:stream');
 const test = require('node:test');
 const { createQQClientMonitor } = require('../../src/music/qq-client-monitor');
 
+function createChild() {
+  return Object.assign(new EventEmitter(), {
+    stdout: new PassThrough(), stderr: new PassThrough(), killed: false,
+    kill() { this.killed = true; },
+  });
+}
+
 test('QQ monitor parses split samples and ignores retired process events', () => {
   const children = [];
   const samples = [];
@@ -14,10 +21,7 @@ test('QQ monitor parses split samples and ignores retired process events', () =>
       assert.equal(command, 'powershell.exe');
       assert.equal(options.windowsHide, true);
       assert.ok(args.includes('-NonInteractive'));
-      const child = Object.assign(new EventEmitter(), {
-        stdout: new PassThrough(), stderr: new PassThrough(), killed: false,
-        kill() { this.killed = true; },
-      });
+      const child = createChild();
       children.push(child);
       return child;
     },
@@ -44,10 +48,7 @@ test('QQ monitor retries failed helpers with bounded backoff and cancels pending
   const samples = [];
   const monitor = createQQClientMonitor((sample) => samples.push(sample), {
     spawn() {
-      const child = Object.assign(new EventEmitter(), {
-        stdout: new PassThrough(), stderr: new PassThrough(), killed: false,
-        kill() { this.killed = true; },
-      });
+      const child = createChild();
       children.push(child);
       return child;
     },
@@ -85,9 +86,7 @@ test('QQ monitor recovers a thrown spawn and resets retry budget after valid out
   const monitor = createQQClientMonitor((sample) => samples.push(sample), {
     spawn() {
       if (++attempts === 1) throw new Error('temporary spawn failure');
-      child = Object.assign(new EventEmitter(), {
-        stdout: new PassThrough(), stderr: new PassThrough(), kill() {},
-      });
+      child = createChild();
       return child;
     },
   });
@@ -102,9 +101,7 @@ test('QQ monitor recovers a thrown spawn and resets retry budget after valid out
 });
 
 test('QQ monitor stops delivering buffered samples when the owner stops it', () => {
-  const child = Object.assign(new EventEmitter(), {
-    stdout: new PassThrough(), stderr: new PassThrough(), kill() {},
-  });
+  const child = createChild();
   const samples = [];
   const monitor = createQQClientMonitor((sample) => {
     samples.push(sample);
@@ -116,9 +113,7 @@ test('QQ monitor stops delivering buffered samples when the owner stops it', () 
 });
 
 test('QQ monitor completes partial SMTC credits only from the same song and credited artist', () => {
-  const child = Object.assign(new EventEmitter(), {
-    stdout: new PassThrough(), stderr: new PassThrough(), kill() {},
-  });
+  const child = createChild();
   const samples = [];
   const monitor = createQQClientMonitor(sample => samples.push(sample), { spawn: () => child });
   monitor.start();
@@ -135,9 +130,7 @@ test('QQ monitor completes partial SMTC credits only from the same song and cred
 });
 
 test('QQ monitor accepts native identity only when metadata and available duration agree', () => {
-  const child = Object.assign(new EventEmitter(), {
-    stdout: new PassThrough(), stderr: new PassThrough(), kill() {},
-  });
+  const child = createChild();
   const samples = [];
   const monitor = createQQClientMonitor(sample => samples.push(sample), { spawn: () => child });
   monitor.start();

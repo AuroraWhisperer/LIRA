@@ -175,19 +175,27 @@ test('startup compensation drains more than one batch of final events without ch
   }
 });
 
+function seedRecoveryBacklog(fixture, service, count) {
+  service.act('enable');
+  service.replaceRules([fixedRule('gift-a', 1)]);
+  service.dispose();
+  return Array.from({ length: count }, () => fixture.insertFinalGift({ giftId: 'gift-a', overtimeEpoch: 1 }));
+}
+
+function blockCheckpoint(fixture, giftEventId) {
+  fixture.db.giftDb.exec(`CREATE TRIGGER fail_checkpoint BEFORE INSERT ON overtime_settlements
+    WHEN NEW.gift_event_id = ${giftEventId} BEGIN SELECT RAISE(ABORT, 'checkpoint unavailable'); END`);
+}
+
 test('unobserved recovery backlog keeps its retry delay while checkpoint writes fail', () => {
   const fixture = createFixture();
   let service = fixture.createService();
   try {
-    service.act('enable');
-    service.replaceRules([fixedRule('gift-a', 1)]);
-    service.dispose();
-    const events = Array.from({ length: 150 }, () => fixture.insertFinalGift({ giftId: 'gift-a', overtimeEpoch: 1 }));
+    const events = seedRecoveryBacklog(fixture, service, 150);
     const store = createOvertimeStore(fixture.db.giftDb);
     const settle = store.settleFinal;
     let attempts = 0;
-    fixture.db.giftDb.exec(`CREATE TRIGGER fail_checkpoint BEFORE INSERT ON overtime_settlements
-      WHEN NEW.gift_event_id = ${events[0].giftEventId} BEGIN SELECT RAISE(ABORT, 'checkpoint unavailable'); END`);
+    blockCheckpoint(fixture, events[0].giftEventId);
     store.settleFinal = (...args) => {
       attempts++;
       return settle(...args);
@@ -212,21 +220,19 @@ test('an arriving gift failure keeps the queued compensation batch and its own r
   const fixture = createFixture();
   let service = fixture.createService();
   try {
-    service.act('enable');
-    service.replaceRules([fixedRule('gift-a', 1)]);
-    service.dispose();
-    const events = Array.from({ length: 250 }, () => fixture.insertFinalGift({ giftId: 'gift-a', overtimeEpoch: 1 }));
+    const events = seedRecoveryBacklog(fixture, service, 250);
     const store = createOvertimeStore(fixture.db.giftDb);
     const settle = store.settleFinal;
     let failId = 0;
+    const failure = new Error('synthetic incoming settlement failure');
     store.settleFinal = (...args) => {
-      if (args[0] === failId) throw new Error('synthetic incoming settlement failure');
+      if (args[0] === failId) throw failure;
       return settle(...args);
     };
     service = fixture.createService({ store });
     const incoming = fixture.insertFinalGift({ giftId: 'gift-a', overtimeEpoch: 1 });
     failId = incoming.giftEventId;
-    assert.throws(() => service.finalizeGift(incoming), /synthetic incoming settlement failure/);
+    assert.throws(() => service.finalizeGift(incoming), error => error === failure);
     service.finalizeGift(events[0]);
     fixture.clock.advance(0);
     assert.equal(fixture.getSettlement(events.at(-1).giftEventId).status, 'applied');
@@ -249,10 +255,7 @@ test('an arriving checkpoint failure suspends the sweep until its retry delay', 
   const fixture = createFixture();
   let service = fixture.createService();
   try {
-    service.act('enable');
-    service.replaceRules([fixedRule('gift-a', 1)]);
-    service.dispose();
-    const events = Array.from({ length: 150 }, () => fixture.insertFinalGift({ giftId: 'gift-a', overtimeEpoch: 1 }));
+    const events = seedRecoveryBacklog(fixture, service, 150);
     const store = createOvertimeStore(fixture.db.giftDb);
     const settle = store.settleFinal;
     let blockedId = 0;
@@ -264,9 +267,8 @@ test('an arriving checkpoint failure suspends the sweep until its retry delay', 
     service = fixture.createService({ store });
     const incoming = fixture.insertFinalGift({ giftId: 'gift-a', overtimeEpoch: 1 });
     blockedId = incoming.giftEventId;
-    fixture.db.giftDb.exec(`CREATE TRIGGER fail_checkpoint BEFORE INSERT ON overtime_settlements
-      WHEN NEW.gift_event_id = ${blockedId} BEGIN SELECT RAISE(ABORT, 'synthetic incoming checkpoint failure'); END`);
-    assert.throws(() => service.finalizeGift(incoming), /synthetic incoming checkpoint failure/);
+    blockCheckpoint(fixture, blockedId);
+    assert.throws(() => service.finalizeGift(incoming), { code: 'ERR_SQLITE_ERROR' });
     fixture.clock.advance(999);
     assert.equal(blockedAttempts, 1);
     fixture.db.giftDb.exec('DROP TRIGGER fail_checkpoint');
@@ -284,10 +286,7 @@ test('a pending settlement keeps its fallback delay when the retry checkpoint ca
   const fixture = createFixture();
   let service = fixture.createService();
   try {
-    service.act('enable');
-    service.replaceRules([fixedRule('gift-a', 1)]);
-    service.dispose();
-    const event = fixture.insertFinalGift({ giftId: 'gift-a', overtimeEpoch: 1 });
+    const [event] = seedRecoveryBacklog(fixture, service, 1);
     const store = createOvertimeStore(fixture.db.giftDb);
     const settle = store.settleFinal;
     const recordFailure = store.recordFailure;

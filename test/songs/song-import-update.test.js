@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSongImportParser } = require('../helpers/song-import-parser');
+const { invokeBodyRoute } = require('../helpers/route-invoke');
 const { DatabaseSync, StatementSync } = require('node:sqlite');
 const { SONG_SCHEMA } = require('../../src/storage/schema');
 const { createSongStore } = require('../../src/storage/song-store');
@@ -588,87 +589,66 @@ test('repeated price headings retain every source cell until preview validates t
   }
 });
 
-test('a song workbook with pronunciation guides updates the original song ID and visible price', (t) => {
-  const { save, store, preview, apply } = fixture(t);
+function replacementRoutes(t) {
+  const { save, store, preview } = fixture(t);
+  const signals = [];
+  const context = {
+    songs: { previewImport: preview, applyImport: input => applySongImport(store, input) },
+    broadcastSnapshot: reason => signals.push(reason),
+    cloudSync: { request: scope => signals.push(scope) },
+  };
+  const call = (path, body) => invokeBodyRoute(routes[`POST /api/songs/${path}`], context, body);
+  return { save, store, call, signals };
+}
+
+function priceWorkbook(t) {
+  const { save, store, call, signals } = replacementRoutes(t);
   const original = save({ name: '東京', requestPrice: '原价' });
   const files = readZipFiles(buildSongsWorkbook([{ name: '東京', request_price: '舰长', is_enabled: true }]));
   const sheet = 'xl/worksheets/sheet1.xml';
+  const post = (path, previewToken) => call(path, { replaceAll: true, base64: createZip([...files]).toString('base64'), previewToken });
+  return { store, original, files, sheet, post, signals };
+}
+
+test('a song workbook with pronunciation guides updates the original song ID and visible price', async (t) => {
+  const { store, original, files, sheet, post } = priceWorkbook(t);
   files.set(sheet, files.get(sheet)
     .replace('<c r="A2" t="inlineStr"><is><t>東京</t></is></c>', '<c r="A2" t="s"><v>0</v></c>')
     .replace('<t>舰长</t>', '<t>舰长</t><rPh sb="0" eb="2"><t>jiàn zhǎng</t></rPh>'));
   files.set('xl/sharedStrings.xml', '<x:sst xmlns:x="urn:test"><x:si><x:r><x:t>東</x:t></x:r><x:r><x:t>京</x:t></x:r><x:rPh sb="0" eb="2"><x:t>トウキョウ</x:t></x:rPh></x:si></x:sst>');
-  const input = { replaceAll: true, rows: parseSongsFromXlsx(createZip([...files]), { preserveMissing: true }) };
-  const plan = preview(input);
+  const { body: { data: plan } } = await post('import-preview');
   assert.deepEqual([plan.counts.inserted, plan.counts.deleted, plan.counts.updated], [0, 0, 1]);
-  apply(input, plan);
+  assert.equal((await post('import-apply', plan.previewToken)).status, 200);
   const [song] = store.listRows();
   assert.deepEqual([song.id, song.name, song.request_price], [original.id, '東京', '舰长']);
 });
 
-test('a missing shared string reference cannot clear an existing price on replacement', (t) => {
-  const { save, store, preview, apply } = fixture(t);
-  const original = save({ name: '東京', requestPrice: '原价' });
-  const files = readZipFiles(buildSongsWorkbook([{ name: '東京', request_price: '舰长', is_enabled: true }]));
-  const sheet = 'xl/worksheets/sheet1.xml';
+test('a missing shared string reference cannot clear an existing price on replacement', async (t) => {
+  const { store, original, files, sheet, post, signals } = priceWorkbook(t);
+  const plan = await post('import-preview');
   files.set(sheet, files.get(sheet).replace('<c r="G2" t="inlineStr"><is><t>舰长</t></is></c>', '<c r="G2" t="s"><v>1</v></c>'));
   files.set('xl/sharedStrings.xml', '<sst><si><t>舰长</t></si></sst>');
-  assert.throws(() => {
-    const rows = parseSongsFromXlsx(createZip([...files]), { preserveMissing: true });
-    const input = { rows, replaceAll: true };
-    apply(input, preview(input));
-  }, /Excel/);
+  const rejected = await post('import-apply', plan.body.data.previewToken);
+  assert.equal(rejected.status, 400);
+  assert.equal(rejected.body.error, 'SONG_IMPORT_INPUT_INVALID');
+  assert.deepEqual(signals, []);
   const [song] = store.listRows();
   assert.deepEqual([song.id, song.request_price], [original.id, '原价']);
 });
 
-test('platform export preserves stored values with CSV formula protection and XLSX text cells', () => {
-  const song = {
-    name: '测试',
-    source_platform: '=平台,"说明"',
-    is_enabled: true,
-  };
-  const [xlsx] = parseSongsFromXlsx(buildSongsWorkbook([song]));
-  const [csv] = textParser()(buildSongsCsv([song]));
-  assert.equal(xlsx['核对平台'], song.source_platform);
-  assert.equal(csv.sourcePlatform, `'${song.source_platform}`);
-});
-
 for (const format of ['rows', 'xlsx']) {
   test(`${format} replacement routes reject stale requests and publish only once on success`, async (t) => {
-    const { preview, store, save } = fixture(t);
+    const { store, save, call, signals } = replacementRoutes(t);
     save({ name: '旧歌' });
-    const signals = [];
-    const context = {
-      songs: {
-        previewImport: preview,
-        applyImport: (input) => applySongImport(store, input),
-      },
-      broadcastSnapshot: (reason) => signals.push(reason),
-      cloudSync: { request: (scope) => signals.push(scope) },
-    };
-    async function call(path, body) {
-      const response = {
-        writeHead(status) {
-          this.status = status;
-        },
-        end(value) {
-          this.body = JSON.parse(value);
-        },
-      };
-      await routes[`POST /api/songs/${path}`](context, { body: async () => body }, response);
-      return response;
-    }
     const input = {
       replaceAll: true,
       ...(format === 'xlsx'
         ? { base64: buildSongsWorkbook([{ name: '更新导入', request_price: '舰长' }]).toString('base64') }
         : { rows: [{ name: '更新导入', requestPrice: '舰长' }] }),
     };
-    for (const invalid of [null, { base64: 1 }]) {
-      const response = await call('import-preview', invalid);
-      assert.equal(response.status, 400);
-      assert.equal(response.body.error, 'SONG_IMPORT_INPUT_INVALID');
-    }
+    const invalid = await call('import-preview', format === 'xlsx' ? { base64: 1 } : null);
+    assert.equal(invalid.status, 400);
+    assert.equal(invalid.body.error, 'SONG_IMPORT_INPUT_INVALID');
     const plan = await call('import-preview', input);
     assert.equal(plan.status, 200);
     assert.equal(plan.body.data.counts.deleted, 1);

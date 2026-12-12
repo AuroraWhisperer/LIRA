@@ -2,6 +2,7 @@
 
 const { RemoteLicenseError } = require('./remote-license-error');
 const { parseEventBlock } = require('../../shared/bounded-sse-reader');
+const { isPlannerRevision } = require('./planner-protocol');
 
 function createCloudAccountEndpoints({ request, readEventStream }) {
   function watchCloudStateChanges(token, options = {}) {
@@ -26,6 +27,10 @@ function createCloudAccountEndpoints({ request, readEventStream }) {
       request('DELETE', '/api/device/guard-expiry/account', undefined, token, requestOptions),
     getCloudState: (token, requestOptions) =>
       request('GET', '/api/device/cloud-state', undefined, token, requestOptions),
+    getPlanner: (since, token, requestOptions) =>
+      request('GET', `/api/device/planner${since === null ? '' : `?since=${since}`}`, undefined, token, requestOptions),
+    updatePlanner: (body, token, requestOptions) =>
+      request('PUT', '/api/device/planner', body, token, requestOptions),
     updateCloudSettings: (settings, token, requestOptions) =>
       request('PUT', '/api/device/cloud-settings', settings, token, requestOptions),
     getBilibiliCredentials: (token, requestOptions) =>
@@ -60,6 +65,7 @@ function handleCloudStateEventBlock(block, onChange) {
       scopes[scope] = revision;
     }
   }
+  if (isPlannerRevision(parsed?.scopes?.planner)) scopes.planner = parsed.scopes.planner;
   if (Object.keys(scopes).length > 0) onChange?.({ scopes });
 }
 
@@ -138,6 +144,10 @@ function createCloudAccountOperations({ remote, withAuthorizedToken, withAuthori
 
   return {
     getProfile, getCloudState, watchCloudStateChangesInternal, updateCloudSettings, getBilibiliCredentialsInternal, setBilibiliCredentialsInternal, clearBilibiliCredentialsInternal,
+    getPlanner: (since, { signal } = {}) =>
+      withAuthorizedToken(token => remote.getPlanner(since, token, { signal }), { signal }),
+    updatePlanner: (body, { signal } = {}) =>
+      withAuthorizedToken(token => remote.updatePlanner(body, token, { signal }), { signal }),
     getGuardExpiryWarningsInternal: (requestOptions = {}) =>
       guardExpiryRequest((token) => remote.getGuardExpiryWarnings(token, requestOptions), requestOptions),
     getGuardExpiryAccountInternal: (requestOptions = {}) =>

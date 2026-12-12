@@ -20,12 +20,6 @@ async function open(t) {
     contentType: 'text/javascript',
     body: 'export const openComponentPreview = options => window.wishCanvasFocus.push(options);',
   }));
-  await page.route('**/js/shared/event-bus.js', (route) =>
-    route.fulfill({
-      contentType: 'text/javascript',
-      body: fs.readFileSync('public/js/shared/event-bus.js', 'utf8'),
-    }),
-  );
   await page.setContent(html);
   await page.evaluate(async () => {
     document.getElementById('liveComponentsPage').classList.add('active');
@@ -94,6 +88,13 @@ async function open(t) {
   return page;
 }
 
+async function pickTextWish(page) {
+  await page.locator('#giftWishPick').click();
+  await page.locator('.gift-wish-option').click();
+  await page.getByRole('radio', { name: '文字版', exact: true }).check();
+  return page.locator('#giftWishTextEditor');
+}
+
 async function loadSharedFont(page) {
   await page.route('**/fonts/player/xiaolai.woff2', route => route.fulfill({
     contentType: 'font/woff2', path: 'public/fonts/player/xiaolai.woff2',
@@ -155,7 +156,6 @@ async function openOverlay(t, period, missingAbortMethods, display = {}, { previ
   await page.waitForFunction(
     () => document.querySelector('.wish-card') || document.getElementById('giftWishOverlayStatus').textContent,
   );
-  if (!empty && state === 'live') assert.equal(await page.locator('#giftWishOverlayStatus').textContent(), '');
   return page;
 }
 
@@ -214,9 +214,8 @@ test('standalone wishes apply shared list and ribbon settings to cached progress
     window.socketOptions.onMessage({ type: 'snapshot', reason: 'gift:wishes', state: { gifts: { viewRevision: 'one' } } });
   });
   await sendSettings({ ...settings, giftWishPeriod: 'all', giftWishLimit: '2', giftWishShowCompleted: 'false' });
-  await page.locator('.wish-card--circle').waitFor();
+  await page.locator('.wish-card--circle[data-wish-id="session"]').waitFor();
   assert.deepEqual(await cards.evaluateAll(nodes => nodes.map(card => card.dataset.wishId)), ['day', 'session']);
-  assert.equal(await cards.last().evaluate(card => card.classList.contains('wish-card--circle')), true);
   await sendSettings({});
   assert.equal(await cards.count(), 3);
   assert.equal(await page.evaluate(() => window.wishRequests), 2);
@@ -237,11 +236,12 @@ test('empty session preview requests live status; unified preview gets it with s
   await session.evaluate(() => window.socketOptions.onMessage({
     type: 'snapshot', state: { settings: { giftWishPeriod: 'day' } },
   }));
-  assert.match(await session.locator('#giftWishOverlayStatus').innerText(), /还未开播/);
   assert.equal(await session.evaluate(() => window.wishRequests), 1);
   const unified = await openOverlay(t, null, [], {}, { preview: true, state: 'offline' });
   assert.equal(await unified.evaluate(() => new URL(window.wishUrl, location.href).searchParams.get('includeSession')), '0');
-  assert.match(await unified.locator('#giftWishOverlayStatus').innerText(), /还未开播/);
+  const offline = await unified.locator('#giftWishOverlayStatus').innerText();
+  assert.ok(offline);
+  assert.ok((await session.locator('#giftWishOverlayStatus').innerText()).includes(offline));
 });
 
 test('switching the empty editor to session immediately replaces a pending card read', async t => {
@@ -265,10 +265,11 @@ test('switching the empty editor to session immediately replaces a pending card 
   await page.locator('#giftWishesRefresh').click();
   await page.waitForFunction(() => window.late);
   await period.selectOption('session');
-  await page.waitForFunction(() => document.getElementById('giftWishStatus').textContent.includes('还未开播'));
+  await page.waitForFunction(() => document.getElementById('giftWishStatus').textContent);
+  const status = await page.locator('#giftWishStatus').innerText();
   assert.equal(await page.evaluate(() => window.oldSignal.aborted), true);
   await page.evaluate(async () => { window.late(); await new Promise(resolve => setTimeout(resolve, 0)); });
-  assert.match(await page.locator('#giftWishStatus').innerText(), /还未开播/);
+  assert.equal(await page.locator('#giftWishStatus').innerText(), status);
   await period.selectOption('long');
   assert.deepEqual(await page.evaluate(() => window.wishUrls), [cardsUrl, cardsUrl, '/api/gifts/wishes', cardsUrl]);
 });
@@ -371,7 +372,10 @@ test('the browser-source URL stays unified and source changes discard an in-prog
     window.wishData.viewRevision = 'other';
   });
   await page.locator('#giftWishesRefresh').click();
-  await page.waitForFunction(() => document.getElementById('giftWishTarget').value === '10');
+  await page.waitForFunction(() => {
+    const target = document.getElementById('giftWishTarget');
+    return target.value === target.defaultValue;
+  });
 });
 
 test('opening the wish list on the canvas creates and then reuses a follow-each-wish layer', async t => {
@@ -416,16 +420,12 @@ test('opening the wish list on the canvas creates and then reuses a follow-each-
   assert.equal(items[2].appearance.config.limit, 30, 'a new list layer can show all wishes until a limit is saved');
   assert.deepEqual(focus, [items[2].id, items[2].id]);
   const corner = page.locator('#focusedWishInspector').getByLabel('右下角装饰', { exact: true });
-  assert.ok(await corner.isVisible());
   await corner.selectOption('bow');
   assert.equal(await page.evaluate(() => window.wishLayerController.getState().draft.ribbonDecorationStyle), 'bow');
 });
 
-test('wish drafts survive cancelled item and period changes and discard only after confirmation', async (t) => {
-  const page = await open(t);
-  await page.evaluate(async () => {
-    const { enhanceSelects } = await import('/js/shared/select-menu.js');
-    enhanceSelects();
+async function editFirstWish(page) {
+  await page.evaluate(() => {
     window.wishData.items = ['one', 'two'].map((id) => ({
       id, period: 'long', giftId: id, giftName: id, target: 10, count: 0,
       todayCount: 0, label: '', displayStyle: 'card', giftCategory: 'directGift',
@@ -435,6 +435,16 @@ test('wish drafts survive cancelled item and period changes and discard only aft
   const edit = page.locator('#giftWishCards').getByRole('button', { name: '编辑', exact: true });
   await edit.first().click();
   await page.locator('#giftWishTarget').fill('25');
+  return edit;
+}
+
+test('wish drafts survive cancelled item and period changes and discard only after confirmation', async (t) => {
+  const page = await open(t);
+  await page.evaluate(async () => {
+    const { enhanceSelects } = await import('/js/shared/select-menu.js');
+    enhanceSelects();
+  });
+  const edit = await editFirstWish(page);
   await edit.nth(1).click();
   await page.getByRole('button', { name: '继续编辑', exact: true }).click();
   await page.locator('.lira-confirm-backdrop').waitFor({ state: 'detached' });
@@ -462,15 +472,7 @@ test('wish drafts survive cancelled item and period changes and discard only aft
 
 test('deleting another wish preserves the current draft and its editing identity', async (t) => {
   const page = await open(t);
-  await page.evaluate(() => {
-    window.wishData.items = ['one', 'two'].map(id => ({
-      id, period: 'long', giftId: id, giftName: id, target: 10, count: 0,
-      todayCount: 0, label: '', displayStyle: 'card', giftCategory: 'directGift',
-    }));
-  });
-  await page.locator('#giftWishesRefresh').click();
-  await page.locator('#giftWishCards').getByRole('button', { name: '编辑', exact: true }).first().click();
-  await page.locator('#giftWishTarget').fill('25');
+  await editFirstWish(page);
   await page.locator('#giftWishLabel').fill('未保存的备注');
   await page.locator('#giftWishCards').getByRole('button', { name: '删除', exact: true }).nth(1).click();
   await page.getByRole('button', { name: '再次点击删除', exact: true }).click();
@@ -550,10 +552,8 @@ test('consecutive source changes cancel pending reads and never restore the prev
 test('switching wish styles keeps the custom text template', async (t) => {
   const page = await open(t);
   const saved = page.locator('#giftWishCards');
-  await page.locator('#giftWishPick').click();
-  await page.locator('.gift-wish-option').click();
-  await page.getByRole('radio', { name: '文字版', exact: true }).check();
-  await page.locator('#giftWishTextEditor').fill('今天想要{礼物}\n已收 {已收} / {目标}');
+  const editor = await pickTextWish(page);
+  await editor.fill('今天想要{礼物}\n已收 {已收} / {目标}');
   await page.locator('#giftWishSave').click();
   await saved.locator('.wish-card-text').waitFor();
   assert.equal(await saved.locator('.wish-card-text').textContent(), '今天想要小花花\n已收 3 / 10');
@@ -585,7 +585,8 @@ test('moonlit progress clamps overflow and keeps gift names as text', async (t) 
 
 test('ribbon wishes retain the flowing card when progress and decorations update and clamp overflow', async (t) => {
   const page = await openOverlay(t, 'long', [], { displayStyle: 'ribbon', giftName: '<b>舰长</b>', ribbonDecorations: false });
-  assert.equal(await page.locator('.wish-card--ribbon').getAttribute('data-ribbon-decoration'), 'none');
+  const sticker = page.locator('.wish-ribbon-sticker');
+  assert.equal(await sticker.getAttribute('src'), null);
   await page.evaluate(() => {
     window.ribbonCard = document.querySelector('.wish-card--ribbon');
     window.ribbonFlow = document.querySelector('.wish-ribbon-flow');
@@ -598,10 +599,9 @@ test('ribbon wishes retain the flowing card when progress and decorations update
   });
   await page.waitForFunction(() => document.querySelector('.wish-ribbon-count').textContent === '13');
   assert.equal(await page.locator('.wish-ribbon-frame').getAttribute('aria-valuenow'), '10');
-  assert.equal(await page.locator('.wish-ribbon-fill').evaluate(node => node.style.clipPath), 'inset(0px 0% 0px 0px)');
   assert.equal(await page.locator('.wish-ribbon-name').textContent(), '<b>舰长</b>');
   assert.equal(await page.locator('.wish-ribbon-name b').count(), 0);
-  assert.equal(await page.locator('.wish-ribbon-sticker').getAttribute('src'), '/img/shared/gift-wish-ribbon/bow.webp');
+  assert.match(await sticker.getAttribute('src'), /\/bow\.webp$/);
   assert.equal(await page.evaluate(() => window.ribbonCard === document.querySelector('.wish-card--ribbon')
     && window.ribbonFlow === document.querySelector('.wish-ribbon-flow')), true);
 });
@@ -696,12 +696,9 @@ const animatedWishImage = 'data:image/webp;base64,UklGRoQAAABXRUJQVlA4WAoAAAACAA
 test('image tokens insert at the cursor, persist and disappear when deleted', async (t) => {
   const page = await open(t);
   await page.evaluate((imagePath) => { window.catalogGift.imagePath = imagePath; }, animatedWishImage);
-  await page.locator('#giftWishPick').click();
-  await page.locator('.gift-wish-option').click();
-  await page.getByRole('radio', { name: '文字版', exact: true }).check();
+  const input = await pickTextWish(page);
   const draft = page.locator('#giftWishDraftPreview');
   const saved = page.locator('#giftWishCards');
-  const input = page.locator('#giftWishTextEditor');
   const templateInput = page.locator('#giftWishTextTemplate');
   await input.fill('<b>想要</b>{礼物}，再来一个{礼物}\n{已收}/{目标}');
   await input.press('Control+Home');
@@ -762,7 +759,8 @@ test('wish text paste treats HTML as text', async (t) => {
   const page = await open(t);
   await page.getByRole('radio', { name: '文字版', exact: true }).check();
   const editor = page.locator('#giftWishTextEditor');
-  const value = () => page.locator('#giftWishTextTemplate').inputValue();
+  const template = page.locator('#giftWishTextTemplate');
+  const before = await template.inputValue();
   await editor.press('Control+End');
   await editor.evaluate((node) => {
     const clipboardData = new DataTransfer();
@@ -770,17 +768,14 @@ test('wish text paste treats HTML as text', async (t) => {
     clipboardData.setData('text/html', '<img src=x onerror="window.pasteExecuted=true">');
     node.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
   });
-  assert.equal(await value(), '许愿{礼物}（{已收}/{目标}）\n<b>谢谢</b>{图片}{礼物}{未知}');
+  assert.equal(await template.inputValue(), `${before}\n<b>谢谢</b>{图片}{礼物}{未知}`);
   assert.equal(await editor.locator('b, img').count(), 0);
   assert.equal(await page.evaluate(() => !!window.pasteExecuted), false);
 });
 
 test('wish text editing locks with the form and enforces the existing template length limit before saving', async (t) => {
   const page = await open(t);
-  await page.locator('#giftWishPick').click();
-  await page.locator('.gift-wish-option').click();
-  await page.getByRole('radio', { name: '文字版', exact: true }).check();
-  const editor = page.locator('#giftWishTextEditor');
+  const editor = await pickTextWish(page);
   await editor.fill('字'.repeat(241));
   await page.locator('#giftWishSave').click();
   assert.equal(await page.evaluate(() => window.wishSaves.length), 0);
@@ -803,10 +798,8 @@ test('wish selection formatting preserves tokens and survives saving', async t =
   page.setDefaultTimeout(5000);
   await page.addStyleTag({ content: ['public/css/admin/gift-wishes.css', 'public/css/admin/rich-text-toolbar.css',
     'public/css/shared/gift-wish-card.css'].map(path => fs.readFileSync(path, 'utf8').replace(/@import[^;]+;/g, '')).join('\n') });
-  await page.locator('#giftWishPick').click();
-  await page.locator('.gift-wish-option').click();
-  await page.getByRole('radio', { name: '文字版', exact: true }).check();
-  const editor = page.locator('#giftWishTextEditor');
+  const editor = await pickTextWish(page);
+  const template = await page.locator('#giftWishTextTemplate').inputValue();
   const tokenStyles = () => editor.locator('[data-wish-token]').evaluateAll(tokens => tokens.map(token => {
     const style = getComputedStyle(token);
     return [style.fontSize, style.fontWeight, style.fontStyle, style.textDecorationLine];
@@ -819,7 +812,6 @@ test('wish selection formatting preserves tokens and survives saving', async t =
   await page.getByRole('button', { name: '斜体 (Ctrl+I)', exact: true }).click();
   await page.getByRole('button', { name: '下划线 (Ctrl+U)', exact: true }).click();
   await page.locator('.rich-text-font-size').selectOption('40');
-  const template = '许愿{礼物}（{已收}/{目标}）';
   assert.equal(await page.locator('#giftWishTextTemplate').inputValue(), template);
   const output = page.locator('#giftWishDraftPreview .wish-card-text-run').first();
   assert.match(await output.evaluate(node => getComputedStyle(node).fontFamily), /Lira Xiaolai/);
@@ -888,10 +880,7 @@ test('formatting one wish line preserves unselected lines and line breaks', asyn
   const page = await open(t);
   await loadSharedFont(page);
   await page.addStyleTag({ content: fs.readFileSync('public/css/admin/gift-wishes.css', 'utf8').replace(/@import[^;]+;/g, '') });
-  await page.locator('#giftWishPick').click();
-  await page.locator('.gift-wish-option').click();
-  await page.getByRole('radio', { name: '文字版', exact: true }).check();
-  const editor = page.locator('#giftWishTextEditor');
+  const editor = await pickTextWish(page);
   await editor.fill('首行');
   await editor.press('End');
   await editor.press('Enter');

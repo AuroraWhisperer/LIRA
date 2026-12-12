@@ -80,129 +80,60 @@ test('wheel admin applies entry, label and weight limits from server state', asy
 });
 
 test('games admin retries an empty viewer list with backoff and fills both viewer pickers once', async () => {
-  const nodes = new Map();
-  // Elements are created on first lookup; parents stop after one level so ancestor walks terminate.
-  class PageNode extends FakeNode {
-    constructor(tag, id = '') {
-      super(tag);
-      Object.assign(this, { id, value: '', hidden: false, disabled: false, checked: false });
-      this.classList = { toggle() {}, add() {}, remove() {}, contains: () => false };
-    }
-    get options() {
-      return this.children;
-    }
-    get parentElement() {
-      return this.id.endsWith(':parent') ? null : node(`${this.id}:parent`);
-    }
-    closest() {
-      return null;
-    }
-    querySelector(selector) {
-      return node(`${this.id} ${selector}`);
-    }
-    querySelectorAll() {
-      return [];
-    }
-    getBoundingClientRect() {
-      return { top: 0, left: 0, width: 0, height: 0 };
-    }
-    focus() {}
-    after() {}
-    prepend(child) {
-      this.children.unshift(child);
-    }
-  }
-  function node(id) {
-    if (!nodes.has(id)) nodes.set(id, new PageNode('div', id));
-    return nodes.get(id);
-  }
-  const viewerBodies = [];
+  const viewerBodies = [[], [], [{ uid: '7', name: '观众' }]];
   let viewerRequests = 0;
   const timers = [];
-  const fetch = async (url) => {
-    if (url === '/api/games/viewers') viewerRequests += 1;
-    const body =
-      url === '/api/games/viewers'
-        ? viewerBodies.shift()
-        : url.startsWith('/api/interactions/')
-          ? { ok: true, data: { runtimeId: 'runtime', revision: 0, session: null } }
-          : { ok: true, data: null };
-    return { ok: true, status: 200, text: async () => JSON.stringify(body) };
-  };
-  const location = { origin: 'http://127.0.0.1:3000', protocol: 'http:', host: '127.0.0.1:3000', search: '' };
-  const games = await loadModuleExports(path.join(ROOT_DIR, 'public', 'js', 'admin', 'games.js'), {
-    AbortController,
-    document: {
-      hidden: false,
-      getElementById: node,
-      querySelector: (selector) => node(selector),
-      querySelectorAll: () => [],
-      createElement: (tag) => new PageNode(tag),
-      addEventListener() {},
-    },
-    window: { addEventListener() {}, removeEventListener() {}, open() {}, location },
-    location,
-    fetch,
-    MutationObserver: class {
-      observe() {}
-      disconnect() {}
-    },
+  const backoff = [250, 500, 1000, 2000];
+  const hasRetry = () => timers.some(timer => backoff.includes(timer.delay));
+  const { node, flush } = await createGameCommandFixture({
+    loadViewers: () => viewerBodies[viewerRequests++],
     setTimeout: (callback, delay) => timers.push({ callback, delay }),
-    clearTimeout() {},
-    setInterval: () => 1,
-    clearInterval() {},
   });
-  const settle = async () => {
-    for (let index = 0; index < 30; index += 1) await new Promise(setImmediate);
-  };
   const runRetry = async (delay) => {
     const timer = timers.findLast((item) => item.delay === delay);
     assert.ok(timer, `a ${delay} ms retry is scheduled`);
     timers.splice(timers.indexOf(timer), 1);
     timer.callback();
-    await settle();
+    await flush();
   };
-  const pickerTexts = (id) => node(id).children.map((option) => option.textContent);
 
-  viewerBodies.push({ ok: true, data: [] }, { ok: true, data: [] }, { ok: true, data: [{ uid: '7', name: '观众' }] });
-  games.initGames();
-  await settle();
   assert.equal(viewerRequests, 1);
-  assert.deepEqual(pickerTexts('numberBombViewer'), [], 'an empty first answer is not rendered while retrying');
+  assert.equal(node('numberBombViewer').children.length, 0, 'an empty first answer is not rendered while retrying');
   await runRetry(250);
   assert.equal(viewerRequests, 2);
   node('gamesRefreshViewersBtn').listeners.click();
-  await settle();
+  await flush();
   assert.equal(viewerRequests, 2, 'a manual refresh joins the retry already in flight');
-  const pendingTimers = timers.length;
   await runRetry(500);
   assert.equal(viewerRequests, 3);
   for (const id of ['numberBombViewer', 'gomokuViewer']) {
-    assert.deepEqual(pickerTexts(id), ['请选择观众', '观众']);
-    assert.equal(node(id).children[1].value, '7');
+    assert.deepEqual(node(id).children.map(option => option.value), ['', '7']);
+    assert.equal(node(id).children[1].textContent, '观众');
     assert.equal(node(id).children[0].disabled, true);
     assert.equal(node(id).value, '', 'refresh must not choose an opponent for the host');
     node(id).value = '7';
   }
-  assert.equal(timers.length, pendingTimers - 1, 'a non-empty answer schedules no further retry');
+  assert.equal(hasRetry(), false, 'a non-empty answer schedules no further retry');
 
-  viewerBodies.push({ ok: false, error: 'Internal server error.' });
+  viewerBodies.push(Response.json({ ok: false, error: 'Internal server error.' }));
+  const status = node('gamesViewerStatus');
+  const ready = status.textContent;
   node('gamesRefreshViewersBtn').listeners.click();
   assert.equal(node('gamesRefreshViewersBtn').disabled, true);
-  await settle();
+  const loading = status.textContent;
+  await flush();
   assert.equal(node('gamesRefreshViewersBtn').disabled, false);
   assert.equal(node('numberBombViewer').value, '7', 'failure preserves the selected known viewer');
   assert.equal(node('gomokuViewer').children.length, 2);
-  assert.equal(timers.filter(timer => [250, 500, 1000, 2000].includes(timer.delay)).length, 0,
-    'a failed response does not start the empty-list retry loop');
-  assert.match(node('gamesViewerStatus').textContent, /刷新失败/);
+  assert.ok(status.textContent && ![ready, loading].includes(status.textContent), 'a failed refresh has a distinct status');
 
-  viewerBodies.push(...Array.from({ length: 5 }, () => ({ ok: true, data: [] })));
+  assert.equal(hasRetry(), false, 'a failed response does not start the empty-list retry loop');
+  viewerBodies.push(...Array.from({ length: backoff.length + 1 }, () => []));
   node('gamesRefreshViewersBtn').listeners.click();
-  await settle();
-  for (const delay of [250, 500, 1000, 2000]) await runRetry(delay);
-  assert.equal(viewerRequests, 9, 'an empty room stops after the last backoff step');
-  assert.equal(viewerBodies.length, 0);
+  await flush();
+  for (const delay of backoff) await runRetry(delay);
+  assert.equal(viewerRequests, viewerBodies.length);
+  assert.equal(hasRetry(), false, 'an empty room stops after the last backoff step');
   assert.equal(node('gomokuViewer').children.length, 1, 'an empty list leaves only the placeholder');
   for (const id of ['numberBombViewer', 'gomokuViewer']) {
     assert.equal(node(id).children[0].disabled, true);
@@ -211,147 +142,38 @@ test('games admin retries an empty viewer list with backoff and fills both viewe
 });
 
 test('games admin marks stale data once after a failed refresh and clears it on recovery', async () => {
-  const nodes = new Map();
-  class PageNode extends FakeNode {
-    constructor(tag, id = '') {
-      super(tag);
-      Object.assign(this, { id, value: '', hidden: false, disabled: false, checked: false });
-      this.classList = { toggle() {}, add() {}, remove() {}, contains: () => false };
-    }
-    get options() {
-      return this.children;
-    }
-    get parentElement() {
-      return this.id.endsWith(':parent') ? null : node(`${this.id}:parent`);
-    }
-    closest() {
-      return null;
-    }
-    querySelector(selector) {
-      return node(`${this.id} ${selector}`);
-    }
-    querySelectorAll() {
-      return [];
-    }
-    getBoundingClientRect() {
-      return { top: 0, left: 0, width: 0, height: 0 };
-    }
-    focus() {}
-    after() {}
-    prepend(child) {
-      this.children.unshift(child);
-    }
-  }
-  function node(id) {
-    if (!nodes.has(id)) nodes.set(id, new PageNode('div', id));
-    return nodes.get(id);
-  }
-  let sessionReadsFail = true;
-  const fetch = async (url) => {
-    if (sessionReadsFail && (url === '/api/games/session' || url === '/api/games/host-state')) {
-      return { ok: false, status: 503, text: async () => JSON.stringify({ ok: false, error: '游戏状态读取失败' }) };
-    }
-    const body = url.startsWith('/api/interactions/')
-      ? { ok: true, data: { runtimeId: 'runtime', revision: 0, session: null } }
-      : { ok: true, data: null };
-    return { ok: true, status: 200, text: async () => JSON.stringify(body) };
-  };
-  const location = { origin: 'http://127.0.0.1:3000', protocol: 'http:', host: '127.0.0.1:3000', search: '' };
-  const sandbox = {
-    AbortController,
-    document: {
-      hidden: false,
-      getElementById: node,
-      querySelector: (selector) => node(selector),
-      querySelectorAll: () => [],
-      createElement: (tag) => new PageNode(tag),
-      addEventListener() {},
-    },
-    window: { addEventListener() {}, removeEventListener() {}, open() {}, location },
-    location,
-    fetch,
-    MutationObserver: class {
-      observe() {}
-      disconnect() {}
-    },
-    setTimeout: () => 1,
-    clearTimeout() {},
-    setInterval: () => 1,
-    clearInterval() {},
-  };
-  const [games, { eventBus }] = await loadModuleExports([
-    path.join(ROOT_DIR, 'public/js/admin/games.js'), path.join(ROOT_DIR, 'public/js/shared/event-bus.js'),
-  ], sandbox);
-  const settle = async () => {
-    for (let index = 0; index < 30; index += 1) await new Promise(setImmediate);
-  };
-  games.initGames();
-  await settle();
-
+  let sessionReadsFail = false;
+  const { node, reconnect, flush } = await createGameCommandFixture({
+    loadSession: () => sessionReadsFail ? Response.json({ ok: false }, { status: 503 }) : null,
+  });
   const status = node('gamesSessionStatus');
-  eventBus.emit('ws:connected');
-  await settle();
-  assert.match(status.textContent, /数据可能已过期/, 'a failed auto refresh tells the user the data may be stale');
+  const freshText = status.textContent;
+  sessionReadsFail = true;
+  reconnect(); await flush();
   const staleText = status.textContent;
-  eventBus.emit('ws:connected');
-  await settle();
+  assert.ok(staleText && staleText !== freshText, 'a failed refresh must flag stale data');
+  reconnect(); await flush();
   assert.equal(status.textContent, staleText, 'a repeated failure must not stack another warning');
 
   sessionReadsFail = false;
-  eventBus.emit('ws:connected');
-  await settle();
-  assert.doesNotMatch(status.textContent, /数据可能已过期/, 'a successful refresh clears the warning');
-  assert.equal(status.textContent, '当前没有进行中的游戏');
+  reconnect(); await flush();
+  assert.equal(status.textContent, freshText, 'a successful refresh clears the warning');
 });
 
-async function createGamePanelFixture() {
-  const nodes = new Map();
-  const listeners = new Map();
-  function node(id) {
-    if (!nodes.has(id)) {
-      const value = new FakeNode('div');
-      Object.assign(value, { id, value: '', classList: { toggle() {}, add() {}, remove() {}, contains: () => false },
-        closest: () => null, querySelector: selector => node(`${id} ${selector}`), querySelectorAll: () => [] });
-      Object.defineProperty(value, 'options', { get: () => value.children });
-      nodes.set(id, value);
-    }
-    return nodes.get(id);
-  }
-  const reads = [];
-  const response = data => ({ ok: true, status: 200, text: async () => JSON.stringify({ ok: true, data }) });
-  const games = await loadModuleExports(path.join(ROOT_DIR, 'public/js/admin/games.js'), {
-    AbortController,
-    document: { hidden: false, getElementById: node, querySelector: node, querySelectorAll: () => [],
-      createElement: tag => new FakeNode(tag), addEventListener() {}, removeEventListener() {} },
-    window: { addEventListener: (type, fn) => listeners.set(type, fn), removeEventListener() {} },
-    MutationObserver: class { observe() {} disconnect() {} },
-    location: { protocol: 'http:', host: '127.0.0.1', origin: 'http://127.0.0.1' },
-    performance: { now: () => 0 }, setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
-    fetch: async url => {
-      if (url === '/api/games/host-state') return new Promise(resolve => reads.push(data => resolve(response(data))));
-      return response(url === '/api/games/viewers' ? [{ uid: '1', name: 'Viewer' }]
-        : url.startsWith('/api/interactions/') ? { runtimeId: 'one', revision: 1, session: null } : null);
-    },
-  });
-  const flush = () => new Promise(setImmediate);
-  games.initGames(); await flush();
-  return { node, listeners, reads, flush };
-}
-
 test('the games panel shows board outcomes while the result session can still be stopped', async () => {
-  const { node, listeners } = await createGamePanelFixture();
+  const { node, broadcast } = await createGameCommandFixture();
   for (const [game, winner, expected] of [
     ['number-bomb', '', '进行中'], ['number-bomb', 'viewer', '观众获胜'],
     ['gomoku', 'host', '主播获胜'], ['gomoku', 'draw', '和棋'],
   ]) {
-    listeners.get('app:game-update')({ detail: { game, sessionId: 'board', mode: 'multi', state: { winner } } });
+    broadcast({ game, sessionId: 'board', mode: 'multi', state: { winner } });
     assert.ok(node('gamesSessionStatus').textContent.includes(expected), node('gamesSessionStatus').textContent);
     assert.equal(node('gamesStopBtn').disabled, false);
   }
 });
 
 test('the final draw round marks both shared indicators finished and can still be dismissed', async t => {
-  const { node, listeners } = await createGamePanelFixture();
+  const { node, broadcast } = await createGameCommandFixture();
   const { createGameSessionService } = require('../../src/games/game-session-service');
   const { chooseGameWord } = require('../helpers/draw-guess');
   const games = createGameSessionService();
@@ -360,58 +182,56 @@ test('the final draw round marks both shared indicators finished and can still b
   chooseGameWord(games);
   games.move({ value: { action: 'finish-round' } });
   const { session } = games.move({ value: { action: 'reveal-answer' } });
-  listeners.get('app:game-update')({ detail: session });
+  broadcast(session);
   assert.match(node('gamesSessionStatus').textContent, /结束/);
   assert.match(node('gamesRunningBadge').textContent, /结束/);
   assert.equal(node('gamesStopBtn').disabled, false);
 });
 
 test('a score patch preserves a collapsed host card and a new game opens it', async () => {
-  const { node, listeners } = await createGamePanelFixture();
+  const { node, broadcast, patch } = await createGameCommandFixture();
   const game = { game: 'draw-guess', sessionId: 'first', eventRevision: 1,
     state: { round: 1, totalRounds: 2, phase: 'drawing', correct: [], scores: [] } };
-  const update = detail => listeners.get('app:game-update')({ detail });
-  update(game);
+  broadcast(game);
   assert.equal(node('drawCardDetails').hidden, false);
   node('drawCardTrigger').listeners.click();
-  listeners.get('app:game-patch')({ detail: { sessionId: 'first', eventRevision: 2,
-    state: { ...game.state, correct: [{ uid: '1', points: 10 }] } } });
+  patch({ sessionId: 'first', eventRevision: 2, state: { ...game.state, correct: [{ uid: '1', points: 10 }] } });
   assert.equal(node('drawCardDetails').hidden, true);
   assert.match(node('drawCardStatus').textContent, /1 人答对/);
-  update({ ...game, sessionId: 'second' });
+  broadcast({ ...game, sessionId: 'second' });
   assert.equal(node('drawCardDetails').hidden, false);
 });
 
 test('host words follow the current round and ignore late reads after a round change or stop', async () => {
-  const { node, listeners, reads, flush } = await createGamePanelFixture();
+  const { node, broadcast, reads, flush } = await createGameCommandFixture();
   const session = (round, sessionId = 'game-one') => ({ game: 'draw-guess', sessionId, state: { round, totalRounds: 3,
     phase: 'drawing', roundDurationMs: 30000, remainingMs: 30000, correct: [], category: '词库', wordLength: 2 } });
   const word = (round, text) => ({ game: 'draw-guess', round, word: text });
-  listeners.get('app:game-update')({ detail: session(1) });
-  listeners.get('app:game-update')({ detail: session(2) });
+  broadcast(session(1));
+  broadcast(session(2));
   reads.pop()(word(2, '第二题')); await flush();
   reads.shift()(word(1, '第一题')); await flush();
   assert.equal(node('drawHostWord').textContent, '第二题');
-  listeners.get('app:game-update')({ detail: session(2) });
-  listeners.get('app:game-update')({ detail: null });
+  broadcast(session(2));
+  broadcast(null);
   reads.shift()(word(2, '迟到题词')); await flush();
   assert.notEqual(node('drawHostWord').textContent, '迟到题词', 'a stopped game ignores late word reads');
-  listeners.get('app:game-update')({ detail: session(1, 'game-two') });
+  broadcast(session(1, 'game-two'));
   reads.shift()(word(2, '错误局次')); await flush();
   assert.notEqual(node('drawHostWord').textContent, '错误局次', 'a new game ignores words for another round');
-  listeners.get('app:game-update')({ detail: session(1, 'game-two') });
+  broadcast(session(1, 'game-two'));
   reads.shift()(word(1, '新比赛')); await flush();
   assert.equal(node('drawHostWord').textContent, '新比赛');
   const choosing = session(1, 'game-two');
   choosing.state.phase = 'choosing';
-  listeners.get('app:game-update')({ detail: choosing });
-  listeners.get('app:game-update')({ detail: session(1, 'game-two') });
+  broadcast(choosing);
+  broadcast(session(1, 'game-two'));
   reads.pop()(word(1, '已选题词')); await flush();
   reads.shift()({ game: 'draw-guess', phase: 'choosing', round: 1, choices: [] }); await flush();
   assert.equal(node('drawHostWord').textContent, '已选题词', 'a late choice list cannot replace the selected word in the same round');
 });
 
-async function createGameCommandFixture({ loadCategories, loadViewers, loadSession, initialState } = {}) {
+async function createGameCommandFixture({ loadCategories, loadViewers, loadSession, initialState, setTimeout = () => 1 } = {}) {
   const nodes = new Map();
   const listeners = new Map();
   function node(id) {
@@ -439,7 +259,7 @@ async function createGameCommandFixture({ loadCategories, loadViewers, loadSessi
   const commands = [];
   const reads = [];
   const messages = [];
-  const response = data => ({ ok: true, status: 200, text: async () => JSON.stringify({ ok: true, data }) });
+  const response = data => data instanceof Response ? data : Response.json({ ok: true, data });
   const [games, { eventBus, Events }] = await loadModuleExports([
     path.join(ROOT_DIR, 'public/js/admin/games.js'), path.join(ROOT_DIR, 'public/js/shared/event-bus.js'),
   ], {
@@ -455,7 +275,7 @@ async function createGameCommandFixture({ loadCategories, loadViewers, loadSessi
     location: { protocol: 'http:', host: '127.0.0.1', origin: 'http://127.0.0.1' },
     MutationObserver: class { observe() {} disconnect() {} },
     performance: { now: () => 0 },
-    setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
+    setTimeout, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
     fetch: async (url, options) => {
       if (['/api/games/session', '/api/games/session/move'].includes(url) && options?.method === 'POST') {
         return new Promise(resolve => commands.push({
@@ -630,13 +450,19 @@ test('a late draw start preserves a replacement game and a newer phase of its ow
   assert.equal(messages.length, 0, 'a host already drawing must not receive the old choose-word prompt');
 });
 
-test('draw start accepts its own broadcast and drops a choose-word prompt after stopping during the host read', async () => {
-  const { node, start, commands, reads, messages, flush, broadcast, hostState } = await createGameCommandFixture();
+async function startMatchingDraw() {
+  const fixture = await createGameCommandFixture();
   const session = { sessionId: 'draw', eventRevision: 1, game: 'draw-guess',
     state: { phase: 'choosing', round: 1, totalRounds: 3, roundDurationMs: 90000 } };
-  start('draw-guess').listeners.click();
-  broadcast(session);
-  commands.shift().reply(session); await flush();
+  fixture.start('draw-guess').listeners.click();
+  fixture.broadcast(session);
+  fixture.commands.shift().reply(session);
+  await fixture.flush();
+  return { ...fixture, session };
+}
+
+test('draw start accepts its own broadcast and drops a choose-word prompt after stopping during the host read', async () => {
+  const { node, start, commands, reads, messages, flush, hostState, session } = await startMatchingDraw();
   assert.equal(reads.length, 1, 'the acknowledgement joins the matching broadcast read');
   reads.shift()(hostState(session)); await flush();
   assert.equal(node('drawWordPicker').open, true, 'a matching start broadcast must not block the word picker');
@@ -654,12 +480,7 @@ test('draw start accepts its own broadcast and drops a choose-word prompt after 
 });
 
 test('matching draw start retries a failed broadcast read and an explicit picker refresh stays fresh', async () => {
-  const { node, start, commands, reads, messages, flush, broadcast, hostState } = await createGameCommandFixture();
-  const session = { sessionId: 'draw', eventRevision: 1, game: 'draw-guess',
-    state: { phase: 'choosing', round: 1, totalRounds: 3, roundDurationMs: 90000 } };
-  start('draw-guess').listeners.click();
-  broadcast(session);
-  commands.shift().reply(session); await flush();
+  const { node, reads, messages, flush, hostState, session } = await startMatchingDraw();
   reads.shift()(new Error('offline')); await flush();
   assert.equal(reads.length, 1);
   reads.shift()(hostState(session)); await flush();
@@ -861,11 +682,15 @@ test('two failed host reads keep a recoverable warning even when a public sessio
   current = session;
   commands.shift().reply(session); await flush();
   broadcast(session);
+  const status = node('gamesSessionStatus');
+  const freshText = status.textContent;
   reads.shift()(new Error('offline')); await flush();
   reads.shift()(new Error('offline')); await flush();
+  const staleText = status.textContent;
+  assert.ok(staleText && staleText !== freshText);
   reconnect(); await flush();
-  assert.match(node('gamesSessionStatus').textContent, /数据可能已过期/);
+  assert.equal(status.textContent, staleText, 'public refresh does not clear the host warning');
   reads.shift()(hostState(session)); await flush();
-  assert.doesNotMatch(node('gamesSessionStatus').textContent, /数据可能已过期/);
+  assert.equal(status.textContent, freshText);
   assert.equal(node('drawWordPicker').open, true);
 });

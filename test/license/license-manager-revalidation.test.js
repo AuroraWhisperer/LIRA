@@ -5,6 +5,7 @@ const test = require('node:test');
 const { LicenseState } = require('../../src/electron/license/license-manager');
 const { RemoteLicenseError } = require('../../src/electron/license/remote-license-client');
 const { createHarness } = require('../helpers/license-manager-harness');
+const { pendingRequest } = require('../helpers/pending-request');
 const { createLicenseIpcFixture } = require('../helpers/license-ipc-fixture');
 
 test('cloud songs are read through the authorized device token', async () => {
@@ -82,34 +83,17 @@ test('successful renewal does not emit a duplicate authorized transition', async
 });
 
 test('dispose prevents an in-flight renewal from restoring the session', async () => {
-  const { manager, remote, calls } = createHarness({
+  const { manager, remote } = createHarness({
     identity: { deviceId: 'd', publicKeyPem: 'public' },
     verifyExpiresIn: (count) => (count === 1 ? '0s' : '10m'),
   });
   await manager.bootstrap();
-  let releaseVerify;
-  let markVerifyStarted;
-  const verifyStarted = new Promise((resolve) => {
-    markVerifyStarted = resolve;
-  });
-  remote.verify = async () => {
-    calls.verifies += 1;
-    markVerifyStarted();
-    await new Promise((resolve) => {
-      releaseVerify = resolve;
-    });
-    return {
-      accessToken: 'token-after-dispose',
-      expiresIn: '10m',
-      deviceId: 'd',
-      licenseId: 'l',
-    };
-  };
-
+  const verify = pendingRequest();
+  remote.verify = verify.start;
   const pendingSync = manager.syncSongs([]);
-  await verifyStarted;
+  await verify.started;
   manager.dispose();
-  releaseVerify();
+  verify.resolve({ accessToken: 'token-after-dispose', expiresIn: '10m', deviceId: 'd', licenseId: 'l' });
 
   await assert.rejects(pendingSync, /LICENSE_NOT_AUTHORIZED/);
   assert.equal(manager.getAccessToken(), '');
@@ -121,30 +105,12 @@ test('terminal rejection cannot be undone by an in-flight reverify', async () =>
   });
   await manager.bootstrap();
 
-  let releaseProfile;
-  let markProfileStarted;
-  const profileStarted = new Promise((resolve) => {
-    markProfileStarted = resolve;
-  });
-  remote.profile = async () => {
-    markProfileStarted();
-    await new Promise((resolve) => {
-      releaseProfile = resolve;
-    });
-    throw new RemoteLicenseError('DEVICE_REVOKED', 'revoked', { status: 403 });
-  };
-
-  let releaseChallenge;
-  let markChallengeStarted;
-  const challengeStarted = new Promise((resolve) => {
-    markChallengeStarted = resolve;
-  });
+  const profile = pendingRequest();
+  remote.profile = profile.start;
+  const challenge = pendingRequest();
   remote.challenge = async () => {
     calls.challenges += 1;
-    markChallengeStarted();
-    await new Promise((resolve) => {
-      releaseChallenge = resolve;
-    });
+    await challenge.start();
     return { challengeId: `c${calls.challenges}`, nonce: 'n' };
   };
   remote.syncSongs = async (_songs, token) => {
@@ -157,12 +123,12 @@ test('terminal rejection cannot be undone by an in-flight reverify', async () =>
   };
 
   const terminalRequest = manager.getProfile();
-  await profileStarted;
+  await profile.started;
   const pendingSync = manager.syncSongs([]);
-  await challengeStarted;
-  releaseProfile();
+  await challenge.started;
+  profile.reject(new RemoteLicenseError('DEVICE_REVOKED', 'revoked', { status: 403 }));
   await assert.rejects(terminalRequest, (error) => error.code === 'DEVICE_REVOKED');
-  releaseChallenge();
+  challenge.resolve();
   await assert.rejects(pendingSync, (error) => error.code === 'DEVICE_SESSION_INVALID');
 
   assert.equal(manager.getState(), LicenseState.BLOCKED);

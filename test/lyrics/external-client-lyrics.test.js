@@ -27,34 +27,26 @@ for (const platform of ['qq', 'netease']) {
     assert.equal((await resolver({ title: 'Song', artists: ['Artist'] })).source, platform);
     assert.deepEqual(calls, [platform, platform]);
   });
-}
 
-test('verified NetEase ID avoids search and an empty result cannot borrow another version', async () => {
-  let fetched;
-  const resolver = createExternalClientLyricResolver({ platform: 'netease', getRegistry: () => ({}), catalogService: {
-    searchMusicTracks: () => assert.fail('exact client ID must avoid fuzzy lookup'),
-  },
-  lyricsService: {
-    async getMusicTrackLyrics(_registry, { track }) { fetched = track; return { source: 'netease', lines: [] }; },
-  } });
-  assert.equal(await resolver({ sourceTrackId: '123', title: 'Song', artists: ['Artist'] }), null);
-  assert.equal(fetched.sourceTrackId, '123');
-  assert.equal(fetched.source, 'netease');
-});
-
-test('QQ current numeric identity bypasses search even when there are no lyrics', async () => {
-  let fetched;
-  const resolver = createExternalClientLyricResolver({ platform: 'qq', getRegistry: () => ({}),
-    catalogService: { searchMusicTracks: () => assert.fail('do not guess another recording') },
-    lyricsService: { async getMusicTrackLyrics(_registry, { track }) {
-      fetched = track;
-      return { source: 'qq', lines: [] };
-    } },
+  test(`${platform} exact client identity bypasses search even when there are no lyrics`, async () => {
+    const identity = platform === 'qq' ? { sourceSongId: 123 } : { sourceTrackId: '123' };
+    let fetched;
+    const resolver = createExternalClientLyricResolver({
+      platform, getRegistry: () => ({}),
+      catalogService: { searchMusicTracks: () => assert.fail('exact client ID must avoid fuzzy lookup') },
+      lyricsService: {
+        async getMusicTrackLyrics(_registry, { track }) {
+          fetched = track;
+          return { source: platform, lines: [] };
+        },
+      },
+    });
+    assert.equal(await resolver({ ...identity, title: 'Song', artists: ['Artist'] }), null);
+    assert.equal(fetched.source, platform);
+    assert.equal(fetched.sourceTrackId, '123');
+    if (platform === 'qq') assert.equal(fetched.sourceSongId, 123);
   });
-  assert.equal(await resolver({ sourceSongId: 123, title: 'Song', artists: ['Artist'] }), null);
-  assert.equal(fetched.sourceSongId, 123);
-  assert.equal(fetched.sourceTrackId, '123');
-});
+}
 
 test('a matched external instrumental retains its artwork without another lookup', async () => {
   let searches = 0;

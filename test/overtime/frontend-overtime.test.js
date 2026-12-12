@@ -372,7 +372,7 @@ test('a same-revision overview fills in the ignored row while preserving newer q
   await deliver(2);
   assert.equal(reads.length, 3);
   assert.equal(count(), service.getOverview().pendingCount);
-  assert.match(frontend.document.getElementById('overtimePendingCount').textContent, /1 笔数量超限/);
+  assert.equal(frontend.document.getElementById('overtimePendingCount').textContent.match(/\d+/g)[1], '1');
   assert.equal(frontend.state.settlements[0].giftEventId, gift.giftEventId);
   assert.equal(frontend.state.settlements[0].status, 'ignored');
 });
@@ -395,12 +395,13 @@ test('failed and persistently historical overviews stop until the next reconcili
   service.act('enable');
   await deliver(1);
   service.act('reset');
-  reads[2].reject(new Error('offline'));
+  const failure = new Error('offline');
+  reads[2].reject(failure);
   await flush();
   frontend.clock.tick(60000);
   await flush();
   assert.equal(reads.length, 3);
-  assert.equal(frontend.state.lastError.message, 'offline');
+  assert.equal(frontend.state.lastError, failure);
   assert.equal(count(), 1);
   assert.deepEqual(frontend.state.settlements, []);
   reconnect();

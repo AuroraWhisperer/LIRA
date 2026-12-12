@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createFixture } = require('../helpers/cloud-sync-controller-fixture');
+const { pendingRequest } = require('../helpers/pending-request');
 const { createHarness } = require('../helpers/license-manager-harness');
 const { createLicenseIpcFixture } = require('../helpers/license-ipc-fixture');
 const { mapSongForSync } = require('../../src/shared/cloud-song-snapshot');
@@ -78,13 +79,11 @@ test('songs that exceed cloud field limits remain pending until an intact snapsh
 });
 
 test('manual sync fences an in-flight pull and uploads the complete current library', async (t) => {
-  let finishPull;
+  const pull = pendingRequest();
   let fullReads = 0;
   let songs = [{ name: 'First' }, { name: 'Second' }, { name: 'Third' }];
   const f = createFixture({
-    licenseManager: {
-      getCloudSongs: () => new Promise((resolve) => { finishPull = resolve; }),
-    },
+    licenseManager: { getCloudSongs: pull.start },
     runtime: {
       getCloudSongCount: () => songs.length,
       getCloudSongsSnapshot() { fullReads++; return songs; },
@@ -92,11 +91,11 @@ test('manual sync fences an in-flight pull and uploads the complete current libr
   });
   t.after(() => f.controller.dispose());
   const automatic = f.controller.start();
-  while (!finishPull) await new Promise(setImmediate);
+  await pull.started;
   assert.equal(f.controller.getLocalSongCount().count, 3);
   const manual = f.controller.syncCurrentSongs();
   songs = [...songs, { name: 'Added after confirmation' }];
-  finishPull({ songs: [{ name: 'Old cloud' }], revision: 3 });
+  pull.resolve({ songs: [{ name: 'Old cloud' }], revision: 3 });
   await automatic;
   assert.equal((await manual).count, 4);
   assert.equal(fullReads, 1);
@@ -105,25 +104,25 @@ test('manual sync fences an in-flight pull and uploads the complete current libr
 });
 
 test('legacy payload and current-library sync share the automatic queue', async (t) => {
-  let finishUpload;
+  const firstUpload = pendingRequest();
   const uploads = [];
   const f = createFixture({
     licenseManager: {
       syncSongs: async (songs) => {
         uploads.push(songs);
-        if (uploads.length === 1) await new Promise((resolve) => { finishUpload = resolve; });
+        if (uploads.length === 1) await firstUpload.start();
         return { count: songs.length, revision: uploads.length + 10 };
       },
     },
   });
   t.after(() => f.controller.dispose());
   const first = f.controller.syncCurrentSongs();
-  while (!finishUpload) await new Promise(setImmediate);
+  await firstUpload.started;
   const legacy = f.controller.syncSongs([{ name: 'Explicit legacy payload' }]);
   const latest = f.controller.syncCurrentSongs();
   await new Promise(setImmediate);
   assert.equal(uploads.length, 1);
-  finishUpload();
+  firstUpload.resolve();
   await Promise.all([first, legacy, latest]);
   assert.deepEqual(uploads, [
     [{ name: 'Local song' }],
@@ -161,12 +160,10 @@ test('failed manual sync preserves pending songs for an automatic retry and ackn
 });
 
 test('stopped manual work rejects and cannot acknowledge pending songs', async (t) => {
-  let finishUpload;
+  const upload = pendingRequest();
   const acknowledgements = [];
   const f = createFixture({
-    licenseManager: {
-      syncSongs: () => new Promise((resolve) => { finishUpload = resolve; }),
-    },
+    licenseManager: { syncSongs: upload.start },
     runtime: {
       hasPendingCloudSongs: () => true,
       getPendingCloudSongs: () => ({ mutationId: 1, songs: [{ name: 'Pending' }] }),
@@ -175,9 +172,9 @@ test('stopped manual work rejects and cannot acknowledge pending songs', async (
   });
   t.after(() => f.controller.dispose());
   const pending = f.controller.syncCurrentSongs();
-  while (!finishUpload) await new Promise(setImmediate);
+  await upload.started;
   f.controller.stop();
-  finishUpload({ count: 1, revision: 6 });
+  upload.resolve({ count: 1, revision: 6 });
   await assert.rejects(pending, { code: 'CLOUD_SONGS_CHANGED' });
   assert.deepEqual(acknowledgements, []);
 });

@@ -7,9 +7,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { loadModuleScope } = require('../helpers/frontend-modules');
 
-// Static checks are limited to the overlay's untrusted-content and request boundaries; drawing tools and
-// snapshot behavior run in games-drawing.test.js and below.
-test('games overlay avoids HTML injection and lets only the authenticated server session choose the game', () => {
+test('games overlay avoids HTML injection', () => {
   const read = (...parts) => fs.readFileSync(path.join(__dirname, '../..', 'public', ...parts), 'utf8');
   const script = read('js', 'overlays', 'games.js');
   const drawingModule = read('js', 'overlays', 'games-drawing.js');
@@ -17,10 +15,9 @@ test('games overlay avoids HTML injection and lets only the authenticated server
   for (const source of [script, drawingModule, resultModule]) {
     assert.doesNotMatch(source, /innerHTML/);
   }
-  assert.doesNotMatch(script, /URLSearchParams|params\.get\(['"]game/, 'the server session selects the game, not the URL');
 });
 
-async function createGameOverlayFixture(fetchResult) {
+async function createGameOverlayFixture(fetchResult, search = '') {
   const nodes = new Map();
   const requests = [];
   let created = 0;
@@ -48,8 +45,9 @@ async function createGameOverlayFixture(fetchResult) {
     createElement() { created++; return node(); },
     getElementById(id) { if (!nodes.has(id)) nodes.set(id, node()); return nodes.get(id); },
   };
-  const context = vm.createContext({ document, window: node(), URL, URLSearchParams,
-    location: new URL('http://127.0.0.1/games'), setTimeout, clearTimeout,
+  const location = new URL(`http://127.0.0.1/games${search}`);
+  const context = vm.createContext({ document, window: Object.assign(node(), { location }), URL, URLSearchParams,
+    location, setTimeout, clearTimeout,
     fetch: async (url, options) => {
       if (!url.endsWith('/move')) return fetchResult ? fetchResult(url, options) : { json: async () => ({ ok: false }) };
       requests.push(JSON.parse(options.body));
@@ -68,7 +66,7 @@ async function createGameOverlayFixture(fetchResult) {
 }
 
 test('game snapshots retain unchanged boards and refresh moves, turns, results and resets', async () => {
-  const { nodes, requests, receive, created } = await createGameOverlayFixture();
+  const { nodes, requests, receive, created } = await createGameOverlayFixture(undefined, '?game=draw-guess');
   const { createNumberBombState, publicNumberBombState } = require('../../src/games/number-bomb');
   const { createGomokuState } = require('../../src/games/gomoku');
   for (const [game, state, rootId] of [
@@ -76,6 +74,7 @@ test('game snapshots retain unchanged boards and refresh moves, turns, results a
     ['gomoku', createGomokuState(), 'gomokuBoard'],
   ]) {
     receive(game, state);
+    assert.equal(nodes.get('drawGuessView').hidden, true, 'the server session selects the board, not the URL');
     const root = nodes.get(rootId);
     const first = root.children[0];
     const count = created();

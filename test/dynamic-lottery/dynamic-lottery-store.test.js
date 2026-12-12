@@ -1,8 +1,6 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { DatabaseSync } = require('node:sqlite');
@@ -10,14 +8,13 @@ const { runMigrations } = require('../../src/storage/schema');
 const { DYNAMIC_LOTTERY_SCHEMA } = require('../../src/storage/dynamic-lottery-schema');
 
 const { runDynamicLotteryMigrations } = require('../../src/storage/dynamic-lottery-migrations');
-const { commentRecord, openLotteryDatabase } = require('../helpers/dynamic-lottery-fixture');
+const { commentRecord, openLotteryDatabase: openDatabase } = require('../helpers/dynamic-lottery-fixture');
+const { createScratchDirectory } = require('../helpers/scratch-directory');
 const { createDynamicLotteryStore } = require('../../src/storage/dynamic-lottery-store');
 
-const openDatabase = openLotteryDatabase;
-
-function seedTask(store, overrides = {}) {
+function seedTask(store) {
   return store.createTask({
-    id: overrides.id || 'task-1',
+    id: 'task-1',
     streamerId: 'streamer-1',
     ownerUid: '999',
     dynamicId: '888',
@@ -38,7 +35,12 @@ function seedTask(store, overrides = {}) {
   });
 }
 
-const evidence = (recordId = '1') => commentRecord(recordId, '123', { level: 5 });
+function beginCommentScan(store) {
+  const task = seedTask(store);
+  store.beginScan({ id: 'scan-1', taskId: task.id, sessionEpoch: 4, sources: ['comment'], startedAtMs: 2_100 });
+}
+
+const evidence = () => commentRecord('1', '123', { level: 5 });
 
 test('dynamic lottery migrations create nine tables idempotently', () => {
   const db = openDatabase();
@@ -74,14 +76,7 @@ test('v2 upgrades old evidence without losing text or checkpoints and only runs 
   runMigrations(db, 'lottery_db', [(database) => database.exec(DYNAMIC_LOTTERY_SCHEMA)]);
   const store = createDynamicLotteryStore(db);
   try {
-    seedTask(store);
-    store.beginScan({
-      id: 'scan-1',
-      taskId: 'task-1',
-      sessionEpoch: 4,
-      sources: ['comment'],
-      startedAtMs: 2_100,
-    });
+    beginCommentScan(store);
     db.prepare(
       `INSERT INTO lottery_evidence
       (scan_id, source, record_id, uid, text, occurred_at_ms, created_at_ms)
@@ -103,14 +98,7 @@ test('page evidence and cursor checkpoint commit atomically', () => {
   const db = openDatabase();
   const store = createDynamicLotteryStore(db);
   try {
-    seedTask(store);
-    store.beginScan({
-      id: 'scan-1',
-      taskId: 'task-1',
-      sessionEpoch: 4,
-      sources: ['comment'],
-      startedAtMs: 2_100,
-    });
+    beginCommentScan(store);
     db.exec(`
       CREATE TRIGGER fail_lottery_scan_checkpoint
       BEFORE UPDATE OF source_state_json ON lottery_scans
@@ -119,58 +107,28 @@ test('page evidence and cursor checkpoint commit atomically', () => {
       END;
     `);
 
-    assert.throws(
-      () =>
-        store.commitPage({
-          taskId: 'task-1',
-          scanId: 'scan-1',
-          source: 'comment',
-          expectedCursor: null,
-          page: { records: [evidence()], nextCursor: 'cursor-2', ended: false },
-          sessionEpoch: 4,
-          committedAtMs: 2_200,
-        }),
-      /checkpoint failure/u,
-    );
+    const firstPage = {
+      taskId: 'task-1', scanId: 'scan-1', source: 'comment', expectedCursor: null,
+      page: { records: [evidence()], nextCursor: 'cursor-2', ended: false },
+      sessionEpoch: 4, committedAtMs: 2_200,
+    };
+    assert.throws(() => store.commitPage(firstPage), /checkpoint failure/u);
     assert.deepEqual(store.getEvidence('scan-1'), []);
     assert.equal(store.getScan('scan-1').sources.comment.cursor, null);
 
     db.exec('DROP TRIGGER fail_lottery_scan_checkpoint');
-    store.commitPage({
-      taskId: 'task-1',
-      scanId: 'scan-1',
-      source: 'comment',
-      expectedCursor: null,
-      page: { records: [evidence()], nextCursor: 'cursor-2', ended: false },
-      sessionEpoch: 4,
-      committedAtMs: 2_200,
-    });
+    store.commitPage(firstPage);
     assert.equal(store.getEvidence('scan-1').length, 1);
     assert.equal(store.getScan('scan-1').sources.comment.cursor, 'cursor-2');
 
-    assert.throws(
-      () =>
-        store.commitPage({
-          taskId: 'task-1',
-          scanId: 'scan-1',
-          source: 'comment',
-          expectedCursor: 'cursor-2',
-          page: { records: [evidence()], nextCursor: null, ended: true },
-          sessionEpoch: 5,
-          committedAtMs: 2_300,
-        }),
-      (error) => error.code === 'LOTTERY_STALE_SESSION',
-    );
-
-    store.commitPage({
-      taskId: 'task-1',
-      scanId: 'scan-1',
-      source: 'comment',
+    const lastPage = {
+      ...firstPage,
       expectedCursor: 'cursor-2',
       page: { records: [evidence()], nextCursor: null, ended: true },
-      sessionEpoch: 4,
       committedAtMs: 2_300,
-    });
+    };
+    assert.throws(() => store.commitPage({ ...lastPage, sessionEpoch: 5 }), { code: 'LOTTERY_STALE_SESSION' });
+    store.commitPage(lastPage);
     assert.equal(store.getEvidence('scan-1').length, 1);
     assert.equal(store.getScan('scan-1').status, 'completed');
     assert.equal(store.getScan('scan-1').sources.comment.coverage, 'exhausted');
@@ -211,14 +169,7 @@ test('repeating the same scan pause is idempotent', () => {
   const db = openDatabase();
   const store = createDynamicLotteryStore(db);
   try {
-    seedTask(store);
-    store.beginScan({
-      id: 'scan-1',
-      taskId: 'task-1',
-      sessionEpoch: 4,
-      sources: ['comment'],
-      startedAtMs: 2_100,
-    });
+    beginCommentScan(store);
 
     const first = store.pauseScan({
       taskId: 'task-1',
@@ -238,8 +189,8 @@ test('repeating the same scan pause is idempotent', () => {
   }
 });
 
-test('request budget cooldown survives database reopen', () => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lira-lottery-budget-'));
+test('request budget cooldown survives database reopen', (t) => {
+  const dataDir = createScratchDirectory('lira-lottery-budget-', t);
   const filePath = path.join(dataDir, 'lottery.db');
   let db = openDatabase(filePath);
   try {
@@ -277,7 +228,6 @@ test('request budget cooldown survives database reopen', () => {
     assert.equal(store.requestBudget.get({ scope: 'streamer-1', nowMs: 2_000 }).holdReason, 'VERIFICATION_REQUIRED');
   } finally {
     db.close();
-    fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });
 

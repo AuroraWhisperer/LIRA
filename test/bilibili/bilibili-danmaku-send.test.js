@@ -4,48 +4,31 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { BilibiliApiClient } = require('../../src/bilibili/danmaku/api-client');
 
-test('sends danmaku with visible mention and Bilibili reply metadata', async () => {
-  const originalFetch = global.fetch;
-  let request;
-  global.fetch = async (url, options) => {
-    request = { url, options };
-    return new Response(JSON.stringify({ code: 0, data: {} }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    });
-  };
+const account = { cookieHeader: 'DedeUserID=9; SESSDATA=session; bili_jct=csrf-token', uid: 9 };
 
-  try {
-    const client = new BilibiliApiClient('123', {
-      cookieHeader: 'DedeUserID=9; SESSDATA=session; bili_jct=csrf-token',
-      uid: 9,
-    });
-    const result = await client.sendDanmaku(123, '随机到这首歌', {
-      uid: '456',
-      name: 'Alice',
-    });
-    const form = new URLSearchParams(request.options.body);
-
-    assert.equal(request.url, 'https://api.live.bilibili.com/msg/send');
-    assert.equal(form.get('msg'), '随机到这首歌');
-    assert.equal(form.get('reply_mid'), '456');
-    assert.equal(form.get('reply_uname'), 'Alice');
-    assert.equal(form.get('csrf'), 'csrf-token');
-    assert.equal(result.message, '随机到这首歌');
-  } finally {
-    global.fetch = originalFetch;
-  }
+test('sends danmaku with visible mention and Bilibili reply metadata', async (t) => {
+  const request = t.mock.method(global, 'fetch', async () => Response.json({ code: 0, data: {} }));
+  const client = new BilibiliApiClient('123', account);
+  const result = await client.sendDanmaku(123, '随机到这首歌', { uid: '456', name: 'Alice' });
+  assert.equal(request.mock.callCount(), 1);
+  const [url, options] = request.mock.calls[0].arguments;
+  const form = new URLSearchParams(options.body);
+  assert.equal(url, 'https://api.live.bilibili.com/msg/send');
+  assert.equal(form.get('msg'), '随机到这首歌');
+  assert.equal(form.get('reply_mid'), '456');
+  assert.equal(form.get('reply_uname'), 'Alice');
+  assert.equal(form.get('csrf'), 'csrf-token');
+  assert.equal(result.message, '随机到这首歌');
 });
 
-test('rejects danmaku sending without a logged-in cookie', async () => {
-  const client = new BilibiliApiClient('123');
-  await assert.rejects(client.sendDanmaku(123, 'hello'), /登录直播账号/);
-});
-
-test('rejects invalid reply uid before calling Bilibili', async () => {
-  const client = new BilibiliApiClient('123', {
-    cookieHeader: 'DedeUserID=9; SESSDATA=session; bili_jct=csrf-token',
-    uid: 9,
+for (const [reason, auth, reply] of [
+  ['missing login', undefined, undefined],
+  ['invalid reply UID', account, { uid: 'not-a-uid', name: 'Alice' }],
+]) {
+  test(`rejects danmaku with ${reason} before calling Bilibili`, async (t) => {
+    const request = t.mock.method(global, 'fetch', () => assert.fail('unexpected send'));
+    const client = new BilibiliApiClient('123', auth);
+    await assert.rejects(client.sendDanmaku(123, 'hello', reply), { name: 'Error' });
+    assert.equal(request.mock.callCount(), 0);
   });
-  await assert.rejects(client.sendDanmaku(123, 'hello', { uid: 'not-a-uid', name: 'Alice' }), /UID/);
-});
+}

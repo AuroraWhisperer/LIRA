@@ -8,7 +8,8 @@ const {
   normalizeWheelEntries,
 } = require('../../src/games/wheel-session-service');
 const { createGameSessionService } = require('../../src/games/game-session-service');
-const { normalizeWheelConfigInput, routes } = require('../../src/server/routes/game-routes');
+const { routes } = require('../../src/server/routes/game-routes');
+const { invokeBodyRoute } = require('../helpers/route-invoke');
 
 test('wheel validates entries and selects an entry by its configured share count', () => {
   assert.throws(() => normalizeWheelEntries([{ label: '仅一个选项', weight: 1 }]));
@@ -76,37 +77,14 @@ test('wheel configuration and drawing are independent from the two-game session 
 });
 
 test('wheel routes normalize config and return the service state in the standard envelope', async () => {
-  assert.deepEqual(normalizeWheelConfigInput({ entries: [{ label: '  A  ', weight: 2 }] }), [
-    { label: 'A', weight: 2 },
-  ]);
-  let status;
-  let payload;
   const wheel = createWheelSessionService({ random: () => 0 });
-  const response = {
-    writeHead(nextStatus) {
-      status = nextStatus;
-    },
-    end(body) {
-      payload = JSON.parse(body);
-    },
-  };
-
-  await routes['POST /api/wheel/config'](
-    { wheel },
-    {
-      body: async () => ({
-        entries: [
-          { label: 'A', weight: 1 },
-          { label: 'B', weight: 4 },
-        ],
-      }),
-    },
-    response,
-  );
-
+  const { status, body } = await invokeBodyRoute(routes['POST /api/wheel/config'], { wheel }, {
+    entries: [{ label: '  A  ', weight: 1 }, { label: 'B', weight: 4 }],
+  });
   assert.equal(status, 200);
-  assert.equal(payload.ok, true);
-  assert.equal(payload.data.totalWeight, 5);
+  assert.equal(body.ok, true);
+  assert.equal(body.data.entries[0].label, 'A');
+  assert.equal(body.data.totalWeight, 5);
 });
 
 test('wheel disposal clears its owned timer and prevents a late publication', () => {

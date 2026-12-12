@@ -19,9 +19,9 @@ test('error redaction strips credentials from message and stack', () => {
     'verify failed: https://lirahub.cn/api/device/verify?signature=SIGVALUE&token=abc123&state=retry',
   );
   const out = redactCredentials(error);
-  assert.ok(!out.message.includes('SIGVALUE'), 'signature must be redacted from error message');
-  assert.ok(!out.message.includes('abc123'), 'token must be redacted from error message');
-  assert.ok(out.message.includes('state=retry'), 'non-sensitive params must survive');
+  assert.doesNotMatch(out.message, /SIGVALUE|abc123/);
+  assert.doesNotMatch(out.stack, /SIGVALUE|abc123/);
+  assert.match(out.message, /state=retry/);
 });
 
 for (const [name, input, hidden, kept] of [

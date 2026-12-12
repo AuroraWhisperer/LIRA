@@ -3,7 +3,37 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { mapSongForSync } = require('../../src/electron/license/license-manager');
+const { createLicenseOperations } = require('../../src/electron/license/license-operations');
 const { createHarness } = require('../helpers/license-manager-harness');
+const { pendingRequest } = require('../helpers/pending-request');
+
+test('display settings reject late responses and authorization retries after an account switch', async () => {
+  for (const [method, patch] of [
+    ['getPkReportSettings'],
+    ['updatePkReportSettings', { enabled: true }],
+    ['updateWelcomeSettings', { enabled: true }],
+    ['updateWelcomeSettingsV2', { enabled: true }],
+    ['updateOverlaySettings', { style: 'outline', fullscreenDurationSeconds: 8 }],
+  ]) {
+    let owner = 'one';
+    let retry;
+    const tokens = [];
+    const reply = pendingRequest();
+    const operations = createLicenseOperations({
+      remote: { [method](...args) { tokens.push(args.at(-1)); return reply.start(); } },
+      getOverlayOwner: () => owner,
+      isDisposed: () => false,
+      withAuthorizedToken(operation) { retry = operation; return operation('one-token'); },
+    });
+    const pending = operations[method](patch);
+    await reply.started;
+    owner = 'two';
+    reply.resolve(patch || { enabled: true });
+    await assert.rejects(pending, { code: 'LICENSE_NOT_AUTHORIZED' }, method);
+    await assert.rejects(retry('two-token'), { code: 'LICENSE_NOT_AUTHORIZED' }, method);
+    assert.deepEqual(tokens, ['one-token'], method);
+  }
+});
 
 test('song page access uses the current authorized account and rejects invalid values and responses', async (t) => {
   const { manager, remote } = createHarness({ identity: { deviceId: 'd', publicKeyPem: 'public' } });
@@ -25,23 +55,25 @@ test('profile reads share only the current in-flight request and retry after fai
   t.after(() => manager.dispose());
   await manager.bootstrap();
   let calls = 0;
-  let finish;
+  let finish = pendingRequest();
   remote.profile = () => {
     calls += 1;
-    return new Promise((resolve, reject) => { finish = { resolve, reject }; });
+    return finish.start();
   };
   const concurrent = Promise.all(Array.from({ length: 6 }, () => manager.getProfile()));
-  await new Promise(setImmediate);
+  await finish.started;
   assert.equal(calls, 1);
   finish.resolve({ streamer: { accountName: 'mlbb' } });
-  assert.equal((await concurrent).length, 6);
+  assert.ok((await concurrent).every(profile => profile.streamer.accountName === 'mlbb'));
+  finish = pendingRequest();
   const failed = assert.rejects(manager.getProfile(), { code: 'NETWORK_UNAVAILABLE' });
-  await new Promise(setImmediate);
+  await finish.started;
   assert.equal(calls, 2);
   finish.reject(Object.assign(new Error(), { code: 'NETWORK_UNAVAILABLE' }));
   await failed;
+  finish = pendingRequest();
   const refreshed = manager.getProfile();
-  await new Promise(setImmediate);
+  await finish.started;
   assert.equal(calls, 3);
   finish.resolve({ streamer: { accountName: 'mlbb', displayName: 'Refreshed' } });
   assert.equal((await refreshed).streamer.displayName, 'Refreshed');
@@ -268,20 +300,12 @@ test('gift card profiles retain sender evidence and reject replies after authori
   };
   assert.deepEqual(await manager.getGiftCardProfilesInternal({ cursor: 'event:1', signal,
     revision: 'a'.repeat(64), afterRevision: 'a'.repeat(64) }), result);
-  let resolve;
-  let started;
-  const ready = new Promise((done) => {
-    started = done;
-  });
-  remote.getGiftCardProfiles = () =>
-    new Promise((done) => {
-      resolve = done;
-      started();
-    });
+  const read = pendingRequest();
+  remote.getGiftCardProfiles = read.start;
   const pending = manager.getGiftCardProfilesInternal();
-  await ready;
+  await read.started;
   manager.dispose();
-  resolve(result);
+  read.resolve(result);
   await assert.rejects(pending, { code: 'LICENSE_NOT_AUTHORIZED' });
 });
 

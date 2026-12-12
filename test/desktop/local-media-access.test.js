@@ -3,21 +3,24 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { createScratchDirectory } = require('../helpers/scratch-directory');
 const { createLocalMediaAccess, hasExactOrigin } = require('../../src/electron/local-media-access');
 const { registerLocalMediaProtocol } = require('../../src/electron/local-media-protocol');
 
-test('explicit local media access survives a cold start and remains path-specific', (t) => {
-  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'song-request-local-media-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
-
+function mediaDirectories(t) {
+  const tempRoot = createScratchDirectory('song-request-local-media-', t);
   const dataDir = path.join(tempRoot, 'data');
   const musicDir = path.join(tempRoot, 'music');
+  fs.mkdirSync(dataDir);
+  fs.mkdirSync(musicDir);
+  return { tempRoot, dataDir, musicDir };
+}
+
+test('explicit local media access survives a cold start and remains path-specific', (t) => {
+  const { dataDir, musicDir } = mediaDirectories(t);
   const selectedPath = path.join(musicDir, 'selected.mp3');
   const siblingPath = path.join(musicDir, 'not-selected.mp3');
-  fs.mkdirSync(dataDir, { recursive: true });
-  fs.mkdirSync(musicDir, { recursive: true });
   fs.writeFileSync(selectedPath, 'fake-audio', 'utf8');
   fs.writeFileSync(siblingPath, 'fake-audio', 'utf8');
 
@@ -33,9 +36,7 @@ test('explicit local media access survives a cold start and remains path-specifi
 });
 
 test('failed allowlist persistence keeps memory unchanged and retries the same file', (t) => {
-  const { createScratchDirectory, removeScratchDirectory } = require('../helpers/scratch-directory');
-  const root = createScratchDirectory('local-media-retry-');
-  t.after(() => removeScratchDirectory(root));
+  const root = createScratchDirectory('local-media-retry-', t);
   const selected = path.join(root, 'selected.mp3');
   const existing = path.join(root, 'existing.mp3');
   fs.writeFileSync(selected, 'audio');
@@ -60,11 +61,7 @@ test('failed allowlist persistence keeps memory unchanged and retries the same f
   assert.equal(cold.isAllowed(existing), true);
 });
 test('dataDir files are not implicitly allowed (security: no privilege escalation)', (t) => {
-  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'song-request-local-media-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
-
-  const dataDir = path.join(tempRoot, 'data');
-  fs.mkdirSync(dataDir, { recursive: true });
+  const dataDir = createScratchDirectory('song-request-local-media-', t);
   fs.writeFileSync(path.join(dataDir, '.session-token'), 'secret-token', 'utf8');
   fs.writeFileSync(path.join(dataDir, 'database.db'), 'db-content', 'utf8');
   fs.writeFileSync(path.join(dataDir, 'config.json'), '{}', 'utf8');
@@ -85,13 +82,7 @@ test('IPC sender validation compares exact origins', () => {
 });
 
 test('only audio extensions are allowed in the whitelist', (t) => {
-  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'song-request-local-media-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
-
-  const dataDir = path.join(tempRoot, 'data');
-  const musicDir = path.join(tempRoot, 'music');
-  fs.mkdirSync(dataDir, { recursive: true });
-  fs.mkdirSync(musicDir, { recursive: true });
+  const { dataDir, musicDir } = mediaDirectories(t);
 
   const audioFile = path.join(musicDir, 'track.mp3');
   const textFile = path.join(musicDir, 'lyrics.txt');
@@ -112,13 +103,7 @@ test('only audio extensions are allowed in the whitelist', (t) => {
 });
 
 test('linked paths are canonicalized to prevent escape', (t) => {
-  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'song-request-local-media-'));
-  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
-
-  const dataDir = path.join(tempRoot, 'data');
-  const musicDir = path.join(tempRoot, 'music');
-  fs.mkdirSync(dataDir, { recursive: true });
-  fs.mkdirSync(musicDir, { recursive: true });
+  const { tempRoot, dataDir, musicDir } = mediaDirectories(t);
 
   const realFile = path.join(musicDir, 'track.mp3');
   const symlinkFile = path.join(tempRoot, 'link-to-track.mp3');
@@ -150,12 +135,11 @@ test('linked paths are canonicalized to prevent escape', (t) => {
 });
 
 test('local media protocol enforces authorization and serves byte ranges', async (t) => {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lira-local-media-'));
+  const tempDir = createScratchDirectory('lira-local-media-', t);
   const allowedPath = path.join(tempDir, 'allowed.mp3');
   const blockedPath = path.join(tempDir, 'blocked.mp3');
   fs.writeFileSync(allowedPath, Buffer.from('abcdef'));
   fs.writeFileSync(blockedPath, Buffer.from('blocked'));
-  t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
 
   const access = createLocalMediaAccess(tempDir);
   access.allowPaths([allowedPath]);

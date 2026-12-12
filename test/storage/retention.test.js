@@ -1,5 +1,6 @@
 'use strict';
 
+const { invokeBodyRoute } = require('../helpers/route-invoke');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -49,8 +50,7 @@ test('manual retention yields between bounded batches and keeps its original pol
     assert.equal(options.ranAt, result.ranAt);
     return { ...result, giftEventsDeleted: 500, hasMoreGiftEvents: false };
   } } };
-  const response = { writeHead(status) { this.status = status; }, end(body) { this.body = JSON.parse(body); } };
-  await routes['POST /api/database/retention'](context, { body: async () => ({ confirm: true, policy }) }, response);
+  const response = await invokeBodyRoute(routes['POST /api/database/retention'], context, { confirm: true, policy });
   assert.equal(response.status, 200);
   assert.equal(response.body.data.giftEventsDeleted, 1500);
   assert.equal(response.body.data.hasMoreGiftEvents, false);
@@ -84,9 +84,8 @@ test('manual gift retention runs shared maintenance once while draining all boun
     getSettings: () => ({}), clearSuperChatUndo: clearUndo });
   const policy = { giftRawJsonDays: 30, giftEventDays: 30, requestDays: 30,
     superChatDays: 30, aiRequestLogDays: 0, cooldownDays: 0 };
-  const response = { writeHead(status) { this.status = status; }, end(body) { this.body = JSON.parse(body); } };
-  await routes['POST /api/database/retention']({ data, broadcastSnapshot() {} },
-    { body: async () => ({ confirm: true, policy }) }, response);
+  const response = await invokeBodyRoute(routes['POST /api/database/retention'], { data, broadcastSnapshot() {} },
+    { confirm: true, policy });
   assert.equal(response.status, 200);
   assert.equal(response.body.data.giftEventsDeleted, 2501);
   assert.equal(response.body.data.giftRawJsonCleared, 2501);

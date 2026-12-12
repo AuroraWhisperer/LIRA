@@ -174,9 +174,10 @@ test('gift header status shows only abnormal states and header switches never co
   assert.equal(status.hidden, true);
   giftDetection.renderDetectionStatus({ enabled: false }, { connected: true }, { giftMonitoringEnabled: 'true' });
   assert.equal(status.hidden, false);
+  const paused = status.textContent;
   giftDetection.renderDetectionStatus({ enabled: false }, { connected: true }, { giftMonitoringEnabled: 'false' });
   assert.equal(status.hidden, false);
-  assert.equal(status.textContent, '已停收礼物');
+  assert.notEqual(status.textContent, paused);
   giftDetection.renderDetectionStatus({ enabled: true }, { connected: false, message: '弹幕长连已断开，历史消息监听中' }, { giftMonitoringEnabled: 'true' });
   assert.equal(status.hidden, false);
 

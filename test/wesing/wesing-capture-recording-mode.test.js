@@ -5,95 +5,56 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { startTimedCapture } = require('../helpers/wesing-capture-fixture');
 
-test('WeSing capture waits for progress change when starting at 0 seconds', async (t) => {
+async function progressSamples(t, title, totalSec) {
   let currentTime = 1000;
   const { capture, onSample } = await startTimedCapture(t, () => currentTime);
+  return (time, currentSec) => {
+    currentTime = time;
+    onSample({ detected: true, title, currentSec, totalSec });
+    return capture.getStatus();
+  };
+}
+
+test('WeSing capture waits for progress change when starting at 0 seconds', async (t) => {
+  const sample = await progressSamples(t, '全民K歌 - 测试歌曲', 180);
 
   // 首次采样：进度为 0，应该等待
-  onSample({
-    detected: true,
-    title: '全民K歌 - 测试歌曲',
-    currentSec: 0,
-    totalSec: 180,
-  });
-  let state = capture.getStatus();
+  let state = sample(1000, 0);
   assert.ok(state.currentMs <= 200, `初始currentMs应该接近0，实际: ${state.currentMs}ms`);
   assert.equal(state.playing, false, '进度为0时应该等待播放');
   assert.equal(state.waitingForPlayback, true);
 
   // 100ms 后，进度仍然是 0（录制准备状态）
-  currentTime = 1100;
-  onSample({
-    detected: true,
-    title: '全民K歌 - 测试歌曲',
-    currentSec: 0,
-    totalSec: 180,
-  });
-  state = capture.getStatus();
+  state = sample(1100, 0);
   assert.ok(state.currentMs <= 200, `暂停时currentMs应该接近0，实际: ${state.currentMs}ms`);
   assert.equal(state.playing, false, '进度不变时应该保持等待');
 
   // 500ms 后，进度变为 1 秒（真正开始播放）
-  currentTime = 1500;
-  onSample({
-    detected: true,
-    title: '全民K歌 - 测试歌曲',
-    currentSec: 1,
-    totalSec: 180,
-  });
-  state = capture.getStatus();
+  state = sample(1500, 1);
   assert.equal(state.playing, true, '进度开始变化时应该启动播放');
   assert.equal(state.waitingForPlayback, false);
 });
 
 test('WeSing capture distinguishes an unchanged integer second from a confirmed pause', async (t) => {
-  let currentTime = 1000;
-  const { capture, onSample } = await startTimedCapture(t, () => currentTime);
+  const sample = await progressSamples(t, '全民K歌 - 收集诗句', 207);
 
   // 首次采样：进度为 58 秒（录制模式的静态显示）
-  onSample({
-    detected: true,
-    title: '全民K歌 - 收集诗句',
-    currentSec: 58,
-    totalSec: 207,
-  });
-  let state = capture.getStatus();
+  let state = sample(1000, 58);
   assert.equal(state.trackTitle, '收集诗句');
   assert.equal(state.durationMs, 207000);
   // 第一次采样到非零进度，会立即启动（兼容正常播放场景）
   assert.equal(state.playing, true);
 
   // 100ms 后，进度仍然是 58 秒（静态不变）
-  currentTime = 1100;
-  onSample({
-    detected: true,
-    title: '全民K歌 - 收集诗句',
-    currentSec: 58,
-    totalSec: 207,
-  });
-  state = capture.getStatus();
+  state = sample(1100, 58);
   assert.equal(state.playing, true, '300ms内应该还在播放');
 
   // 400ms 后仍可能只是整数秒显示尚未跳动，不能误判为暂停
-  currentTime = 1400;
-  onSample({
-    detected: true,
-    title: '全民K歌 - 收集诗句',
-    currentSec: 58,
-    totalSec: 207,
-  });
-  state = capture.getStatus();
+  state = sample(1400, 58);
   assert.equal(state.playing, true, '同一个整数秒内应该继续播放');
 
   // 超过 1.5 秒仍不变化，才确认全民已经暂停
-  currentTime = 2601;
-  onSample({
-    detected: true,
-    title: '全民K歌 - 收集诗句',
-    currentSec: 58,
-    totalSec: 207,
-  });
-  state = capture.getStatus();
+  state = sample(2601, 58);
   assert.equal(state.playing, false, '进度超过1.5秒不变应该暂停');
 
   // 确认暂停在正确的位置
@@ -101,26 +62,12 @@ test('WeSing capture distinguishes an unchanged integer second from a confirmed 
   assert.ok(pausedMs > 59000 && pausedMs < 60000, `应该冻结连续时钟，实际: ${pausedMs}ms`);
 
   // 继续收到相同进度时，应该保持暂停
-  currentTime = 2800;
-  onSample({
-    detected: true,
-    title: '全民K歌 - 收集诗句',
-    currentSec: 58,
-    totalSec: 207,
-  });
-  state = capture.getStatus();
+  state = sample(2800, 58);
   assert.equal(state.playing, false, '应该保持暂停状态');
   assert.equal(state.currentMs, pausedMs, '暂停后时间应该不再增长');
 
   // 用户点击播放，进度变为 59 秒
-  currentTime = 2000;
-  onSample({
-    detected: true,
-    title: '全民K歌 - 收集诗句',
-    currentSec: 59,
-    totalSec: 207,
-  });
-  state = capture.getStatus();
+  state = sample(2000, 59);
   assert.equal(state.playing, true, '进度变化时应该恢复播放');
 });
 
@@ -200,93 +147,38 @@ test('WeSing capture resets lyrics to 0 during loading state', async (t) => {
 });
 
 test('WeSing capture handles pause and resume with integer-second progress', async (t) => {
-  let currentTime = 1000;
-  const { capture, onSample } = await startTimedCapture(t, () => currentTime);
+  const sample = await progressSamples(t, '全民K歌 - 测试', 180);
 
   // 开始播放
-  onSample({
-    detected: true,
-    title: '全民K歌 - 测试',
-    currentSec: 30,
-    totalSec: 180,
-  });
-  currentTime = 1100;
-  onSample({
-    detected: true,
-    title: '全民K歌 - 测试',
-    currentSec: 31,
-    totalSec: 180,
-  });
-  let state = capture.getStatus();
+  sample(1000, 30);
+  let state = sample(1100, 31);
   assert.equal(state.playing, true);
 
   // 用户按下暂停，进度停止变化
-  currentTime = 1200;
-  onSample({
-    detected: true,
-    title: '全民K歌 - 测试',
-    currentSec: 31,
-    totalSec: 180,
-  });
-  state = capture.getStatus();
+  state = sample(1200, 31);
   assert.equal(state.playing, true, '100ms内应该还在播放');
 
   // 250ms，还在阈值内
-  currentTime = 1350;
-  onSample({
-    detected: true,
-    title: '全民K歌 - 测试',
-    currentSec: 31,
-    totalSec: 180,
-  });
-  state = capture.getStatus();
+  state = sample(1350, 31);
   assert.equal(state.playing, true, '250ms内应该还在播放');
 
   // 同一个整数秒内不能误判为暂停
-  currentTime = 1550;
-  onSample({
-    detected: true,
-    title: '全民K歌 - 测试',
-    currentSec: 31,
-    totalSec: 180,
-  });
-  state = capture.getStatus();
+  state = sample(1550, 31);
   assert.equal(state.playing, true, '不足1.5秒时应该保持播放');
 
   // 超过 1.5 秒后才确认暂停
-  currentTime = 2701;
-  onSample({
-    detected: true,
-    title: '全民K歌 - 测试',
-    currentSec: 31,
-    totalSec: 180,
-  });
-  state = capture.getStatus();
+  state = sample(2701, 31);
   assert.equal(state.playing, false, '超过1.5秒后应该暂停');
 
   const pausedMs = state.currentMs;
 
   // 继续暂停
-  currentTime = 3000;
-  onSample({
-    detected: true,
-    title: '全民K歌 - 测试',
-    currentSec: 31,
-    totalSec: 180,
-  });
-  state = capture.getStatus();
+  state = sample(3000, 31);
   assert.equal(state.playing, false);
   assert.equal(state.currentMs, pausedMs, '暂停时时间不应增长');
 
   // 用户恢复播放
-  currentTime = 3100;
-  onSample({
-    detected: true,
-    title: '全民K歌 - 测试',
-    currentSec: 32,
-    totalSec: 180,
-  });
-  state = capture.getStatus();
+  state = sample(3100, 32);
   assert.equal(state.playing, true, '进度变化应该恢复播放');
 });
 
@@ -507,89 +399,68 @@ for (const currentSec of [0, 1]) {
   });
 }
 
-test('WeSing stale progress tolerates brief silence and resumes from a confirmed silent pause', async (t) => {
+async function startStalledCapture(t) {
   let currentTime = 1000;
   const { capture, onSample } = await startTimedCapture(t, () => currentTime);
-  const sample = (audioPeak) => onSample({
-    detected: true, title: '全民K歌 - 测试歌曲', currentSec: 1, totalSec: 60,
-    audioActive: true, audioPeak,
-  });
-  sample(0.2);
-  currentTime = 3000;
-  sample(0.2);
+  function sampleAt(time, changes) {
+    currentTime = time;
+    onSample({ detected: true, title: '全民K歌 - 测试歌曲', currentSec: 1, totalSec: 60,
+      audioActive: true, audioPeak: 0.2, ...changes });
+  }
+  sampleAt(1000);
+  sampleAt(3000);
+  return { capture, sampleAt };
+}
+
+test('WeSing stale progress tolerates brief silence and resumes from a confirmed silent pause', async (t) => {
+  const { capture, sampleAt } = await startStalledCapture(t);
   assert.equal(capture.getStatus().currentMs, 3130);
 
-  currentTime = 3300;
-  sample(0);
+  sampleAt(3300, { audioPeak: 0 });
   assert.equal(capture.getStatus().playing, true);
-  currentTime = 4500;
-  sample(0);
+  sampleAt(4500, { audioPeak: 0 });
   assert.equal(capture.getStatus().playing, true, '短暂静音应沿用最近的播放证据');
   assert.equal(capture.getStatus().currentMs, 4630);
 
-  currentTime = 4600;
-  sample(0);
+  sampleAt(4600, { audioPeak: 0 });
   const pausedMs = capture.getStatus().currentMs;
   assert.equal(capture.getStatus().playing, false);
-  currentTime = 8000;
-  sample(0);
+  sampleAt(8000, { audioPeak: 0 });
   assert.equal(capture.getStatus().currentMs, pausedMs);
 
-  currentTime = 8100;
-  sample(0.2);
+  sampleAt(8100);
   assert.equal(capture.getStatus().playing, true, '声音恢复时不应继续卡在旧进度');
   assert.equal(capture.getStatus().currentMs, pausedMs);
-  currentTime = 9100;
-  sample(0.2);
+  sampleAt(9100);
   assert.equal(capture.getStatus().currentMs, pausedMs + 1000);
 });
 
 test('WeSing audio inactivity freezes an extrapolated clock without rewinding to stale progress', async (t) => {
-  let currentTime = 1000;
-  const { capture, onSample } = await startTimedCapture(t, () => currentTime);
-  const sample = { detected: true, title: '全民K歌 - 测试歌曲', currentSec: 1, totalSec: 60,
-    audioActive: true, audioPeak: 0.2 };
-  onSample(sample);
-  currentTime = 3000;
-  onSample(sample);
-  currentTime = 3100;
-  onSample({ ...sample, audioActive: false });
+  const { capture, sampleAt } = await startStalledCapture(t);
+  sampleAt(3100, { audioActive: false });
   assert.equal(capture.getStatus().playing, false, '明确停止优先于残留音量峰值');
   assert.equal(capture.getStatus().currentMs, 3230);
 
-  currentTime = 4000;
-  onSample({ ...sample, audioActive: false });
+  sampleAt(4000, { audioActive: false });
   assert.equal(capture.getStatus().currentMs, 3230, '反复收到旧进度也不能倒退');
-  currentTime = 4100;
-  onSample({ ...sample, audioPeak: 0 });
+  sampleAt(4100, { audioPeak: 0 });
   assert.equal(capture.getStatus().playing, false, '仅恢复 Active 不能取消已确认的暂停');
-  currentTime = 4200;
-  onSample(sample);
+  sampleAt(4200);
   assert.equal(capture.getStatus().playing, true);
   assert.equal(capture.getStatus().currentMs, 3230);
-  currentTime = 5200;
-  onSample(sample);
+  sampleAt(5200);
   assert.equal(capture.getStatus().currentMs, 4230);
 });
 
 test('WeSing loading resets stale-progress audio evidence before the next playback', async (t) => {
-  let currentTime = 1000;
-  const { capture, onSample } = await startTimedCapture(t, () => currentTime);
-  const sample = { detected: true, title: '全民K歌 - 测试歌曲', currentSec: 1, totalSec: 60,
-    audioActive: true, audioPeak: 0.2 };
-  onSample(sample);
-  currentTime = 3000;
-  onSample(sample);
+  const { capture, sampleAt } = await startStalledCapture(t);
   assert.equal(capture.getStatus().playing, true);
 
-  currentTime = 3100;
-  onSample({ ...sample, loading: true });
+  sampleAt(3100, { loading: true });
   assert.equal(capture.getStatus().playing, false);
   assert.equal(capture.getStatus().currentMs, 0);
-  currentTime = 3200;
-  onSample({ ...sample, currentSec: 0, audioPeak: 0 });
-  currentTime = 3300;
-  onSample({ ...sample, currentSec: 0, audioPeak: 0 });
+  sampleAt(3200, { currentSec: 0, audioPeak: 0 });
+  sampleAt(3300, { currentSec: 0, audioPeak: 0 });
   assert.equal(capture.getStatus().playing, false);
   assert.equal(capture.getStatus().currentMs, 130);
   assert.equal(capture.getStatus().waitingForPlayback, true);

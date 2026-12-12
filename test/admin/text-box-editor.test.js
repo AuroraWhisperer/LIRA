@@ -461,6 +461,7 @@ test('scroll switches and background changes preserve long editable text and und
   const horizontal = page.getByRole('radio', { name: '横向', exact: true });
   const vertical = page.getByRole('radio', { name: '纵向', exact: true });
   const speed = page.getByRole('slider', { name: '滚动速度', exact: true });
+  const original = await editor.textContent();
   const text = '第一行公告\n第二行内容'.repeat(1000);
   await editor.focus();
   await page.keyboard.press('Control+a');
@@ -482,7 +483,7 @@ test('scroll switches and background changes preserve long editable text and und
   await page.evaluate(() => window.controller.edit({ backgroundColor: '#24314dcc' }));
   await editor.focus();
   await page.keyboard.press('Control+z');
-  assert.equal(await editor.textContent(), '在这里输入文字');
+  assert.equal(await editor.textContent(), original);
   await page.keyboard.press('Control+Shift+z');
   assert.equal(await editor.textContent(), text);
 });

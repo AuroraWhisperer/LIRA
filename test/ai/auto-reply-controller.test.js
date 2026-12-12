@@ -244,16 +244,17 @@ test('new same-text events retain their identity without making an older replay 
 test('room or account scope changes clear old candidates and capture the new session once', async t => {
   const f = fixture(t);
   let captures = 0;
+  const currentSession = () => {};
   f.observe({ captureReplySession: () => { captures++; return () => {}; } });
   f.advance(100);
-  f.observe({ roomId: 'room-b', sessionKey: 'session-b', message: '新房间', captureReplySession: () => { captures++; return () => {}; } });
+  f.observe({ roomId: 'room-b', sessionKey: 'session-b', message: '新房间', captureReplySession: () => { captures++; return currentSession; } });
   f.advance(600);
   assert.equal(captures, 2);
   assert.equal(f.jobs.length, 1);
   assert.equal(f.jobs[0].snapshot.roomId, 'room-b');
   assert.deepEqual(f.jobs[0].snapshot.messages.map(message => message.text), ['新房间']);
   assert.deepEqual(f.jobs[0].snapshot.contextMessages, []);
-  assert.equal(typeof (await f.jobs[0].replySession).assert, 'function');
+  assert.equal((await f.jobs[0].replySession).assert, currentSession);
 });
 
 test('session rejection is handled immediately and an invalidated ingress never evaluates', async t => {

@@ -244,12 +244,12 @@ test('NetEase playlist loading rejects incomplete indices and missing song detai
   const provider = createProvider();
   for (const playlist of [{ trackCount: 200, tracks: [{ id: 1 }] }, { trackCount: 200, trackIds: [] }]) {
     provider.requestJson = async () => ({ playlist });
-    await assert.rejects(provider.getPlaylistTracks('123'), /完整曲目索引/);
+    await assert.rejects(provider.getPlaylistTracks('123'), { statusCode: 501 });
   }
   provider.requestJson = async pathname => pathname === '/api/v6/playlist/detail'
     ? { playlist: { trackCount: 2, trackIds: [{ id: 1 }, { id: 2 }] } }
     : { songs: [{ id: 1, name: 'First' }] };
-  await assert.rejects(provider.getPlaylistTracks('123'), /加载未完成/);
+  await assert.rejects(provider.getPlaylistTracks('123'), { statusCode: 501 });
 });
 
 test('NetEase playlist opens fetch each distinct detail ID once and restore duplicate positions', async () => {
@@ -549,7 +549,7 @@ test('Netease provider rejects songs that the current account cannot play or tri
     data: [{ id: 461011, url: null, code: -110, freeTrialInfo: null }],
   });
 
-  await assert.rejects(provider.resolvePlayableUrl({ sourceTrackId: '461011' }), /无法播放或试听/);
+  await assert.rejects(provider.resolvePlayableUrl({ sourceTrackId: '461011' }), { statusCode: 501 });
 });
 
 test('Netease provider rejects unsafe upstream stream protocols', async () => {
@@ -559,7 +559,7 @@ test('Netease provider rejects unsafe upstream stream protocols', async () => {
     data: [{ id: 461011, url: 'javascript:alert(1)', code: 200 }],
   });
 
-  await assert.rejects(provider.resolvePlayableUrl({ sourceTrackId: '461011' }), /地址无效/);
+  await assert.rejects(provider.resolvePlayableUrl({ sourceTrackId: '461011' }), { statusCode: 501 });
 });
 
 test('Netease search and health reject upstream failures despite a local login cookie', async (t) => {
@@ -776,7 +776,7 @@ test('Netease artwork enrichment batches large lists and preserves successful ba
   assert.equal(tracks[100].coverUrl, '');
 });
 
-test('Netease provider writes numeric tracks to a playlist', async () => {
+test('playlist writes route NetEase numeric tracks to the provider and return its receipt', async () => {
   const provider = createProvider();
   let captured;
   provider.requestWeapiJson = async (pathname, payload) => {
@@ -784,13 +784,23 @@ test('Netease provider writes numeric tracks to a playlist', async () => {
     return { code: 200 };
   };
 
-  const result = await provider.addTracksToPlaylist({ id: '123456', title: '我的歌单' }, [{ sourceTrackId: '789012' }]);
+  const registry = {
+    get(platform) {
+      assert.equal(platform, 'netease');
+      return provider;
+    },
+  };
+  const { source, result } = await writeMusicPlaylistTracks(registry, {
+    platform: 'netease', playlist: { id: '123456', title: '我的歌单' }, tracks: [{ sourceTrackId: '789012' }],
+  }, 'add');
 
   assert.equal(captured.pathname, '/weapi/playlist/manipulate/tracks');
   assert.equal(captured.payload.op, 'add');
   assert.equal(captured.payload.pid, '123456');
   assert.equal(captured.payload.trackIds, '["789012"]');
   assert.equal(captured.payload.tracks, '[{"type":3,"id":"789012"}]');
+  assert.equal(source, 'netease');
+  assert.equal(result.songlist[0].songId, '789012');
   assert.equal(result.songlist[0].existed, 0);
 });
 
@@ -849,32 +859,8 @@ test('NetEase membership uses complete embedded tracks and retries a truncated p
   assert.equal(await provider.playlistContainsTrack('1', { id: 'netease:2' }), true);
   assert.equal(reads, 1);
   tracks.pop();
-  await assert.rejects(provider.playlistContainsTrack('1', { id: 'netease:2' }), /完整曲目索引/);
+  await assert.rejects(provider.playlistContainsTrack('1', { id: 'netease:2' }), { statusCode: 501 });
   assert.equal(reads, 3);
-});
-
-test('playlist write service routes Netease writes to its provider', async () => {
-  const provider = createProvider();
-  provider.requestWeapiJson = async () => ({ code: 200 });
-  const registry = {
-    get: (platform) => {
-      assert.equal(platform, 'netease');
-      return provider;
-    },
-  };
-
-  const result = await writeMusicPlaylistTracks(
-    registry,
-    {
-      platform: 'netease',
-      playlist: { id: '123456', title: '我的歌单' },
-      tracks: [{ sourceTrackId: '789012' }],
-    },
-    'add',
-  );
-
-  assert.equal(result.source, 'netease');
-  assert.equal(result.result.songlist[0].songId, '789012');
 });
 
 test('Netease liked removal resolves the logged-in users actual playlist ID', async () => {
@@ -912,7 +898,7 @@ test('Netease liked removal fails without writing to an arbitrary playlist', asy
   provider.requestWeapiJson = async () => assert.fail('must not write without liked playlist');
   await assert.rejects(
     provider.removeTracksFromPlaylist({ id: 'liked' }, [{ sourceTrackId: '789012' }]),
-    /没有从网易云音乐读取到.*我喜欢/,
+    { statusCode: 501 },
   );
 });
 
@@ -1006,7 +992,7 @@ test('Netease liked tracks reject instead of falling back to an arbitrary playli
     { id: 'first', title: 'Favorites' },
     { id: 'second', title: 'Daily Mix' },
   ];
-  provider.getPlaylistTracks = async (playlistId) => [{ sourceTrackId: playlistId }];
+  provider.requestJson = async () => assert.fail('must not read another playlist');
 
-  await assert.rejects(provider.getLikedTracks({ limit: 20 }), /我喜欢/);
+  await assert.rejects(provider.getLikedTracks({ limit: 20 }), { statusCode: 501 });
 });

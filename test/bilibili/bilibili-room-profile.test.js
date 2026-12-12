@@ -1,11 +1,10 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const net = require('node:net');
-const os = require('node:os');
-const path = require('node:path');
 const test = require('node:test');
+const { createResponse } = require('../helpers/route-invoke');
+const { createScratchDirectory, removeScratchDirectory } = require('../helpers/scratch-directory');
 const { BilibiliApiClient } = require('../../src/bilibili/danmaku/api-client');
 const { createBilibiliRuntime } = require('../../src/server/bilibili-runtime');
 const { routes } = require('../../src/server/routes/bilibili-routes');
@@ -140,14 +139,7 @@ test('room profile rejects another room before loading its owner details', async
 
 test('room profile route returns the projection and hides upstream error details', async () => {
   const profile = { roomId: '123', uid: '456', name: '房主', avatarUrl: '', title: '直播标题' };
-  const response = {
-    writeHead(status) {
-      this.status = status;
-    },
-    end(body) {
-      this.payload = JSON.parse(body);
-    },
-  };
+  const response = createResponse();
   const detailRequests = [];
   const context = { bilibili: { getRoomProfile: async (options) => { detailRequests.push(options.includeDetails); return profile; } } };
   await routes['GET /api/bilibili/room/profile'](context, {}, response);
@@ -168,11 +160,11 @@ test('room profile route returns the projection and hides upstream error details
 });
 
 test('room profile is wired through the server and requires management authentication', async (t) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'lira-room-profile-'));
+  const directory = createScratchDirectory('lira-room-profile-');
   const runtime = createServerRuntime({ dataDir: directory });
   t.after(async () => {
     await runtime.stop({ exitProcess: false });
-    fs.rmSync(directory, { recursive: true, force: true });
+    removeScratchDirectory(directory);
   });
   const probe = net.createServer();
   await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve));

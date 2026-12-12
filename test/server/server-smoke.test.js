@@ -109,6 +109,40 @@ function canConnect(port) {
   });
 }
 
+test('standalone CLI isolates its data and logs from the desktop device unless explicitly overridden', (t) => {
+  const { resolveDesktopUserDataPaths } = require('../../src/electron/desktop-user-data');
+  const { prepareAccountWorkspaceDevice } = require('../../src/storage/account-workspace-migration-device');
+  const { migrateCacheData } = require('../../src/storage/data-directory-migration');
+  const { resolveServerRuntimeConfig } = require('../../src/server/runtime-config');
+  const rootDir = createScratchDirectory('server-cli-', t);
+  const { dataDir: deviceDataDir } = resolveDesktopUserDataPaths({ rootDir, isPackaged: false });
+  fs.mkdirSync(deviceDataDir);
+  prepareAccountWorkspaceDevice({ deviceDataDir });
+
+  const filename = require.resolve('../../src/server');
+  const entryRequire = require('node:module').createRequire(filename);
+  const main = { exports: {} };
+  entryRequire.main = main;
+  let config;
+  t.mock.method(require('../../src/server/compatibility-runtime'), 'createServerCompatibility', () => ({
+    async startServer(options) { config = resolveServerRuntimeConfig(rootDir, options); },
+  }));
+  function runCli(env) {
+    require('node:vm').runInNewContext(fs.readFileSync(filename, 'utf8'), {
+      module: main, require: entryRequire, __dirname: path.join(rootDir, 'src'), process: { env, once() {} },
+    }, { filename });
+    return config;
+  }
+
+  const debug = runCli({});
+  assert.equal(debug.DATA_DIR, path.join(deviceDataDir, 'node-debug', 'data'));
+  assert.equal(path.dirname(debug.AI_LOG_PATH), path.join(deviceDataDir, 'node-debug', 'logs'));
+  migrateCacheData({ dataDir: debug.DATA_DIR });
+  const explicit = runCli({ SONG_PLUGIN_DATA_DIR: deviceDataDir });
+  assert.equal(explicit.DATA_DIR, deviceDataDir);
+  assert.throws(() => migrateCacheData({ dataDir: explicit.DATA_DIR }), /Invalid migration journal/);
+});
+
 test('server runtime construction performs no data-directory I/O', async () => {
   const parentDir = fs.mkdtempSync(path.join(os.tmpdir(), 'song-plugin-lazy-runtime-'));
   const dataDir = path.join(parentDir, 'not-created-yet');

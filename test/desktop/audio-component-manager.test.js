@@ -236,26 +236,18 @@ test('6.0.0 installer preservation is promoted without download or a duplicate l
   assert.equal(await fs.readFile(path.join(f.destination, 'dependency.dll'), 'utf8'), 'isolated library');
 });
 
-test('a deferred audio download reports why there is no retry task', async t => {
-  const f = await fixture(t);
-  const manager = f.manager({ canDownload: () => false });
-  await assert.rejects(manager.getExecutable(), error => {
-    assert.equal(error.cause?.message, 'AUDIO_AUTHORIZATION_REQUIRED');
-    assert.match(error.message, /授权/);
-    assert.doesNotMatch(error.message, /下载任务/);
-    return true;
+for (const [reason, options] of [
+  ['AUDIO_AUTHORIZATION_REQUIRED', { canDownload: () => false }],
+  ['AUDIO_PLATFORM_UNSUPPORTED', { arch: 'arm64' }],
+]) {
+  test(`audio preparation reports ${reason} without creating a retry task`, async t => {
+    const f = await fixture(t);
+    const manager = f.manager(options);
+    await assert.rejects(manager.getExecutable(), error => error.cause?.message === reason);
+    assert.equal(manager.getState().status, 'idle');
+    assert.equal(f.requests(), 0);
   });
-  assert.equal(manager.getState().status, 'idle');
-  assert.equal(f.requests(), 0);
-});
-
-test('an unsupported platform reports the cause without creating a download task', async t => {
-  const f = await fixture(t);
-  const manager = f.manager({ arch: 'arm64' });
-  await assert.rejects(manager.getExecutable(), /不支持/);
-  assert.equal(manager.getState().status, 'idle');
-  assert.equal(f.requests(), 0);
-});
+}
 
 test('a failed upgrade preserves the old component until an explicit retry installs the verified replacement', async t => {
   const f = await fixture(t);

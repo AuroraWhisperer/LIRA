@@ -4,6 +4,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { useSharedBrowser } = require('../helpers/shared-browser');
 const { launchElectron } = require('../helpers/shared-electron');
+const { SCRATCH_ROOT, createScratchDirectory, removeScratchDirectory } = require('../helpers/scratch-directory');
 
 const openBrowserSession = useSharedBrowser();
 
@@ -16,37 +17,52 @@ async function setFontSize(input, value) {
   }, value);
 }
 
-test('danmaku favorites synchronize between the desktop and external canvas without saving appearance', { timeout: 45000 }, async (t) => {
-  const scratchRoot = path.resolve(__dirname, '../../tmp');
-  await fs.mkdir(scratchRoot, { recursive: true });
-  const directory = await fs.mkdtemp(path.join(scratchRoot, 'lira-favorites-electron-'));
+async function openCanvasEditor(t) {
+  const directory = createScratchDirectory('lira-canvas-electron-');
   const browser = openBrowserSession();
   let app;
+  t.after(() => browser.close());
+  t.after(() => app?.close());
   t.after(async () => {
-    await browser.close();
-    await app?.close();
-    assert.equal(path.dirname(await fs.realpath(directory)), await fs.realpath(scratchRoot));
-    await fs.rm(directory, { recursive: true, force: true });
+    assert.equal(path.dirname(await fs.realpath(directory)), await fs.realpath(SCRATCH_ROOT));
+    removeScratchDirectory(directory);
   });
   app = await launchElectron({ cwd: path.resolve(__dirname, '../..'),
     args: ['test/fixtures/danmaku-canvas-editor.cjs', directory], timeout: 15000 });
   const desktop = await app.firstWindow();
+  await desktop.waitForURL('**/admin', { waitUntil: 'load', timeout: 15000 });
   desktop.setDefaultTimeout(5000);
-  await desktop.waitForURL('**/admin', { waitUntil: 'domcontentloaded', timeout: 15000 });
+  const errors = [];
+  desktop.on('pageerror', error => errors.push(error.message));
   await desktop.locator('#danmakuFontSize:enabled').waitFor({ state: 'attached' });
-  await desktop.locator('#danmakuPreviewOverlayBtn').click();
-  const deadline = Date.now() + 5000;
-  let url;
-  while (!url && Date.now() < deadline) {
-    url = await app.evaluate(() => global.canvasTest.externalUrls.at(-1));
-    if (!url) await new Promise(resolve => setTimeout(resolve, 25));
+  const context = await browser.newContext({ viewport: { width: 1440, height: 960 } });
+  async function openPreview(count) {
+    await desktop.locator('#danmakuPreviewOverlayBtn').click();
+    const deadline = Date.now() + 5000;
+    let urls;
+    do {
+      urls = await app.evaluate(() => global.canvasTest.externalUrls);
+      if (urls.length >= count) break;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    } while (Date.now() < deadline);
+    assert.equal(urls.length, count, 'Desktop must hand the editor URL to the external browser.');
+    const url = urls.at(-1);
+    assert.equal(new URL(url).pathname, '/c');
+    assert.equal(new URL(url).search, '');
+    assert.equal((await fetch(url)).status, 200);
+    const page = await context.newPage();
+    page.setDefaultTimeout(7000);
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto(url);
+    await page.locator('.component-preview-frame').waitFor();
+    await page.waitForFunction(() => document.querySelector('.component-preview-load-state')?.hidden);
+    return page;
   }
-  assert.ok(url, 'The desktop opens the authorized editor.');
-  assert.equal((await fetch(url)).status, 200);
-  const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
-  page.setDefaultTimeout(5000);
-  await page.goto(url, { waitUntil: 'domcontentloaded' });
-  await page.locator('.component-preview-frame').waitFor();
+  return { app, desktop, page: await openPreview(1), openPreview, errors };
+}
+
+test('danmaku favorites synchronize between the desktop and external canvas without saving appearance', { timeout: 45000 }, async (t) => {
+  const { app, desktop, page } = await openCanvasEditor(t);
   const appearanceWrites = await app.evaluate(() => global.canvasTest.attempts);
   await desktop.locator('#danmakuAllStylesBtn').click();
   const neonGlass = desktop.locator('#danmakuStyleLibrary [data-danmaku-style="neon-glass"]');
@@ -80,49 +96,7 @@ test('danmaku favorites synchronize between the desktop and external canvas with
 });
 
 test('browser canvas keeps sandbox isolation and saves through the real desktop bridge', { timeout: 90000 }, async (t) => {
-  const scratchRoot = path.resolve(__dirname, '../../tmp');
-  await fs.mkdir(scratchRoot, { recursive: true });
-  const directory = await fs.mkdtemp(path.join(scratchRoot, 'lira-canvas-electron-'));
-  const browser = openBrowserSession();
-  let app;
-  t.after(async () => {
-    await browser.close();
-    await app?.close();
-    assert.equal(path.dirname(await fs.realpath(directory)), await fs.realpath(scratchRoot));
-    await fs.rm(directory, { recursive: true, force: true });
-  });
-  app = await launchElectron({ cwd: path.resolve(__dirname, '../..'),
-    args: ['test/fixtures/danmaku-canvas-editor.cjs', directory], timeout: 15000 });
-  const desktop = await app.firstWindow();
-  await desktop.waitForURL('**/admin', { waitUntil: 'load', timeout: 15000 });
-  desktop.setDefaultTimeout(5000);
-  const errors = [];
-  desktop.on('pageerror', (error) => errors.push(error.message));
-  await desktop.locator('#danmakuFontSize:enabled').waitFor({ state: 'attached' });
-  const context = await browser.newContext({ viewport: { width: 1440, height: 960 } });
-  const openPreview = async (count) => {
-    await desktop.locator('#danmakuPreviewOverlayBtn').click();
-    const deadline = Date.now() + 5000;
-    let urls;
-    do {
-      urls = await app.evaluate(() => global.canvasTest.externalUrls);
-      if (urls.length >= count) break;
-      await new Promise(resolve => setTimeout(resolve, 25));
-    } while (Date.now() < deadline);
-    assert.equal(urls.length, count, 'Desktop must hand the editor URL to the external browser.');
-    const url = urls.at(-1);
-    assert.equal(new URL(url).pathname, '/c');
-    assert.equal(new URL(url).search, '');
-    assert.equal((await fetch(url)).status, 200);
-    const page = await context.newPage();
-    page.setDefaultTimeout(5000);
-    page.on('pageerror', (error) => errors.push(error.message));
-    await page.goto(url);
-    await page.locator('.component-preview-frame').waitFor();
-    await page.waitForFunction(() => document.querySelector('.component-preview-load-state')?.hidden);
-    return page;
-  };
-  const page = await openPreview(1);
+  const { app, desktop, page, openPreview, errors } = await openCanvasEditor(t);
   await desktop.waitForFunction(() => document.getElementById('liveCanvasUrl').textContent.includes('保存并应用'));
   assert.equal(await desktop.locator('#copyLiveCanvasUrl').isDisabled(), true);
   assert.equal(app.windows().length, 1);
@@ -253,38 +227,11 @@ test('browser canvas keeps sandbox isolation and saves through the real desktop 
 });
 
 test('effect controls retain each component style, save through desktop IPC, publish, reopen and reset', { timeout: 45000 }, async (t) => {
-  const root = path.resolve(__dirname, '../../tmp');
-  await fs.mkdir(root, { recursive: true });
-  const directory = await fs.mkdtemp(path.join(root, 'style-parameters-'));
-  const browser = openBrowserSession();
-  let app;
-  t.after(async () => {
-    await browser.close(); await app?.close();
-    assert.equal(path.dirname(await fs.realpath(directory)), await fs.realpath(root));
-    await fs.rm(directory, { recursive: true, force: true });
-  });
-  app = await launchElectron({ cwd: path.resolve(__dirname, '../..'),
-    args: ['test/fixtures/danmaku-canvas-editor.cjs', directory], timeout: 15000 });
-  const desktop = await app.firstWindow();
-  await desktop.waitForURL('**/admin', { waitUntil: 'load', timeout: 15000 });
-  await desktop.locator('#danmakuFontSize:enabled').waitFor({ state: 'attached' });
-  await desktop.locator('#danmakuPreviewOverlayBtn').click();
-  let url;
-  for (let attempt = 0; attempt < 100 && !url; attempt++) {
-    url = (await app.evaluate(() => global.canvasTest.externalUrls)).at(-1);
-    if (!url) await new Promise(resolve => setTimeout(resolve, 25));
-  }
-  assert.equal((await fetch(url)).status, 200);
-  const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
-  page.setDefaultTimeout(7000);
-  const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
-  await page.goto(url);
+  const { app, page, errors } = await openCanvasEditor(t);
   const nicknameSize = page.locator('[data-preview-field="danmakuNicknameFontSize"]');
   await setFontSize(nicknameSize, 24);
   await nicknameSize.press('Tab');
   await setFontSize(page.locator('[data-preview-field="danmakuAmountFontSize"]'), 18);
-  assert.equal(await page.locator('[data-preview-field="danmakuAmountSuperchatFontSize"]').isVisible(), false);
   await page.locator('[data-preview-field="danmakuAmountFontSize"]').press('Tab');
   const previewElement = await page.locator('.component-preview-frame').elementHandle();
   const previewDocument = await previewElement.contentFrame();

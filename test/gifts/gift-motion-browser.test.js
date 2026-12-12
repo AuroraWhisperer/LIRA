@@ -102,6 +102,18 @@ test('a hidden standalone swing source reclaims expired stands before admitting 
   assert.equal(await page.locator('.gift-swing-item').count(), 1);
 });
 
+async function openPublishedScene(page, fixture, layers) {
+  const created = fixture.service.create({ title: '礼物动效', canvas: { width: 1920, height: 1080 } });
+  const items = layers.map(([type, style]) => ({
+    id: randomUUID(), type, name: style, x: 0, y: 0, width: 1920, height: 1080, visible: true, locked: false,
+    appearance: { mode: 'independent', config: { style } },
+  }));
+  const saved = fixture.service.save({ id: created.document.id, expectedRevision: created.revision,
+    document: { ...created.document, items } });
+  fixture.service.publish({ id: saved.document.id, expectedRevision: saved.revision });
+  await fixture.openOutput(page, saved.document.id);
+}
+
 test('published native gifts keep active and queued settlement snapshots when desktop settings change', { timeout: 30000 }, async t => {
   const { buildGiftMotionEvents } = require('../../src/bilibili/gift/motion-config');
   const { buildGuardThanksEvents } = require('../../src/bilibili/gift/guard-thanks-config');
@@ -111,19 +123,8 @@ test('published native gifts keep active and queued settlement snapshots when de
   const settings = fixture.runtime.settings;
   Object.assign(settings, { giftSwingEnabled: 'true', giftSwingSize: '120',
     guardThanksClassicEnabled: 'true', guardThanksClassicTextMode: 'zh' });
-  const created = fixture.service.create({ title: '入场快照', canvas: { width: 1920, height: 1080 } });
-  const items = [['gift-frame', 'gift-swing'], ['guard-thanks', 'classic']].map(([type, style]) => ({
-    id: randomUUID(), type, name: style, x: 0, y: 0, width: 1920, height: 1080, visible: true, locked: false,
-    appearance: { mode: 'independent', config: { style } },
-  }));
-  const saved = fixture.service.save({ id: created.document.id, expectedRevision: created.revision,
-    document: { ...created.document, items } });
-  fixture.service.publish({ id: saved.document.id, expectedRevision: saved.revision });
-  const source = fixture.service.getSource(saved.document.id);
-  const url = `${fixture.origin}/scene?id=${source.id}#token=${source.token}`;
-  assert.equal((await fetch(url)).status, 200);
   const page = await browser.newPage({ reducedMotion: 'reduce' });
-  await page.goto(url);
+  await openPublishedScene(page, fixture, [['gift-frame', 'gift-swing'], ['guard-thanks', 'classic']]);
   const swing = page.frameLocator('.scene-version:not(.is-staging) [data-component="gift-frame"]');
   const guard = page.frameLocator('.scene-version:not(.is-staging) [data-component="guard-thanks"]');
   await swing.locator('#giftMotionRoot').waitFor({ state: 'attached' });
@@ -160,19 +161,8 @@ test('published motion layers isolate styles, retain settlement expiry through d
   });
   t.after(async () => { await browser.close(); await fixture.close();
     assert.deepEqual(errors, []); assert.deepEqual(childRequests, []); });
-  const created = fixture.service.create({ title: '礼物动效', canvas: { width: 1920, height: 1080 } });
-  const items = ['gift-drop', 'gift-swing'].map(style => ({
-    id: randomUUID(), type: 'gift-frame', name: style, x: 0, y: 0, width: 1920, height: 1080, visible: true, locked: false,
-    appearance: { mode: 'independent', config: { style } },
-  }));
-  const saved = fixture.service.save({ id: created.document.id, expectedRevision: created.revision,
-    document: { ...created.document, items } });
-  fixture.service.publish({ id: saved.document.id, expectedRevision: saved.revision });
-  const source = fixture.service.getSource(saved.document.id);
-  const url = `${fixture.origin}/scene?id=${source.id}#token=${source.token}`;
-  assert.equal((await fetch(url)).status, 200);
   const page = await context.newPage();
-  await page.goto(url);
+  await openPublishedScene(page, fixture, [['gift-frame', 'gift-drop'], ['gift-frame', 'gift-swing']]);
   await page.locator('.scene-version:not(.is-staging) iframe').first().waitFor();
   await page.waitForFunction(() => document.querySelectorAll('.scene-version:not(.is-staging) iframe').length === 2);
   const children = page.frames().filter(frame => frame.parentFrame());

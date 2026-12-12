@@ -1,23 +1,26 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const test = require('node:test');
+const { readAdminFragmentHtml } = require('../helpers/admin-html');
 const { useSharedBrowser } = require('../helpers/shared-browser');
 const { startComponentPreviewServer } = require('../helpers/component-preview-server');
 
 const openBrowserSession = useSharedBrowser();
 
-test('keyboard selection of a subscription account survives an intervening status poll', async t => {
-  const fragment = fs.readFileSync(path.resolve(__dirname, '../../public/pages/admin/toolbox/danmaku-ai.html'), 'utf8');
-  const fixture = await startComponentPreviewServer({ parentHtml: fragment });
+async function openMenuPage(t, parentHtml, options) {
+  const fixture = await startComponentPreviewServer({ parentHtml });
   const session = openBrowserSession();
   t.after(async () => { await session.close(); await fixture.close(); });
-  const page = await session.newPage();
+  const page = await session.newPage(options);
   const url = `${fixture.origin}/preview-test-host`;
   assert.equal((await fetch(url)).status, 200);
   await page.goto(url);
+  return page;
+}
+
+test('keyboard selection of a subscription account survives an intervening status poll', async t => {
+  const page = await openMenuPage(t, readAdminFragmentHtml('pages/admin/toolbox/danmaku-ai.html'));
   await page.evaluate(async () => {
     const { enhanceSelects } = await import('/js/shared/select-menu.js');
     const { createSubscriptionControls } = await import('/js/admin/ai-assistant-subscription.js');
@@ -101,7 +104,7 @@ test('the license picker shows the saved account image in the menu and trigger a
 });
 
 test('a labeled account select follows focus, replacement choices and its native form boundary', async t => {
-  const fixture = await startComponentPreviewServer({ parentHtml: `<!doctype html>
+  const page = await openMenuPage(t, `<!doctype html>
     <link rel="stylesheet" href="/css/components/select-menu.css">
     <form><fieldset><div id="field"><label for="account">Account</label><select id="account">
       <option value="current">Current</option><option value="saved">Saved</option></select></div></fieldset>
@@ -110,14 +113,8 @@ test('a labeled account select follows focus, replacement choices and its native
       import { enhanceSelects } from '/js/shared/select-menu.js';
       enhanceSelects();
       document.querySelector('select').addEventListener('change', () => window.changes = (window.changes || 0) + 1);
-    </script>` });
-  const session = openBrowserSession();
-  t.after(async () => { await session.close(); await fixture.close(); });
-  const page = await session.newPage();
+    </script>`);
   page.setDefaultTimeout(3000);
-  const url = `${fixture.origin}/preview-test-host`;
-  assert.equal((await fetch(url)).status, 200);
-  await page.goto(url);
   const trigger = page.getByRole('button', { name: 'Account', exact: true });
   const select = page.locator('#account');
   const menu = page.getByRole('listbox');
@@ -168,19 +165,13 @@ test('a labeled account select follows focus, replacement choices and its native
 });
 
 test('hidden native choices stay out of search and keyboard selection while their saved value is retained', async t => {
-  const fixture = await startComponentPreviewServer({ parentHtml: `<!doctype html>
+  const page = await openMenuPage(t, `<!doctype html>
     <select id="style" aria-label="Style" data-select-search>
       <option value="old" selected hidden>Old style</option>
       <optgroup label="Imported"><option value="extra">Imported style</option></optgroup>
       <option value="basic">Basic style</option>
     </select>
-    <script type="module">import { enhanceSelects } from '/js/shared/select-menu.js'; enhanceSelects();</script>` });
-  const session = openBrowserSession();
-  t.after(async () => { await session.close(); await fixture.close(); });
-  const page = await session.newPage();
-  const url = `${fixture.origin}/preview-test-host`;
-  assert.equal((await fetch(url)).status, 200);
-  await page.goto(url);
+    <script type="module">import { enhanceSelects } from '/js/shared/select-menu.js'; enhanceSelects();</script>`);
   const trigger = page.getByRole('button', { name: 'Style', exact: true });
   await trigger.click();
   assert.equal(await trigger.textContent(), 'Old style');
@@ -198,7 +189,7 @@ test('hidden native choices stay out of search and keyboard selection while thei
 });
 
 test('select options remain reachable across clipping, stacking contexts and dialog edges', async t => {
-  const fixture = await startComponentPreviewServer({ parentHtml: `<!doctype html>
+  const page = await openMenuPage(t, `<!doctype html>
     <link rel="stylesheet" href="/css/components/select-menu.css">
     <style>
       * { box-sizing: border-box; }
@@ -221,14 +212,8 @@ test('select options remain reachable across clipping, stacking contexts and dia
     <script type="module">
       import { enhanceSelects } from '/js/shared/select-menu.js';
       enhanceSelects();
-    </script>` });
-  const session = openBrowserSession();
-  t.after(async () => { await session.close(); await fixture.close(); });
-  const page = await session.newPage({ viewport: { width: 640, height: 480 } });
+    </script>`, { viewport: { width: 640, height: 480 } });
   page.setDefaultTimeout(5000);
-  const url = `${fixture.origin}/preview-test-host`;
-  assert.equal((await fetch(url)).status, 200);
-  await page.goto(url);
   await page.getByRole('button', { name: 'Duration', exact: true }).click();
   const menu = page.getByRole('listbox', { name: 'Duration', exact: true });
   const bounds = await menu.boundingBox();
@@ -254,7 +239,7 @@ test('select options remain reachable across clipping, stacking contexts and dia
 });
 
 test('multiselect filters keep the last choice and clear action reachable in a clipped panel', async t => {
-  const fixture = await startComponentPreviewServer({ parentHtml: `<!doctype html>
+  const page = await openMenuPage(t, `<!doctype html>
     <link rel="stylesheet" href="/css/components/select-menu.css">
     <style>
       * { box-sizing: border-box; }
@@ -279,14 +264,8 @@ test('multiselect filters keep the last choice and clear action reachable in a c
       const clear = menu.querySelector('button');
       menu.addEventListener('change', () => { clear.disabled = !menu.querySelector('input:checked'); });
       bindFilterMenuPopovers(filters);
-    </script>` });
-  const session = openBrowserSession();
-  t.after(async () => { await session.close(); await fixture.close(); });
-  const page = await session.newPage({ viewport: { width: 640, height: 480 } });
+    </script>`, { viewport: { width: 640, height: 480 } });
   page.setDefaultTimeout(5000);
-  const url = `${fixture.origin}/preview-test-host`;
-  assert.equal((await fetch(url)).status, 200);
-  await page.goto(url);
   await page.locator('summary').click();
   const last = page.getByRole('checkbox', { name: 'Choice 29', exact: true });
   await last.check();
@@ -299,15 +278,8 @@ test('multiselect filters keep the last choice and clear action reachable in a c
 });
 
 test('song statistics multiselects submit repeated values and clear one field with one change', async t => {
-  const fragment = fs.readFileSync(path.resolve(__dirname, '../../public/pages/admin/toolbox/song-statistics.html'), 'utf8');
-  const fixture = await startComponentPreviewServer({ parentHtml: fragment });
-  const session = openBrowserSession();
-  t.after(async () => { await session.close(); await fixture.close(); });
-  const page = await session.newPage();
+  const page = await openMenuPage(t, readAdminFragmentHtml('pages/admin/toolbox/song-statistics.html'));
   page.setDefaultTimeout(5000);
-  const url = `${fixture.origin}/preview-test-host`;
-  assert.equal((await fetch(url)).status, 200);
-  await page.goto(url);
   await page.evaluate(async () => {
     const { initSongStatisticsFilterMenus } = await import('/js/admin/song-statistics-filter-menus.js');
     document.getElementById('otherSongStatisticsFeature').hidden = false;

@@ -81,13 +81,14 @@ test('gift concurrency keeps dirty thresholds and canvas fields across an in-fli
   await page.locator('#giftTier1').fill('125.25');
   await page.evaluate(() => {
     window.savedDisplay.scrollSpeed = 40;
+    window.savedDisplay.thresholds[1] = 60000;
     window.dispatchEvent(new CustomEvent('app:settings-state', {
       detail: { giftDisplayConfig: JSON.stringify(window.savedDisplay) },
     }));
   });
   await saveEdits(page);
   await page.waitForFunction(() => typeof window.finishDisplaySave === 'function');
-  assert.equal(await page.evaluate(() => window.displaySaves[0].thresholds[0]), 12525);
+  assert.deepEqual(await page.evaluate(() => window.displaySaves[0].thresholds.slice(0, 2)), [12525, 60000]);
   assert.equal(await page.evaluate(() => window.displaySaves[0].scrollSpeed), 40);
   assert.deepEqual(await page.evaluate(() => window.displayRequests[0]), { patch: { threshold1: 12525 } });
   await page.locator('#giftTier1').fill('150.25');
@@ -166,22 +167,6 @@ test('gift snapshots refill a focused unedited number on blur without submitting
   await page.waitForFunction(() => window.displaySaves.length === 1);
   assert.deepEqual(await page.evaluate(() => window.displayRequests[0]), { patch: { visibleRows: 5 } });
   assert.equal(await page.evaluate(() => window.savedDisplay.thresholds[0]), 12000);
-});
-
-test('gift concurrency preserves another threshold when saving the local threshold edit', async t => {
-  const page = await openSettings(t);
-  await page.locator('#giftTier1').fill('125.25');
-  await page.evaluate(() => {
-    window.savedDisplay.thresholds[1] = 60000;
-    window.dispatchEvent(new CustomEvent('app:settings-state', {
-      detail: { giftDisplayConfig: JSON.stringify(window.savedDisplay) },
-    }));
-  });
-  await saveEdits(page);
-  await page.waitForFunction(() => window.displaySaves.length === 1);
-  assert.equal(await page.evaluate(() => window.savedDisplay.thresholds[0]), 12525);
-  assert.equal(await page.evaluate(() => window.savedDisplay.thresholds[1]), 60000);
-  assert.deepEqual(await page.evaluate(() => window.displayRequests[0]), { patch: { threshold1: 12525 } });
 });
 
 test('gift concurrency preserves a canvas update that lands before a pending desktop write', async t => {

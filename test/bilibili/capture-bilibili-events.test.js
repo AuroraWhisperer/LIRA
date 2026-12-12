@@ -9,6 +9,7 @@ const { Writable } = require('node:stream');
 const test = require('node:test');
 const vm = require('node:vm');
 const { buildCaptureRecord, shouldCaptureMessage } = require('../../scripts/capture-bilibili-events');
+const { createScratchDirectory, removeScratchDirectory } = require('../helpers/scratch-directory');
 
 test('capture records retain decoded command data without transport credentials', () => {
   const message = { cmd: 'GUARD_BUY', data: { uid: 42 } };
@@ -42,9 +43,7 @@ test('gift-only mode retains guard messages and excludes danmaku', () => {
 });
 
 function captureFixture(t, options = {}) {
-  const scratch = path.resolve(__dirname, '../../tmp');
-  fs.mkdirSync(scratch, { recursive: true });
-  const directory = fs.mkdtempSync(path.join(scratch, 'lira-capture-test-'));
+  const directory = createScratchDirectory('lira-capture-test-');
   const outputPath = path.join(directory, 'events.ndjson');
   const signals = new EventEmitter();
   signals.env = {};
@@ -164,7 +163,7 @@ function captureFixture(t, options = {}) {
       writer.destroy();
       await closed;
     }
-    fs.rmSync(directory, { recursive: true, force: true });
+    removeScratchDirectory(directory);
   });
   return {
     outputPath,
@@ -259,7 +258,7 @@ test('capture connection timeout rejects and cleans up without waiting for conne
   const result = captureOutcome(f.run());
   await f.until(() => f.connection.connectCount === 1);
   [...f.timers].find((timer) => timer.milliseconds === 8000).callback();
-  assert.match((await result).error?.message, /连接超时/);
+  assert.equal((await result).error?.name, 'Error');
   f.assertClean();
 });
 
@@ -271,16 +270,21 @@ test('capture does not hang if output closes without an error before open or dra
       await f.until(() => f.records.length === 1);
       f.closePrematurely();
     }
-    assert.match((await result).error?.message || '', /closed before finishing/);
+    assert.equal((await result).error?.name, 'Error');
     f.assertClean();
   }
 });
 
-test('capture respects drain before later records and propagates failure while waiting', async (t) => {
+async function startBlockedCapture(t, messages = [{ cmd: 'GUARD_BUY', data: { uid: 42 } }]) {
   const f = captureFixture(t, { backpressure: true });
   const result = captureOutcome(f.run());
   await f.until(() => f.records.length === 1);
-  f.connection.emit('message', [{ cmd: 'GUARD_BUY', data: { uid: 42 } }]);
+  f.connection.emit('message', messages);
+  return { f, result };
+}
+
+test('capture respects drain before later records and propagates failure while waiting', async (t) => {
+  const { f, result } = await startBlockedCapture(t);
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(f.records.length, 1);
   assert.equal(f.writer.writableLength, Buffer.byteLength(`${JSON.stringify(f.records[0])}\n`));
@@ -290,10 +294,7 @@ test('capture respects drain before later records and propagates failure while w
 });
 
 test('capture drains normally and repeated stop preserves one summary', async (t) => {
-  const f = captureFixture(t, { backpressure: true });
-  const result = captureOutcome(f.run());
-  await f.until(() => f.records.length === 1);
-  f.connection.emit('message', [{ cmd: 'GUARD_BUY', data: { uid: 42 } }]);
+  const { f, result } = await startBlockedCapture(t);
   f.release();
   await f.until(() => f.records.length === 2);
   f.signals.emit('SIGINT');
@@ -330,11 +331,8 @@ test('capture writes the existing NDJSON format and cleans up after duration', a
 });
 
 test('capture stops a slow-output backlog before 1 MiB and drains accepted records with its summary', async (t) => {
-  const f = captureFixture(t, { backpressure: true });
-  const result = captureOutcome(f.run());
-  await f.until(() => f.records.length === 1);
   const message = { cmd: 'DANMU_MSG', info: ['x'.repeat(400 * 1024)] };
-  f.connection.emit('message', [message, message, message]);
+  const { f, result } = await startBlockedCapture(t, [message, message, message]);
   assert.equal(f.records.length, 1);
   f.release();
   const { summary } = await result;

@@ -35,7 +35,6 @@ test('audio helper is lazy, reused for concurrent requests, and drains on shutdo
     const request = JSON.parse(data.toString());
     child.stdout.write(JSON.stringify({ id: request.id, ok: true }) + '\n');
   });
-  assert.equal(launches, 0);
   assert.equal((await assistant.invoke('stop')).ok, true);
   assert.equal(launches, 0);
   const results = await Promise.all([assistant.invoke('get'), assistant.invoke('configure', { strength: -50 })]);

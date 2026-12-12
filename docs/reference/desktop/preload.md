@@ -1,6 +1,6 @@
 # preload 桥与 IPC 全量注册表
 
-[preload.js](../../../src/electron/preload.js) 向渲染进程暴露 `playbackOutput`、`audioAssistant`、`plannerReminders`、`desktopNotifications`、`dailyBots`、`fanProfiles`、`giftExport`、`weeklySchedule`、`floatingLyrics`、`songAssistantDesktop`、`musicAPI`、`bilibiliAuth`、`dynamicLotteryAuth`、`guardExpiryAuth`、`liraLicense` 十五个命名空间。本文档是 IPC 通道、方向、载荷与 action 的**单一事实来源**；窗口生命周期见 [main.md](main.md)，更新状态见 [update.md](update.md)，登录与会话见 [auth.md](auth.md)。下表按 `invoke` 通道、主进程推送事件与复用通道内的 `action` 分别登记，不合并计数。
+[preload.js](../../../src/electron/preload.js) 向渲染进程暴露 `playbackOutput`、`audioAssistant`、`plannerReminders`、`plannerCloud`、`desktopNotifications`、`dailyBots`、`fanProfiles`、`giftExport`、`weeklySchedule`、`floatingLyrics`、`songAssistantDesktop`、`musicAPI`、`bilibiliAuth`、`dynamicLotteryAuth`、`guardExpiryAuth`、`liraLicense` 十六个命名空间。本文档是 IPC 通道、方向、载荷与 action 的**单一事实来源**；窗口生命周期见 [main.md](main.md)，更新状态见 [update.md](update.md)，登录与会话见 [auth.md](auth.md)。下表按 `invoke` 通道、主进程推送事件与复用通道内的 `action` 分别登记，不合并计数。
 
 ## 1. 安全模型
 
@@ -13,6 +13,7 @@
 | [desktop-shell-ipc.js](../../../src/electron/ipc/desktop-shell-ipc.js)：其余 desktop 通道 | 必须 | 必须 | 上述路径加 `/license` |
 | [daily-bot-ipc.js](../../../src/electron/ipc/daily-bot-ipc.js) | 必须 | 必须 | `/`、`/admin`、`/settings` |
 | [planner-reminder-ipc.js](../../../src/electron/ipc/planner-reminder-ipc.js) | 必须 | 必须 | 仅 `/admin` |
+| [planner-cloud-ipc.js](../../../src/electron/ipc/planner-cloud-ipc.js) | 必须 | 必须 | 仅 `/admin`，推送与读写成功回包也检查来源 |
 | [desktop-notifications-ipc.js](../../../src/electron/ipc/desktop-notifications-ipc.js) | 必须 | 必须 | 仅 `/admin` |
 | [floating-lyrics.js](../../../src/electron/floating-lyrics.js) 的管理页控制与发布 | 必须 | 必须 | 仅 `/admin`，另校验实际 frame 源、当前工作区授权和窗口所属代次 |
 | [weekly-schedule-ipc.js](../../../src/electron/ipc/weekly-schedule-ipc.js)：周表 PNG 导出（复用主窗口注册器） | 必须 | 必须 | `/`、`/admin`、`/settings`、`/songs` |
@@ -24,7 +25,7 @@
 
 非法来源返回 `{ok:false,error:'IPC_SOURCE_INVALID'}`；授权注册器通过共享拒绝回调额外保留脱敏 `state`。`/license` 用于首次激活、状态与初始化进度读取；同源子 frame 与其他同源页面不能通过授权来源检查。来源校验不替代远端授权，具体操作仍受 `LicenseManager` 的授权与代次约束。当前主窗口匹配同时限定实际 Chromium `session`，渲染进程不能指定分区。
 
-标准四个管理页路径由 [admin-page-paths.js](../../../src/shared/admin-page-paths.js) 定义。daily-bot、planner-reminder 与 desktop-notifications 同样复用主窗口注册器，但显式传入表中更窄的路径；后两者还在注册时声明各通道允许的参数数量。
+标准四个管理页路径由 [admin-page-paths.js](../../../src/shared/admin-page-paths.js) 定义。daily-bot、planner-reminder、planner-cloud 与 desktop-notifications 同样复用主窗口注册器，但显式传入表中更窄的路径；后三者还在注册时声明各通道允许的参数数量。
 
 ## 2. renderer → main（`invoke`）
 
@@ -187,6 +188,9 @@
 | `daily-bots:invoke` | `dailyBots.invoke({action,contextId?,payload?})` | `{ok:true,contextId,accountName,...actionResult}`；失败 `{ok:false,error}` | [daily-bot-ipc.js](../../../src/electron/ipc/daily-bot-ipc.js) / [danmaku-daily-bots.js](../../../public/js/admin/danmaku-daily-bots.js) |
 | `planner-reminders:get-state` | `plannerReminders.getState()` | `{ok:true,supported:boolean}` | [planner-reminder-ipc.js](../../../src/electron/ipc/planner-reminder-ipc.js) / [streamer-planner.js](../../../public/js/admin/streamer-planner.js) |
 | `planner-reminders:sync` | `plannerReminders.sync({capturedAt,agenda})`，兼容旧提醒数组 | 同上；失败 `{ok:false,error}` | [工作台同步器](../../../public/js/admin/streamer-planner-reminders.js) / [主进程调度](../../../src/electron/planner-reminder-controller.js) |
+| `planner-cloud:get-account` | `plannerCloud.getAccount()` | `{owner,accountName}`，无可用账号或来源不符时桥返回 `null` | [planner-cloud-ipc.js](../../../src/electron/ipc/planner-cloud-ipc.js) / [工作台云同步](../../../public/js/admin/streamer-planner-sync.js) |
+| `planner-cloud:read` | `plannerCloud.read(owner,since)` | `{ok:true,data}`，`data` 为完整快照或 `{revision,unchanged:true}` | 同上 |
+| `planner-cloud:update` | `plannerCloud.update(owner,{baseRevision,changes})` | `{ok:true,data}`，`data` 为完整快照 | 同上 |
 | `desktop-notifications:get-state` | `desktopNotifications.getState()`，无参数 | `{ok:true,supported:boolean,settings:DesktopNotificationSettings}` | [desktop-notifications-ipc.js](../../../src/electron/ipc/desktop-notifications-ipc.js) / [desktop-notification-settings.js](../../../public/js/admin/desktop-notification-settings.js) |
 | `desktop-notifications:update` | `desktopNotifications.update(patch)`，单参数 | 同上；失败 `{ok:false,error}` | 同上；持久化与通知归属 [desktop-notifications.js](../../../src/electron/desktop-notifications.js) |
 | `fan-profiles:invoke` | `fanProfiles.invoke({action,contextId?,payload?})` | `{ok:true,contextId,data,syncStatus,roomId,accountName}`；失败见 §5 | [fan-profile-ipc.js](../../../src/electron/ipc/fan-profile-ipc.js) / [fans/index.js](../../../public/js/admin/fans/index.js)、[automatic-update.js](../../../public/js/admin/fans/automatic-update.js) |
@@ -202,10 +206,15 @@
 
 - **周表 PNG 导出**：沿用主窗口来源校验（见 §1）。渲染进程只提交模板数据，不能指定输出路径、页面 URL、HTML 或脚本。主进程校验固定 10 套版式、7 天、4 个模块与前三名字段上限，以及 PNG/JPEG/WebP data URL（单图 ≤ 12 MiB、合计 ≤ 48 MiB、最大边 ≤ 8192 px、总像素 ≤ 32M 即 3200 万像素）；传入原始 SVG、远程 URL 或超限数据直接拒绝。保存路径仅来自原生 PNG 对话框，无额外推送事件；窗口生命周期和落盘规则见 [周表导出生命周期](main.md#周表-png-导出)。
 - **礼物导出**：除 `save` 外失败统一返回 `{ok:false,error}`（仅展示显式 `publicMessage` 业务提示，否则回退「礼物导出失败，请重新打开预览。」；来源非法返回 `IPC_SOURCE_INVALID`）。详细任务与取消时序见 §6。
+- **主播工作台（`plannerCloud`）**：`owner` 是主进程根据当前云端源、规范化账号名和 `streamerId` 生成的稳定不透明字符串，仅用于核对本机归属，不能指定远端租户。连接与账号生命周期见[主进程云端同步](main.md#22-云端同步生命周期)。
+  - 修订号是非负安全整数。`since` 为 `null` 时省略查询参数并要求完整快照 `{revision,events,notes,tasks}`；数值 `0` 也会传给服务器。仅当返回修订号等于传入值时接受 `unchanged:true`。
+  - 每批原子提交 1–100 个 `{collection,id,value}`，`collection` 仅限 `events`、`notes`、`tasks`，同一集合的 `id` 不重复，且符合 `^[a-zA-Z0-9_-]{1,100}$`。`value:null` 表示删除，否则须为含相同 `id` 和 ISO `createdAt` 的完整工作台条目。字段、类型及长度见 [planner-protocol.js](../../../src/electron/license/planner-protocol.js)。不接收界面状态、提醒历史、凭据或额外字段。
+  - 读写失败只返回 `{ok:false,error,retryAfterMs?}`。账号失效或不匹配时拒绝读写；`PLANNER_CONFLICT` 表示版本冲突，`INVALID_PLANNER` 表示请求不合法，`PLANNER_LIMIT` 表示超过服务端工作台容量。写入回执必须包含本批保存的完整条目且不再包含已删条目；无效回执返回 `INVALID_RESPONSE`，不能当作保存成功或空快照。
 - **日程提醒（`plannerReminders`）** 只接受主窗口同源 `/admin` 主框架。工作台成功保存后用一条 `sync` 原子替换排程。`capturedAt` 是采样时刻，`agenda` 是按换行分隔的 JSON 对象，空字符串清空排程。
+  - 主进程在工作台账号停止时清除定时器、排程与投递记录，撤回仍持有的系统通知，不依赖管理页是否还在运行。当前主框架须先通过 `plannerCloud.getAccount()` 取得有效账号才可提交排程；此前非空排程返回 `PLANNER_OWNER_CHANGED`，断开时回传的空排程不重复清理。
   - 每行包含唯一非空 `id`（≤ 128 个 UTF-16 码元）、日历上的 `localAt`（`YYYY-MM-DDTHH:mm`）和采样时区的 `remindAt`。两个时间戳都是有效日期范围内的安全整数毫秒值。将 `localAt` 按 UTC 解释，与 `remindAt` 的差值最多一天，以容纳时区偏移。待提醒项带非空 `title`（≤ 80）和 `detail`（≤ 500）。当该本地分钟按 UTC 解释后距采样时刻已至少一天，工作台可以省略这两个字段。主进程为仍待补送的相同日程沿用已有正文。
   - `agenda` 上限为 50 × 1024² 个 UTF-16 码元，逐行解析，每行最多 4376 个码元，包含正文的最大 JSON 转义开销。投影比工作台已保存的 v3 JSON 更小。当前 [Electron 43.8.3 的 DOM 存储配额](https://github.com/electron/electron/blob/v43.8.3/patches/chromium/dom_storage_limits.patch) 为每个 origin 100 MiB，由键和值共享。
-  - 主进程分别按采样时刻和接收时区统计仍需投递的未来提醒。任一集合超过 1000 条即返回 `PLANNER_REMINDERS_LIMIT`，保留上次有效排程。定时器与唤醒检查按当前时区的日历时间投递。应用启动跳过历史，管理页重载保留仍在日历上的待补送项。相同 ID 与本地分钟在本次运行内只投递一次，删除或改期在下次检查前生效。
+  - 主进程分别按采样时刻和接收时区统计仍需投递的未来提醒。任一集合超过 1000 条即返回 `PLANNER_REMINDERS_LIMIT`，保留上次有效排程。定时器与唤醒检查按当前时区的日历时间投递。应用启动跳过历史，同账号管理页重载保留仍在日历上的待补送项。相同 ID 与本地分钟在本次账号会话内只投递一次，删除或改期在下次检查前生效。
   - 旧数组仍按接收时刻处理，最多 1000 项，每项仅含 `{id,title,detail,remindAt}`，沿用固定毫秒截止时间。旧数组过长、载荷非法或额外字段均返回 `PLANNER_REMINDERS_INVALID`。参数个数错误返回 `IPC_ARGUMENTS_INVALID`，控制器已停止返回 `PLANNER_REMINDERS_STOPPED`。
 - **系统通知设置（`desktopNotifications`）**：`DesktopNotificationSettings` 仅含 `plannerRemindersEnabled`（布尔，默认 `true`）、`largeGiftEnabled`（布尔，默认 `false`）、`largeGiftThresholdRmb`（数值，默认 `1000`，非负、最多两位小数且换算整数分为安全整数，采用严格大于比较）。`update` 接受至少一项的部分修改，拒绝额外字段、空对象及非法金额（`DESKTOP_NOTIFICATIONS_INVALID` / `DESKTOP_NOTIFICATIONS_SAVE_FAILED` / `DESKTOP_NOTIFICATIONS_STOPPED` / `IPC_ARGUMENTS_INVALID`）。`ok:true` 表示设置已保存；礼物来源不可用或启用边界尚未确认时，保留启用设置并等待可信来源恢复，该阶段不补发通知。执行与关停行为见 [本机系统通知](main.md#本机系统通知)。
 
@@ -287,6 +296,7 @@
 | `bilibili:identity-changed` | `bilibiliAuth.onIdentityChanged(callback)` | 无 | 云端同步改变本机 B 站身份后，设置页重新读取本机登录态及资料 |
 | `app:prepare-shutdown` | `musicAPI.onPrepareShutdown(callback)` | 正式退出无参数，Windows 会话查询传入正整数 `queryId` | [playback-flush.js](../../../src/electron/playback-flush.js) / 播放器初始化模块 |
 | `license:gift-interaction-state-changed` | `liraLicense.onGiftInteractionStateChanged(callback)` | `GiftInteractionSnapshot` | `gift-interaction-ipc` / `interaction-controls` |
+| `planner-cloud:changed` | `plannerCloud.onChange(listener)`，返回取消订阅函数 | `{owner,revision}`，`owner:null` 表示已停止；有归属但 `revision:null` 时主动复查。只通知版本，不带条目 | `planner-cloud-ipc` / `streamer-planner-sync` |
 | `license:state-changed` | `liraLicense.onStateChanged(callback)` | `LicenseSnapshot` | `license-ipc` / `license.js`、Admin 账户与各云端面板 |
 | `license:font-library-state-changed` | `liraLicense.onFontLibraryStateChanged(callback)` | `FontLibrarySnapshot` | `font-library-ipc` / `license.js`、`font-library-toast`、`font-library-loader` |
 | `license:gift-catalog-state-changed` | `liraLicense.onGiftCatalogStateChanged(callback)` | `CatalogSnapshot` | `license-ipc` / `license.js`、`catalog-update-toast` |

@@ -1,6 +1,6 @@
 <section class="usage-guide-section" id="ug-work">
 <h3 class="usage-guide-section-title"><span aria-hidden="true" class="usage-guide-section-index">6</span>主播工具</h3>
-<p class="usage-guide-section-intro">在「百宝箱 → 主播工具」查看歌曲统计、调节电音助手、管理粉丝档案与日程、制作直播周表、查看世界地图。资料保存在本机，粉丝档案可在换机前保存完整备份。</p>
+<p class="usage-guide-section-intro">在「百宝箱 → 主播工具」查看歌曲统计、调节电音助手、管理粉丝档案与日程、制作直播周表、查看世界地图。换机前请核对<a data-usage-guide-link href="#ug-data-scope">数据保存范围</a>，并单独备份粉丝档案。</p>
 <h4 class="usage-guide-subsection-title">6.1 粉丝档案</h4>
 <div class="usage-guide-feature-list"><article class="usage-guide-feature" id="ug-fan-profiles"><div class="usage-guide-feature-head"><h5 class="usage-guide-task-title"><strong>6.1.1 建档与查找</strong></h5></div>
 <p>
@@ -80,6 +80,8 @@
 <h4 class="usage-guide-subsection-title" id="ug-streamer-planner">6.2 主播工作台</h4>
 <div class="usage-guide-feature-list"><article class="usage-guide-feature"><div class="usage-guide-feature-head"><h5 class="usage-guide-task-title"><strong>6.2.1 日历与日程</strong></h5></div>
 <p>打开「百宝箱 → 主播工具 → 主播工作台」。左边是日历，右边是备忘录和待办。</p>
+<p>服务端支持工作台同步时，用同一账号登录网站，打开「主播中心 → 主播工作台」。手动日程（含提醒时间）、备忘和待办会在网页和桌面之间自动同步。粉丝档案生成的日历提示、提醒历史和当前选中的日期不上传。</p>
+<p>如果顶部提示发现未关联账号的本机旧记录，请先核对账号。只有确定记录属于自己时，才点「确认合并并同步」。合并后其他账号不能再次导入。不确定就点「暂不合并」，原记录会保留，下次启动仍可选择。</p>
 <p>粉丝档案中设置的生日、纪念日、跟进或复查日期，以及根据在舰记录或 B 站同步数据得出的提醒日期，会从目标日前 3 天起至当天，自动显示在日历的目标日期。例如 10 月 12 日的纪念日，从 10 月 9 日起显示在 12 日。修改或清除原日期，日历会自动跟随；在档案「提醒」中处理后隐藏，无需另外新建日程。「设置自动更新」中的问号可查看规则。</p>
 <p>同步 B 站陪伴天数后，默认关联 100、365、500、1000 天纪念日，提前 3 天进入待处理提示。在「设置自动更新」中可修改节点或关闭陪伴类日历显示；其他已设置的日期仍自动关联。未来陪伴日期标为「预计」，超过 7 天未同步后暂停预计提醒。手动或自动同步确认下舰后，未处理的陪伴提醒与日历提示会暂停；重新上舰并同步新的陪伴天数后重新计算日期，已处理的历史保留。单份档案也可关闭「在舰与陪伴里程碑提醒」。黑名单用户不会出现相关日历提示。</p>
 <ol class="usage-guide-checks">
@@ -104,7 +106,9 @@
 <article class="usage-guide-feature"><div class="usage-guide-feature-head"><h5 class="usage-guide-task-title"><strong>6.2.2 备忘录</strong></h5></div>
 <p>备忘分随手记、观众约定、复盘三类。每条备忘都支持置顶、编辑和删除；想跟进的事项点「转为待办」，就能直接加入下方待办列表。</p></article>
 <article class="usage-guide-feature"><div class="usage-guide-feature-head"><h5 class="usage-guide-task-title"><strong>6.2.3 待办与保存状态</strong></h5></div>
-<p>要办的事加到待办，做完勾掉。看到「已保存到本机」就是存好了，日历、备忘和待办只存在这台电脑上。</p></article></div>
+<p>要办的事加到待办，做完勾掉。断网时仍能编辑已载入的工作台。「已保存到本机，等待重连」表示还没传到网站；恢复连接或重启后，登录原账号会自动续传。看到「已同步到主播中心」才表示同步完成。若本机保存失败，请勿关闭页面，重试保存。</p>
+<p>同一条记录在两端都改过，或一端删除、另一端修改时，顶部会列出两个版本。核对后选「保留本机版本」或「采用云端版本」；选择标为「已删除」的一侧会删除该条记录。其他记录仍可同步。</p>
+<p>云端日程、备忘和待办合计最多 2000 条、1 MiB。超限时本机记录仍保留，请精简内容或删除不需要的记录后再同步。</p></article></div>
 <h4 class="usage-guide-subsection-title" id="ug-audio-assistant">6.3 电音助手</h4>
 <p>在「声音来源」选择要处理的声音：播放器音乐、本地歌曲，或麦克风、线路和声卡回送。每次处理一路来源，下面分别说明设置方法。</p>
 <p>实时处理播放器声音需要 Windows 10 2004 或更新版本，也支持 Windows 11；LIRA 内置播放同样适用。较早的 Win10 请更新 Windows，或选择「本地文件」直接处理歌曲。</p>

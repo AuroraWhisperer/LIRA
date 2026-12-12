@@ -177,10 +177,7 @@ test('a rating layer edits shared score colors and publishes them with the real 
   await page.locator('.preview-canvas-status').filter({ hasText: '已保存并应用' }).waitFor();
   const scene = fixture.service.list()[0];
   assert.equal(scene.document.items[0].appearance.config.kind, 'rating');
-  const source = fixture.service.getSource(scene.document.id);
-  const output = `${fixture.origin}/scene?id=${source.id}#token=${source.token}`;
-  assert.equal((await fetch(output)).status, 200);
-  await page.goto(output);
+  await fixture.openOutput(page, scene.document.id);
   const rating = page.frameLocator('.scene-version:not(.is-staging) iframe');
   await rating.getByText('7.25', { exact: true }).waitFor();
   assert.equal(await rating.locator('#interactionScore').evaluate(node => getComputedStyle(node).backgroundColor),

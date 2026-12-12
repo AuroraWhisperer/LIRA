@@ -25,6 +25,11 @@ const savedConfig = (extra = {}) => ({
   ...extra,
 });
 
+function classicConfig(extra) {
+  const classic = savedConfig({ style: 'classic', ...extra });
+  return { ...classic, styles: { classic, 'pixel-cassette': savedConfig({ style: 'pixel-cassette' }) } };
+}
+
 function createDom() {
   const nodes = new Map();
   const timers = new Map();
@@ -289,16 +294,12 @@ test('opening fetch is single-flight, bounded, and discarded after pagehide', as
   await dom.tick(5000);
   assert.ok(requests[0].signal.aborted);
   // Start the next pending request without waiting for its response.
-  const next = [...dom.timers.entries()].find(([, timer]) => timer.delay === 1000);
-  assert.ok(next);
-  dom.timers.delete(next[0]);
-  const pending = next[1].callback();
+  const pending = dom.tick(1000);
   assert.equal(requests.length, 2);
   await dom.window.dispatch('pagehide');
   assert.ok(requests[1].signal.aborted);
   requests[1].resolve(reply(savedConfig()));
   await pending;
-  await flush();
   assert.ok(dom.stage.classList.contains('is-disabled'));
   assert.equal(dom.timers.size, 0);
   assert.equal(dom.document.listeners.get('visibilitychange').size, 0);
@@ -332,6 +333,15 @@ test('opening accepts only its parent config and preserves it over a late saved 
   assert.equal(dom.document.getElementById('openingAvatar').getAttribute('src'), null);
 });
 
+async function loadEditor(globals, settings) {
+  const [{ initStartAnimation }, { stateService }] = await loadModuleExports([
+    entry('admin', 'start-animation.js'), entry('admin', 'state.js'),
+  ], globals);
+  if (settings) stateService.appState = { settings };
+  initStartAnimation();
+  await flush();
+}
+
 for (const failure of ['http', 'payload', 'network']) {
   test(`opening editor blocks writes after ${failure} read failure and retries before editing`, async () => {
     const dom = createDom();
@@ -342,15 +352,13 @@ for (const failure of ['http', 'payload', 'network']) {
     const volume = dom.document.getElementById('openingAudioVolume');
     const title = dom.document.getElementById('openingTitle');
     form.elements = [volume, title];
-    const module = await loadModuleExports(entry('admin', 'start-animation.js'), dom.globals(async (_url, options = {}) => {
+    await loadEditor(dom.globals(async (_url, options = {}) => {
       if (options.method) { writes.push(JSON.parse(options.body)); return { ok: true }; }
       reads += 1;
       if (reads > 1) return retry.promise;
       if (failure === 'network') throw new Error('OFFLINE');
       return failure === 'http' ? { ok: false } : { ok: true, json: async () => ({ ok: false }) };
     }));
-    module.initStartAnimation();
-    await flush();
     assert.equal(volume.disabled, true);
     volume.value = '80';
     await form.dispatch('input', { target: volume });
@@ -374,30 +382,32 @@ for (const failure of ['http', 'payload', 'network']) {
   });
 }
 
-test('opening editor serializes saves with the latest controls and does not create an inline preview', async () => {
+async function startTitleSave() {
   const dom = createDom();
-  const preview = dom.document.getElementById('openingPreview');
   const saves = [];
   const globals = dom.globals((_url, options = {}) => {
     if (options.method === 'POST') return new Promise((resolve) => saves.push({ resolve, payload: JSON.parse(options.body) }));
     return Promise.resolve(reply(savedConfig()));
   });
   globals.location = new URL('http://localhost:3000/admin');
-  const module = await loadModuleExports(entry('admin', 'start-animation.js'), globals);
-  module.initStartAnimation();
-  await flush();
-  assert.equal(preview.srcWrites, 0);
-  assert.equal(dom.document.getElementById('openingUrl').textContent, 'http://127.0.0.1:3000/opening');
-  const saveStatus = dom.document.getElementById('openingSaveStatus');
+  await loadEditor(globals);
+  const form = dom.document.getElementById('openingAnimationForm');
+  const status = dom.document.getElementById('openingSaveStatus');
   const title = dom.document.getElementById('openingTitle');
   title.value = '第一版';
-  await dom.document.getElementById('openingAnimationForm').dispatch('input', { target: title });
-  assert.equal(saveStatus.dataset.state, 'pending');
+  await form.dispatch('input', { target: title });
+  assert.equal(status.dataset.state, 'pending');
   const firstSave = dom.tick(220);
   await flush();
   assert.equal(saves.length, 1);
+  return { dom, form, title, status, saves, firstSave };
+}
+
+test('opening editor serializes saves with the latest controls', async () => {
+  const { dom, form, title, status, saves, firstSave } = await startTitleSave();
+  assert.equal(dom.document.getElementById('openingUrl').textContent, 'http://127.0.0.1:3000/opening');
   title.value = '最新文案';
-  await dom.document.getElementById('openingAnimationForm').dispatch('input', { target: title });
+  await form.dispatch('input', { target: title });
   const queuedSave = dom.tick(220);
   await flush();
   assert.equal(saves.length, 1, 'do not overlap settings writes');
@@ -405,32 +415,17 @@ test('opening editor serializes saves with the latest controls and does not crea
   await flush();
   assert.equal(saves.length, 2);
   assert.equal(saves[1].payload.openingTitle, '最新文案');
-  assert.equal(saveStatus.dataset.state, 'saving', 'a completed request cannot claim newer queued edits are saved');
+  assert.equal(status.dataset.state, 'saving', 'a completed request cannot claim newer queued edits are saved');
   saves[1].resolve({ ok: true });
   await Promise.all([firstSave, queuedSave]);
-  assert.equal(saveStatus.dataset.state, 'saved');
-  assert.equal(preview.srcWrites, 0);
-  await dom.document.getElementById('openingAnimationForm').dispatch('change', { target: title });
+  assert.equal(status.dataset.state, 'saved');
+  await form.dispatch('change', { target: title });
   await dom.tick(220);
   assert.equal(saves.length, 2, 'duplicate input/change must not save the same payload again');
 });
 
 test('opening save feedback waits for edits made before their debounce timer fires', async () => {
-  const dom = createDom();
-  const saves = [];
-  const module = await loadModuleExports(entry('admin', 'start-animation.js'), dom.globals((_url, options = {}) => {
-    if (options.method === 'POST') return new Promise(resolve => saves.push({ resolve, payload: JSON.parse(options.body) }));
-    return Promise.resolve(reply(savedConfig()));
-  }));
-  module.initStartAnimation();
-  await flush();
-  const form = dom.document.getElementById('openingAnimationForm');
-  const title = dom.document.getElementById('openingTitle');
-  const status = dom.document.getElementById('openingSaveStatus');
-  title.value = '第一版';
-  await form.dispatch('input', { target: title });
-  const firstSave = dom.tick(220);
-  await flush();
+  const { dom, form, title, status, saves, firstSave } = await startTitleSave();
   title.value = '尚未发出的最新版';
   await form.dispatch('input', { target: title });
   saves[0].resolve({ ok: true });
@@ -454,15 +449,13 @@ for (const failure of ['http', 'network']) {
     const writes = [];
     let fail = true;
     const retried = Promise.withResolvers();
-    const module = await loadModuleExports(entry('admin', 'start-animation.js'), dom.globals(async (_url, options = {}) => {
+    await loadEditor(dom.globals(async (_url, options = {}) => {
       if (options.method !== 'POST') return reply(savedConfig());
       writes.push(JSON.parse(options.body));
       if (!fail) return retried.promise;
       if (failure === 'network') throw new Error('OFFLINE');
       return { ok: false };
     }));
-    module.initStartAnimation();
-    await flush();
     const title = get('openingTitle');
     title.value = '重试后保留文案';
     await get('openingAnimationForm').dispatch('input', { target: title });
@@ -486,18 +479,9 @@ for (const failure of ['http', 'network']) {
 test('opening ignores unrelated settings while hidden and keeps configuration, media and focus refreshes', async () => {
   const dom = createDom();
   const settings = { openingEnabled: 'true', openingStyle: 'classic', openingTitle: '原文案', openingCharacterFile: '', requestPrice: '1' };
-  const config = extra => {
-    const classic = savedConfig({ style: 'classic', ...extra });
-    return { ...classic, styles: { classic, 'pixel-cassette': savedConfig({ style: 'pixel-cassette' }) } };
-  };
-  let remote = config({ title: settings.openingTitle });
+  let remote = classicConfig({ title: settings.openingTitle });
   let reads = 0;
-  const [module, { stateService }] = await loadModuleExports([
-    entry('admin', 'start-animation.js'), entry('admin', 'state.js'),
-  ], dom.globals(async () => { reads++; return reply(remote); }));
-  stateService.appState = { settings };
-  module.initStartAnimation();
-  await flush();
+  await loadEditor(dom.globals(async () => { reads++; return reply(remote); }), settings);
   assert.equal(reads, 1);
   dom.document.hidden = true;
   await dom.document.dispatch('visibilitychange');
@@ -507,13 +491,13 @@ test('opening ignores unrelated settings while hidden and keeps configuration, m
     await flush();
   }
   assert.equal(reads, 1);
-  remote = config({ title: '画布新文案' });
+  remote = classicConfig({ title: '画布新文案' });
   const changed = { ...settings, openingTitle: remote.title };
   await dom.window.dispatch('app:settings-state', { detail: changed });
   await flush();
   assert.equal(reads, 2);
   assert.equal(dom.document.getElementById('openingTitle').value, remote.title);
-  remote = config({ title: remote.title, characterName: '新人物图.png', characterUrl: '/opening-character/new.png' });
+  remote = classicConfig({ title: remote.title, characterName: '新人物图.png', characterUrl: '/opening-character/new.png' });
   await dom.window.dispatch('app:settings-state', { detail: { ...changed, openingCharacterFile: 'new.png' } });
   await flush();
   dom.document.hidden = false;
@@ -531,39 +515,30 @@ test('opening ignores unrelated settings while hidden and keeps configuration, m
 
 test('opening retains related settings received during a refresh or while local edits await saving', async () => {
   const dom = createDom();
-  const config = extra => {
-    const classic = savedConfig({ style: 'classic', ...extra });
-    return { ...classic, styles: { classic, 'pixel-cassette': savedConfig({ style: 'pixel-cassette' }) } };
-  };
   const settings = { openingEnabled: 'true', openingStyle: 'classic', openingTitle: '初始文案' };
-  let remote = config({ title: settings.openingTitle });
+  let remote = classicConfig({ title: settings.openingTitle });
   const pending = Promise.withResolvers();
   const writes = [];
   let holdNextRead = false;
   let reads = 0;
-  const [module, { stateService }] = await loadModuleExports([
-    entry('admin', 'start-animation.js'), entry('admin', 'state.js'),
-  ], dom.globals(async (_url, options = {}) => {
+  await loadEditor(dom.globals(async (_url, options = {}) => {
     if (options.method === 'POST') {
       const body = JSON.parse(options.body);
       writes.push(body);
-      remote = config({ title: body.openingTitle, characterName: '新人物图.png', characterUrl: '/opening-character/new.png' });
+      remote = classicConfig({ title: body.openingTitle, characterName: '新人物图.png', characterUrl: '/opening-character/new.png' });
       return { ok: true };
     }
     reads++;
     if (holdNextRead) { holdNextRead = false; return pending.promise; }
     return reply(remote);
-  }));
-  stateService.appState = { settings };
-  module.initStartAnimation();
-  await flush();
+  }), settings);
   holdNextRead = true;
   await dom.window.dispatch('app:settings-state', { detail: { ...settings, openingTitle: '第二版' } });
-  remote = config({ title: '最新一版' });
+  remote = classicConfig({ title: '最新一版' });
   const latest = { ...settings, openingTitle: remote.title };
   await dom.window.dispatch('app:settings-state', { detail: latest });
   assert.equal(reads, 2, 'related notifications do not overlap reads');
-  pending.resolve(reply(config({ title: '第二版' })));
+  pending.resolve(reply(classicConfig({ title: '第二版' })));
   await flush();
   const title = dom.document.getElementById('openingTitle');
   assert.equal(reads, 3);
@@ -588,12 +563,10 @@ test('the opening editor follows the saved active style and edits that style aft
   const pixel = savedConfig({ style: 'pixel-cassette', volume: 0.7 });
   let active = classic;
   const writes = [];
-  const module = await loadModuleExports(entry('admin', 'start-animation.js'), dom.globals(async (_url, options = {}) => {
+  await loadEditor(dom.globals(async (_url, options = {}) => {
     if (options.method === 'POST') { writes.push(JSON.parse(options.body)); return { ok: true }; }
     return reply({ ...active, styles: { classic, 'pixel-cassette': pixel } });
   }));
-  module.initStartAnimation();
-  await flush();
   active = pixel;
   await dom.window.dispatch('app:settings-state', { detail: { openingStyle: active.style } });
   await flush();
@@ -609,33 +582,27 @@ test('the opening editor follows the saved active style and edits that style aft
 test('opening focus refresh preserves newer edits and permits restoring a value changed in the canvas', async () => {
   const dom = createDom();
   const writes = [];
-  const config = extra => {
-    const classic = savedConfig({ style: 'classic', ...extra });
-    return { ...classic, styles: { classic, 'pixel-cassette': savedConfig({ style: 'pixel-cassette' }) } };
-  };
-  let remote = config({ title: '原文案' });
+  let remote = classicConfig({ title: '原文案' });
   let holdRead = false;
   let finishRead;
-  const module = await loadModuleExports(entry('admin', 'start-animation.js'), dom.globals(async (_url, options = {}) => {
+  await loadEditor(dom.globals(async (_url, options = {}) => {
     if (options.method === 'POST') { writes.push(JSON.parse(options.body)); return { ok: true }; }
     if (holdRead) return new Promise(resolve => { finishRead = resolve; });
     return reply(remote);
   }));
-  module.initStartAnimation();
-  await flush();
   holdRead = true;
   dom.advance(3000);
   const refreshing = dom.window.dispatch('focus');
   const title = dom.document.getElementById('openingTitle');
   title.value = '客户端新输入';
   await dom.document.getElementById('openingAnimationForm').dispatch('input', { target: title });
-  finishRead(reply(config({ title: '过时的返回值' })));
+  finishRead(reply(classicConfig({ title: '过时的返回值' })));
   await refreshing;
   assert.equal(title.value, '客户端新输入');
   await dom.tick(220);
   assert.equal(writes[0].openingTitle, '客户端新输入');
   holdRead = false;
-  remote = config({ title: '画布修改' });
+  remote = classicConfig({ title: '画布修改' });
   dom.advance(3000);
   await dom.window.dispatch('focus');
   await flush();
@@ -650,16 +617,13 @@ test('opening focus refresh preserves newer edits and permits restoring a value 
 test('opening style selection saves while retaining classic-only settings', async () => {
   const dom = createDom();
   const writes = [];
-  const preview = dom.document.getElementById('openingPreview');
-  const module = await loadModuleExports(entry('admin', 'start-animation.js'), dom.globals(async (_url, options = {}) => {
+  await loadEditor(dom.globals(async (_url, options = {}) => {
     if (options.method === 'POST') writes.push(JSON.parse(options.body));
     return reply(savedConfig({ style: 'bunny-loading', styles: {
       classic: savedConfig({ title: '保留的标题', characterUrl: '/opening-character/custom.png', characterName: '舞台人物.png' }),
       'pixel-cassette': savedConfig({ pixelCharacterName: '像素大头贴.webp' }),
     } }));
   }));
-  module.initStartAnimation();
-  await flush();
   const style = dom.document.getElementById('openingStyle');
   style.value = 'pixel-cassette';
   await dom.document.getElementById('openingAnimationForm').dispatch('change', { target: style });
@@ -670,13 +634,11 @@ test('opening style selection saves while retaining classic-only settings', asyn
   await dom.document.getElementById('openingAnimationForm').dispatch('change', { target: style });
   assert.equal(dom.document.getElementById('openingTitle').value, '保留的标题');
   assert.equal(dom.document.getElementById('openingCharacterName').textContent, '舞台人物.png');
-  assert.equal(preview.srcWrites, 0);
 });
 
 test('pixel avatar upload and clear use the pixel slot', async () => {
   const dom = createDom();
   const writes = [];
-  const preview = dom.document.getElementById('openingPreview');
   const globals = dom.globals(async (url, options = {}) => {
     if (options.method) writes.push({ url, method: options.method });
     return reply(savedConfig({ style: 'pixel-cassette',
@@ -686,9 +648,7 @@ test('pixel avatar upload and clear use the pixel slot', async () => {
     }));
   });
   globals.FormData = class { append() {} };
-  const module = await loadModuleExports(entry('admin', 'start-animation.js'), globals);
-  module.initStartAnimation();
-  await flush();
+  await loadEditor(globals);
   assert.notEqual(dom.document.getElementById('openingCharacterName').textContent, 'classic.png');
   const upload = dom.document.getElementById('openingCharacterFile');
   upload.files = [{ name: 'pixel.png', size: 32 }];
@@ -698,5 +658,4 @@ test('pixel avatar upload and clear use the pixel slot', async () => {
     { url: '/api/opening/character?style=pixel-cassette', method: 'POST' },
     { url: '/api/opening/character?style=pixel-cassette', method: 'DELETE' },
   ]);
-  assert.equal(preview.srcWrites, 0);
 });

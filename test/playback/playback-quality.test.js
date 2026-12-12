@@ -6,7 +6,13 @@ const path = require('node:path');
 const { loadModuleExports } = require('../helpers/frontend-modules');
 const { closestTarget, createPlaybackApp, flushAsyncWork, track } = require('../helpers/playback-app');
 
-test('quality switching preserves a seek made while its stream URL is pending', async () => {
+function selectQuality(app, playbackQuality) {
+  return app.emit('playbackQualityPanel', 'click', {
+    stopPropagation() {}, target: closestTarget({ playbackQuality }, 'data-playback-quality'),
+  });
+}
+
+async function startPendingQualityChange() {
   const pending = Promise.withResolvers();
   const app = await createPlaybackApp({
     current: track('song', '歌曲'), selectedSource: 'qq', mode: 'sequence', volume: 0.75,
@@ -17,12 +23,14 @@ test('quality switching preserves a seek made while its stream URL is pending', 
   await flushAsyncWork();
   await app.emit('playbackPlayPause', 'click');
   const audio = app.element('music-player');
-  audio.duration = 180;
   audio.currentTime = 47;
-  const changing = app.emit('playbackQualityPanel', 'click', {
-    stopPropagation() {}, target: closestTarget({ playbackQuality: 'high' }, 'data-playback-quality'),
-  });
+  const changing = selectQuality(app, 'high');
   await flushAsyncWork();
+  return { app, audio, pending, changing };
+}
+
+test('quality switching preserves a seek made while its stream URL is pending', async () => {
+  const { app, audio, pending, changing } = await startPendingQualityChange();
   app.element('playbackSeek').value = '80';
   await app.emit('playbackSeek', 'input', { target: app.element('playbackSeek') });
   assert.equal(audio.currentTime, 80);
@@ -55,9 +63,7 @@ test('quality options survive background updates and still reflect a successful 
   }
   assert.equal(writes, 0, 'unchanged options must retain the buttons being focused or clicked');
 
-  await app.emit('playbackQualityPanel', 'click', {
-    stopPropagation() {}, target: closestTarget({ playbackQuality: 'lossless' }, 'data-playback-quality'),
-  });
+  await selectQuality(app, 'lossless');
   assert.equal(app.savedState().qualityPreferences.qq, 'lossless');
   assert.equal(app.element('playbackQqQuality').value, 'lossless');
   assert.deepEqual(app.errors(), []);
@@ -93,9 +99,7 @@ for (const [source, failure] of [['netease', 'fallback'], ['netease', 'lower fal
       app.element(setting).value = requestedQuality;
       await app.emit(setting, 'change');
     } else {
-      await app.emit('playbackQualityPanel', 'click', {
-        stopPropagation() {}, target: closestTarget({ playbackQuality: requestedQuality }, 'data-playback-quality'),
-      });
+      await selectQuality(app, requestedQuality);
     }
     await app.emit('music-player', 'loadedmetadata');
     await app.emitWindow('pagehide');
@@ -119,9 +123,7 @@ test('quality options follow provider changes and restore each provider preferen
   await app.init();
   await flushAsyncWork();
   await app.emit('source-tab-netease', 'click');
-  await app.emit('playbackQualityPanel', 'click', {
-    stopPropagation() {}, target: closestTarget({ playbackQuality: 'hires' }, 'data-playback-quality'),
-  });
+  await selectQuality(app, 'hires');
   assert.equal(app.savedState().qualityPreferences.netease, 'hires');
   assert.equal(app.savedState().qualityPreferences.qq, 'lossless');
   assert.equal(app.resolveStreamRequestCount(), 0, 'without a current track, only the default changes');
@@ -185,9 +187,7 @@ for (const [action, scenario] of [
     audio.load = () => { audio.currentTime = 0; };
     audio.currentTime = scenario.position;
     if (action === 'quality') {
-      await app.emit('playbackQualityPanel', 'click', {
-        stopPropagation() {}, target: closestTarget({ playbackQuality: 'lossless' }, 'data-playback-quality'),
-      });
+      await selectQuality(app, 'lossless');
     } else {
       await app.emit('music-player', 'error');
     }
@@ -255,9 +255,9 @@ test('quality settings only resolve a stream for the active internal provider', 
   assert.equal(app.resolveStreamRequestCount(), 1);
   app.element('playbackQqQuality').value = 'high';
   await app.emit('playbackQqQuality', 'change');
-  assert.equal(app.element('playbackQualityLabel').textContent, 'HQ');
   const audio = app.element('music-player');
   const activeUrl = audio.src;
+  assert.equal(activeUrl, 'https://example.test/high.mp3');
   await app.emit('source-tab-wesing', 'click');
   app.element('playbackQqQuality').value = 'lossless';
   await app.emit('playbackQqQuality', 'change');
@@ -282,9 +282,7 @@ for (const source of ['qq-client', 'netease-client']) {
     await app.init(); await flushAsyncWork();
     await app.emit('playbackPlayPause', 'click');
     const audio = app.element('music-player');
-    const changing = app.emit('playbackQualityPanel', 'click', {
-      stopPropagation() {}, target: closestTarget({ playbackQuality: 'high' }, 'data-playback-quality'),
-    });
+    const changing = selectQuality(app, 'high');
     await flushAsyncWork();
     await app.emitWindow('app:lyric-source', { detail: { source, selection: 'auto' } });
     assert.equal(audio.paused, false, 'lyric following does not stop audio');
@@ -307,20 +305,7 @@ for (const source of ['qq-client', 'netease-client']) {
 
 for (const pauseThenResume of [false, true]) {
   test(`quality loading respects a later pause${pauseThenResume ? ' and resume' : ''}`, async () => {
-    const pending = Promise.withResolvers();
-    const app = await createPlaybackApp({ current: track('song', '歌曲'), selectedSource: 'qq', mode: 'sequence', volume: 0.75 }, {
-      resolveStream: (count) => count === 1 ? { url: 'https://example.test/original.mp3' } : pending.promise,
-    });
-    await app.init();
-    await flushAsyncWork();
-    await app.emit('playbackPlayPause', 'click');
-    const audio = app.element('music-player');
-    audio.currentTime = 47;
-    const changing = app.emit('playbackQualityPanel', 'click', {
-      stopPropagation() {},
-      target: closestTarget({ playbackQuality: 'high' }, 'data-playback-quality'),
-    });
-    await flushAsyncWork();
+    const { app, audio, pending, changing } = await startPendingQualityChange();
     await app.emit('playbackPlayPause', 'click');
     if (pauseThenResume) await app.emit('playbackPlayPause', 'click');
     pending.resolve({ url: 'https://example.test/high.mp3', quality: 'high' });
@@ -346,11 +331,7 @@ for (const operation of ['play', 'quality']) {
       await app.init();
       await flushAsyncWork();
       if (operation === 'quality') await app.emit('playbackPlayPause', 'click');
-      const loading = operation === 'play' ? app.emit('playbackPlayPause', 'click')
-        : app.emit('playbackQualityPanel', 'click', {
-          stopPropagation() {},
-          target: closestTarget({ playbackQuality: 'high' }, 'data-playback-quality'),
-        });
+      const loading = operation === 'play' ? app.emit('playbackPlayPause', 'click') : selectQuality(app, 'high');
       await flushAsyncWork();
       const playCalls = app.audioPlayCalls();
       await app.emit(`source-tab-${source}`, 'click');
@@ -389,12 +370,7 @@ test('quality selection before first play preserves the saved position and provi
     {
       current,
       currentOrigin: 'normal',
-      requestedQueue: [],
-      normalQueue: [],
       normalQueueTracks: [current],
-      radioQueue: [],
-      history: [],
-      displayHistory: [],
       mode: 'sequence',
       selectedSource: 'qq',
       queueType: 'playlist',
@@ -421,10 +397,7 @@ test('quality selection before first play preserves the saved position and provi
   audio.readyState = 0;
   assert.equal(audio.src, '');
 
-  await app.emit('playbackQualityPanel', 'click', {
-    stopPropagation() {},
-    target: closestTarget({ playbackQuality: 'lossless' }, 'data-playback-quality'),
-  });
+  await selectQuality(app, 'lossless');
   audio.readyState = 1;
   await app.emit('music-player', 'loadedmetadata');
   await app.emitWindow('pagehide');
@@ -448,24 +421,14 @@ test('quality selection before first play preserves the saved position and provi
 });
 
 test('a stale quality stream cannot replace a newer quality selection', async () => {
-  let resolveLossless;
-  let rejectPremium;
-  const losslessStream = new Promise((resolve) => {
-    resolveLossless = resolve;
-  });
-  const premiumStream = new Promise((_resolve, reject) => {
-    rejectPremium = reject;
-  });
+  const losslessStream = Promise.withResolvers();
+  const premiumStream = Promise.withResolvers();
+  const current = track('quality-race-song', '音质竞态测试');
   const app = await createPlaybackApp(
     {
-      current: track('quality-race-song', '音质竞态测试'),
+      current,
       currentOrigin: 'normal',
-      requestedQueue: [],
-      normalQueue: [],
-      normalQueueTracks: [track('quality-race-song', '音质竞态测试')],
-      radioQueue: [],
-      history: [],
-      displayHistory: [],
+      normalQueueTracks: [current],
       mode: 'sequence',
       selectedSource: 'qq',
       queueType: 'playlist',
@@ -475,8 +438,8 @@ test('a stale quality stream cannot replace a newer quality selection', async ()
     },
     {
       async resolveStream(_requestCount, requestBody) {
-        if (requestBody.quality === 'lossless') return losslessStream;
-        if (requestBody.quality === 'premium') return premiumStream;
+        if (requestBody.quality === 'lossless') return losslessStream.promise;
+        if (requestBody.quality === 'premium') return premiumStream.promise;
         if (requestBody.quality === 'high') {
           return {
             url: 'https://example.test/high.mp3',
@@ -494,19 +457,13 @@ test('a stale quality stream cannot replace a newer quality selection', async ()
   await app.emit('playbackPlayPause', 'click');
   await flushAsyncWork();
 
-  const staleQualityRequest = app.emit('playbackQualityPanel', 'click', {
-    stopPropagation() {},
-    target: closestTarget({ playbackQuality: 'lossless' }, 'data-playback-quality'),
-  });
+  const staleQualityRequest = selectQuality(app, 'lossless');
   await flushAsyncWork();
 
-  await app.emit('playbackQualityPanel', 'click', {
-    stopPropagation() {},
-    target: closestTarget({ playbackQuality: 'high' }, 'data-playback-quality'),
-  });
+  await selectQuality(app, 'high');
   await flushAsyncWork();
 
-  resolveLossless({
+  losslessStream.resolve({
     url: 'https://example.test/lossless.mp3',
     requestedQuality: 'lossless',
     quality: 'lossless',
@@ -518,17 +475,11 @@ test('a stale quality stream cannot replace a newer quality selection', async ()
   assert.equal(app.element('music-player').paused, false);
   assert.equal(app.audioPlayCalls(), 2);
 
-  const staleQualityError = app.emit('playbackQualityPanel', 'click', {
-    stopPropagation() {},
-    target: closestTarget({ playbackQuality: 'premium' }, 'data-playback-quality'),
-  });
+  const staleQualityError = selectQuality(app, 'premium');
   await flushAsyncWork();
-  await app.emit('playbackQualityPanel', 'click', {
-    stopPropagation() {},
-    target: closestTarget({ playbackQuality: 'high' }, 'data-playback-quality'),
-  });
+  await selectQuality(app, 'high');
   await flushAsyncWork();
-  rejectPremium(new Error('stale quality request failed'));
+  premiumStream.reject(new Error('stale quality request failed'));
   await staleQualityError;
   await flushAsyncWork();
 
@@ -553,13 +504,9 @@ for (const staleQuality of ['lossless', 'standard']) {
     await app.init();
     await flushAsyncWork();
     await app.emit('playbackPlayPause', 'click');
-    const changing = app.emit('playbackQualityPanel', 'click', {
-      stopPropagation() {}, target: closestTarget({ playbackQuality: 'lossless' }, 'data-playback-quality'),
-    });
+    const changing = selectQuality(app, 'lossless');
     await flushAsyncWork();
-    await app.emit('playbackQualityPanel', 'click', {
-      stopPropagation() {}, target: closestTarget({ playbackQuality: 'premium' }, 'data-playback-quality'),
-    });
+    await selectQuality(app, 'premium');
     assert.equal(app.savedState().qualityPreferences.qq, 'high');
     const toasts = app.element('toast').prepended.slice();
     pending.resolve({ url: 'https://example.test/stale.mp3', quality: staleQuality });
@@ -573,22 +520,15 @@ for (const staleQuality of ['lossless', 'standard']) {
 }
 
 test('a stale quality stream cannot replace the next track', async () => {
-  let resolveLossless;
-  const losslessStream = new Promise((resolve) => {
-    resolveLossless = resolve;
-  });
+  const losslessStream = Promise.withResolvers();
   const current = track('quality-old-song', '旧音质歌曲');
   const next = track('quality-new-song', '新音质歌曲');
   const app = await createPlaybackApp(
     {
       current,
       currentOrigin: 'normal',
-      requestedQueue: [],
       normalQueue: [next],
       normalQueueTracks: [current, next],
-      radioQueue: [],
-      history: [],
-      displayHistory: [],
       mode: 'sequence',
       selectedSource: 'qq',
       queueType: 'queue',
@@ -600,7 +540,7 @@ test('a stale quality stream cannot replace the next track', async () => {
     {
       async resolveStream(_requestCount, requestBody) {
         if (requestBody.track.sourceTrackId === current.sourceTrackId && requestBody.quality === 'lossless') {
-          return losslessStream;
+          return losslessStream.promise;
         }
         if (requestBody.track.sourceTrackId === next.sourceTrackId) {
           return {
@@ -619,10 +559,7 @@ test('a stale quality stream cannot replace the next track', async () => {
   await app.emit('playbackPlayPause', 'click');
   await flushAsyncWork();
 
-  const staleQualityRequest = app.emit('playbackQualityPanel', 'click', {
-    stopPropagation() {},
-    target: closestTarget({ playbackQuality: 'lossless' }, 'data-playback-quality'),
-  });
+  const staleQualityRequest = selectQuality(app, 'lossless');
   await flushAsyncWork();
 
   await app.emit('playbackNext', 'click');
@@ -639,7 +576,7 @@ test('a stale quality stream cannot replace the next track', async () => {
     'the old track metadata callback must not seek the next track',
   );
 
-  resolveLossless({
+  losslessStream.resolve({
     url: 'https://example.test/old-lossless.mp3',
     requestedQuality: 'lossless',
     quality: 'lossless',
@@ -654,22 +591,15 @@ test('a stale quality stream cannot replace the next track', async () => {
 });
 
 test('a late play completion cannot seek a newer track', async () => {
-  let resolveInitialPlay;
-  const initialPlay = new Promise((resolve) => {
-    resolveInitialPlay = resolve;
-  });
+  const initialPlay = Promise.withResolvers();
   const current = track('late-play-old-song', '旧播放歌曲');
   const next = track('late-play-new-song', '新播放歌曲');
   const app = await createPlaybackApp(
     {
       current,
       currentOrigin: 'normal',
-      requestedQueue: [],
       normalQueue: [next],
       normalQueueTracks: [current, next],
-      radioQueue: [],
-      history: [],
-      displayHistory: [],
       mode: 'sequence',
       selectedSource: 'qq',
       queueType: 'queue',
@@ -697,7 +627,7 @@ test('a late play completion cannot seek a newer track', async () => {
   let playCount = 0;
   audio.play = async () => {
     playCount += 1;
-    if (playCount === 1) return initialPlay;
+    if (playCount === 1) return initialPlay.promise;
     return defaultPlay();
   };
 
@@ -712,7 +642,7 @@ test('a late play completion cannot seek a newer track', async () => {
   await app.emit('music-player', 'loadedmetadata');
   assert.equal(audio.currentTime, 7);
 
-  resolveInitialPlay();
+  initialPlay.resolve();
   await stalePlaybackRequest;
   await flushAsyncWork();
 

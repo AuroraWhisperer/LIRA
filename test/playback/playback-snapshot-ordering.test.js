@@ -12,6 +12,7 @@ const { MUSIC_SCHEMA } = require('../../src/storage/schema');
 const { routes } = require('../../src/server/routes/playback-routes');
 const { registerMusicIpc } = require('../../src/electron/ipc/music-ipc');
 const { loadModuleExports } = require('../helpers/frontend-modules');
+const { createResponse } = require('../helpers/route-invoke');
 
 function fixture(t) {
   const db = new DatabaseSync(':memory:');
@@ -20,30 +21,14 @@ function fixture(t) {
   return { db, store: createPlaybackStore(db) };
 }
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
-
 async function post(store, url, body) {
-  let statusCode;
-  let result;
+  const response = createResponse();
   await routes[`POST ${url}`](
     { playback: store },
     { query: new URLSearchParams(), body: async () => body },
-    {
-      writeHead(status) {
-        statusCode = status;
-      },
-      end(text) {
-        result = JSON.parse(text);
-      },
-    },
+    response,
   );
-  return { statusCode, result };
+  return response;
 }
 
 async function sender(store, options = {}) {
@@ -115,8 +100,8 @@ async function sender(store, options = {}) {
         const body = JSON.parse(init.body);
         calls.http.push({ ...body, url });
         if (options.beforeHttp) await options.beforeHttp();
-        const { statusCode, result } = await post(store, url, body);
-        return { ok: statusCode === 200, json: async () => result };
+        const { status, payload } = await post(store, url, body);
+        return { ok: status === 200, json: async () => payload };
       },
     },
   );
@@ -236,7 +221,7 @@ test('an old page first saving on unload leaves the newer page in control', asyn
 for (const flush of ['flushPlaybackStateOnUnload', 'flushPlaybackStateForShutdown']) {
   test(`${flush} reuses an in-flight empty-current snapshot before a failed ordinary save`, async (t) => {
     const { store } = fixture(t);
-    const ordinaryRequest = deferred();
+    const ordinaryRequest = Promise.withResolvers();
     t.after(() => ordinaryRequest.resolve());
     const app = await sender(store, {
       beforeHttp: async () => {
@@ -276,7 +261,7 @@ for (const flush of ['flushPlaybackStateOnUnload', 'flushPlaybackStateForShutdow
 
 test('late HTTP cannot overwrite the newer shared IPC/beacon unload snapshot', async (t) => {
   const { db, store } = fixture(t);
-  const oldHttp = deferred();
+  const oldHttp = Promise.withResolvers();
   const app = await sender(store, { beforeHttp: () => oldHttp.promise });
   app.persistence.savePlaybackState();
   const periodicSave = app.persistence.flushPlaybackStateSave();
@@ -301,13 +286,13 @@ test('late HTTP cannot overwrite the newer shared IPC/beacon unload snapshot', a
   assert.deepEqual(store.getQueueState(), unload);
   assert.equal(db.prepare('SELECT total_changes() AS count').get().count, changesBeforeOldRequest);
   const duplicate = await post(store, '/api/playback/queue-state', app.calls.beacon[0]);
-  assert.equal(duplicate.result.data.duplicate, true);
+  assert.equal(duplicate.payload.data.duplicate, true);
   assert.equal(db.prepare('SELECT total_changes() AS count').get().count, changesBeforeOldRequest);
 });
 
 test('beacon-first delivery cannot be replaced by a later duplicate IPC save', async (t) => {
   const { db, store } = fixture(t);
-  const ipc = deferred();
+  const ipc = Promise.withResolvers();
   const app = await sender(store, { beforeIpc: () => ipc.promise });
   app.persistence.savePlaybackState();
   app.persistence.flushPlaybackStateOnUnload();
@@ -381,7 +366,7 @@ test('a failed HTTP save retains an empty-current queue for shutdown', async (t)
 
 test('a failed older HTTP save cannot displace a newer pending snapshot', async (t) => {
   const { store } = fixture(t);
-  const failed = deferred();
+  const failed = Promise.withResolvers();
   const app = await sender(store, {
     beforeHttp: async () => {
       await failed.promise;
@@ -424,8 +409,8 @@ test('same-page factory rebuilds claim a higher sender generation synchronously'
 for (const newerSavedBeforeFailure of [false, true]) {
   test(`an old HTTP failure cannot replace a newer ${newerSavedBeforeFailure ? 'committed' : 'in-flight'} snapshot before shutdown`, async (t) => {
     const { store } = fixture(t);
-    const failed = deferred();
-    const newer = deferred();
+    const failed = Promise.withResolvers();
+    const newer = Promise.withResolvers();
     let attempts = 0;
     const app = await sender(store, {
       beforeHttp: async () => {
@@ -644,7 +629,7 @@ test('malformed versions and unissued generations cannot bypass the owner', asyn
     const result = await post(store, '/api/playback/queue-state', {
       payload: { currentTime: 200, snapshotVersion: version },
     });
-    assert.equal(result.statusCode, 400);
+    assert.equal(result.status, 400);
   }
   for (const version of [
     { ...session, writerId: 'another-writer', sequence: 1 },

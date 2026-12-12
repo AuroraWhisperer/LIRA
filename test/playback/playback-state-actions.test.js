@@ -328,11 +328,15 @@ test('state actions preserve reader identity and publish only after a completed 
   assert.deepEqual(reader.current.lyrics.lines, ['current']);
 });
 
-test('queue owner consumes persisted shuffle IDs once and keeps playlist position aligned', async () => {
+async function createQueue() {
   const { QueueManager } = await loadModuleExports(entry('queue/manager.js'));
   const { createInitialState } = await loadModuleExports(entry('state/manager.js'));
   const state = createInitialState();
-  const queue = new QueueManager({ state });
+  return { state, queue: new QueueManager({ state }) };
+}
+
+test('queue owner consumes persisted shuffle IDs once and keeps playlist position aligned', async () => {
+  const { state, queue } = await createQueue();
   queue.startCollection([{ id: 'a' }, { id: 'b' }, { id: 'c' }], 0, 'playlist');
   state.mode = 'shuffle';
   state.shuffleOrder = ['c', 'b'];
@@ -347,10 +351,7 @@ test('queue owner consumes persisted shuffle IDs once and keeps playlist positio
 });
 
 test('explicit next priority survives shuffle rebuilds and keeps same-song request positions separate', async () => {
-  const { QueueManager } = await loadModuleExports(entry('queue/manager.js'));
-  const { createInitialState } = await loadModuleExports(entry('state/manager.js'));
-  const state = createInitialState();
-  const queue = new QueueManager({ state });
+  const { state, queue } = await createQueue();
   queue.startCollection([{ id: 'same-song' }, { id: 'old-next' }], 0, 'playlist');
   state.mode = 'shuffle';
   queue.insertTracksNext([
@@ -373,10 +374,7 @@ test('explicit next priority survives shuffle rebuilds and keeps same-song reque
 });
 
 test('playlist cursor follows the consumed song after shuffle changes to sequence', async () => {
-  const { QueueManager } = await loadModuleExports(entry('queue/manager.js'));
-  const { createInitialState } = await loadModuleExports(entry('state/manager.js'));
-  const state = createInitialState();
-  const queue = new QueueManager({ state });
+  const { state, queue } = await createQueue();
   queue.startCollection([{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }], 0, 'playlist');
   state.mode = 'shuffle';
   state.shuffleOrder = ['d', 'b', 'c'];
@@ -390,10 +388,7 @@ test('playlist cursor follows the consumed song after shuffle changes to sequenc
 });
 
 test('sequential duplicate tracks and separate same-song requests keep their own playlist positions', async () => {
-  const { QueueManager } = await loadModuleExports(entry('queue/manager.js'));
-  const { createInitialState } = await loadModuleExports(entry('state/manager.js'));
-  const state = createInitialState();
-  const queue = new QueueManager({ state });
+  const { state, queue } = await createQueue();
   queue.startCollection([
     { id: 'a' }, { id: 'a' },
     { id: 'a', songRequestKey: 'request-1' }, { id: 'a', songRequestKey: 'request-2' },
@@ -406,11 +401,8 @@ test('sequential duplicate tracks and separate same-song requests keep their own
 });
 
 test('a radio started without a collection key records the track platform', async () => {
-  const { QueueManager } = await loadModuleExports(entry('queue/manager.js'));
-  const { createInitialState } = await loadModuleExports(entry('state/manager.js'));
-  const state = createInitialState();
+  const { state, queue } = await createQueue();
   state.selectedSource = 'netease';
-  const queue = new QueueManager({ state });
   queue.startCollection([{ id: 'qq-song', source: 'qq' }], 0, 'radio');
   assert.equal(state.queueSourceKey, 'qq:radio');
 });

@@ -407,18 +407,17 @@ test('a late room response cannot overwrite the current wish session or its fall
       return live('2026-09-20T02:00:00Z');
     },
   });
-  const oldRead = service.getSnapshot().catch(error => error);
+  const oldRead = assert.rejects(service.getSnapshot(), { code: 'GIFT_VIEW_STALE' });
   roomId = '222';
   const before = await service.getSnapshot();
   assert.equal(before.items[0].count, 3);
   older.resolve(live('2026-09-20T01:00:00Z'));
-  const outdated = await oldRead;
+  await oldRead;
   f.time('2026-09-20T04:00:31Z');
   offline = true;
   const after = await service.getSnapshot();
   assert.deepEqual([after.items[0].count, after.session.startedAt, after.session.stale, f.store.readSession(f.source, '222')?.started_at],
     [3, before.session.startedAt, true, before.session.startedAt]);
-  assert.match(outdated.message, /直播间/);
 });
 
 test('session failures preserve known boundaries and concurrent reads share one request', async (t) => {

@@ -55,26 +55,13 @@ test('getDanmuInfo refreshes rejected WBI material and signs the read again once
   ]);
 });
 
-test('getDanmuInfo stops after its refreshed signature is rejected', async (t) => {
-  const client = freshClient(t);
-  let navRequests = 0;
-  let danmuRequests = 0;
-  t.mock.method(global, 'fetch', async (url) => {
-    if (url.endsWith('/nav')) {
-      navRequests += 1;
-      return keyResponse();
-    }
-    danmuRequests += 1;
-    return Response.json({ code: -352, message: 'synthetic signature rejection' });
-  });
-
-  await assert.rejects(client.resolveDanmuInfo('123'), /-352/);
-  assert.equal(navRequests, 2);
-  assert.equal(danmuRequests, 2);
-});
-
-for (const code of [-412, '-352']) {
-  test(`getDanmuInfo does not refresh for code ${JSON.stringify(code)}`, async (t) => {
+for (const [code, status, attempts, expected] of [
+  [-352, 200, 2, /code=-352/],
+  [-412, 200, 1, /getDanmuInfo/],
+  ['-352', 200, 1, /getDanmuInfo/],
+  [-352, 403, 1, /403/],
+]) {
+  test(`getDanmuInfo makes ${attempts} attempts for HTTP ${status} and code ${JSON.stringify(code)}`, async (t) => {
     const client = freshClient(t);
     let navRequests = 0;
     let danmuRequests = 0;
@@ -84,32 +71,14 @@ for (const code of [-412, '-352']) {
         return keyResponse();
       }
       danmuRequests += 1;
-      return Response.json({ code, message: 'synthetic rejection' });
+      return Response.json({ code, message: 'synthetic rejection' }, { status });
     });
 
-    await assert.rejects(client.resolveDanmuInfo('123'), /getDanmuInfo/);
-    assert.equal(navRequests, 1);
-    assert.equal(danmuRequests, 1);
+    await assert.rejects(client.resolveDanmuInfo('123'), expected);
+    assert.equal(navRequests, attempts);
+    assert.equal(danmuRequests, attempts);
   });
 }
-
-test('getDanmuInfo does not refresh on an HTTP failure', async (t) => {
-  const client = freshClient(t);
-  let navRequests = 0;
-  let danmuRequests = 0;
-  t.mock.method(global, 'fetch', async (url) => {
-    if (url.endsWith('/nav')) {
-      navRequests += 1;
-      return keyResponse();
-    }
-    danmuRequests += 1;
-    return Response.json({ code: -352 }, { status: 403 });
-  });
-
-  await assert.rejects(client.resolveDanmuInfo('123'), /403/);
-  assert.equal(navRequests, 1);
-  assert.equal(danmuRequests, 1);
-});
 
 test('a delayed getDanmuInfo rejection reuses the newer WBI generation from a concurrent read', async (t) => {
   const client = freshClient(t);

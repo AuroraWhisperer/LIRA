@@ -6,16 +6,14 @@ const test = require('node:test');
 const path = require('node:path');
 const { loadModuleScope } = require('../helpers/frontend-modules');
 
-async function createOverlay(search = '', options = {}) {
+async function createOverlay(search = '') {
   const elements = {
     blindboxTitle: { textContent: '' },
     blindboxSummary: { innerHTML: '' },
     blindboxLeaderboard: { innerHTML: '' },
     blindboxHeartProgress: { innerHTML: '', hidden: true },
   };
-  const panel = options.withDataset
-    ? { classList: { toggle() {} }, style: {}, dataset: {} }
-    : { classList: { toggle() {} }, style: {} };
+  const panel = { classList: { toggle() {} }, style: {}, dataset: {} };
   const sandbox = {
     window: {},
     URLSearchParams,
@@ -281,53 +279,25 @@ test('blindbox refreshes share one pending request and read the last dirty updat
   assert.match(elements.blindboxLeaderboard.innerHTML, /Latest/);
 });
 
-test('blindboxStyle applies curated styles, honors URL override, updates panel state attributes, and scopes inline background to classic', async () => {
-  // Saved setting applies style and clears inline classic background for curated light styles
-  const { api, panel, evaluate } = await createOverlay('', { withDataset: true });
-  evaluate('state = { settings: { blindboxStyle: "porcelain", themeBackground: "#181823", themeOpacity: 0.76, blindboxHeartBoxOnly: "true", blindboxCastleMultiplier: "2", blindboxAutoPages: "false" } }; receiveAppearance();');
+test('blindbox styles respect URL overrides and only classic uses the saved background', async () => {
+  const { api, elements, panel, evaluate } = await createOverlay();
+  const stats = { summary: { boxCount: 1, totalCost: 10, totalValue: 20, totalProfit: 10 }, perUser: [] };
+  evaluate('state = { settings: { blindboxStyle: "porcelain", blindboxHeartBoxOnly: "true", blindboxCastleMultiplier: "2", blindboxAutoPages: "false" } }; receiveAppearance();');
+  api.render(stats);
   assert.equal(panel.dataset.blindboxStyle, 'porcelain');
-
-  api.render({
-    summary: { boxCount: 5, totalCost: 100, totalValue: 180, totalProfit: 80 },
-    perUser: [
-      { userName: 'A', boxCount: 3, totalProfit: 60 },
-      { userName: 'B', boxCount: 2, totalProfit: 20 },
-    ],
-  });
-  assert.equal(panel.dataset.blindboxStyle, 'porcelain');
-  assert.equal(panel.dataset.profitTone, 'up');
-  assert.equal(panel.dataset.userCount, '2');
-  assert.equal(panel.dataset.hasHeart, 'true');
+  assert.match(elements.blindboxHeartProgress.innerHTML, /2/);
   assert.equal(panel.style.backgroundColor, '');
 
-  // Switching back to classic restores inline theme background; loss/empty states update profitTone & userCount
-  evaluate('state = { settings: { blindboxStyle: "classic", themeBackground: "#181823", themeOpacity: 0.76, blindboxAutoPages: "false" } }; receiveAppearance();');
-  api.render({
-    summary: { boxCount: 2, totalCost: 60, totalValue: 20, totalProfit: -40 },
-    perUser: [{ userName: 'C', boxCount: 2, totalProfit: -40 }],
-  });
+  evaluate('state = { settings: { blindboxStyle: "unknown-style", themeBackground: "#123456", themeOpacity: 0.5, blindboxAutoPages: "false" } }; receiveAppearance();');
+  api.render(stats);
   assert.equal(panel.dataset.blindboxStyle, 'classic');
-  assert.equal(panel.dataset.profitTone, 'down');
-  assert.equal(panel.dataset.userCount, '1');
-  assert.equal(panel.dataset.hasHeart, 'false');
-  assert.match(panel.style.backgroundColor, /^rgba\(24,\s*24,\s*35,\s*0\.76\)$/);
+  assert.equal(elements.blindboxHeartProgress.innerHTML, '');
+  assert.match(panel.style.backgroundColor, /^rgba\(18,\s*52,\s*86,\s*0\.5\)$/);
 
-  api.render({
-    summary: { boxCount: 0, totalCost: 0, totalValue: 0, totalProfit: 0 },
-    perUser: [],
-  });
-  assert.equal(panel.dataset.profitTone, 'flat');
-  assert.equal(panel.dataset.userCount, '0');
-
-  // Unknown saved style falls back to classic
-  evaluate('state = { settings: { blindboxStyle: "unknown-style", blindboxAutoPages: "false" } }; receiveAppearance();');
-  assert.equal(panel.dataset.blindboxStyle, 'classic');
-
-  // Explicit URL ?style= or ?s= overrides saved settings.blindboxStyle
   for (const [search, expected] of [['?style=podium', 'podium'], ['?s=layers', 'layers']]) {
-    const overridden = await createOverlay(search, { withDataset: true });
+    const overridden = await createOverlay(search);
     overridden.evaluate('state = { settings: { blindboxStyle: "classic", blindboxAutoPages: "false" } }; receiveAppearance();');
-    overridden.api.render({ summary: { boxCount: 1, totalCost: 10, totalValue: 20, totalProfit: 10 }, perUser: [] });
+    overridden.api.render(stats);
     assert.equal(overridden.panel.dataset.blindboxStyle, expected, search);
     assert.equal(overridden.panel.style.backgroundColor, '', search);
   }

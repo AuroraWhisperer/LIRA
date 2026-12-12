@@ -123,13 +123,17 @@ test('live poll updates preserve row nodes and scroll position while showing zer
   renderPollRows(container, session);
   assert.equal(container.children[0], row);
   assert.equal(container.scrollTop, 320);
-  assert.equal(row.children[0].children[1].textContent, '<img>');
-  assert.equal(row.children[0].children[0].style.width, '99.5%');
-  assert.equal(container.children[1].children[0].children[2].children[0].textContent, '1 票');
-  assert.equal(container.children[1].children[0].children[2].children[1].textContent, '0.5%');
+  const [bar, label] = row.children[0].children;
+  const [, otherLabel, trailing] = container.children[1].children[0].children;
+  assert.equal(label.textContent, '<img>');
+  assert.equal(bar.style.width, '99.5%');
+  assert.match(trailing.children[0].textContent, /\b1\b/);
+  assert.equal(trailing.children[1].textContent, '0.5%');
   session.phase = 'finished';
   renderPollRows(container, session);
-  assert.match(row.children[0].children[1].textContent, /最高票/);
+  assert.ok(label.textContent.includes(session.options[0].text));
+  assert.notEqual(label.textContent, session.options[0].text);
+  assert.equal(otherLabel.textContent, session.options[1].text);
   session.sessionId = 'two';
   session.options.forEach((option) => {
     option.votes = option.percentage = 0;
@@ -137,5 +141,5 @@ test('live poll updates preserve row nodes and scroll position while showing zer
   renderPollRows(container, session);
   assert.notEqual(container.children[0], row);
   assert.equal(container.scrollTop, 0);
-  assert.doesNotMatch(container.children[0].children[0].children[1].textContent, /最高/);
+  assert.equal(container.children[0].children[0].children[1].textContent, session.options[0].text);
 });

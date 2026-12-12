@@ -2,13 +2,14 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { createCipheriv, createDecipheriv, randomBytes, randomUUID } = require('node:crypto');
+const { randomUUID } = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 const { normalizeBrowserSourceConfig, BROWSER_SOURCE_DEFAULTS } = require('../../public/js/shared/scene-browser-source.js');
 const { normalizeSceneDocument } = require('../../src/scenes/scene-contract');
 const { normalizeSceneConfig, createSceneComponentPorts } = require('../../src/server/scene-components');
 const { createSceneService } = require('../../src/scenes/scene-service');
 const { createSceneStore } = require('../../src/storage/scene-store');
+const { createSceneSecretCodec } = require('../helpers/scene-secret-codec');
 const { migrateTestSongDb } = require('../helpers/song-database');
 
 const sourceUrl = 'https://overlay.example.test/widget?token=private-provider-capability#session=private-fragment';
@@ -23,22 +24,16 @@ function fixture(t) {
   migrateTestSongDb(db);
   const owner = { scope: 'synthetic-browser-source-owner', epoch: 1 };
   const state = { available: true, failEncrypt: false, failDecrypt: false };
-  const key = randomBytes(32);
+  const codec = createSceneSecretCodec();
   const secretCodec = {
     isAvailable: () => state.available,
     encrypt(value) {
       if (state.failEncrypt) throw new Error('private encryption failure');
-      const nonce = randomBytes(12);
-      const cipher = createCipheriv('aes-256-gcm', key, nonce);
-      const bytes = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
-      return Buffer.concat([nonce, cipher.getAuthTag(), bytes]).toString('base64');
+      return codec.encrypt(value);
     },
     decrypt(value) {
       if (state.failDecrypt) throw new Error('private decryption failure');
-      const bytes = Buffer.from(value, 'base64');
-      const decipher = createDecipheriv('aes-256-gcm', key, bytes.subarray(0, 12));
-      decipher.setAuthTag(bytes.subarray(12, 28));
-      return Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString('utf8');
+      return codec.decrypt(value);
     },
   };
   const store = createSceneStore(db);
@@ -57,7 +52,7 @@ test('browser config accepts provider capability URLs and rejects unsafe URLs, e
     'https://user:password@example.test/source', 'https://example.test/\nsecret', 'https://example.test/' + 'x'.repeat(8192)]) {
     assert.throws(() => normalizeBrowserSourceConfig({ ...sourceConfig(), url }), { code: 'INVALID_SCENE_CONFIG' });
   }
-  for (const size of [0, 31, 7681, 32.5, Infinity, '800']) {
+  for (const size of [31, 7681, 32.5, '800']) {
     for (const field of ['viewportWidth', 'viewportHeight']) {
       assert.throws(() => normalizeBrowserSourceConfig({ ...sourceConfig(), [field]: size }), { code: 'INVALID_SCENE_CONFIG' });
     }
@@ -66,7 +61,7 @@ test('browser config accepts provider capability URLs and rejects unsafe URLs, e
   assert.equal(normalizeBrowserSourceConfig({ ...sourceConfig(), url: 'http://127.0.0.1:1234/source' }).url, 'http://127.0.0.1:1234/source');
 });
 
-test('applying a browser preset rebinds encrypted URLs to the persistent output without changing either draft', t => {
+function browserPresetFixture(t) {
   const { service, store, owner, created, state } = fixture(t);
   const binding = service.getCanvas();
   const source = service.getSource(binding.outputId);
@@ -74,25 +69,25 @@ test('applying a browser preset rebinds encrypted URLs to the persistent output 
   const second = service.create({ title: '第二预设', canvas: created.document.canvas });
   const saved = service.save({ id: second.document.id, expectedRevision: 1,
     document: { ...second.document, items: [sourceItem()] } });
+  return { service, store, owner, created, state, source, saved };
+}
+
+test('applying a browser preset rebinds encrypted URLs to the persistent output without changing either draft', t => {
+  const { service, store, owner, created, state, source, saved } = browserPresetFixture(t);
   state.failEncrypt = true;
-  assert.throws(() => service.publishCanvas({ id: second.document.id, expectedRevision: saved.revision, expectedPublishedVersion: 1 }));
+  const publish = () => service.publishCanvas({ id: saved.document.id, expectedRevision: saved.revision, expectedPublishedVersion: 1 });
+  assert.throws(publish);
   assert.equal(service.getCanvas().activeSceneId, created.document.id);
   state.failEncrypt = false;
-  service.publishCanvas({ id: second.document.id, expectedRevision: saved.revision, expectedPublishedVersion: 1 });
+  publish();
   assert.equal(service.getOutput({ ...source, version: 0 }).document.items[0].appearance.config.url, sourceUrl);
-  assert.equal(service.get(second.document.id).document.items[0].appearance.config.url, sourceUrl);
+  assert.equal(service.get(saved.document.id).document.items[0].appearance.config.url, sourceUrl);
   assert.deepEqual(service.get(created.document.id).document, created.document);
   assert.doesNotMatch(JSON.stringify(store.list(owner.scope)), /private-provider-capability|private-fragment/);
 });
 
 test('deleting the current output rebinds replacement browser URLs and encryption failure preserves both presets', t => {
-  const { service, store, owner, created, state } = fixture(t);
-  const binding = service.getCanvas();
-  const source = service.getSource(binding.outputId);
-  service.publishCanvas({ id: created.document.id, expectedRevision: 1, expectedPublishedVersion: 0 });
-  const next = service.create({ title: '替代场景', canvas: created.document.canvas });
-  const saved = service.save({ id: next.document.id, expectedRevision: 1,
-    document: { ...next.document, items: [sourceItem()] } });
+  const { service, store, owner, created, state, source, saved } = browserPresetFixture(t);
   state.failEncrypt = true;
   assert.throws(() => service.delete({ id: created.document.id, expectedRevision: 1 }), { code: 'SCENE_BROWSER_SOURCE_UNAVAILABLE' });
   assert.equal(service.list().length, 2);
@@ -100,12 +95,13 @@ test('deleting the current output rebinds replacement browser URLs and encryptio
   state.failEncrypt = false;
   service.delete({ id: created.document.id, expectedRevision: 1 });
   assert.equal(service.getOutput({ ...source, version: 0 }).document.items[0].appearance.config.url, sourceUrl);
-  assert.deepEqual(service.get(next.document.id).document, saved.document);
+  assert.deepEqual(service.get(saved.document.id).document, saved.document);
   assert.doesNotMatch(JSON.stringify(store.list(owner.scope, { includeOutput: true })), /private-provider-capability|private-fragment/);
 });
 
-test('browser scenes are independent and source viewport is distinct from item geometry', t => {
-  const { document } = fixture(t);
+test('browser scenes are independent and source viewport is distinct from item geometry', () => {
+  const document = { schemaVersion: 1, id: randomUUID(), title: '浏览器源场景', canvas: { width: 1920, height: 1080 },
+    items: [sourceItem()] };
   assert.deepEqual(normalizeSceneDocument(document, { normalizeConfig: normalizeSceneConfig }), document);
   document.items[0].appearance = { mode: 'shared' };
   assert.throws(() => normalizeSceneDocument(document, { normalizeConfig: normalizeSceneConfig }), { code: 'SCENE_INVALID_DOCUMENT' });

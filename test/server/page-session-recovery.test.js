@@ -13,12 +13,10 @@ const { loadModuleExports } = require('../helpers/frontend-modules');
 
 test('overlay socket closure confirms an expired session and reloads only once', async () => {
   const requests = [];
-  let resolveCheck;
+  const check = Promise.withResolvers();
   const page = await createPage('/queue', (url, options) => {
     requests.push({ url, options });
-    return new Promise((resolve) => {
-      resolveCheck = resolve;
-    });
+    return check.promise;
   });
   const first = new page.window.WebSocket('ws://127.0.0.1:3000/ws');
   const second = new page.window.WebSocket('ws://127.0.0.1:3000/ws');
@@ -27,7 +25,7 @@ test('overlay socket closure confirms an expired session and reloads only once',
   assert.equal(requests.length, 1);
   assert.equal(requests[0].url, '/api/state');
   assert.equal(requests[0].options.headers.Authorization, `Bearer ${createOverlayToken('old-token', 'queue')}`);
-  resolveCheck({ status: 401 });
+  check.resolve({ status: 401 });
   await flush();
   assert.equal(page.reloads(), 1);
   second.close();
@@ -118,17 +116,15 @@ test('external failures and admin requests do not trigger overlay recovery', asy
 
 test('leaving an overlay aborts a pending session check and suppresses reload', async () => {
   let signal;
-  let resolveCheck;
+  const check = Promise.withResolvers();
   const page = await createPage('/queue', (_url, options) => {
     signal = options.signal;
-    return new Promise((resolve) => {
-      resolveCheck = resolve;
-    });
+    return check.promise;
   });
   new page.window.WebSocket('ws://127.0.0.1:3000/ws').close();
   page.hide();
   assert.equal(signal.aborted, true);
-  resolveCheck({ status: 401 });
+  check.resolve({ status: 401 });
   await flush();
   assert.equal(page.reloads(), 0);
 });

@@ -1,5 +1,5 @@
 // 编写人：Aurora
-// 本机工作台：日历、备忘与待办。
+// 主播工作台：日历、备忘与待办。
 'use strict';
 
 import { trackUnsavedItem } from '../shared/unsaved-changes.js';
@@ -8,6 +8,7 @@ import { isPanelVisible, observePanelVisibility } from './panel-visibility.js';
 import {
   STAGES,
   NOTE_STAGE,
+  createDefaultState,
   createItemId,
   toDateValue,
   shiftMonth,
@@ -16,6 +17,8 @@ import {
   normalizeNote,
 } from './streamer-planner-model.js';
 import { createPlannerStorage } from './streamer-planner-storage.js';
+import { createPlannerSync } from './streamer-planner-sync.js';
+import { sameItem } from './streamer-planner-merge.js';
 import { createPlannerReminderSync } from './streamer-planner-reminders.js';
 import { createFanCalendar } from './fans/calendar.js';
 import { dangerConfirm, showConfirmationDialog } from '../shared/confirmation-dialog.js';
@@ -26,22 +29,30 @@ import {
   renderTodoCalendar,
   renderTodoAgenda,
   renderTodoTasks,
+  getRenderedTask,
   renderTaskTitle,
   renderPlannerSaveState,
   readTodoAction,
 } from './streamer-planner-view.js';
 
 export const todo = (() => {
-  const storage = createPlannerStorage(() => window.localStorage);
+  const getStorage = () => window.localStorage;
+  const cloud = window.plannerCloud && createPlannerSync({
+    bridge: window.plannerCloud,
+    getStorage,
+    onPlanner: applyPlanner,
+    onStatus: () => renderPlannerSaveState(storage.getStatus()),
+  });
+  const storage = cloud || createPlannerStorage(getStorage);
 
   const moduleState = {
     initialized: false,
-    planner: storage.read(),
+    planner: cloud ? createDefaultState() : storage.read(),
     selectedDate: toDateValue(),
     month: toDateValue().slice(0, 7),
     taskFilter: 'pending',
-    editingNoteId: '',
-    editingEventId: '',
+    editingNote: null,
+    editingEvent: null,
   };
   const reminders = createPlannerReminderSync({
     getBridge: () => window.plannerReminders,
@@ -53,6 +64,9 @@ export const todo = (() => {
   let fanCalendar;
   let viewCache;
   let eventsRevision = 0;
+  let accountGeneration = 0;
+  let editingTask;
+  let refreshTasks = false;
   const reminderLimitHint = '待提醒日程最多 1000 条。请取消部分日程的提醒并保存，当前仍按上次同步的日程提醒。';
 
   function handleReminderStatus(status, previousStatus) {
@@ -66,9 +80,43 @@ export const todo = (() => {
     updateReminderFields();
   }
 
-  function commit(collection, planner = moduleState.planner, selectedDate, renderChanges = render) {
+  function applyPlanner(planner, switched) {
+    const previous = moduleState.planner;
+    moduleState.planner = planner;
     viewCache = null;
-    const saved = storage.write(planner);
+    if (switched) {
+      accountGeneration++;
+      editingTask = null;
+      refreshTasks = false;
+      moduleState.selectedDate = toDateValue();
+      moduleState.month = moduleState.selectedDate.slice(0, 7);
+      moduleState.taskFilter = 'pending';
+      editNote();
+      byId('plannerTaskTitle').value = '';
+      byId('plannerEventDialog').close();
+      byId('plannerEventForm').reset?.();
+      moduleState.editingEvent = null;
+      fanCalendar?.dispose();
+      fanCalendar = null;
+      const { locked } = storage.getStatus();
+      byId('streamerPlanner').inert = locked;
+      if (!locked) startFanCalendar();
+    }
+    if (!storage.getStatus().readFailed && (switched || !sameItem(previous.events, planner.events))) {
+      if (!switched) {
+        const prior = new Map(previous.events.map(event => [event.id, event]));
+        for (const event of planner.events) {
+          if (prior.has(event.id) && !sameItem(event, prior.get(event.id))) editedEvents.add(event);
+        }
+      }
+      void reminders.sync(planner.events, editedEvents, ++eventsRevision);
+    }
+    render();
+  }
+
+  function commit(collection, planner, selectedDate, renderChanges = render, staleEdit) {
+    viewCache = null;
+    const saved = storage.write(planner, staleEdit);
     if (saved) {
       moduleState.planner = planner;
       if (selectedDate) {
@@ -77,7 +125,7 @@ export const todo = (() => {
       }
       if (collection === 'events') eventsRevision++;
       void reminders.sync(planner.events, editedEvents, eventsRevision);
-    }
+    } else if (!cloud && collection !== 'events') moduleState.planner = planner;
     renderChanges();
     return saved;
   }
@@ -97,12 +145,12 @@ export const todo = (() => {
   }
 
   function updateSession(patch = {}) {
-    const session = moduleState.planner.session;
+    const session = { ...moduleState.planner.session };
     if (/^\d{4}-\d{2}-\d{2}$/.test(String(patch.date))) session.date = String(patch.date);
     if (/^\d{2}:\d{2}$/.test(String(patch.time))) session.time = String(patch.time);
     if (patch.title !== undefined) session.title = String(patch.title || '').slice(0, 60);
     if (patch.goal !== undefined) session.goal = String(patch.goal || '').slice(0, 100);
-    commit();
+    commit('session', { ...moduleState.planner, session });
     return { ...session };
   }
 
@@ -112,25 +160,28 @@ export const todo = (() => {
       id: input.id || createItemId('task'),
     });
     if (!task) return null;
-    moduleState.planner.tasks.push(task);
     moduleState.taskFilter = task.done ? 'done' : 'pending';
-    commit();
+    const planner = moduleState.planner;
+    if (!commit('tasks', { ...planner, tasks: [...planner.tasks, task] }) && cloud) return null;
     return { ...task };
   }
 
-  function updateTask(taskId, patch = {}, renderChanges = render) {
-    const task = moduleState.planner.tasks.find((item) => item.id === taskId);
-    if (!task) return null;
+  function updateTask(taskId, patch = {}, renderChanges = render, draft) {
+    const planner = moduleState.planner;
+    const index = planner.tasks.findIndex(item => item.id === taskId);
+    const current = planner.tasks[index];
+    if (!current && !draft) return null;
+    const task = { ...(current || draft) };
     if (patch.title !== undefined) {
-      const title = String(patch.title || '')
-        .trim()
-        .slice(0, 80);
+      const title = normalizeTask({ ...task, title: patch.title })?.title;
       if (title) task.title = title;
     }
     if (STAGES.includes(patch.stage)) task.stage = patch.stage;
     if (patch.done !== undefined) task.done = patch.done === true;
     if (patch.progress !== undefined) task.done = Number(patch.progress) === 100;
-    commit('tasks', moduleState.planner, undefined, renderChanges);
+    const tasks = current ? planner.tasks.with(index, task) : [...planner.tasks, task];
+    const stale = draft && draft.title !== current?.title && { collection: 'tasks', id: taskId };
+    if (!commit('tasks', { ...planner, tasks }, undefined, renderChanges, stale) && cloud) return null;
     return { ...task };
   }
 
@@ -138,10 +189,7 @@ export const todo = (() => {
     const items = moduleState.planner[collection];
     const index = items.findIndex((item) => item.id === id);
     if (index < 0) return false;
-    if (collection === 'events') return commit(collection, { ...moduleState.planner, events: items.toSpliced(index, 1) });
-    items.splice(index, 1);
-    commit(collection);
-    return true;
+    return commit(collection, { ...moduleState.planner, [collection]: items.toSpliced(index, 1) });
   }
 
   function removeTask(taskId) {
@@ -160,15 +208,16 @@ export const todo = (() => {
       id: input.id || createItemId('note'),
     });
     if (!note) return null;
-    moduleState.planner.notes.push(note);
-    commit();
+    const planner = moduleState.planner;
+    if (!commit('notes', { ...planner, notes: [...planner.notes, note] }) && cloud) return null;
     return { ...note };
   }
 
-  function updateNote(noteId, patch = {}) {
+  function updateNote(noteId, patch = {}, draft) {
     const index = moduleState.planner.notes.findIndex((note) => note.id === noteId);
-    if (index < 0) return null;
-    const original = moduleState.planner.notes[index];
+    const current = moduleState.planner.notes[index];
+    const original = current || draft;
+    if (!original) return null;
     const note = normalizeNote({
       ...original,
       ...patch,
@@ -177,8 +226,10 @@ export const todo = (() => {
       promotedTaskId: original.promotedTaskId,
     });
     if (!note) return null;
-    moduleState.planner.notes[index] = note;
-    commit();
+    const planner = moduleState.planner;
+    const notes = current ? planner.notes.with(index, note) : [...planner.notes, note];
+    const stale = draft && (draft.body !== current?.body || draft.type !== current?.type) && { collection: 'notes', id: noteId };
+    if (!commit('notes', { ...planner, notes }, undefined, render, stale) && cloud) return null;
     return { ...note };
   }
 
@@ -193,29 +244,31 @@ export const todo = (() => {
       id: createItemId('task'),
     });
     if (!task) return null;
-    moduleState.planner.tasks.push(task);
     moduleState.taskFilter = 'pending';
-    note.promotedTaskId = task.id;
-    commit();
+    const planner = moduleState.planner;
+    const notes = planner.notes.map(item => item === note ? { ...item, promotedTaskId: task.id } : item);
+    if (!commit('tasks', { ...planner, tasks: [...planner.tasks, task], notes }) && cloud) return null;
     return { ...task };
   }
 
-  function saveEvent(input, index) {
+  function saveEvent(input, index, draft) {
     const planner = moduleState.planner;
-    const original = planner.events[index];
+    const current = planner.events[index];
+    const original = current || draft;
     const event = normalizeEvent(original
       ? { ...original, ...input, id: original.id, createdAt: original.createdAt }
       : { ...input, id: createItemId('event') });
     if (!event) return { error: '请填写日程名称和有效的日期、时间。' };
     if (original) editedEvents.add(event);
-    const events = original ? planner.events.with(index, event) : [...planner.events, event];
-    if (!commit('events', { ...planner, events }, event.date)) return { error: '日程未能保存到本机，请重试。' };
+    const events = current ? planner.events.with(index, event) : [...planner.events, event];
+    const stale = draft && !sameItem(draft, current) && { collection: 'events', id: draft.id };
+    if (!commit('events', { ...planner, events }, event.date, render, stale)) return { error: '日程未能保存到本机，请重试。' };
     return { event: { ...event } };
   }
 
-  function saveEditedEvent(id, input) {
+  function saveEditedEvent(id, input, draft) {
     const index = moduleState.planner.events.findIndex(event => event.id === id);
-    return index < 0 ? { error: '找不到要修改的日程。' } : saveEvent(input, index);
+    return index < 0 && !draft ? { error: '找不到要修改的日程。' } : saveEvent(input, index, draft);
   }
 
   function viewSnapshot() {
@@ -236,7 +289,8 @@ export const todo = (() => {
   }
 
   function render() {
-    renderTodo(viewSnapshot());
+    if (editingTask) refreshTasks = true;
+    renderTodo(viewSnapshot(), Boolean(editingTask));
   }
 
   function selectDate(date, focus = false) {
@@ -250,7 +304,7 @@ export const todo = (() => {
 
   function editNote(noteId = '') {
     const note = moduleState.planner.notes.find((item) => item.id === noteId);
-    moduleState.editingNoteId = note?.id || '';
+    moduleState.editingNote = note;
     byId('plannerNoteBody').value = note?.body || '';
     byId('plannerNoteType').value = note?.type || 'idea';
     byId('plannerNoteCancel').hidden = !note;
@@ -260,7 +314,7 @@ export const todo = (() => {
 
   function openEvent(eventId = '') {
     const event = moduleState.planner.events.find((item) => item.id === eventId);
-    moduleState.editingEventId = event?.id || '';
+    moduleState.editingEvent = event;
     byId('plannerEventDialogTitle').textContent = event ? '编辑日程' : '新建日程';
     byId('plannerEventTitle').value = event?.title || '';
     byId('plannerEventDate').value = event?.date || moduleState.selectedDate;
@@ -291,7 +345,7 @@ export const todo = (() => {
     byId('plannerEventTimeField').hidden = allDay;
     const reminderStatus = reminders.getStatus();
     const canRemoveReminder = reminderStatus === 'limit' && moduleState.planner.events.some(
-      event => event.id === moduleState.editingEventId && event.reminderTime,
+      event => event.id === moduleState.editingEvent?.id && event.reminderTime,
     );
     reminder.disabled = storage.getStatus().readFailed || (reminderStatus !== 'ready' && !canRemoveReminder);
     byId('plannerEventReminderTimeField').hidden = !allDay || !reminder.checked;
@@ -310,21 +364,26 @@ export const todo = (() => {
   }
 
   async function confirmTaskDelete(taskId) {
+    const generation = accountGeneration;
+    const task = moduleState.planner.tasks.find(item => item.id === taskId);
     const confirmed = await dangerConfirm({
       title: '删除待办？',
       description: '删除后无法恢复。',
       confirmLabel: '删除待办',
     });
-    if (confirmed) removeTask(taskId);
+    if (confirmed && generation === accountGeneration && sameItem(task, moduleState.planner.tasks.find(item => item.id === taskId))) {
+      removeTask(taskId);
+    }
   }
 
   function hasNoteChanges() {
     const body = byId('plannerNoteBody').value.trim();
-    const previous = moduleState.planner.notes.find((note) => note.id === moduleState.editingNoteId);
+    const previous = moduleState.editingNote;
     return body !== (previous?.body || '') || byId('plannerNoteType').value !== (previous?.type || 'idea');
   }
 
   async function confirmNoteEdit(noteId) {
+    const generation = accountGeneration;
     if (hasNoteChanges()) {
       const confirmed = await showConfirmationDialog({
         variant: 'caution',
@@ -334,20 +393,21 @@ export const todo = (() => {
         cancelLabel: '继续编辑',
         initialFocus: 'cancel',
       });
-      if (!confirmed) return;
+      if (!confirmed || generation !== accountGeneration) return;
     }
     editNote(noteId);
   }
 
   async function confirmNoteDelete(noteId) {
+    const generation = accountGeneration;
+    const note = moduleState.planner.notes.find(item => item.id === noteId);
     const confirmed = await dangerConfirm({
       title: '删除备忘？',
       description: '删除后无法恢复。',
       confirmLabel: '删除备忘',
     });
-    if (confirmed) {
-      if (moduleState.editingNoteId === noteId) editNote();
-      removeNote(noteId);
+    if (confirmed && generation === accountGeneration && sameItem(note, moduleState.planner.notes.find(item => item.id === noteId))) {
+      if (removeNote(noteId) && moduleState.editingNote?.id === noteId) editNote();
     }
   }
 
@@ -400,7 +460,8 @@ export const todo = (() => {
       body: byId('plannerNoteBody').value,
       type: byId('plannerNoteType').value,
     };
-    const note = moduleState.editingNoteId ? updateNote(moduleState.editingNoteId, input) : addNote(input);
+    const draft = moduleState.editingNote;
+    const note = draft ? updateNote(draft.id, input, draft) : addNote(input);
     if (note) editNote();
   }
 
@@ -422,7 +483,8 @@ export const todo = (() => {
       type: byId('plannerEventForm').querySelector('[name="plannerEventType"]:checked').value,
       detail: byId('plannerEventDetail').value,
     };
-    const result = moduleState.editingEventId ? saveEditedEvent(moduleState.editingEventId, input) : saveEvent(input);
+    const draft = moduleState.editingEvent;
+    const result = draft ? saveEditedEvent(draft.id, input, draft) : saveEvent(input);
     if (result.event) byId('plannerEventDialog').close();
     else {
       byId('plannerEventError').textContent = result.error;
@@ -431,16 +493,34 @@ export const todo = (() => {
   }
 
   async function confirmEventDelete() {
-    const eventId = moduleState.editingEventId;
-    if (!eventId) return;
+    const generation = accountGeneration;
+    const draft = moduleState.editingEvent;
+    if (!draft) return;
     byId('plannerEventDialog').close();
     const confirmed = await dangerConfirm({
       title: '删除日程？',
       description: '删除后无法恢复。',
       confirmLabel: '删除日程',
     });
-    if (confirmed) removeEvent(eventId);
-    else byId('plannerEventDialog').showModal();
+    if (generation !== accountGeneration) return;
+    if (confirmed && sameItem(draft, moduleState.planner.events.find(event => event.id === draft.id)) && removeEvent(draft.id)) return;
+    byId('plannerEventDialog').showModal();
+    if (confirmed) {
+      byId('plannerEventError').textContent = '未能删除，请核对最新日程后重试。';
+      byId('plannerEventError').hidden = false;
+    }
+  }
+
+  function startFanCalendar() {
+    const panel = byId('otherDailyTodoFeature');
+    fanCalendar = createFanCalendar({
+      isVisible: () => isPanelVisible(panel),
+      onChange: () => {
+        const view = viewSnapshot();
+        renderTodoCalendar(view);
+        renderTodoAgenda(view);
+      },
+    });
   }
 
   function init() {
@@ -457,12 +537,24 @@ export const todo = (() => {
     byId('plannerEventTime').addEventListener('input', updateReminderFields);
     byId('plannerEventForm').addEventListener('submit', submitEvent);
     byId('plannerEventDelete').addEventListener('click', confirmEventDelete);
+    root.addEventListener('focusin', ({ target }) => {
+      if (target.dataset.taskTitle) editingTask = getRenderedTask(target);
+    });
+    root.addEventListener('focusout', ({ target }) => {
+      if (!target.dataset.taskTitle) return;
+      editingTask = null;
+      if (refreshTasks) setTimeout(() => {
+        if (editingTask || !refreshTasks) return;
+        refreshTasks = false;
+        renderTodoTasks(viewSnapshot());
+      }, 0);
+    });
     root.addEventListener('change', (event) => {
       const target = event.target;
       if (target.dataset.taskComplete) updateTask(target.dataset.taskComplete, { done: target.checked });
       if (target.dataset.taskTitle) {
         // A blur-triggered rename must leave the next pointer target attached.
-        const task = updateTask(target.dataset.taskTitle, { title: target.value }, () => renderPlannerSaveState(storage.getStatus()));
+        const task = updateTask(target.dataset.taskTitle, { title: target.value }, () => renderPlannerSaveState(storage.getStatus()), editingTask);
         if (task) renderTaskTitle(target, task);
       }
     });
@@ -480,23 +572,25 @@ export const todo = (() => {
       date.setDate(date.getDate() + offsets[event.key]);
       selectDate(toDateValue(date), true);
     });
-    commit();
-    if (storage.getStatus().readFailed)
-      root.querySelectorAll('button, input, select, textarea').forEach((control) => {
-        control.disabled = true;
-      });
     moduleState.initialized = true;
-    const panel = byId('otherDailyTodoFeature');
-    fanCalendar = createFanCalendar({
-      isVisible: () => isPanelVisible(panel),
-      onChange: () => {
-        const view = viewSnapshot();
-        renderTodoCalendar(view);
-        renderTodoAgenda(view);
-      },
-    });
-    const stop = observePanelVisibility(panel, fanCalendar.syncVisibility);
-    window.addEventListener('pagehide', stop, { once: true });
+    if (cloud) {
+      root.inert = true;
+      render();
+      byId('plannerImportConfirm').addEventListener('click', cloud.importLocal);
+      byId('plannerImportSkip').addEventListener('click', cloud.skipImport);
+      byId('plannerKeepLocal').addEventListener('click', () => cloud.resolve(false));
+      byId('plannerKeepRemote').addEventListener('click', () => cloud.resolve(true));
+      cloud.start();
+    } else {
+      commit(undefined, moduleState.planner);
+      if (storage.getStatus().readFailed) root.inert = true;
+      startFanCalendar();
+    }
+    const stop = observePanelVisibility(byId('otherDailyTodoFeature'), () => fanCalendar?.syncVisibility());
+    window.addEventListener('pagehide', () => {
+      stop();
+      cloud?.dispose();
+    }, { once: true });
   }
 
   return {

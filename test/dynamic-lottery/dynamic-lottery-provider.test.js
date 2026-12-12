@@ -11,13 +11,6 @@ const DYNAMIC_ID = '9007199254740993999';
 const IMG_URL = 'https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png';
 const SUB_URL = 'https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png';
 
-function jsonResponse(payload, status = 200, headers = {}) {
-  return new Response(JSON.stringify(payload), {
-    status,
-    headers: { 'content-type': 'application/json', ...headers },
-  });
-}
-
 function redirectResponse(location) {
   return new Response(null, { status: 302, headers: { location } });
 }
@@ -50,7 +43,7 @@ function detailPayload(overrides = {}) {
   };
 }
 
-function createFixture(responses, options = {}) {
+function createFixture(responses) {
   const calls = [];
   const queue = [...responses];
   const context = {
@@ -62,17 +55,16 @@ function createFixture(responses, options = {}) {
   const request = async (input) => {
     calls.push(input);
     const next = queue.shift();
-    if (next instanceof Error) throw next;
     if (typeof next === 'function') return next(input);
     assert.ok(next, `unexpected request: ${input.kind} ${input.url}`);
     return next;
   };
   const provider = createLotteryProvider({
     request,
-    getContext: options.getContext || (async () => ({ ...context })),
-    nowMs: options.nowMs || (() => 1_700_000_123_456),
+    getContext: async () => ({ ...context }),
+    nowMs: () => 1_700_000_123_456,
   });
-  return { provider, calls, queue, context };
+  return { provider, calls, context };
 }
 
 test('dynamic link normalization preserves decimal IDs and rejects unsafe origins', () => {
@@ -101,15 +93,15 @@ test('dynamic link normalization preserves decimal IDs and rejects unsafe origin
     'https://www.bilibili.com/opus/1/extra',
     'https://b23.tv/a/b',
   ]) {
-    assert.throws(() => normalizeDynamicLink(value), /dynamic link/i);
+    assert.throws(() => normalizeDynamicLink(value), { name: 'TypeError', code: 'LOTTERY_DYNAMIC_LINK_INVALID' });
   }
 });
 
 test('short links are manually resolved without forwarding credentials', async () => {
   const fixture = createFixture([
     redirectResponse(`https://www.bilibili.com/opus/${DYNAMIC_ID}`),
-    jsonResponse(navPayload()),
-    jsonResponse(detailPayload()),
+    Response.json(navPayload()),
+    Response.json(detailPayload()),
   ]);
 
   const result = await fixture.provider.inspectDynamic('https://b23.tv/abc');
@@ -150,7 +142,7 @@ test('short links stop after five validated redirects', async () => {
 });
 
 test('dynamic inspection verifies the logged-in owner and strict target fields', async () => {
-  const fixture = createFixture([jsonResponse(navPayload()), jsonResponse(detailPayload())]);
+  const fixture = createFixture([Response.json(navPayload()), Response.json(detailPayload())]);
 
   const result = await fixture.provider.inspectDynamic(`https://t.bilibili.com/${DYNAMIC_ID}`);
 
@@ -214,15 +206,15 @@ test('dynamic inspection verifies the logged-in owner and strict target fields',
 });
 
 test('dynamic inspection rejects non-owner and precision-lost numeric IDs', async () => {
-  const nonOwner = createFixture([jsonResponse(navPayload('123')), jsonResponse(detailPayload())]);
+  const nonOwner = createFixture([Response.json(navPayload('123')), Response.json(detailPayload())]);
   await assert.rejects(
     nonOwner.provider.inspectDynamic(`https://t.bilibili.com/${DYNAMIC_ID}`),
     (error) => error.code === 'LOTTERY_DYNAMIC_OWNER_MISMATCH',
   );
 
   const unsafeOwner = createFixture([
-    jsonResponse(navPayload()),
-    jsonResponse(
+    Response.json(navPayload()),
+    Response.json(
       detailPayload({
         modules: {
           module_author: {
@@ -240,18 +232,13 @@ test('dynamic inspection rejects non-owner and precision-lost numeric IDs', asyn
 });
 
 test('dynamic inspection rejects a response from a changed session', async () => {
-  let contextReads = 0;
-  const fixture = createFixture([jsonResponse(navPayload()), jsonResponse(detailPayload())], {
-    getContext: async () => {
-      contextReads += 1;
-      return {
-        streamerId: '42',
-        authorizationEpoch: 3,
-        sessionEpoch: contextReads >= 3 ? 2 : 1,
-        cookieHeader: 'DedeUserID=9007199254740993123; SESSDATA=fixture; bili_jct=fixture',
-      };
+  const fixture = createFixture([
+    Response.json(navPayload()),
+    () => {
+      fixture.context.sessionEpoch += 1;
+      return Response.json(detailPayload());
     },
-  });
+  ]);
 
   await assert.rejects(
     fixture.provider.inspectDynamic(`https://t.bilibili.com/${DYNAMIC_ID}`),
@@ -261,9 +248,9 @@ test('dynamic inspection rejects a response from a changed session', async () =>
 
 test('comment pages require an explicit cursor and preserve root evidence', async () => {
   const fixture = createFixture([
-    jsonResponse(navPayload()),
-    jsonResponse(detailPayload()),
-    jsonResponse({
+    Response.json(navPayload()),
+    Response.json(detailPayload()),
+    Response.json({
       code: 0,
       data: {
         replies: [
@@ -323,9 +310,9 @@ test('comment pages require an explicit cursor and preserve root evidence', asyn
 
 test('comment pages reject missing pagination and malformed records', async () => {
   const fixture = createFixture([
-    jsonResponse(navPayload()),
-    jsonResponse(detailPayload()),
-    jsonResponse({ code: 0, data: { replies: [], cursor: {} } }),
+    Response.json(navPayload()),
+    Response.json(detailPayload()),
+    Response.json({ code: 0, data: { replies: [], cursor: {} } }),
   ]);
   const { target } = await fixture.provider.inspectDynamic(`https://t.bilibili.com/${DYNAMIC_ID}`);
   await assert.rejects(
@@ -336,14 +323,14 @@ test('comment pages reject missing pagination and malformed records', async () =
 
 test('relation parsing distinguishes eligible, ineligible, blocked, and unknown', async () => {
   const fixture = createFixture([
-    jsonResponse(navPayload()),
+    Response.json(navPayload()),
     ...[2, 6, 0, 128, 7].map((attribute) =>
-      jsonResponse({
+      Response.json({
         code: 0,
         data: { be_relation: { attribute } },
       }),
     ),
-    jsonResponse({ code: 0, data: { be_relation: {} } }),
+    Response.json({ code: 0, data: { be_relation: {} } }),
   ]);
 
   const states = [];
@@ -368,8 +355,8 @@ test('relation parsing distinguishes eligible, ineligible, blocked, and unknown'
 
 test('business auth failures are not interpreted as an unknown relation', async () => {
   const fixture = createFixture([
-    jsonResponse(navPayload()),
-    jsonResponse({ code: -101, message: '账号未登录', data: null }),
+    Response.json(navPayload()),
+    Response.json({ code: -101, message: '账号未登录', data: null }),
   ]);
 
   await assert.rejects(

@@ -88,6 +88,7 @@ function createPlannerReminderController({
   });
   let timer = null;
   let disposed = false;
+  let accountFrame = null;
 
   function getState() {
     return { ok: true, supported: Notification.isSupported() };
@@ -134,11 +135,16 @@ function createPlannerReminderController({
     schedule(settleDue(true));
   }
 
-  function sync(input) {
+  function sync(input, frame = null) {
     if (disposed) return { ok: false, error: 'PLANNER_REMINDERS_STOPPED' };
     const time = now();
     const snapshot = readSnapshot(input, time);
     if (!snapshot) return { ok: false, error: 'PLANNER_REMINDERS_INVALID' };
+    if (frame !== accountFrame) {
+      // Disconnect can echo an empty agenda after main has already withdrawn it.
+      if (input.agenda === '' || (Array.isArray(input) && !input.length)) return getState();
+      return { ok: false, error: 'PLANNER_OWNER_CHANGED' };
+    }
     const state = getState();
     const next = new Map();
     const nextSettled = new Map();
@@ -187,18 +193,23 @@ function createPlannerReminderController({
     }
   }
 
-  function dispose() {
-    if (disposed) return;
-    disposed = true;
+  function clear() {
+    accountFrame = null;
     cancelTimer();
-    powerMonitor.removeListener('resume', checkDue);
     pending.clear();
     settled.clear();
     notifications.clear();
   }
 
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    powerMonitor.removeListener('resume', checkDue);
+    clear();
+  }
+
   powerMonitor.on('resume', checkDue);
-  return { getState, sync, setEnabled, dispose };
+  return { getState, sync, setEnabled, bindFrame(frame) { accountFrame = frame; }, clear, dispose };
 }
 
 module.exports = { createPlannerReminderController };

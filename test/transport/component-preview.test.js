@@ -288,6 +288,16 @@ test('canvas edit baselines are bounded UUID metadata and remain optional for ol
   assert.throws(() => sessions.browser({ id: clock.id, action: 'edit', change: { label: 'changed' }, baseItemIds }, clock.token), { statusCode: 400 });
 });
 
+function createFocusFixture(t, selectedId) {
+  const sessions = createComponentPreviewSessions();
+  t.after(() => sessions.clear());
+  const canvas = sessions.open({ component: 'canvas', state: state() });
+  const link = sessions.link({ links: [canvas], selectedId });
+  const attachmentId = randomUUID();
+  const browser = body => sessions.browser({ id: canvas.id, attachmentId, ...body }, canvas.token);
+  return { sessions, canvas, link, attachmentId, browser };
+}
+
 test('preview focus needs management authority and confirmation from the current page', async t => {
   const fixture = await startComponentPreviewServer();
   t.after(() => fixture.close());
@@ -299,13 +309,9 @@ test('preview focus needs management authority and confirmation from the current
   assert.deepEqual((await fixture.post({ action: 'focus', key })).data, { focused: false });
   assert.equal((await fixture.post({ action: 'focus', key: 'x'.repeat(22) })).status, 410);
 
-  const sessions = createComponentPreviewSessions();
-  const local = sessions.open({ component: 'canvas', state: state() });
-  const linked = sessions.link({ links: [local], selectedId: 'opening' });
-  const attachmentId = randomUUID();
-  const browser = body => sessions.browser({ id: local.id, attachmentId, ...body }, local.token);
+  const { sessions, canvas: local, link, browser } = createFocusFixture(t, 'opening');
   browser({ action: 'attach', previousAttachmentId: null });
-  const pending = sessions.focus(linked);
+  const pending = sessions.focus(link);
   const { focus } = browser({ action: 'read' });
   assert.equal(focus.selectedId, 'opening');
   assert.equal(focus.selectedSize, null);
@@ -320,12 +326,7 @@ test('preview focus needs management authority and confirmation from the current
 
 test('preview focus expires or is cancelled without discarding drafts and accepted edits', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const sessions = createComponentPreviewSessions();
-  t.after(() => sessions.clear());
-  const canvas = sessions.open({ component: 'canvas', state: state() });
-  const link = sessions.link({ links: [canvas] });
-  const attachmentId = randomUUID();
-  const browser = body => sessions.browser({ id: canvas.id, attachmentId, ...body }, canvas.token);
+  const { sessions, canvas, link, attachmentId, browser } = createFocusFixture(t);
   browser({ action: 'attach', previousAttachmentId: null });
   browser({ action: 'edit', change: { label: 'pending' } });
   const expired = sessions.focus(link);
@@ -347,12 +348,7 @@ test('preview focus expires or is cancelled without discarding drafts and accept
 
 test('detaching a page cancels focus immediately and preserves commands for a fresh attachment', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const sessions = createComponentPreviewSessions();
-  t.after(() => sessions.clear());
-  const canvas = sessions.open({ component: 'canvas', state: state() });
-  const link = sessions.link({ links: [canvas] });
-  const attachmentId = randomUUID();
-  const browser = body => sessions.browser({ id: canvas.id, attachmentId, ...body }, canvas.token);
+  const { sessions, canvas, link, attachmentId, browser } = createFocusFixture(t);
   assert.throws(() => browser({ action: 'detach', attachmentId: undefined }), { statusCode: 400 });
   browser({ action: 'attach', previousAttachmentId: null });
   browser({ action: 'edit', change: { label: 'unsaved' }, commandId: 1 });

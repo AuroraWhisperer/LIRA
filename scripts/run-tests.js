@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { spawnSync } = require('node:child_process');
+const { testProcessEnv } = require('./test-process-env');
 
 const root = path.resolve(__dirname, '..');
 // File-level concurrency for the shared Node test runner. 8 is measured on the
@@ -189,7 +190,7 @@ function main() {
         buildNodeArguments({ nodeArgs, reporterArgs, reportPath, batch }),
         {
           cwd: root, stdio: 'inherit', windowsHide: true,
-          env: { ...process.env, LIRA_TEST_LOG_PATH: path.join(runDirectory, logName) },
+          env: { ...testProcessEnv(runDirectory), LIRA_TEST_LOG_PATH: path.join(runDirectory, logName) },
         },
       );
       if (result.error) throw result.error;

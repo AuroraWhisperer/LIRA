@@ -388,15 +388,7 @@ function nodeText(node) {
   return `${node.textContent || ''}${(node.children || []).map(nodeText).join('')}`;
 }
 
-function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise;
-    reject = rejectPromise;
-  });
-  return { promise, resolve, reject };
-}
+const deferred = () => Promise.withResolvers();
 
 async function openPicker(fixture) {
   fixture.namespace.openGiftPicker();

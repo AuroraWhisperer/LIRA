@@ -34,4 +34,11 @@ function resolveInstallerTools(env = process.env) {
   };
 }
 
-module.exports = { resolveInstallerTools };
+// Native NSIS plug-ins unpack before the script can redirect its own $TEMP.
+function createInstallerEnv(root) {
+  const temp = path.join(root, 'native-temp');
+  fs.mkdirSync(temp);
+  return { ...process.env, TEMP: temp, TMP: temp };
+}
+
+module.exports = { resolveInstallerTools, createInstallerEnv };

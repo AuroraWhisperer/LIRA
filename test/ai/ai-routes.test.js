@@ -295,63 +295,22 @@ test('AI models route passes an optional temporary endpoint and key without expo
   assert.doesNotMatch(res.body, /temporary-key/);
 });
 
-test('AI models route rejects an invalid temporary key before calling the service', async () => {
+test('AI models route rejects invalid credentials and provider options before calling the service', async () => {
   let called = false;
-  const context = {
-    ai: {
-      async listModels() {
-        called = true;
-      },
-    },
-  };
-  const res = createResponseRecorder();
-  await routes['POST /api/ai/models'](
-    context,
-    {
-      body: async () => ({ apiKey: 'x'.repeat(513) }),
-    },
-    res,
-  );
-
-  assert.equal(res.statusCode, 400);
-  assert.equal(called, false);
-  assert.doesNotMatch(res.body, /xxxxxxxx/);
-});
-
-test('AI models route rejects invalid provider, protocol and authentication mode values', async () => {
-  let called = false;
-  const context = {
-    ai: {
-      async listModels() {
-        called = true;
-      },
-    },
-  };
-  const providerRes = createResponseRecorder();
-  await routes['POST /api/ai/models'](
-    context,
-    {
-      body: async () => ({ modelProvider: 'unknown' }),
-    },
-    providerRes,
-  );
-  assert.equal(providerRes.statusCode, 400);
-
-  const protocolRes = createResponseRecorder();
-  await routes['POST /api/ai/models'](
-    context,
-    {
-      body: async () => ({ modelApiProtocol: 'messages' }),
-    },
-    protocolRes,
-  );
-  assert.equal(protocolRes.statusCode, 400);
-  for (const modelAuthMode of ['unknown', {}]) {
-    const authRes = createResponseRecorder();
-    await routes['POST /api/ai/models'](context, { body: async () => ({ modelAuthMode }) }, authRes);
-    assert.equal(authRes.statusCode, 400);
+  const context = { ai: { listModels() { called = true; } } };
+  for (const input of [
+    { apiKey: 'x'.repeat(513) },
+    { modelProvider: 'unknown' },
+    { modelApiProtocol: 'messages' },
+    { modelAuthMode: 'unknown' },
+    { modelAuthMode: {} },
+  ]) {
+    const res = createResponseRecorder();
+    await routes['POST /api/ai/models'](context, { body: async () => input }, res);
+    assert.equal(res.statusCode, 400, input.apiKey ? 'apiKey' : JSON.stringify(input));
+    if (input.apiKey) assert.doesNotMatch(res.body, /xxxxxxxx/);
+    assert.equal(called, false);
   }
-  assert.equal(called, false);
 });
 
 test('AI provider test routes expose safe error codes', async () => {

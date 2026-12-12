@@ -9,18 +9,17 @@ const { createDynamicLotteryStore } = require('../../src/storage/dynamic-lottery
 
 const record = (recordId, uid, occurredAtMs) => commentRecord(recordId, uid, { occurredAtMs });
 
-function createFixture(options = {}) {
+function createFixture(t, options) {
   const db = openLotteryDatabase();
   const store = createDynamicLotteryStore(db);
   let now = options.nowMs ?? 2_000;
   let sessionEpoch = 1;
   const calls = [];
-  const pages = [...(options.pages || [])];
+  const pages = [...options.pages];
   const provider = {
     async readPage(input) {
       calls.push(input);
       const page = pages.shift();
-      if (page instanceof Error) throw page;
       assert.ok(page, 'unexpected collection page request');
       if (options.switchSessionAfterRead) sessionEpoch += 1;
       return page;
@@ -56,8 +55,10 @@ function createFixture(options = {}) {
     }),
     clock: { nowMs: () => now },
   });
+  t.after(async () => {
+    try { await service.dispose(); } finally { db.close(); }
+  });
   return {
-    db,
     store,
     service,
     calls,
@@ -67,8 +68,8 @@ function createFixture(options = {}) {
   };
 }
 
-test('collection starts only by explicit post-cutoff action and never draws', async () => {
-  const fixture = createFixture({
+test('collection starts only by explicit post-cutoff action and never draws', async (t) => {
+  const fixture = createFixture(t, {
     nowMs: 999,
     pages: [
       {
@@ -83,46 +84,26 @@ test('collection starts only by explicit post-cutoff action and never draws', as
       },
     ],
   });
-  try {
-    assert.equal(fixture.calls.length, 0);
-    await assert.rejects(
-      fixture.service.start({ taskId: 'task-1' }),
-      (error) => error.code === 'LOTTERY_COLLECTION_NOT_READY',
-    );
-    assert.equal(fixture.calls.length, 0);
+  await assert.rejects(fixture.service.start({ taskId: 'task-1' }), { code: 'LOTTERY_COLLECTION_NOT_READY' });
+  assert.equal(fixture.calls.length, 0);
 
-    fixture.setNow(2_000);
-    const task = await fixture.service.start({ taskId: 'task-1' });
-    assert.equal(task.status, 'ready');
-    assert.equal(fixture.calls.length, 2);
-    assert.deepEqual(
-      fixture.store.getEvidence(task.activeScanId).map((item) => item.recordId),
-      ['1', '2', '3'],
-    );
-  } finally {
-    await fixture.service.dispose();
-    fixture.db.close();
-  }
+  fixture.setNow(2_000);
+  const task = await fixture.service.start({ taskId: 'task-1' });
+  assert.equal(task.status, 'ready');
+  assert.deepEqual(fixture.calls.map((call) => call.cursor), [null, 'cursor-2']);
+  assert.deepEqual(
+    fixture.store.getEvidence(task.activeScanId).map((item) => item.recordId),
+    ['1', '2', '3'],
+  );
 });
 
-test('collection rejects a response from a changed session before commit', async () => {
-  const fixture = createFixture({
+test('collection rejects a response from a changed session before commit', async (t) => {
+  const fixture = createFixture(t, {
     switchSessionAfterRead: true,
-    pages: [
-      {
-        records: [record('1', '101', 900)],
-        nextCursor: null,
-        ended: true,
-      },
-    ],
+    pages: [{ records: [commentRecord('1', '101')], nextCursor: null, ended: true }],
   });
-  try {
-    const task = await fixture.service.start({ taskId: 'task-1' });
-    assert.equal(task.status, 'paused');
-    assert.equal(fixture.store.getEvidence(task.activeScanId).length, 0);
-    assert.equal(fixture.store.getScan(task.activeScanId).pauseReason, 'LOTTERY_SESSION_CHANGED');
-  } finally {
-    await fixture.service.dispose();
-    fixture.db.close();
-  }
+  const task = await fixture.service.start({ taskId: 'task-1' });
+  assert.equal(task.status, 'paused');
+  assert.equal(fixture.store.getEvidence(task.activeScanId).length, 0);
+  assert.equal(fixture.store.getScan(task.activeScanId).pauseReason, 'LOTTERY_SESSION_CHANGED');
 });

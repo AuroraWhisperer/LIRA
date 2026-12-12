@@ -3,22 +3,28 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { launchElectron } = require('../helpers/shared-electron');
+const { SCRATCH_ROOT, createScratchDirectory, removeScratchDirectory } = require('../helpers/scratch-directory');
 
-test('interaction editors paginate to the available height without hiding content or actions', { timeout: 45000 }, async (t) => {
-  const root = path.resolve(__dirname, '../../tmp');
-  await fs.mkdir(root, { recursive: true });
-  const directory = await fs.mkdtemp(path.join(root, 'interaction-layout-desktop-'));
+async function openEditor(t, ...args) {
+  const directory = createScratchDirectory('fixed-replies-desktop-');
   let app;
   t.after(async () => {
-    await app?.close();
-    assert.equal(path.dirname(await fs.realpath(directory)), await fs.realpath(root));
-    await fs.rm(directory, { recursive: true, force: true });
+    try { await app?.close(); }
+    finally {
+      assert.equal(path.dirname(await fs.realpath(directory)), await fs.realpath(SCRATCH_ROOT));
+      removeScratchDirectory(directory);
+    }
   });
   app = await launchElectron({ cwd: path.resolve(__dirname, '../..'),
-    args: ['test/fixtures/daily-bot-editor.cjs', directory, 'layout'], timeout: 15000 });
+    args: ['test/fixtures/daily-bot-editor.cjs', directory, ...args], timeout: 15000 });
   const page = await app.firstWindow();
   page.setDefaultTimeout(7000);
   await page.waitForURL('**/admin');
+  return { app, page };
+}
+
+test('interaction editors paginate to the available height without hiding content or actions', { timeout: 45000 }, async (t) => {
+  const { app, page } = await openEditor(t, 'layout');
   const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   async function checkFit(name) {
     await settle();
@@ -102,20 +108,7 @@ test('interaction editors paginate to the available height without hiding conten
 });
 
 test('three interaction thanks switches and libraries save independently through desktop IPC', { timeout: 45000 }, async (t) => {
-  const root = path.resolve(__dirname, '../../tmp');
-  await fs.mkdir(root, { recursive: true });
-  const directory = await fs.mkdtemp(path.join(root, 'interaction-thanks-desktop-'));
-  let app;
-  t.after(async () => {
-    await app?.close();
-    assert.equal(path.dirname(await fs.realpath(directory)), await fs.realpath(root));
-    await fs.rm(directory, { recursive: true, force: true });
-  });
-  app = await launchElectron({ cwd: path.resolve(__dirname, '../..'),
-    args: ['test/fixtures/daily-bot-editor.cjs', directory], timeout: 15000 });
-  const page = await app.firstWindow();
-  page.setDefaultTimeout(7000);
-  await page.waitForURL('**/admin');
+  const { app, page } = await openEditor(t);
   assert.equal((await fetch(page.url())).status, 401);
   await page.locator('[data-danmaku-tab="welcome"]').click();
   for (const [kind, label] of [['like', '点赞'], ['share', '分享'], ['follow', '关注']]) {
@@ -127,13 +120,13 @@ test('three interaction thanks switches and libraries save independently through
     }, `danmaku${kind}ThanksToggle`);
     await page.getByRole('button', { name: `编辑${label}感谢词库`, exact: true }).click();
     const input = page.getByRole('textbox', { name: `${label}感谢第 1 条`, exact: true });
+    if (kind === 'like') await app.evaluate(() => { global.dailyLibraryTest.failNext = true; });
     await input.fill(`${label}测试 {username}`);
     if (kind === 'like') {
-      await app.evaluate(() => { global.dailyLibraryTest.failNext = true; });
-      await page.locator(`${prefix}SaveState`).filter({ hasText: '草稿已保留' }).waitFor();
+      await page.locator(`${prefix}Save:enabled`).waitFor();
       assert.equal(await input.inputValue(), `${label}测试 {username}`);
+      await page.locator(`${prefix}Save`).click();
     }
-    if (kind === 'like') await page.locator(`${prefix}Save`).click();
     await page.waitForFunction(prefix => document.getElementById(`${prefix}Save`).disabled
       && !document.getElementById(`${prefix}Toggle`).disabled, `danmaku${kind}Thanks`);
     await page.keyboard.press('Escape');
@@ -156,20 +149,7 @@ test('three interaction thanks switches and libraries save independently through
 });
 
 test('gift reply libraries save all four scenes through the real preload and IPC', { timeout: 45000 }, async (t) => {
-  const root = path.resolve(__dirname, '../../tmp');
-  await fs.mkdir(root, { recursive: true });
-  const directory = await fs.mkdtemp(path.join(root, 'gift-thanks-desktop-'));
-  let app;
-  t.after(async () => {
-    await app?.close();
-    assert.equal(path.dirname(await fs.realpath(directory)), await fs.realpath(root));
-    await fs.rm(directory, { recursive: true, force: true });
-  });
-  app = await launchElectron({ cwd: path.resolve(__dirname, '../..'),
-    args: ['test/fixtures/daily-bot-editor.cjs', directory, 'gift-thanks'], timeout: 15000 });
-  const page = await app.firstWindow();
-  page.setDefaultTimeout(7000);
-  await page.waitForURL('**/admin');
+  const { app, page } = await openEditor(t, 'gift-thanks');
   await page.locator('[data-danmaku-tab="welcome"]').click();
   await page.getByRole('button', { name: '编辑礼物答谢文案', exact: true }).click();
   const library = page.locator('#danmakuGiftThanksLibrary');
@@ -197,20 +177,7 @@ test('gift reply libraries save all four scenes through the real preload and IPC
 });
 
 test('nickname management uses the shared editor, pages, preserves failed edits and clears a switched account', { timeout: 45000 }, async (t) => {
-  const root = path.resolve(__dirname, '../../tmp');
-  await fs.mkdir(root, { recursive: true });
-  const directory = await fs.mkdtemp(path.join(root, 'viewer-names-desktop-'));
-  let app;
-  t.after(async () => {
-    await app?.close();
-    assert.equal(path.dirname(await fs.realpath(directory)), await fs.realpath(root));
-    await fs.rm(directory, { recursive: true, force: true });
-  });
-  app = await launchElectron({ cwd: path.resolve(__dirname, '../..'),
-    args: ['test/fixtures/daily-bot-editor.cjs', directory, 'viewer-names'], timeout: 15000 });
-  const page = await app.firstWindow();
-  page.setDefaultTimeout(7000);
-  await page.waitForURL('**/admin');
+  const { app, page } = await openEditor(t, 'viewer-names');
   assert.equal((await fetch(page.url())).status, 401);
   await page.locator('[data-danmaku-tab="welcome"]').click();
   await app.evaluate(() => { global.dailyLibraryTest.failNext = true; });
@@ -224,7 +191,7 @@ test('nickname management uses the shared editor, pages, preserves failed edits 
   const statusMessage = await page.locator('#danmakuViewerNamesStatus').textContent();
   assert.equal((await helpTip.textContent()).includes(statusMessage), false);
   await page.keyboard.press('Tab');
-  await nameWarning.getByRole('tooltip').filter({ hasText: '未确认' }).waitFor();
+  await nameWarning.getByRole('tooltip').filter({ hasText: statusMessage }).waitFor();
   assert.equal(await helpTip.isVisible(), false);
   assert.equal(await page.locator('#danmakuViewerNamesPanel').isHidden(), true);
   assert.equal(await app.evaluate(() => global.dailyLibraryTest.viewerNames.enabled), true);
@@ -232,16 +199,16 @@ test('nickname management uses the shared editor, pages, preserves failed edits 
   await page.locator('#danmakuViewerNamesList > div').nth(19).waitFor({ state: 'attached' });
   assert.equal(await page.locator('#danmakuViewerNamesToggle').isChecked(), true);
   const blockedWords = page.getByLabel('昵称黑名单', { exact: true });
-  await blockedWords.fill('自定义屏蔽词\n广告');
+  const retry = page.locator('#danmakuViewerNamesBlockedWordsSave');
   await app.evaluate(() => { global.dailyLibraryTest.failNext = true; });
-  await page.locator('#danmakuViewerNamesNotice').filter({ hasText: '未保存' }).waitFor();
+  await blockedWords.fill('自定义屏蔽词\n广告');
+  await retry.waitFor();
   assert.equal(await blockedWords.inputValue(), '自定义屏蔽词\n广告');
   await page.locator('#danmakuViewerNamesRefresh').click();
   await page.waitForFunction(() => !document.getElementById('danmakuViewerNamesBlockedWordsSave').disabled);
   assert.equal(await blockedWords.inputValue(), '自定义屏蔽词\n广告');
-  await page.locator('#danmakuViewerNamesBlockedWordsSave').waitFor();
-  await page.locator('#danmakuViewerNamesBlockedWordsSave').click();
-  await page.locator('#danmakuViewerNamesNotice').filter({ hasText: '已保存' }).waitFor();
+  await retry.click();
+  await retry.waitFor({ state: 'hidden' });
   assert.deepEqual(await app.evaluate(() => global.dailyLibraryTest.viewerNames.blockedWords), ['自定义屏蔽词', '广告']);
   const lastRow = page.locator('#danmakuViewerNamesList > div').filter({ hasText: 'UID 120' });
   for (let count = 0; count < 21 && !await lastRow.isVisible(); count++) {
@@ -293,20 +260,7 @@ test('nickname management uses the shared editor, pages, preserves failed edits 
 });
 
 test('fixed reply editors save through authorized desktop IPC and preserve failed drafts', { timeout: 45000 }, async (t) => {
-  const root = path.resolve(__dirname, '../../tmp');
-  await fs.mkdir(root, { recursive: true });
-  const directory = await fs.mkdtemp(path.join(root, 'fixed-replies-desktop-'));
-  let app;
-  t.after(async () => {
-    await app?.close();
-    assert.equal(path.dirname(await fs.realpath(directory)), await fs.realpath(root));
-    await fs.rm(directory, { recursive: true, force: true });
-  });
-  app = await launchElectron({ cwd: path.resolve(__dirname, '../..'),
-    args: ['test/fixtures/daily-bot-editor.cjs', directory], timeout: 15000 });
-  const page = await app.firstWindow();
-  page.setDefaultTimeout(7000);
-  await page.waitForURL('**/admin');
+  const { app, page } = await openEditor(t);
   assert.equal((await fetch(page.url())).status, 401);
   await page.getByRole('button', { name: '编辑完整匹配回复', exact: true }).click();
   await page.locator('#danmakuExactKeywordInput').fill('月卡');
@@ -332,7 +286,7 @@ test('fixed reply editors save through authorized desktop IPC and preserve faile
   await page.locator('#danmakuScheduledMax').fill('240');
   await page.locator('#danmakuScheduledLibraryAdd').click();
   await page.getByLabel('定时弹幕第 1 条', { exact: true }).fill('上舰解锁点歌月卡');
-  await page.waitForFunction(() => document.getElementById('danmakuScheduledSaveState').textContent.includes('已自动保存'));
+  await page.locator('#danmakuScheduledSaveState[data-state="saved"]').waitFor({ state: 'attached' });
   await page.keyboard.press('Escape');
   await page.locator('#danmakuScheduledToggle + .switch-track').click();
   await page.waitForFunction(() => {
@@ -343,7 +297,7 @@ test('fixed reply editors save through authorized desktop IPC and preserve faile
   await page.getByRole('button', { name: '设置定时随机弹幕' }).click();
   await app.evaluate(() => { global.dailyLibraryTest.failNext = true; });
   await page.getByLabel('定时弹幕第 1 条', { exact: true }).fill('修改未保存的词条');
-  await page.waitForFunction(() => document.getElementById('danmakuScheduledSaveState').textContent.includes('草稿已保留'));
+  await page.locator('#danmakuScheduledSaveState[data-state="error"]').waitFor({ state: 'attached' });
   assert.equal(await page.getByLabel('定时弹幕第 1 条', { exact: true }).inputValue(), '修改未保存的词条');
   assert.equal(await app.evaluate(() => global.dailyLibraryTest.fixedReplies.scheduledDanmaku.messages[0]), '上舰解锁点歌月卡');
   const invalid = await page.evaluate(() => window.liraLicense.updateFixedReplySettings({ streamerId: 2 }));

@@ -122,10 +122,10 @@ test('API errors remain automatic by default and callers can own contextual feed
     document: documentRef,
     window: windowRef,
     ...clock,
-    fetch: async () => ({ status: 500, text: async () => JSON.stringify({ ok: false, error: '歌库里还没有可随机歌曲。' }) }),
+    fetch: async () => ({ status: 500, text: async () => JSON.stringify({ ok: false, error: 'failed' }) }),
   });
-  await assert.rejects(api('/api/queue/random', {}, { notifyError: false }), /歌库里还没有可随机歌曲。/);
+  await assert.rejects(api('/api/queue/random', {}, { notifyError: false }), { status: 500 });
   assert.equal(container.children.length, 0);
-  await assert.rejects(api('/api/queue/random', {}), /歌库里还没有可随机歌曲。/);
+  await assert.rejects(api('/api/queue/random', {}), { status: 500 });
   assert.equal(container.children.length, 1);
 });

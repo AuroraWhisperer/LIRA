@@ -5,21 +5,28 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { launchElectron } = require('../helpers/shared-electron');
+const { SCRATCH_ROOT, createScratchDirectory, removeScratchDirectory } = require('../helpers/scratch-directory');
 
 async function setup(t, mode = '') {
-  const root = path.resolve(__dirname, '../../tmp');
-  await fs.mkdir(root, { recursive: true });
-  const directory = await fs.mkdtemp(path.join(root, 'doubao-session-'));
-  const app = await launchElectron({ cwd: path.resolve(__dirname, '../..'), args: ['test/fixtures/doubao-session.cjs', directory, mode], timeout: 15000 });
+  const directory = createScratchDirectory('doubao-session-');
+  let app;
+  t.after(() => app?.close());
   t.after(async () => {
-    await app.close();
-    assert.equal(path.dirname(await fs.realpath(directory)), await fs.realpath(root));
-    await fs.rm(directory, { recursive: true, force: true });
+    assert.equal(path.dirname(await fs.realpath(directory)), await fs.realpath(SCRATCH_ROOT));
+    removeScratchDirectory(directory);
   });
+  app = await launchElectron({ cwd: path.resolve(__dirname, '../..'), args: ['test/fixtures/doubao-session.cjs', directory, mode], timeout: 15000 });
   const page = await app.firstWindow();
   page.setDefaultTimeout(5000);
   await page.waitForURL('https://www.doubao.com/chat/');
   return { app, page, directory };
+}
+
+async function signedInSession(t, mode) {
+  const session = await setup(t, mode);
+  await session.page.locator('#scan').click();
+  await waitFor(() => session.app.evaluate(() => global.doubaoTest.owner.getStatus().loggedIn));
+  return session;
 }
 
 test('Doubao isolates login, encrypts cookies, pauses verification and cancels logout work', { timeout: 40000 }, async t => {
@@ -64,9 +71,7 @@ test('Doubao isolates login, encrypts cookies, pauses verification and cancels l
 });
 
 test('Doubao never writes a plaintext snapshot when system encryption is unavailable', { timeout: 25000 }, async t => {
-  const { app, page, directory } = await setup(t, 'no-encryption');
-  await page.locator('#scan').click();
-  await waitFor(async () => app.evaluate(() => global.doubaoTest.owner.getStatus().loggedIn));
+  const { app, directory } = await signedInSession(t, 'no-encryption');
   await app.evaluate(async () => { await new Promise(resolve => setTimeout(resolve, 800)); await global.doubaoTest.owner.whenIdle(); });
   const status = await app.evaluate(() => global.doubaoTest.owner.getStatus());
   assert.equal(status.encryptionAvailable, false);
@@ -89,9 +94,7 @@ test('Doubao restores encrypted login and retries a locked snapshot after websit
 });
 
 test('Doubao serializes viewer conversations separately from connection tests and the visible personal chat', { timeout: 25000 }, async t => {
-  const { app, page } = await setup(t);
-  await page.locator('#scan').click();
-  await waitFor(async () => app.evaluate(() => global.doubaoTest.owner.getStatus().loggedIn));
+  const { app, page } = await signedInSession(t);
   await page.evaluate(() => history.replaceState({}, '', '/chat/987654321'));
   const requests = await app.evaluate(async () => {
     const { client, state } = global.doubaoTest;
@@ -129,9 +132,7 @@ test('Doubao serializes viewer conversations separately from connection tests an
 
 const ttl = 60;
 test(`Doubao renews only the active viewer and creates a conversation at the ${ttl}s idle boundary`, { timeout: 25000 }, async t => {
-  const { app, page } = await setup(t);
-  await page.locator('#scan').click();
-  await waitFor(async () => app.evaluate(() => global.doubaoTest.owner.getStatus().loggedIn));
+  const { app } = await signedInSession(t);
   const requests = await app.evaluate(async (_electron, ttl) => {
     const { client, state } = global.doubaoTest;
     const ask = conversationKey => client.createResponse({ config: { contextTtlSeconds: ttl }, conversationKey, input: '合成问题' });
@@ -153,9 +154,7 @@ test(`Doubao renews only the active viewer and creates a conversation at the ${t
 
 for (const source of ['another-viewer', 'expired', 'visible-personal']) {
   test(`Doubao rejects a new-conversation ACK pointing to ${source}`, { timeout: 25000 }, async t => {
-    const { app, page } = await setup(t);
-    await page.locator('#scan').click();
-    await waitFor(async () => app.evaluate(() => global.doubaoTest.owner.getStatus().loggedIn));
+    const { app, page } = await signedInSession(t);
     await page.evaluate(() => history.replaceState({}, '', '/chat/987654321'));
     const result = await app.evaluate(async (_electron, source) => {
       const { client, state } = global.doubaoTest;
@@ -175,9 +174,7 @@ for (const source of ['another-viewer', 'expired', 'visible-personal']) {
 
 for (const failure of ['reuseSection', 'wrongConversation']) {
   test(`Doubao stops reuse instead of creating more conversations when ${failure}`, { timeout: 25000 }, async t => {
-    const { app, page } = await setup(t);
-    await page.locator('#scan').click();
-    await waitFor(async () => app.evaluate(() => global.doubaoTest.owner.getStatus().loggedIn));
+    const { app } = await signedInSession(t);
     const result = await app.evaluate(async (_electron, failure) => {
       const { client, state } = global.doubaoTest;
       await client.testConnection({});
@@ -194,9 +191,7 @@ for (const failure of ['reuseSection', 'wrongConversation']) {
 
 for (const omitAck of [false, true]) {
   test(`Doubao resumes an incomplete reply only with a confirmed context (missing ACK: ${omitAck})`, { timeout: 25000 }, async t => {
-    const { app, page } = await setup(t);
-    await page.locator('#scan').click();
-    await waitFor(async () => app.evaluate(() => global.doubaoTest.owner.getStatus().loggedIn));
+    const { app } = await signedInSession(t);
     const result = await app.evaluate(async (_electron, omitAck) => {
       const { client, state } = global.doubaoTest;
       await client.testConnection({});
@@ -219,9 +214,7 @@ for (const omitAck of [false, true]) {
 }
 
 test('Doubao allows a manual retry after an explicit first-call verification rejection but stops unknown context', { timeout: 25000 }, async t => {
-  const { app, page } = await setup(t);
-  await page.locator('#scan').click();
-  await waitFor(async () => app.evaluate(() => global.doubaoTest.owner.getStatus().loggedIn));
+  const { app } = await signedInSession(t);
   const result = await app.evaluate(async () => {
     const { client, state } = global.doubaoTest;
     const errors = [];

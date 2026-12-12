@@ -2,10 +2,10 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { loadModuleExports } = require('../helpers/frontend-modules');
+const { invokeBodyRoute } = require('../helpers/route-invoke');
 const { contentType } = require('../../src/server/http-utils');
 const { getOpeningConfig } = require('../../src/server/opening-service');
 const settingsRoutes = require('../../src/server/routes/settings-routes');
@@ -26,39 +26,11 @@ test('opening samples stay outside public assets and Ogg files use the audio MIM
 test('opening settings keep payload names, legacy fallbacks and unsaved form drafts', async () => {
   const { openingSettingsPayload } = await loadModuleExports(path.join(ROOT_DIR, 'public/js/admin/start-animation.js'), { HTMLElement: class {} });
   assert.equal(openingSettingsPayload({ style: 'classic', trackMotion: 'barber' }).openingTrackMotion, 'barber');
-  assert.equal(
-    getOpeningConfig({
-      settings: {
-        get() {
-          return { openingFooter: 'SINGING LIVE' };
-        },
-      },
-      system: { dataDir: os.tmpdir() },
-    }).footer,
-    '欢迎来到直播间',
-  );
-  assert.equal(
-    getOpeningConfig({
-      settings: {
-        get() {
-          return { openingTrackMotion: 'barber' };
-        },
-      },
-      system: { dataDir: os.tmpdir() },
-    }).trackMotion,
-    'barber',
-  );
-  assert.equal(
-    getOpeningConfig({
-      settings: {
-        get() {
-          return { openingTrackMotion: 'sparkle' };
-        },
-      },
-      system: { dataDir: os.tmpdir() },
-    }).trackMotion,
-    'heart',
-  );
+  const read = settings => getOpeningConfig({ settings: { get: () => settings } });
+  const legacy = read({ openingFooter: 'SINGING LIVE', openingTrackMotion: 'barber' });
+  assert.equal(legacy.footer, DEFAULT_SETTINGS.openingFooter);
+  assert.equal(legacy.trackMotion, 'barber');
+  assert.equal(read({ openingTrackMotion: 'sparkle' }).trackMotion, 'heart');
   const openingTitle = { value: '未保存的标题', dataset: {},
     closest: (selector) => selector.split(',').map((part) => part.trim()).includes('#openingAnimationForm') ? {} : null };
   const ordinarySetting = { value: '旧值', dataset: {}, closest: () => null };
@@ -118,15 +90,6 @@ test('opening track motion settings reject values outside the public enum', asyn
   const writes = [];
   let configureCalls = 0;
   let broadcastReason = '';
-  let responsePayload = null;
-  const response = {
-    writeHead(status) {
-      this.status = status;
-    },
-    end(value) {
-      responsePayload = JSON.parse(value);
-    },
-  };
   const context = {
     settings: {
       defaults: DEFAULT_SETTINGS,
@@ -150,32 +113,14 @@ test('opening track motion settings reject values outside the public enum', asyn
     },
   };
 
-  await settingsRoutes.routes['POST /api/settings'](
-    context,
-    {
-      async body() {
-        return { openingTrackMotion: 'sparkle' };
-      },
-    },
-    response,
-  );
-
-  assert.equal(response.status, 400);
-  assert.equal(responsePayload.ok, false);
+  const post = openingTrackMotion => invokeBodyRoute(settingsRoutes.routes['POST /api/settings'], context, { openingTrackMotion });
+  const invalid = await post('sparkle');
+  assert.equal(invalid.status, 400);
+  assert.equal(invalid.body.ok, false);
   assert.deepEqual(writes, []);
   assert.equal(configureCalls, 0);
 
-  await settingsRoutes.routes['POST /api/settings'](
-    context,
-    {
-      async body() {
-        return { openingTrackMotion: ' barber ' };
-      },
-    },
-    response,
-  );
-
-  assert.equal(response.status, 200);
+  assert.equal((await post(' barber ')).status, 200);
   assert.deepEqual(writes, [['openingTrackMotion', 'barber']]);
   assert.equal(configureCalls, 1);
   assert.equal(broadcastReason, 'settings');

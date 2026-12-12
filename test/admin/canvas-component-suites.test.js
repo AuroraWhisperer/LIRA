@@ -1,11 +1,16 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
 const test = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
 const { installMoonlitSuite } = require('../helpers/moonlit-suite-fixture');
 const { createComponentStyleLibrary } = require('../../src/server/component-style-library');
+const { createComponentStyleStore } = require('../../src/storage/component-style-store');
+const { saveMedia } = require('../../src/server/component-media-files');
+const { normalizeSceneConfig } = require('../../src/server/scene-components');
+const { COMPONENT_RESOURCE_PRESETS } = require('../../public/js/shared/component-resource-style.js');
 const { useSharedBrowser } = require('../helpers/shared-browser');
 const { readAdminFragmentHtml } = require('../helpers/admin-html');
 
@@ -51,10 +56,7 @@ test('Moonlit lyrics load imported resources, publish live words once and wait f
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const url = await openCanvasDesktop(desktop, fixture);
-  assert.equal((await fetch(url)).status, 200);
-  await page.goto(url);
-  await page.getByRole('button', { name: '添加组件', exact: true }).click();
-  const picker = page.getByRole('dialog', { name: '添加组件', exact: true });
+  const picker = await fixture.openPicker(page, url);
   await picker.locator('[data-category="lyrics"]').click();
   await picker.getByRole('button', { name: '添加到画布：月渡花汀 · 桌面歌词', exact: true }).click();
   const frame = await page.locator('.scene-editor-item.is-selected iframe').elementHandle().then(handle => handle.contentFrame());
@@ -79,12 +81,9 @@ test('Moonlit lyrics load imported resources, publish live words once and wait f
   assert.equal(config.resourceStyle.preset, 'moonlit-lyrics');
   assert.equal(storedResourceConfig(fixture, saved.document.items[0]).desktopLyricFontSize, '32');
   assert.equal(saved.document.items.length, 1);
-  const source = fixture.service.getSource(saved.document.id);
   const output = await context.newPage();
   output.on('pageerror', error => errors.push(error.message));
-  const outputUrl = `${fixture.origin}/scene?id=${source.id}#token=${source.token}`;
-  assert.equal((await fetch(outputUrl)).status, 200);
-  await output.goto(outputUrl);
+  await fixture.openOutput(output, saved.document.id);
   const live = output.frameLocator('.scene-version:not(.is-staging) iframe');
   const active = live.locator('.desktop-lyric-preview-row.is-active .desktop-lyric-preview-row-text');
   await active.locator('.desktop-lyric-preview-word').first().waitFor();
@@ -116,11 +115,6 @@ test('Moonlit lyrics load imported resources, publish live words once and wait f
 });
 
 test('wish canvas fits the selected number of saved wishes and publishes actual progress', { timeout: 45000 }, async t => {
-  const { randomUUID } = require('node:crypto');
-  const { createComponentStyleStore } = require('../../src/storage/component-style-store');
-  const { saveMedia } = require('../../src/server/component-media-files');
-  const { normalizeSceneConfig } = require('../../src/server/scene-components');
-  const { COMPONENT_RESOURCE_PRESETS } = require('../../public/js/shared/component-resource-style.js');
   const actualWish = { id: 'actual-wish', period: 'day', giftName: '实际许愿',
     imagePath: '/img/overlays/gift-feed/flower.webp', target: 50, count: 12, todayCount: 12,
     remaining: 38, progress: 24, completed: false, displayStyle: 'card' };
@@ -168,10 +162,7 @@ test('wish canvas fits the selected number of saved wishes and publishes actual 
     catalogReads++;
     return route.fulfill({ json: { ok: true, data: { gifts: [] } } });
   });
-  assert.equal((await fetch(url)).status, 200);
-  await page.goto(url);
-  await page.getByRole('button', { name: '添加组件', exact: true }).click();
-  const picker = page.getByRole('dialog', { name: '添加组件', exact: true });
+  const picker = await fixture.openPicker(page, url);
   await picker.locator('[data-category="gift-wishes"]').click();
   await picker.getByRole('button', { name: '添加到画布：月渡花汀 · 礼物许愿', exact: true }).click();
   const frame = await page.locator('.scene-editor-item.is-selected iframe').elementHandle().then(handle => handle.contentFrame());
@@ -204,11 +195,8 @@ test('wish canvas fits the selected number of saved wishes and publishes actual 
   assert.equal(saved.document.items[0].height, finalHeight);
   assert.equal(storedResourceConfig(fixture, saved.document.items[0]).limit, 1);
   assert.equal(JSON.stringify(saved.document).includes('preview-wish-'), false);
-  const source = fixture.service.getSource(saved.document.id);
   const output = await browser.newPage();
-  const outputUrl = `${fixture.origin}/scene?id=${source.id}#token=${source.token}`;
-  assert.equal((await fetch(outputUrl)).status, 200);
-  await output.goto(outputUrl);
+  await fixture.openOutput(output, saved.document.id);
   const published = output.frameLocator('.scene-version:not(.is-staging) iframe');
   await published.locator('.wish-moon-name').filter({ hasText: '实际许愿' }).waitFor();
   assert.equal(await published.locator('.wish-card').count(), 1);
@@ -223,11 +211,6 @@ test('wish canvas fits the selected number of saved wishes and publishes actual 
 });
 
 test('moonlit queue parameters edit the installed preset and survive scene publication', { timeout: 45000 }, async t => {
-  const { randomUUID } = require('node:crypto');
-  const { createComponentStyleStore } = require('../../src/storage/component-style-store');
-  const { saveMedia } = require('../../src/server/component-media-files');
-  const { normalizeSceneConfig } = require('../../src/server/scene-components');
-  const { COMPONENT_RESOURCE_PRESETS } = require('../../public/js/shared/component-resource-style.js');
   const fixture = await suiteFixture(t, {}, { installed: false });
   const browser = openBrowserSession();
   t.after(async () => { await browser.close(); await fixture.close(); });
@@ -254,10 +237,7 @@ test('moonlit queue parameters edit the installed preset and survive scene publi
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const url = await openCanvasDesktop(desktop, fixture);
-  assert.equal((await fetch(url)).status, 200);
-  await page.goto(url);
-  await page.getByRole('button', { name: '添加组件', exact: true }).click();
-  const picker = page.getByRole('dialog', { name: '添加组件', exact: true });
+  const picker = await fixture.openPicker(page, url);
   await picker.locator('[data-category="queue"]').click();
   await picker.getByRole('button', { name: '添加到画布：月渡花汀 · 点歌板', exact: true }).click();
   const frame = page.frameLocator('.scene-editor-item iframe');
@@ -295,10 +275,7 @@ test('installed suite styles appear once in client component lists and disappear
     const { initStartAnimation } = await import('/js/admin/start-animation.js');
     initStartAnimation(); initStartAnimation();
   }, fragments);
-  assert.equal((await fetch(url)).status, 200);
-  await page.goto(url);
-  await page.getByRole('button', { name: '添加组件', exact: true }).click();
-  const picker = page.getByRole('dialog', { name: '添加组件', exact: true });
+  const picker = await fixture.openPicker(page, url);
   for (const type of ['clock', 'danmaku', 'opening', 'gift-wishes']) {
     const cards = desktop.locator(`[data-local-styles="${type}"] .component-style-card`);
     await cards.waitFor();
@@ -383,11 +360,7 @@ test('adding a suite clock from the client synchronizes its instance before reus
   assert.equal(fixture.service.list()[0].publishedVersion, 0);
 });
 
-test('moonlit suite adds each matching style once and keeps the opening style through publication', { timeout: 90000 }, async t => {
-  let settings;
-  const fixture = await suiteFixture(t, { extraContext: { settings: { get: () => settings } } });
-  settings = fixture.runtime.settings;
-  Object.assign(settings, { openingEnabled: 'true', openingStyle: 'classic', openingTitle: '合成开播标题' });
+async function setupUnbundledSuite(t, fixture) {
   const browser = openBrowserSession();
   t.after(async () => { await browser.close(); await fixture.close(); });
   const context = await browser.newContext({ viewport: { width: 1440, height: 960 } });
@@ -399,9 +372,18 @@ test('moonlit suite adds each matching style once and keeps the opening style th
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const url = await openCanvasDesktop(desktop, fixture);
+  assert.equal((await fetch(url)).status, 200);
+  return { context, desktop, page, errors, url };
+}
+
+test('moonlit suite adds each matching style once and keeps the opening style through publication', { timeout: 90000 }, async t => {
+  let settings;
+  const fixture = await suiteFixture(t, { extraContext: { settings: { get: () => settings } } });
+  settings = fixture.runtime.settings;
+  Object.assign(settings, { openingEnabled: 'true', openingStyle: 'classic', openingTitle: '合成开播标题' });
+  const { context, desktop, page, errors, url } = await setupUnbundledSuite(t, fixture);
   const defaults = await desktop.evaluate(() => Object.fromEntries(['clock', 'danmaku']
     .map(id => [id, window.controllers[id].getState().draft])));
-  assert.equal((await fetch(url)).status, 200);
   await page.goto(url);
   await page.getByRole('button', { name: '画布设置', exact: true }).click();
   await page.getByRole('button', { name: '公共画布分辨率', exact: true }).click();
@@ -482,18 +464,7 @@ test('moonlit suite adds each matching style once and keeps the opening style th
 
 test('animated wallpaper settings publish, reload, reset and honor reduced motion', { timeout: 45000 }, async t => {
   const fixture = await suiteFixture(t);
-  const browser = openBrowserSession();
-  t.after(async () => { await browser.close(); await fixture.close(); });
-  const context = await browser.newContext({ viewport: { width: 1440, height: 960 } });
-  await context.route(/\/(?:img|fonts)\/.*(?:moonlit|moon-fan|clock-moon-serif)/,
-    route => route.fulfill({ status: 404, body: 'Not bundled in installer' }));
-  const desktop = await context.newPage();
-  const page = await context.newPage();
-  page.setDefaultTimeout(10000);
-  const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
-  const url = await openCanvasDesktop(desktop, fixture);
-  assert.equal((await fetch(url)).status, 200);
+  const { context, page, errors, url } = await setupUnbundledSuite(t, fixture);
   await page.goto(url);
   await page.getByRole('button', { name: '添加组件', exact: true }).click();
   const picker = page.getByRole('dialog', { name: '添加组件', exact: true });
@@ -528,12 +499,9 @@ test('animated wallpaper settings publish, reload, reset and honor reduced motio
   assert.equal(appearance.preserveLuminance, false);
   assert.equal(appearance.glowStrength, 0.6);
   assert.equal(saved.document.items[0].appearance.config.backgroundDefaults.glowStrength, 0);
-  const source = fixture.service.getSource(saved.document.id);
-  const outputUrl = `${fixture.origin}/scene?id=${source.id}#token=${source.token}`;
-  assert.equal((await fetch(outputUrl)).status, 200);
   const output = await context.newPage();
   output.on('pageerror', error => errors.push(error.message));
-  await output.goto(outputUrl);
+  await fixture.openOutput(output, saved.document.id);
   const published = output.frameLocator('.scene-version:not(.is-staging) iframe');
   const animation = published.locator('#backgroundAnimation');
   await animation.waitFor({ state: 'visible' });

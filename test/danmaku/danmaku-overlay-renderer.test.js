@@ -6,13 +6,13 @@ const test = require('node:test');
 const { FakeNode, createFakeDocument } = require('../helpers/fake-dom');
 const { loadModuleExports } = require('../helpers/frontend-modules');
 
-const ROOT_DIR = path.join(__dirname, '../..');
+function loadFeed(globals = { document: createFakeDocument() }) {
+  return loadModuleExports(path.join(__dirname, '../../public/js/overlays/danmaku-feed.js'), globals);
+}
 
 test('animated gradient retains snapshots and new messages without timed expiration', async () => {
   const root = new FakeNode('div');
-  const module = await loadModuleExports(path.join(ROOT_DIR, 'public/js/overlays/danmaku-feed.js'), {
-    document: createFakeDocument(),
-  });
+  const module = await loadFeed();
   const timers = new Map();
   let nextTimer = 0;
   let clock = 20000;
@@ -36,7 +36,7 @@ test('animated gradient retains snapshots and new messages without timed expirat
 });
 
 test('random feeds release retracted SC timers and expire retained messages at their own deadlines', async () => {
-  const module = await loadModuleExports(path.join(ROOT_DIR, 'public/js/overlays/danmaku-feed.js'), { document: createFakeDocument() });
+  const module = await loadFeed();
   for (const [style, scDelay] of [['mist', 6000], ['glass-bubble', 9000]]) {
     const root = new FakeNode('div');
     const timers = new Map();
@@ -72,7 +72,7 @@ test('random feeds release retracted SC timers and expire retained messages at t
 
 test('unsupported SC cannot displace chat in a full snapshot or on append', async () => {
   const root = new FakeNode('div');
-  const module = await loadModuleExports(path.join(ROOT_DIR, 'public/js/overlays/danmaku-feed.js'), { document: createFakeDocument() });
+  const module = await loadFeed();
   const feed = module.createDanmakuFeed(root, { style: 'outline', layout: 'fullscreen-random', maxItems: 1, expireItems: false });
   const sc = { id: 'sc', kind: 'superchat', message: '留言', price: 30 };
   feed.render([{ id: 'chat', message: '保留' }, sc]);
@@ -92,7 +92,7 @@ test('stardust gift and membership anchors place cards at opposite centered edge
     offsetWidth: tag === 'article' ? 120 : 0,
     offsetHeight: tag === 'article' ? 42 : 0,
   });
-  const module = await loadModuleExports(path.join(ROOT_DIR, 'public/js/overlays/danmaku-feed.js'), { document });
+  const module = await loadFeed({ document });
   const feed = module.createDanmakuFeed(root, {
     style: 'stardust', layout: 'fullscreen-random', expireItems: false, autoScroll: false,
   });
@@ -116,9 +116,7 @@ test('stardust gift and membership anchors place cards at opposite centered edge
 
 test('harbor gift minimum filters snapshots and increments by total and never filters SC', async () => {
   const root = new FakeNode('div');
-  const module = await loadModuleExports(path.join(ROOT_DIR, 'public/js/overlays/danmaku-feed.js'), {
-    document: createFakeDocument(),
-  });
+  const module = await loadFeed();
   const feed = module.createDanmakuFeed(root, { style: 'harbor', minGiftAmount: 10, autoScroll: false });
   const small = { id: 'small', kind: 'gift', giftName: '花', giftCount: 100, giftTotalPrice: 9.99 };
   const boundary = { ...small, id: 'boundary', giftCount: 1, giftTotalPrice: 10 };
@@ -138,9 +136,7 @@ test('harbor gift minimum filters snapshots and increments by total and never fi
 
 test('fixed feed removes selected SC nodes without rebuilding retained messages', async () => {
   const root = new FakeNode('div');
-  const module = await loadModuleExports(path.join(ROOT_DIR, 'public', 'js', 'overlays', 'danmaku-feed.js'), {
-    document: createFakeDocument(),
-  });
+  const module = await loadFeed();
   const feed = module.createDanmakuFeed(root, { autoScroll: false });
   feed.render([
     { id: 'chat', message: '聊天' },
@@ -161,9 +157,7 @@ test('fixed feed removes selected SC nodes without rebuilding retained messages'
 
 test('appending at capacity evicts only the oldest message node', async () => {
   const root = new FakeNode('div');
-  const module = await loadModuleExports(path.join(ROOT_DIR, 'public', 'js', 'overlays', 'danmaku-feed.js'), {
-    document: createFakeDocument(),
-  });
+  const module = await loadFeed();
   const feed = module.createDanmakuFeed(root, { maxItems: 2, autoScroll: false });
   feed.render([{ message: '第一条' }]);
   const first = root.children[0];
@@ -180,7 +174,7 @@ test('appending at capacity evicts only the oldest message node', async () => {
 test('fixed danmaku feed retains partially visible messages and prunes only fully clipped nodes', async () => {
   const root = new FakeNode('div');
   root.clientHeight = 130;
-  const module = await loadModuleExports(path.join(ROOT_DIR, 'public', 'js', 'overlays', 'danmaku-feed.js'), {
+  const module = await loadFeed({
     document: createFakeDocument(),
     getComputedStyle: (node) => ({ zoom: String(node.zoom || 1) }),
   });
@@ -194,25 +188,25 @@ test('fixed danmaku feed retains partially visible messages and prunes only full
     { name: '第一位', message: '第一条' },
     { name: '第二位', message: '第二条' },
   ]);
-  const firstBubble = root.children[0];
+  const [firstBubble, secondBubble] = root.children;
   feed.append({ name: '第三位', message: '第三条' });
 
   assert.equal(root.children.length, 3, 'the first bubble still has four visible pixels');
   assert.equal(root.children[0], firstBubble);
 
-  root.children[0].offsetHeight = 100;
-  root.children[1].offsetHeight = 80;
+  firstBubble.offsetHeight = 100;
+  secondBubble.offsetHeight = 80;
   feed.append({ name: '第四位', message: '图片加载后高度变大' });
   assert.equal(root.children.length, 3, 'only the fully clipped first bubble is removed after image growth');
-  assert.equal(root.children[0].children[1].children[0].children[0].textContent, '第二位');
+  assert.equal(root.children[0], secondBubble);
 
   root.clientHeight = 150;
-  root.children[2].offsetHeight = 80;
-  root.children[2].zoom = 1.5;
+  const scaledBubble = root.children[2];
+  scaledBubble.offsetHeight = 80;
+  scaledBubble.zoom = 1.5;
   feed.append({ name: '第五位', message: '放大卡片占用实际高度' });
   assert.equal(root.children.length, 2, 'the scaled fourth card remains partially visible');
-  assert.equal(root.children[0].children[1].children[0].children[0].textContent, '第四位');
-  const scaledBubble = root.children[0];
+  assert.equal(root.children[0], scaledBubble);
   feed.append({ name: '第六位', message: '仍然保留剩余部分' });
   assert.equal(root.children[0], scaledBubble);
   feed.append({ name: '第七位', message: '完全越界后移除' });

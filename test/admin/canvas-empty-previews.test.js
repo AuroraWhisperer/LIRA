@@ -96,12 +96,9 @@ test('saved wishes and enabled songs follow shared filters while the lyric style
   const saved = fixture.service.list()[0];
   assert.equal(fixture.runtime.settings.desktopLyricHideOnPause, 'true');
   assert.equal(fixture.runtime.settings.giftWishPeriod, 'long');
-  const source = fixture.service.getSource(saved.document.id);
-  const outputUrl = `${fixture.origin}/scene?id=${source.id}#token=${source.token}`;
-  assert.equal((await fetch(outputUrl)).status, 200);
   const output = await browser.newPage();
   output.on('pageerror', error => errors.push(error.message));
-  await output.goto(outputUrl);
+  await fixture.openOutput(output, saved.document.id);
   const published = output.locator('.scene-version:not(.is-staging)');
   await published.waitFor();
   await published.frameLocator('iframe[src^="/lyrics"]').locator('.is-paused-hidden').waitFor({ state: 'attached' });

@@ -7,9 +7,7 @@ const { createLogRateLimit } = require('../../src/shared/log-rate-limit');
 test('bursts retain first errors, admit different failures and summarize dropped repetitions after recovery', () => {
   let now = 0;
   const admit = createLogRateLimit({ now: () => now });
-  for (let index = 0; index < 5; index += 1) assert.equal(admit('same').allowed, true);
-  assert.equal(admit('same').allowed, false);
-  assert.equal(admit('same').allowed, false);
+  for (let index = 0; index < 7; index += 1) assert.equal(admit('same').allowed, index < 5);
   assert.equal(admit('different').allowed, true);
   now = 60_000;
   assert.deepEqual(admit('same'), { allowed: true, suppressed: 2 });

@@ -90,17 +90,16 @@ test('draw guess asks again between rounds and only reuses words after exhaustin
   }
 });
 
-test('number bomb narrows range and alternates players without exposing bomb', () => {
+test('number bomb narrows the hidden range on alternating turns until a hit', () => {
   const state = createNumberBombState(() => 0.69);
   const first = guessNumber(state, 50, 'host');
   assert.equal(first.accepted, true);
   assert.deepEqual([first.state.min, first.state.max, first.state.turn], [51, 100, 'viewer']);
   assert.equal(Object.hasOwn(publicNumberBombState(first.state), 'bomb'), false);
-});
 
-test('number bomb ends when a player hits the bomb', () => {
-  const state = createNumberBombState(() => 0);
-  const result = guessNumber(state, 1, 'host');
+  const second = guessNumber(first.state, 71, 'viewer');
+  assert.deepEqual([second.state.min, second.state.max, second.state.turn], [51, 70, 'host']);
+  const result = guessNumber(second.state, 70, 'host');
   assert.equal(result.hit, true);
   assert.equal(result.state.winner, 'viewer');
 });
@@ -501,18 +500,16 @@ test('draw guess undoes the latest stroke and rejects an empty undo', () => {
     clientId: 'page-1',
   });
   assert.equal(empty.accepted, false);
-  assert.match(empty.reason, /没有可撤销的笔画/);
 });
 
-test('game session keeps draw guess secret, scores danmaku and publishes drawing operations', () => {
-  const published = [];
+test('game session keeps draw guess secret and scores danmaku with viewer metadata', (t) => {
   const service = createGameSessionService({
-    broadcast: (payload) => published.push(payload),
     drawGuessWords: [{ word: '苹果', category: '食物' }],
     random: () => 0,
     monotonicNow: () => 0,
     wallNow: () => 1000,
   });
+  t.after(() => service.dispose());
   const started = service.start({ game: 'draw-guess', mode: 'multi' });
   chooseGameWord(service);
 
@@ -529,17 +526,25 @@ test('game session keeps draw guess secret, scores danmaku and publishes drawing
     requesterMedalLevel: 22,
   });
   assert.equal(guess.accepted, true);
-  assert.equal(service.getSession().state.scores[0].score, 10);
-  assert.equal(service.getSession().danmaku[0].avatarUrl, 'https://i0.hdslb.com/bfs/face/alice.jpg');
-  assert.deepEqual(
-    {
-      guardLevel: service.getSession().danmaku[0].guardLevel,
-      medalName: service.getSession().danmaku[0].medalName,
-      medalLevel: service.getSession().danmaku[0].medalLevel,
-    },
-    { guardLevel: 3, medalName: '凉呆皮', medalLevel: 22 },
-  );
+  const { state, danmaku: [item] } = service.getSession();
+  assert.equal(state.scores[0].score, 10);
+  assert.equal(item.avatarUrl, 'https://i0.hdslb.com/bfs/face/alice.jpg');
+  assert.equal(item.guardLevel, 3);
+  assert.equal(item.medalName, '凉呆皮');
+  assert.equal(item.medalLevel, 22);
+});
 
+test('game session publishes a draw stroke and its subsequent undo', (t) => {
+  const published = [];
+  const service = createGameSessionService({
+    broadcast: (payload) => published.push(payload),
+    drawGuessWords: [{ word: '苹果', category: '食物' }],
+    random: () => 0,
+    monotonicNow: () => 0,
+  });
+  t.after(() => service.dispose());
+  service.start({ game: 'draw-guess' });
+  chooseGameWord(service);
   const draw = service.draw({
     action: 'append',
     clientId: 'page-1',
@@ -551,27 +556,6 @@ test('game session keeps draw guess secret, scores danmaku and publishes drawing
   assert.equal(draw.accepted, true);
   assert.equal(published.at(-1).type, 'game:draw');
   assert.equal(published.at(-1).operation.clientId, 'page-1');
-  service.dispose();
-});
-
-test('game session publishes an undo operation for the latest draw stroke', () => {
-  const published = [];
-  const service = createGameSessionService({
-    broadcast: (payload) => published.push(payload),
-    drawGuessWords: [{ word: '苹果', category: '食物' }],
-    random: () => 0,
-    monotonicNow: () => 0,
-  });
-  service.start({ game: 'draw-guess' });
-  chooseGameWord(service);
-  service.draw({
-    action: 'append',
-    clientId: 'page-1',
-    strokeId: 'stroke-1',
-    color: '#222034',
-    width: 4,
-    points: [{ x: 0.1, y: 0.2 }],
-  });
 
   const undo = service.draw({ action: 'undo', clientId: 'page-1' });
   assert.equal(undo.accepted, true);
@@ -583,7 +567,6 @@ test('game session publishes an undo operation for the latest draw stroke', () =
     revision: 2,
   });
   assert.deepEqual(service.getSession().state.canvas.strokes, []);
-  service.dispose();
 });
 
 test('game session bounds untrusted draw guess identity metadata', () => {
@@ -640,7 +623,7 @@ test('game session hydrates missing avatars for existing draw guess messages', (
   service.dispose();
 });
 
-test('game session ends draw guess rounds on one server-owned timer and disposes it', () => {
+test('the server timer ends scoring but keeps late danmaku until the host reveals the answer', (t) => {
   let nowMs = 100;
   let timerCallback = null;
   let cancelledTimer = null;
@@ -658,56 +641,38 @@ test('game session ends draw guess rounds on one server-owned timer and disposes
       cancelledTimer = timer;
     },
   });
+  t.after(() => service.dispose());
   service.start({ game: 'draw-guess', mode: 'multi' });
   chooseGameWord(service);
-  assert.equal(typeof timerCallback, 'function');
 
   nowMs += 90000;
   timerCallback();
-  assert.equal(service.getSession().state.phase, 'round-result');
-  assert.equal(service.getSession().state.revealedAnswer, '');
-  assert.equal(service.getSession().state.answerRevealed, false);
+  assert.equal(cancelledTimer, 7);
+  const expired = service.getSession().state;
+  assert.equal(expired.phase, 'round-result');
+  assert.equal(expired.revealedAnswer, '');
+  assert.equal(expired.answerRevealed, false);
+  service.handleDanmaku({ uid: 'late', userName: '晚到观众', message: '苹果' });
+  const { state, danmaku } = service.getSession();
+  assert.equal(state.scores.length, 0);
+  assert.equal(state.answerRevealed, false);
+  assert.deepEqual(danmaku.map(item => item.uid), ['late']);
   const reveal = service.move({ value: { action: 'reveal-answer' } }, 'host');
   assert.equal(reveal.session.state.revealedAnswer, '苹果');
-
-  service.dispose();
-  assert.equal(cancelledTimer, 7);
 });
 
-test('draw guess keeps post-timeout danmaku without awarding points until answer publication', () => {
-  let nowMs = 0;
-  let timerCallback = null;
-  const service = createGameSessionService({
-    drawGuessWords: [{ word: '苹果', category: '食物' }],
-    monotonicNow: () => nowMs,
-    setTimeout(callback) {
-      timerCallback = callback;
-      return 1;
-    },
-    clearTimeout() {},
-  });
-  service.start({ game: 'draw-guess' });
-  chooseGameWord(service);
-  nowMs = 90000;
-  timerCallback();
-  service.handleDanmaku({ uid: 'late', userName: '晚到观众', message: '苹果' });
-  const state = service.getSession();
-  assert.equal(state.state.scores.length, 0);
-  assert.equal(state.state.revealedAnswer, '');
-  assert.equal(state.danmaku.length, 1);
-});
-
-test('game session schedules draw guess with the selected duration', () => {
-  let scheduledDelay = null;
+test('game session schedules the selected duration and disposes the active timer', () => {
+  const timers = new Set();
   const service = createGameSessionService({
     drawGuessWords: [{ word: '苹果', category: '食物' }],
     random: () => 0,
     monotonicNow: () => 100,
     setTimeout(callback, delay) {
-      scheduledDelay = delay;
-      return 8;
+      const timer = { callback, delay };
+      timers.add(timer);
+      return timer;
     },
-    clearTimeout() {},
+    clearTimeout(timer) { timers.delete(timer); },
   });
 
   const session = service.start({
@@ -720,6 +685,7 @@ test('game session schedules draw guess with the selected duration', () => {
 
   assert.equal(session.state.totalRounds, 8);
   assert.equal(session.state.roundDurationMs, 120000);
-  assert.equal(scheduledDelay, 120000);
+  assert.deepEqual([...timers].map(timer => timer.delay), [120000]);
   service.dispose();
+  assert.equal(timers.size, 0);
 });

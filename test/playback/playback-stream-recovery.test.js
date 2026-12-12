@@ -242,14 +242,19 @@ for (const action of ['next', 'clear', 'quality']) {
   }
 }
 
+async function startPendingNextTrack() {
+  const nextStream = Promise.withResolvers();
+  const { app, audio } = await createPlayingApp((_count, request) =>
+    request.track.sourceTrackId === 'b' ? nextStream.promise : streamFor(request),
+  );
+  await app.emit('playbackNext', 'click');
+  await flushAsyncWork();
+  return { app, audio, nextStream };
+}
+
 for (const event of ['error', 'ended']) {
   test(`an ${event} event from the old audio cannot cancel a newer track still resolving its URL`, async () => {
-    const nextStream = Promise.withResolvers();
-    const { app, audio } = await createPlayingApp((_count, request) =>
-      request.track.sourceTrackId === 'b' ? nextStream.promise : streamFor(request),
-    );
-    await app.emit('playbackNext', 'click');
-    await flushAsyncWork();
+    const { app, audio, nextStream } = await startPendingNextTrack();
     if (event === 'ended') {
       audio.paused = true;
       audio.ended = true;
@@ -326,12 +331,7 @@ for (const event of ['error', 'ended']) {
 }
 
 test('pausing during a next-track lookup keeps the selected track paused and resumable', async () => {
-  const nextStream = Promise.withResolvers();
-  const { app, audio } = await createPlayingApp((_count, request) =>
-    request.track.sourceTrackId === 'b' ? nextStream.promise : streamFor(request),
-  );
-  await app.emit('playbackNext', 'click');
-  await flushAsyncWork();
+  const { app, audio, nextStream } = await startPendingNextTrack();
   await app.emit('playbackPlayPause', 'click');
   nextStream.resolve({ url: 'https://example.test/b-new.mp3' });
   await flushAsyncWork();
@@ -353,12 +353,7 @@ test('pausing during a next-track lookup keeps the selected track paused and res
 });
 
 test('resuming before a pending next-track lookup completes lets the selected track play', async () => {
-  const nextStream = Promise.withResolvers();
-  const { app, audio } = await createPlayingApp((_count, request) =>
-    request.track.sourceTrackId === 'b' ? nextStream.promise : streamFor(request),
-  );
-  await app.emit('playbackNext', 'click');
-  await flushAsyncWork();
+  const { app, audio, nextStream } = await startPendingNextTrack();
   await app.emit('playbackPlayPause', 'click');
   await app.emit('playbackPlayPause', 'click');
   nextStream.resolve({ url: 'https://example.test/b-new.mp3' });

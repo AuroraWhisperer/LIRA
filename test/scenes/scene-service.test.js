@@ -5,7 +5,8 @@ const test = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
-const { createCipheriv, createDecipheriv, randomBytes, randomUUID, createHash } = require('node:crypto');
+const { randomBytes, randomUUID, createHash } = require('node:crypto');
+const { createSceneSecretCodec } = require('../helpers/scene-secret-codec');
 const { migrateTestSongDb } = require('../helpers/song-database');
 const { trackBodyReads } = require('../helpers/sqlite-body-reads');
 const { createSceneStore } = require('../../src/storage/scene-store');
@@ -46,22 +47,16 @@ function fixture(t, persistent = false) {
     available: true, encryptFailure: false, decryptFailure: false,
     color: 'white', dataCalls: [],
   };
-  const key = randomBytes(32);
+  const codec = createSceneSecretCodec();
   const secretCodec = {
     isAvailable: () => state.available,
     encrypt(value) {
       if (state.encryptFailure) throw new Error('PRIVATE encryption details');
-      const nonce = randomBytes(12);
-      const cipher = createCipheriv('aes-256-gcm', key, nonce);
-      const encrypted = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
-      return Buffer.concat([nonce, cipher.getAuthTag(), encrypted]).toString('base64');
+      return codec.encrypt(value);
     },
     decrypt(value) {
       if (state.decryptFailure) throw new Error('PRIVATE decryption details');
-      const bytes = Buffer.from(value, 'base64');
-      const decipher = createDecipheriv('aes-256-gcm', key, bytes.subarray(0, 12));
-      decipher.setAuthTag(bytes.subarray(12, 28));
-      return Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString('utf8');
+      return codec.decrypt(value);
     },
   };
   const ports = {

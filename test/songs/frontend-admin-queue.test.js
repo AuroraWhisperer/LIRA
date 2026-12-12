@@ -338,24 +338,18 @@ test('request feedback preserves an empty queue while receiving settings still u
   assert.equal(elements.queueList.innerHTML, receiving);
 });
 
-test('SC and song copy buttons copy their own text once after state refresh', async () => {
-  const { renderPanels, elements, copied } = await createQueueRuntime();
+test('SC and song buttons copy current text once across full and SC-only refreshes', async () => {
+  const { superChats, renderPanels, elements, copied } = await createQueueRuntime();
   renderState(renderPanels);
   await elements.superChatList.buttons[0].click();
   await elements.queueList.buttons[0].click();
   renderState(renderPanels, '更新后的 SC');
   await elements.superChatList.buttons[0].click();
 
-  assert.deepEqual(copied, [MESSAGE, '测试歌名', '更新后的 SC']);
-});
-
-test('SC copy remains bound after the SC queue renders independently', async () => {
-  const { superChats, renderPanels, elements, copied } = await createQueueRuntime();
-  renderState(renderPanels);
-  superChats.renderSuperChatQueue([{ id: 3, price: 2, message: MESSAGE }]);
+  superChats.renderSuperChatQueue([{ id: 3, price: 2, message: '独立更新的 SC' }]);
   await elements.superChatList.buttons[0].click();
 
-  assert.deepEqual(copied, [MESSAGE]);
+  assert.deepEqual(copied, [MESSAGE, '测试歌名', '更新后的 SC', '独立更新的 SC']);
 });
 
 test('SC status and reorder retain the focused action and send the current operation for its record', async () => {

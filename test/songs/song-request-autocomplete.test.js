@@ -1,25 +1,14 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const { DatabaseSync } = require('node:sqlite');
 const test = require('node:test');
+const { createTestSongStore } = require('../helpers/song-database');
+const { createScratchDirectory, removeScratchDirectory } = require('../helpers/scratch-directory');
 const songService = require('../../src/music/song-service');
 const { createDomainServices } = require('../../src/server/domain-services');
 const { closeDatabases, createDatabases } = require('../../src/storage/database');
-const { SONG_SCHEMA } = require('../../src/storage/schema');
-const { createSongStore } = require('../../src/storage/song-store');
 const { createSettingsStore } = require('../../src/storage/settings-store');
 const { songRequestReason } = require('../../src/bilibili/diagnostics');
-
-function createTestSongStore(t) {
-  const db = new DatabaseSync(':memory:');
-  t.after(() => db.close());
-  db.exec('PRAGMA foreign_keys = ON');
-  db.exec(SONG_SCHEMA);
-  return createSongStore(db);
-}
 
 test('number requests use the exact enabled song and regular request rules without a network lookup', (t) => {
   const f = createTestDatabases('numbered-');
@@ -77,9 +66,7 @@ test('only plausible out-of-range numbers get a scoped mention once a minute, wi
 });
 
 function createTestDatabases(prefix) {
-  const tempRoot = path.resolve(__dirname, '../../tmp/song-request-autocomplete');
-  fs.mkdirSync(tempRoot, { recursive: true });
-  const dataDir = fs.mkdtempSync(path.join(tempRoot, prefix));
+  const dataDir = createScratchDirectory(prefix);
   return {
     dataDir,
     databases: createDatabases({ dataDir }),
@@ -88,7 +75,7 @@ function createTestDatabases(prefix) {
 
 function closeTestDatabases(testContext) {
   closeDatabases(testContext.databases);
-  fs.rmSync(testContext.dataDir, { recursive: true, force: true });
+  removeScratchDirectory(testContext.dataDir);
 }
 
 test('song matching folds both scripts, preserves exact priority and counts variant ambiguities', (t) => {

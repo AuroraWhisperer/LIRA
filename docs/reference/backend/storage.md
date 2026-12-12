@@ -18,55 +18,66 @@
 
 ## 2. 数据目录布局
 
-`dataDir` 解析顺序：`runtimeOptions.dataDir` → 环境变量 `SONG_PLUGIN_DATA_DIR` → 仓库根 `data/`（[runtime-config.js](../../../src/server/runtime-config.js)）。Electron 打包版使用 `<安装目录>/data`，首次安装存在 D 盘时默认 `D:\LIRA\data`，否则跟随原默认安装位置；开发版继续使用仓库根 `data/`，升级保留与旧 AppData 兼容读取见 [desktop/main.md](../desktop/main.md) §3。
+**桌面端**的设备根是已安装 EXE 旁的 `data/`，开发版则是仓库根的 `data/`。[主进程](../../../src/electron/main.js) 将当前[工作区](../../../src/electron/account-workspace.js)的 `data/` 传给后端作为业务目录 `dataDir`。公共资源的 `publicResourceDataDir` 指向设备根；选定账号后另传设备根 `deviceDataDir` 打开共享预算库。
 
-旧 AppData 目录的首次复制在来源业务根的 Electron 单实例锁内执行，并先确认来源服务已停止；复制成功后原子发布目标，再切换到目标业务根的实例锁。已有目标不覆盖，来源仍在使用或运行标记无效时中止迁移，保留原始数据。
+**独立调试**的 `npm start` 默认使用仓库 `data/node-debug/data/`，可用 `SONG_PLUGIN_DATA_DIR` 覆盖，不读取桌面账号。直接调用后端的[路径解析顺序](../../../src/server/runtime-config.js)仍为 `runtimeOptions.dataDir` → `SONG_PLUGIN_DATA_DIR` → 仓库根 `data/`。下图只列桌面布局，部分文件按需生成。
 
-```
-data/
-├── song-request-data.db       # 点歌库（songs/queue/requests/settings/AI/主题/冷却/粉丝/场景）
-├── super-chat-data.db         # 醒目留言库
-├── gift-data.db               # 礼物库（gift_events + 保留快照 + 加班机三表）
-├── music-data.db              # 播放器库（历史/队列态/收藏/歌单）
-├── checkin-data.db            # 签到库（旧库只读兼容）
-├── lottery-data.db            # 动态抽奖任务、证据、冻结轮次与结果（旧布局还含请求预算）
-├── lottery-request-budget.db  # 账号工作区共用的设备请求预算，位于设备根
-├── cache/                     # 可重建的业务缓存
-│   ├── overtime-gift-catalog-v2.json      # 官方金瓜子礼物与盲盒关系镜像
+```text
+data/                                      # 设备根
+├── license/                               # 本机账号索引、授权资料与加密私钥
+├── browser/                               # Electron userData / sessionData
+│   ├── Local State                        # Windows safeStorage 沿用的加密上下文
+│   └── Partitions/                        # 管理页及平台登录按工作区和服务分区
+├── cache/                                 # 设备共享缓存
+│   ├── overtime-gift-catalog-v2.json      # 礼物与盲盒关系镜像
 │   ├── overtime-gift-assets-state-v2.json # 图片扫描完成状态
-│   ├── overtime-gift-images/  # 礼物图片与 index.json
-│   ├── resources/             # 共享公共资源缓存与 index.json
-│   ├── fonts/                 # 旧共享字体只读兼容缓存
-│   ├── music-api-cache/       # 音乐 API 响应（TTL 5 分钟）
-│   └── music-lyrics-cache/    # 歌词（TTL 30 天）
-├── browser/                   # Electron userData/sessionData；包含持久资料
-│   ├── Partitions/            # 音乐与 Bilibili 的独立登录分区
-│   ├── Network/               # 默认会话 Cookie 等网络状态
-│   ├── Local Storage/         # 默认会话的 localStorage
-│   ├── Cache/                 # Chromium 自行管理的缓存
-│   └── Crashpad/              # 崩溃报告；其余 Chromium 文件也在 browser 下
-├── components/audio/          # 音频组件可执行文件（按内容版本隔离）
-├── audio-assistant/           # 历史音频参数及恢复事务（原位保留）
-├── desktop-notifications.json # 本机系统通知偏好
-├── .browser-layout-v1.json    # 浏览器目录迁移日志
-├── .cache-layout-v1.json      # 缓存目录迁移日志
-├── .session-token             # 会话令牌（0600，服务关闭时删除）
-├── .server-runtime.json       # 运行时信息 {pid, port, host}
-├── music-auth/qq.cookies.enc          # QQ 音乐 Cookie 快照（safeStorage 加密）
-├── music-auth/netease.cookies.enc     # 网易云 Cookie 快照
-├── bilibili-auth/cookies.enc          # B 站 Cookie 快照
-├── doubao-auth/cookies.enc            # 豆包账号 Cookie 快照（safeStorage 加密）
-├── license/                   # 设备授权资料与 safeStorage 加密私钥
-├── opening-music/             # 用户上传音乐，经典舞台与像素卡带分别保存选择
-├── opening-character/         # 经典人物、像素头像、兔耳名牌与进度头的上传原件
-├── scene-text-images/         # 文本框上传图片，保持原字节与持久保存
-├── component-library/         # 本机组件素材、索引与待确认套装
-└── local-media-access.json    # 本地媒体文件允许清单
+│   ├── overtime-gift-images/              # 礼物图片与 index.json
+│   ├── resources/                         # 公共资源与 index.json
+│   └── fonts/                             # 旧共享字体只读兼容缓存
+├── components/audio/                      # 按内容版本隔离的音频组件
+├── desktop-notifications.json             # 本机系统通知偏好
+├── lottery-request-budget.db              # 各账号共用的设备请求预算
+├── .browser-layout-v1.json                # 浏览器目录迁移记录
+├── .cache-layout-v1.json                  # 缓存迁移与设备布局记录
+└── account-workspaces/
+    ├── ports.json                         # 本机账号端口分配
+    ├── signed-out/                        # 未选定账号的独立工作区
+    └── <摘要>/                            # 已验证的服务器源与 streamerId 的摘要
+        ├── logs/                          # 桌面与后端日志（含 runtime/、errors/）
+        ├── Crashpad/                      # 崩溃记录
+        └── data/                          # 当前账号的业务 dataDir
+            ├── .legacy-import-v1.json     # 工作区准备完成与归属标记
+            ├── song-request-data.db       # 点歌、设置、AI、主题、冷却、粉丝、场景
+            ├── super-chat-data.db         # 醒目留言
+            ├── gift-data.db               # 礼物、保留快照与加班机
+            ├── music-data.db              # 历史、队列态、收藏与歌单
+            ├── checkin-data.db            # 旧签到数据兼容读取
+            ├── lottery-data.db            # 动态抽奖任务、证据、轮次与结果
+            ├── cache/music-api-cache/     # 音乐 API 响应（TTL 5 分钟）
+            ├── cache/music-lyrics-cache/  # 歌词（TTL 30 天）
+            ├── .session-token             # 会话令牌（0600，服务关闭时删除）
+            ├── .server-runtime.json       # 运行时信息 {pid, port, host}
+            ├── music-auth/                # 各音乐平台的加密登录快照
+            ├── bilibili-auth/cookies.enc  # B 站 Cookie 快照
+            ├── doubao-auth/cookies.enc    # 豆包账号 Cookie 快照
+            ├── dynamic-lottery-auth/      # 动态抽奖专用登录资料
+            ├── client-appearance.json     # 客户端外观
+            ├── audio-assistant/           # 电音参数与路由恢复事务
+            ├── opening-music/             # 上传的开播音乐
+            ├── opening-character/         # 开播人物与头像等上传原件
+            ├── scene-text-images/         # 文本框上传图片
+            ├── component-library/         # 组件素材、索引与待确认套装
+            └── local-media-access.json    # 本地媒体文件允许清单
 ```
 
-认证文件格式与生命周期见 [desktop/auth.md](../desktop/auth.md)；`logs/` 目录（`runtime/`、`errors/` 等）位于 `data/` 目录的**父目录**。豆包账号的加密 Cookie 快照位于 `dataDir/doubao-auth/cookies.enc`（加密不可用时仅用内存会话，不保存快照，详见 [auth.md §17](../desktop/auth.md#17-豆包个人账号)）；ChatGPT 订阅复用 `ai_configuration` 的私有键 `chatgptHostId` 与 `chatgptAccounts`（详见 [ai.md §4.5](ai.md#45-chatgpt-订阅与-kimi-api)）。大播放器外观属于默认会话的 `localStorage` 界面偏好，不写入 SQLite 设置或播放快照，见 [播放器外观](../frontend/playback.md#81-大播放器外观)。
+- **全新安装与未登录**：没有活动账号（如全新安装、主动退出或账号索引不可用）或工作区校验失败时，启动到 `signed-out/`。它有独立的 `data/`、`logs/` 和 `Crashpad/`。后端可在 `signed-out/data/` 初始化业务库，不代表任何账号已登录。全新安装不会直接在设备根创建六个业务库。
+- **升级与历史保留**：设备根下可能仍有 `song-request-data.db` 等旧业务库、上传素材和登录资料。它们不是当前账号的活动副本，也不是可清理的缓存。首次准备账号时只导入能核实归属的数据，旧库原位保留，详见 [§8.1](#81-旧设备数据导入账号工作区)。
+- **日志**：[路径解析](../../../src/shared/data-paths.js)以传入的 `dataDir` 为基准，`logs/` 与它同级。正常桌面日志跟随工作区；[入口模块](../../../src/electron/entry.js)捕获主进程加载异常时，会尝试在设备根旁的 `logs/errors/desktop.log` 保存启动诊断。
+- **本机备份**：完全退出应用后保存整个设备根，包括所有工作区、`browser/`、`license/` 和历史资料。单个账号目录或根目录的旧库都不完整。备份含本机身份和登录资料，不用于换机。安装器按需使用的 `<安装目录>.lira-data-backup` 与安装目录同级，未恢复时桌面端会停止启动，见 [安装与恢复](../desktop/main.md#32-升级迁移)。
 
-路径由 [data-paths.js](../../../src/shared/data-paths.js) 统一计算。桌面持有原数据根的单实例锁后，[data-directory-migration.js](../../../src/storage/data-directory-migration.js) 在 `ready` 前迁移已知浏览器文件与缓存；独立服务与礼物初始化脚本在使用缓存前执行相同缓存迁移。迁移采用落盘日志与同卷重命名，中断可续作，目标冲突、缺失条目、符号链接及活动服务均阻止迁移，未知文件保留原处。日志原子替换遇到 `EPERM` / `EBUSY` 时，仅对同一临时文件最多重试 4 次（累计等待 ≤ 500 ms），不重放数据移动；持续失败保留原日志并中止启动。`browser/` 包含登录与界面资料，不可当作缓存整目录清理，详见 [ADR-0016](../../architecture/adr/0016-separated-client-data-lifecycles.md)。
+认证文件格式与生命周期见 [desktop/auth.md](../desktop/auth.md)；豆包账号在加密不可用时仅用内存会话，不保存快照（详见 [auth.md §17](../desktop/auth.md#17-豆包个人账号)）；ChatGPT 订阅复用 `ai_configuration` 的私有键 `chatgptHostId` 与 `chatgptAccounts`（详见 [ai.md §4.5](ai.md#45-chatgpt-订阅与-kimi-api)）。大播放器外观属于当前工作区管理页分区的 `localStorage` 界面偏好，不写入 SQLite 设置或播放快照，见 [播放器外观](../frontend/playback.md#81-大播放器外观)。
+
+桌面端仅在设备根不存在时才从[旧 AppData 目录](../../../src/electron/desktop-user-data.js)复制数据，在来源锁内确认旧服务已停止后复制并原子发布，不覆盖已有目标。取得设备根的单实例锁后，[data-directory-migration.js](../../../src/storage/data-directory-migration.js) 在 `ready` 前迁移已知浏览器文件与缓存；独立服务与礼物初始化脚本在使用缓存前执行相同缓存迁移。迁移采用落盘日志与同卷重命名，中断可续作，目标冲突、缺失条目、符号链接及活动服务均阻止迁移，未知文件保留原处。日志原子替换遇到 `EPERM` / `EBUSY` 时，仅对同一临时文件最多重试 4 次（累计等待 ≤ 500 ms），不重放数据移动；持续失败保留原日志并中止启动。`browser/` 包含登录与界面资料，不可当作缓存整目录清理，详见 [ADR-0016](../../architecture/adr/0016-separated-client-data-lifecycles.md)。
 
 ### 本机账号头像
 
@@ -80,11 +91,11 @@ data/
 
 ### 本机通知偏好
 
-桌面主进程在 `dataDir/desktop-notifications.json` 保存日程与大额礼物通知偏好，不进入 SQLite 或云设置。文件由 [desktop-notifications.js](../../../src/electron/desktop-notifications.js) 原子写入，字段与默认值见 [通知设置 IPC](../desktop/preload.md#25-dailybotsfanprofiles-与-giftexport)，调度与清理见 [本机系统通知](../desktop/main.md#本机系统通知)。工作台日程仍保存在原本机 `localStorage` 键中，不复制到此文件。
+桌面主进程在设备根的 `desktop-notifications.json` 保存日程与大额礼物通知偏好，不进入 SQLite 或云设置。文件由 [desktop-notifications.js](../../../src/electron/desktop-notifications.js) 原子写入，字段与默认值见 [通知设置 IPC](../desktop/preload.md#25-dailybotsfanprofiles-与-giftexport)，调度与清理见 [本机系统通知](../desktop/main.md#本机系统通知)。工作台日程按账号保存在 `localStorage` 并参与[工作台同步](../frontend/app.md#主播工作台同步)，不复制到此文件。
 
 ### 音频组件文件
 
-可执行组件存于 `<dataDir>/components/audio/<内容版本>/`，与 `audio-assistant/settings.json`、路由恢复记录及播放器输出状态分离。内容版本来自固定文件清单的摘要，不随客户端版本或账号变化；该目录不参与字体/图片缓存清理及业务云同步。程序启动后首次使用前校验文件，开发构建目录或旧版 bundled 目录完整时可直接复用。
+可执行组件存于设备根的 `components/audio/<内容版本>/`，与工作区内的 `audio-assistant/settings.json`、路由恢复记录及播放器输出状态分离。内容版本来自固定文件清单的摘要，不随客户端版本或账号变化；该目录不参与字体/图片缓存清理及业务云同步。程序启动后首次使用前校验文件，开发构建目录或旧版 bundled 目录完整时可直接复用。
 
 6.0.0 升级时安装器在删除旧程序前将 `resources/audio-assistant` 复制到数据备份的 `components/audio/legacy`。主进程完整校验后将其迁入内容版本目录。迁移路径仍被占用时，本次可直接从校验通过的 `legacy` 运行。下载写入独占 `.prepare-*` 目录，逐项校验成功后原子发布。安装维护退出时会检查旧路径与版本目录中的本实例音频进程。
 
@@ -125,7 +136,7 @@ data/
 - 时钟：`clockStyleOptions`（JSON 字符串，默认 `{}`）按内置时钟样式保存白名单外观字段，首次读取从旧标量设置补齐，旧标量写入只更新当前选中样式。
 - 盲盒：`blindboxStyle`（默认 `'classic'`，可选 `'classic'` / `'porcelain'` / `'layers'` / `'prism'` / `'podium'` / `'castle'`）、`blindboxOverlayTop`（-1–10，默认 3）、`blindboxWinnersOnly`（默认 `true`，旧 `hideLoss` 保留为兼容别名）、`blindboxHeartBoxOnly`（默认 `false`）、`blindboxOverlayTitle`（默认空串，回退“今日盲盒盈亏”）、`blindboxCompact`（默认 `'false'`，对应画布 `compact`）、`blindboxAutoPages`（默认 `'true'`，对应画布 `noScroll`）。心动盲盒专属参数：`blindboxCastleMultiplier`（默认空串隐藏倍数，非空为 0.01–1000、最多两位小数）、`blindboxCastlesRemaining`（默认 `'0'`，0–99999 整数，手动填写不随出堡扣减）、`blindboxShowCastlesRemaining` 与 `blindboxShowOpenedSinceCastle`（默认 `'false'`）；排行样式关闭心动筛选时保留场控设置。`castle` 自动使用心动盲盒范围。城堡计数的文字、颜色（含透明度）、对齐、顺序及各区字号使用独立的本机 `blindboxCastle…` 设置。[城堡外观字段表](../../../public/js/shared/blindbox-castle-appearance.js) 定义字段、默认值和范围。排行样式的字体、字重、字号比例与配色沿用现有通用主题键（其中 `porcelain` / `layers` / `prism` / `podium` 四款亮色背景适配样式使用内置配色，字体、字重与字号比例仍共享主题设置）。以上均复用现有 `settings` 表，无新表或迁移。
 
-[component-style-store.js](../../../src/storage/component-style-store.js) 负责设备本机 `dataDir/component-library/`（不写云设置或礼物库）。`index.json` 格式为 `{version:1, packages:[]}`，写入同目录随机临时文件后原子重命名替换；媒体保存为 `<包 UUID>/<SHA-256>.<扩展名>`，网页保存为 `<包 UUID>/web/<原相对路径>`。场景独立外观配置持有互斥的 `mediaStyle`、`resourceStyle` 或 `cssStyle` 快照；HTML 导入保存为 `browser` 配置（可选 `category` 记录原分类），浏览器地址沿用加密保存与模板脱敏契约。
+[component-style-store.js](../../../src/storage/component-style-store.js) 负责当前账号工作区的 `dataDir/component-library/`（不写云设置或礼物库）。`index.json` 格式为 `{version:1, packages:[]}`，写入同目录随机临时文件后原子重命名替换；媒体保存为 `<包 UUID>/<SHA-256>.<扩展名>`，网页保存为 `<包 UUID>/web/<原相对路径>`。场景独立外观配置持有互斥的 `mediaStyle`、`resourceStyle` 或 `cssStyle` 快照；HTML 导入保存为 `browser` 配置（可选 `category` 记录原分类），浏览器地址沿用加密保存与模板脱敏契约。
 
 花环礼物样式的可选 `giftPreview` 存在样式库成员上。头像引用同包内的图片摘要文件名，随素材库备份与恢复。再次导入旧客户端曾读取的同一份 ZIP 时，导入器可按相同摘要补齐 `mediaStyle.giftFrameLayout`、作者提供的 `giftCaption` 和示例，沿用原样式 ID 与路径。已有场景快照通过重选样式采用新版排版。可编辑题词的外观存在安装样式的 `config.mediaStyle`，随素材库备份。桌面 `POST /api/component-styles/gift-trigger` 与授权画布外观接口按样式 ID 向既有 `giftFrameStyleTriggers` 合并开关和门槛。公开场景接收渲染外观与达标事件。
 

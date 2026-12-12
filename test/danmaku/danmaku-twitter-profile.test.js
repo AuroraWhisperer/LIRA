@@ -22,13 +22,6 @@ function fixture(loadProfile) {
     }));
 }
 
-function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
-  return { promise, resolve, reject };
-}
-
 test('authorized scene projection updates its owner without HTTP and rejects mismatched rooms', async () => {
   const f = await fixture(() => assert.fail('Scene frames must never fetch a room profile'));
   f.profile.update('twitter', '100', { roomId: '100', uid: '456', name: '本房房主' });
@@ -67,7 +60,7 @@ test('failed room profiles recover on a later update without repeated pending or
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.parse('2026-11-12T00:00:00Z') });
   const requests = [];
   const f = await fixture(() => {
-    const next = deferred();
+    const next = Promise.withResolvers();
     requests.push(next);
     return next.promise;
   });
@@ -98,7 +91,7 @@ test('failed room profiles recover on a later update without repeated pending or
 test('room profile requests invalidate stale work and never show another room identity', async () => {
   const requests = [];
   const f = await fixture(({ signal }) => {
-    const next = deferred();
+    const next = Promise.withResolvers();
     requests.push({ ...next, signal });
     return next.promise;
   });

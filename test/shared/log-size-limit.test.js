@@ -4,12 +4,11 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { createScratchDirectory, removeScratchDirectory } = require('../helpers/scratch-directory');
+const { createScratchDirectory } = require('../helpers/scratch-directory');
 const { appendBoundedFileSync, appendBoundedLinesSync } = require('../../src/shared/log-size-limit');
 
 function fixture(t) {
-  const directory = createScratchDirectory('log-rotation-');
-  t.after(() => removeScratchDirectory(directory));
+  const directory = createScratchDirectory('log-rotation-', t);
   return { directory, file: path.join(directory, 'test.log') };
 }
 

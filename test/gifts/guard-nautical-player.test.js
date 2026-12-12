@@ -92,16 +92,13 @@ test('client imports nautical style, applies it and renders tier, live identity,
   const libraryConfig = (await desktop.evaluate(async () => (await (await fetch('/api/component-styles/list')).json()).data))
     .flatMap(pack => pack.styles).find(style => style.id === styleId).config;
   assert.equal(libraryConfig.nameFontSize, 52);
-  const source = fixture.service.getSource(saved.document.id);
-  const outputUrl = `${fixture.origin}/scene?id=${source.id}#token=${source.token}`;
-  assert.equal((await fetch(outputUrl)).status, 200);
   // One context-wide fake clock replaces three natural five-second plays.
   await context.clock.install();
   const output = await context.newPage();
   await output.setViewportSize({ width: 1920, height: 1080 });
   await output.route('https://i0.hdslb.com/bfs/face/synthetic-viewer.png', route => route.fulfill({ contentType: 'image/png',
     body: fs.readFileSync('public/img/overlays/guard-nautical/avatar.png') }));
-  await output.goto(outputUrl);
+  await fixture.openOutput(output, saved.document.id);
   const stage = output.frameLocator('.scene-version:not(.is-staging) iframe');
   await stage.locator('.ng-stage').waitFor({ state: 'attached' });
   const child = await output.locator('.scene-version:not(.is-staging) iframe').elementHandle();

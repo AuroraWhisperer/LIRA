@@ -69,7 +69,8 @@ test('record follows playback without lyrics, preserves its paused angle and ren
   await page.waitForFunction(() => document.querySelector('.now-playing-disc').getAnimations()[0]?.playState === 'running');
   assert.equal(await page.locator('.now-playing-title').innerText(), state.trackTitle);
   assert.equal(await page.locator('.now-playing-title b').count(), 0);
-  assert.equal(await page.locator('.now-playing-artist').innerText(), '歌手甲 / 歌手乙');
+  const artists = await page.locator('.now-playing-artist').innerText();
+  for (const name of state.artists) assert.ok(artists.includes(name));
   assert.equal(await page.locator('.now-playing-title').evaluate(node => getComputedStyle(node).transform), 'none');
 
   const paused = await page.evaluate(async state => {
@@ -106,7 +107,9 @@ test('record follows playback without lyrics, preserves its paused angle and ren
     window.recordRenderer.updateConfig({ nowPlayingHideWhenEmpty: false });
     window.recordRenderer.updateState(null);
   });
-  assert.equal(await page.locator('.now-playing-title').innerText(), '等待播放');
+  const title = page.locator('.now-playing-title');
+  assert.equal(await title.isVisible(), true);
+  assert.notEqual(await title.innerText(), state.trackTitle);
   assert.equal(await page.locator('.now-playing-artist').isVisible(), false);
   await page.evaluate(() => { window.recordRenderer.dispose(); window.recordRenderer.dispose(); });
   assert.equal(await page.locator('.now-playing').count(), 0);

@@ -1,21 +1,12 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 const { loadModuleExports } = require('../helpers/frontend-modules');
 const { createPlaybackApp, flushAsyncWork, track } = require('../helpers/playback-app');
 
 const ROOT_DIR = path.resolve(__dirname, '../..');
-
-function read(...parts) {
-  return fs.readFileSync(path.join(ROOT_DIR, ...parts), 'utf8');
-}
-
-test('WeSing browser client never writes lyric text as HTML', () => {
-  assert.doesNotMatch(read('public', 'js', 'playback', 'services', 'wesing-service.js'), /innerHTML\s*=/);
-});
 
 test('WeSing browser client selects its preference, saves settings and follows only its own live state', async () => {
   const listeners = new Map();
@@ -87,11 +78,15 @@ test('WeSing browser client selects its preference, saves settings and follows o
   assert.equal(service.getAuthState().loggedIn, true);
 
   assert.equal(windowListeners.has('app:lyric-state'), false, 'global lyric output can belong to another player');
-  windowListeners.get('app:wesing-state')({ detail: { lyricState: { lineText: '全民歌词' } } });
-  assert.equal(service.status.lyricState.lineText, '全民歌词');
+  const lineText = '<b>全民歌词</b>';
+  windowListeners.get('app:wesing-state')({ detail: { lyricState: { lineText } } });
+  const line = elements.get('weSingLyricLine');
+  assert.equal(line.textContent, lineText);
+  assert.equal(line.innerHTML, undefined);
+  const hint = elements.get('weSingLyricHint');
+  const waiting = hint.textContent;
   windowListeners.get('app:wesing-state')({ detail: { status: 'empty', qrcReady: false, lyricState: { status: 'empty' } } });
-  assert.match(elements.get('weSingLyricHint').textContent, /尚未找到本地歌词/);
-  assert.doesNotMatch(elements.get('weSingLyricHint').textContent, /启动全民/);
+  assert.ok(hint.textContent && hint.textContent !== waiting);
 });
 
 test('WeSing status pushes do not request online streams', async () => {

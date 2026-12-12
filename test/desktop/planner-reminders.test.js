@@ -6,6 +6,8 @@ const path = require('node:path');
 const test = require('node:test');
 const { createPlannerReminderController } = require('../../src/electron/planner-reminder-controller');
 const { registerPlannerReminderIpc } = require('../../src/electron/ipc/planner-reminder-ipc');
+const { registerPlannerCloudIpc } = require('../../src/electron/ipc/planner-cloud-ipc');
+const { createFixture: createCloud } = require('../helpers/cloud-sync-controller-fixture');
 const { loadModuleExports } = require('../helpers/frontend-modules');
 
 function fixture(supported = true) {
@@ -375,6 +377,52 @@ test('notification failure is logged without including private schedule content 
   f.powerMonitor.emit('resume');
   assert.equal(f.notifications.length, 1);
   f.controller.dispose();
+});
+
+test('account stop on the license page clears native reminders once and blocks stale schedules across a switch', async t => {
+  const f = fixture();
+  const clear = t.mock.method(f.controller, 'clear');
+  let streamerId = 1;
+  const cloud = createCloud({ licenseManager: { getCloudSyncIdentity: () => ({ accountName: 'fixture', streamerId }) } });
+  const handlers = new Map();
+  const base = 'http://127.0.0.1:31001';
+  const sender = { mainFrame: { url: `${base}/admin` }, isDestroyed: () => false, send() {} };
+  const invoke = (channel, ...args) => handlers.get(channel)({ sender, senderFrame: sender.mainFrame }, ...args);
+  const account = () => invoke('planner-cloud:get-account');
+  const sync = input => invoke('planner-reminders:sync', input);
+  const ipc = {
+    ipcMain: { handle: (channel, fn) => handlers.set(channel, fn), removeHandler: channel => handlers.delete(channel) },
+    getMainWindow: () => ({ webContents: sender, isDestroyed: () => false }), getDesktopBaseUrl: () => base,
+  };
+  const disposeCloud = registerPlannerCloudIpc({ ...ipc, controller: cloud.controller.planner, reminders: f.controller });
+  const disposeReminders = registerPlannerReminderIpc({ ...ipc, controller: f.controller });
+  t.after(() => { disposeCloud(); disposeReminders(); cloud.controller.dispose(); f.controller.dispose(); });
+  await cloud.controller.start();
+  const first = account();
+  sync([f.reminder(), f.reminder({ id: 'later', remindAt: f.now() + 120000 })]);
+  sender.mainFrame = { url: `${base}/admin` };
+  assert.equal(account().owner, first.owner);
+  f.advance(60000);
+  assert.equal(f.notifications.length, 1, 'same-account reload retains the pending deadline');
+  f.notifications[0].emit('close', { reason: 'timedOut' });
+  sender.mainFrame = { url: `${base}/license` };
+  cloud.emitState('blocked');
+  assert.equal(f.timers.size, 0);
+  assert.equal(f.notifications[0].closed, true);
+  sender.mainFrame = { url: `${base}/admin` };
+  cloud.emitState('blocked');
+  assert.equal(sync({ capturedAt: f.now(), agenda: '' }).ok, true);
+  assert.equal(sync([f.reminder()]).ok, false);
+  streamerId++;
+  cloud.emitState('authorized');
+  assert.equal(sync([f.reminder()]).ok, false, 'the new owner has not been loaded by the renderer');
+  assert.notEqual(account().owner, first.owner);
+  assert.equal(clear.mock.callCount(), 1);
+  f.sleep(-60000); // The same ID and deadline must not inherit the first account's delivery history.
+  sync([f.reminder({ title: 'New account' })]);
+  cloud.emitState('authorized');
+  f.advance(60000);
+  assert.deepEqual(f.shown(), ['学歌', 'New account']);
 });
 
 test('planner IPC accepts only the main admin frame and disposes both fixed channels', () => {

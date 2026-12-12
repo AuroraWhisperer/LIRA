@@ -110,29 +110,10 @@ test('missing internal owner identity cannot fall back to the renderer snapshot'
   }
 });
 
-test('remote gift source key is tenant-specific without storing tenant text', () => {
-  const alice = createRemoteGiftSourceKey(
-    'https://api.example.test/',
-    { streamerId: 10, accountName: 'Alice', subdomain: 'Alice' },
-    { id: 'device-a' },
-  );
-  const bob = createRemoteGiftSourceKey(
-    'https://api.example.test',
-    { streamerId: 11, accountName: 'Bob', subdomain: 'Bob' },
-    { id: 'device-b' },
-  );
-  assert.match(alice, /^[a-f0-9]{64}$/u);
-  assert.notEqual(alice, bob);
-  assert.equal(alice.includes('alice'), false);
-  assert.throws(() => createRemoteGiftSourceKey('https://api.example.test'), /REMOTE_GIFT_SOURCE_UNAVAILABLE/);
-});
-
-test('remote gift source key uses canonical origin, account and stable owner', () => {
-  const expected = createRemoteGiftSourceKey(
-    'https://api.example.test',
-    { streamerId: 10, accountName: 'alice', subdomain: 'old-subdomain' },
-    { id: 'old-device' },
-  );
+test('remote gift source key hashes canonical origin, account and stable owner independently', () => {
+  const owner = { streamerId: 10, accountName: 'alice', subdomain: 'old-subdomain' };
+  const expected = createRemoteGiftSourceKey(ORIGIN, owner, { id: 'old-device' });
+  assert.match(expected, /^[a-f0-9]{64}$/u);
   assert.equal(
     createRemoteGiftSourceKey(
       'HTTPS://API.EXAMPLE.TEST:443/',
@@ -141,13 +122,13 @@ test('remote gift source key uses canonical origin, account and stable owner', (
     ),
     expected,
   );
-  assert.notEqual(
-    createRemoteGiftSourceKey('https://other.example.test', {
-      streamerId: 10,
-      accountName: 'alice',
-    }),
-    expected,
-  );
+  assert.notEqual(createRemoteGiftSourceKey('https://other.example.test', owner), expected);
+  assert.notEqual(createRemoteGiftSourceKey(ORIGIN, { ...owner, accountName: 'bob' }), expected);
+  assert.notEqual(createRemoteGiftSourceKey(ORIGIN, { ...owner, streamerId: 11 }), expected);
+});
+
+test('remote gift source keys reject invalid origins and missing owners', () => {
+  const owner = { streamerId: 10, accountName: 'alice' };
   for (const invalidUrl of [
     'http://127.0.0.1:13000',
     'http://localhost:13000',
@@ -161,38 +142,11 @@ test('remote gift source key uses canonical origin, account and stable owner', (
     'https://api.example.test/?token=secret',
     'https://api.example.test/#fragment',
   ]) {
-    assert.throws(
-      () =>
-        createRemoteGiftSourceKey(invalidUrl, {
-          streamerId: 10,
-          accountName: 'alice',
-        }),
-      /INVALID_GIFT_SOURCE_ORIGIN/,
-    );
+    assert.throws(() => createRemoteGiftSourceKey(invalidUrl, owner), /INVALID_GIFT_SOURCE_ORIGIN/, invalidUrl);
   }
-});
-
-test('same-name recreated owner cannot reuse a source and missing owner fails closed', () => {
-  const origin = 'https://api.example.test';
-  const original = createRemoteGiftSourceKey(origin, {
-    accountName: 'alice',
-    streamerId: 10,
-  });
-  assert.notEqual(
-    createRemoteGiftSourceKey(origin, {
-      accountName: 'alice',
-      streamerId: 11,
-    }),
-    original,
-  );
+  assert.throws(() => createRemoteGiftSourceKey(ORIGIN), /REMOTE_GIFT_SOURCE_UNAVAILABLE/);
   for (const streamerId of [undefined, null, '10', 0, -1, 1.5, NaN]) {
-    assert.throws(
-      () =>
-        createRemoteGiftSourceKey(origin, {
-          accountName: 'alice',
-          streamerId,
-        }),
-      /REMOTE_GIFT_SOURCE_UNAVAILABLE/,
-    );
+    assert.throws(() => createRemoteGiftSourceKey(ORIGIN, { ...owner, streamerId }),
+      /REMOTE_GIFT_SOURCE_UNAVAILABLE/, `streamerId: ${streamerId}`);
   }
 });

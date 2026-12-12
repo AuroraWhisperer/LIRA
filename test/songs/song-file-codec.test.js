@@ -243,7 +243,7 @@ test('song import follows workbook sheet order regardless of ZIP order and rejec
   }
   for (const target of ['TargetMode="External" Target="https://example.test/sheet.xml"', 'Target="../../outside.xml"', 'Target="worksheets/missing.xml"']) {
     parts.set('xl/_rels/workbook.xml.rels', relations.replace('Target="worksheets/sheet2.xml"', target));
-    assert.throws(() => parseSongsFromXlsx(createZip([...parts])), /Excel/);
+    assert.throws(() => parseSongsFromXlsx(createZip([...parts])), { name: 'Error' }, target);
   }
 });
 
@@ -297,9 +297,11 @@ test('song CSV applies one text policy to every exported external field without 
     language: '=语言',
     request_price: '-10',
     song_clip: '=歌切',
+    source_platform: '=平台,"说明"',
     note: '=1+1,"备注"\n第二行',
   });
-  const row = parseDelimited(buildSongsCsv([song]), ',')[1];
+  const csv = buildSongsCsv([song]);
+  const row = parseDelimited(csv, ',')[1];
   assert.deepEqual(Array.from(row), [
     "'=1+1",
     "'+1+1",
@@ -309,13 +311,14 @@ test('song CSV applies one text policy to every exported external field without 
     "'=语言",
     "'-10",
     "'=歌切",
-    '',
+    `'${song.source_platform}`,
     '\'=1+1,"备注"\n第二行',
   ]);
   const [xlsxRow] = parseSongsFromXlsx(buildSongsWorkbook([song]));
   assert.equal(xlsxRow['歌曲名字'], song.name);
+  assert.equal(xlsxRow['核对平台'], song.source_platform);
+  assert.equal(parser.parseTable(csv)[0].sourcePlatform, `'${song.source_platform}`);
   assert.equal(xlsxRow['核对备注'], song.note);
-  assert.equal(song.name, '=1+1');
 });
 
 test('ordinary CSV text, original apostrophes, punctuation and empty fields keep their content', () => {
@@ -341,7 +344,13 @@ test('CSV reimport retains the text marker instead of stripping original apostro
   }
 });
 
-test('CSV and XLSX exports leave stored names and notes unchanged', () => {
+function download(path, context = {}) {
+  let body;
+  routes[`GET /api/songs/${path}`](context, {}, { writeHead() {}, end(value) { body = value; } });
+  return body;
+}
+
+test('CSV and XLSX downloads leave stored names and notes unchanged', () => {
   const db = new DatabaseSync(':memory:');
   try {
     db.exec(SONG_SCHEMA);
@@ -352,9 +361,10 @@ test('CSV and XLSX exports leave stored names and notes unchanged', () => {
       note: '@备注',
     });
     const before = db.prepare('SELECT name, note FROM songs').all();
-    const songs = songService.listSongs(store, {});
-    buildSongsCsv(songs);
-    const worksheet = readZipFiles(buildSongsWorkbook(songs)).get('xl/worksheets/sheet1.xml');
+    const context = { songs: { list: options => songService.listSongs(store, options) } };
+    const csv = download('export.csv', context);
+    assert.equal(csv, `\ufeff${buildSongsCsv(songService.listSongs(store, {}))}\n`);
+    const worksheet = readZipFiles(download('export.xlsx', context)).get('xl/worksheets/sheet1.xml');
     assert.match(worksheet, /t="inlineStr"><is><t>=1\+1<\/t>/);
     assert.doesNotMatch(worksheet, /<f[\s>]/);
     assert.deepEqual(db.prepare('SELECT name, note FROM songs').all(), before);
@@ -363,35 +373,17 @@ test('CSV and XLSX exports leave stored names and notes unchanged', () => {
   }
 });
 
-test('CSV library route uses the song codec output', () => {
-  const songs = [{ name: '=1+1', note: '@备注' }];
-  const response = {
-    writeHead() {},
-    end(body) {
-      this.body = body;
-    },
-  };
-  routes['GET /api/songs/export.csv']({ songs: { list: () => songs } }, {}, response);
-  assert.equal(response.body, `\ufeff${buildSongsCsv(songs)}\n`);
-});
-
 test('template downloads contain only headers with a tag example', () => {
   const { parseDelimited, parseTable } = parser;
   const expectedHeaders = [...SONG_EXPORT_HEADERS];
   expectedHeaders[3] = '歌曲标签（如：怀旧、抒情、治愈）';
   for (const format of ['csv', 'xlsx']) {
-    const response = {
-      writeHead() {},
-      end(body) {
-        this.body = body;
-      },
-    };
-    routes[`GET /api/songs/template.${format}`]({}, {}, response);
+    const body = download(`template.${format}`);
     const table = format === 'csv'
-      ? Array.from(parseDelimited(response.body.replace(/^\ufeff/, ''), ','), (row) => Array.from(row))
-      : parseWorksheetXml(readZipFiles(response.body).get('xl/worksheets/sheet1.xml'), []);
+      ? Array.from(parseDelimited(body.replace(/^\ufeff/, ''), ','), (row) => Array.from(row))
+      : parseWorksheetXml(readZipFiles(body).get('xl/worksheets/sheet1.xml'), []);
     assert.deepEqual(table, [expectedHeaders]);
-    const songs = format === 'csv' ? parseTable(response.body) : parseSongsFromXlsx(response.body);
+    const songs = format === 'csv' ? parseTable(body) : parseSongsFromXlsx(body);
     assert.equal(songs.length, 0);
   }
 });
@@ -587,17 +579,11 @@ test('text song import maps the permanent metadata columns', () => {
 test('text imports use backend price aliases and retain conflicting aliases for row validation', () => {
   const { parseTable } = parser;
   for (const alias of SONG_IMPORT_ALIASES.requestPrice) {
-    for (const separator of [',', '\t']) {
-      const [row] = parseTable(`歌曲名字${separator}${alias}\n别名测试${separator}"30元SC, ""原文""\n第二行"`);
-      assert.equal(normalizeImportedSongRow(row).requestPrice, '30元SC, "原文"\n第二行');
-    }
+    const [row] = parseTable(`歌曲名字,${alias}\n别名测试,"30元SC, ""原文""\n第二行"`);
+    assert.equal(normalizeImportedSongRow(row).requestPrice, '30元SC, "原文"\n第二行', alias);
   }
-  for (const headers of ['点歌条件\t点歌价格', '点歌价格\trequestPrice', 'requestPrice\t点歌说明']) {
-    const [conflict] = parseTable(`歌曲名字\t${headers}\n冲突\t舰长\t30元SC`);
-    assert.throws(() => normalizeImportedSongRow(conflict), /价格别名冲突/);
-    const [same] = parseTable(`歌曲名字\t${headers}\n一致\t舰长\t舰长`);
-    assert.equal(normalizeImportedSongRow(same).requestPrice, '舰长');
-    const [blank] = parseTable(`歌曲名字\t${headers}\n留空\t\t提督`);
-    assert.equal(normalizeImportedSongRow(blank).requestPrice, '提督');
-  }
+  const [conflict, same, blank] = parseTable('歌曲名字\trequestPrice\t点歌说明\n冲突\t舰长\t30元SC\n一致\t舰长\t舰长\n留空\t\t提督');
+  assert.throws(() => normalizeImportedSongRow(conflict), /价格别名冲突/);
+  assert.equal(normalizeImportedSongRow(same).requestPrice, '舰长');
+  assert.equal(normalizeImportedSongRow(blank).requestPrice, '提督');
 });

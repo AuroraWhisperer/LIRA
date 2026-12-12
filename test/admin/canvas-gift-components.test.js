@@ -98,11 +98,8 @@ test('heart-box collection opens in the canvas and publishes either style with l
   const saved = fixture.service.list()[0];
   assert.equal(fixture.runtime.settings.heartBoxCollectionShowRewards, 'false');
   assert.equal(fixture.runtime.settings.heartBoxCollectionBackgroundStyle, 'midnight');
-  const source = fixture.service.getSource(saved.document.id);
-  const outputUrl = `${fixture.origin}/scene?id=${source.id}#token=${source.token}`;
-  assert.equal((await fetch(outputUrl)).status, 200);
   const output = await context.newPage();
-  await output.goto(outputUrl);
+  await fixture.openOutput(output, saved.document.id);
   const live = output.frameLocator('.scene-version:not(.is-staging) iframe');
   await live.locator('.heart-collection.is-compact .heart-collection-count').filter({ hasText: '53' }).waitFor();
   assert.equal(await live.locator('.heart-collection-reward:visible').count(), 0);
@@ -195,11 +192,8 @@ test('sprint opens from its component tab, saves a canvas layer and follows live
   await page.locator('.preview-canvas-status').filter({ hasText: '已保存并应用' }).waitFor();
   const saved = fixture.service.list()[0];
   assert.deepEqual(saved.document.items.map(item => [item.type, item.appearance.mode]), [['gift-sprint', 'independent']]);
-  const source = fixture.service.getSource(saved.document.id);
-  const outputUrl = `${fixture.origin}/scene?id=${source.id}#token=${source.token}`;
-  assert.equal((await fetch(outputUrl)).status, 200);
   const output = await context.newPage();
-  await output.goto(outputUrl);
+  await fixture.openOutput(output, saved.document.id);
   const live = output.frameLocator('.scene-version:not(.is-staging) iframe');
   for (const remainingCrystalBalls of [7, 0]) {
     fixture.runtime.giftSprint.remainingCrystalBalls = remainingCrystalBalls;
@@ -383,11 +377,8 @@ test('gift settings open separate canvas layers that save, preview and receive o
   await open('#guardThanksClassicPlayBtn');
   assert.equal(await page.locator('.scene-editor-item').count(), 3, 'reopening selects the existing style component');
   await guardPreview.locator('.gt-card[data-tier="captain"].is-live').waitFor({ state: 'visible' });
-  const source = fixture.service.getSource(saved.document.id);
-  const outputUrl = `${fixture.origin}/scene?id=${source.id}#token=${source.token}`;
-  assert.equal((await fetch(outputUrl)).status, 200);
   const output = await context.newPage();
-  await output.goto(outputUrl);
+  await fixture.openOutput(output, saved.document.id);
   await output.locator('.scene-version:not(.is-staging) iframe').first().waitFor();
   const frameOutput = output.frames().find(frame => frame.url().includes('giftComponent=frame'));
   const guardOutput = output.frames().find(frame => frame.url().includes('giftComponent=guard'));

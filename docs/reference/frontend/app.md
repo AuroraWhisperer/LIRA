@@ -45,7 +45,7 @@
 | `songs.js` | `song-editor.js` / `song-library-filters.js` | 列表负责渲染与行操作；编辑器负责草稿、保存、放弃确认和完整歌库对账；筛选器负责输入绑定、查询读取、候选更新和菜单 |
 | `desktop.js` | `desktop-resource-integrity.js` | 桌面壳负责窗口控件和更新交互；完整性检查负责状态、订阅、检查动作与视图，页面卸载后忽略晚到结果 |
 | `desktop-lyric-preview.js` | `desktop-lyric-settings.js` / `desktop-lyric-timeline.js` / `desktop-lyric-styles.js` / `desktop-lyric-controls.js` | 预览门面负责 DOM/动画生命周期；设置归一化、时间轴数学、样式映射和表单读取无交叉状态 |
-| `games.js` / `streamer-planner.js` | `games-wheel.js` / `games-draw-admin.js` / `games-word-picker.js` / `streamer-planner-model.js` / `streamer-planner-storage.js` / `streamer-planner-reminders.js` | 入口负责公共会话与页面事件；`draw-admin` 负责画猜主持区、词库和倒计时；转盘、选词弹窗与待办各自维护局部状态 |
+| `games.js` / `streamer-planner.js` | `games-wheel.js` / `games-draw-admin.js` / `games-word-picker.js` / `streamer-planner-model.js` / `streamer-planner-storage.js` / `streamer-planner-sync.js` / `streamer-planner-merge.js` / `streamer-planner-reminders.js` | 入口负责公共会话与页面事件；`draw-admin` 负责画猜主持区、词库和倒计时；转盘、选词弹窗与工作台各自维护局部状态 |
 | `interactive-tour.js` | `interactive-tour-config.js` / `interactive-tour-position.js` | 门面负责引导生命周期；步骤配置和定位计算不访问全局状态 |
 | `topbar-status.js` / `interactive-tour-config.js` / `gifts/detection.js` / `danmaku-tool.js` | `live-status-presentation.js` | 共用既有直播状态的降级判定；辅助模块只读取状态，不访问 DOM 或发起请求 |
 
@@ -316,11 +316,18 @@ topbar: 品牌 Logo + 主页面 Tab（点歌 / 播放 / 礼物 / 组件 / 百宝
 | 礼物姬 · 大航海感谢 | [gift-guard-thanks.js](../../../public/js/admin/gift-guard-thanks.js) + [shared/guard-thanks-card.js](../../../public/js/shared/guard-thanks-card.js) | 辉光/经典双风格与导入样式设置、画布预览（见上方「礼物姬六个子页」） |
 | 加班机 | [overtime.js](../../../public/js/admin/overtime.js) + `overtime-rule-editor/model/effect-editor.js` | 控制台、初始时间、礼物规则（固定时间/时间盲盒/文字展板）、背景、结算流水与 `/overtime?quality=low` 预览。多笔礼物触发的概览读取按最近成功请求的发起顺序更新结算流水。**往返保真约定**：从 `GET /api/overtime` 的 `limits` 读取服务端上限并保留服务端接受的超控件范围原值，未编辑时保留秒精度（详见 [overtime.md](../backend/overtime.md) §4） |
 | 小游戏直播台 | [games.js](../../../public/js/admin/games.js) | 固定 `/games`（数字炸弹/五子棋/你画我猜单会话互斥，独立 `/wheel` 不互斥）；画猜支持 1–12 局、15–300 秒与 9 类×100 词题库，`GET /api/games/host-state` 私下提供题词与选词窗，控制拆为结束作画/公布答案/下一题；自动刷新失败在 `#gamesSessionStatus` 静默提示并重试 |
-| 主播工作台 | [streamer-planner.js](../../../public/js/admin/streamer-planner.js) | 本机工作台（`admin.streamerWorkbench.v3`，兼容 v1/v2 迁移）：月历日程、备忘与待办。切换编辑的备忘时，类型或正文有改动就先确认。日程系统通知由 Electron 主进程调度（受「设置 → 桌面通知」控制）。存储与提醒同步分别由 `streamer-planner-storage.js`、`streamer-planner-reminders.js` 负责。日程写入成功后才更新已保存列表和系统提醒，失败可在编辑器重试或取消。页头与月历使用同一次刷新的本机日期，跨午夜点「今天」会一同更新。切换日期复用同一快照及其日程索引，工作台记录或粉丝投影变化后更新。仅编辑待办或备忘时可复用提醒签名，提醒同步失败后的重试、时区变化与过期时间仍单独核对 |
+| 主播工作台 | [streamer-planner.js](../../../public/js/admin/streamer-planner.js) | 月历日程、备忘与待办，按账号接入[工作台同步](#主播工作台同步)。切换编辑的备忘时，类型或正文有改动就先确认。日程系统通知由 Electron 主进程调度（受「设置 → 桌面通知」控制）。日程写入成功后才更新已保存列表和系统提醒，失败可在编辑器重试或取消。页头与月历使用同一次刷新的本机日期，跨午夜点「今天」会一同更新。切换日期复用同一快照及其日程索引，工作台记录或粉丝投影变化后更新。仅编辑待办或备忘时可复用 `streamer-planner-reminders.js` 的提醒签名，提醒同步失败后的重试、时区变化与过期时间仍单独核对 |
 | 时钟 | [clock-card.js](../../../public/js/admin/clock-card.js) | 展示并复制固定 `/clock` 浏览器源地址，持久化样式/日期/秒数/12/24 小时制/16 字角标文案并用同页 iframe 即时预览 |
 | 性能检测 | `metrics.js` | 见 §4.6 |
 | 使用文档 / 系统与关于 | `usage-guide*.js` / [desktop.js](../../../public/js/desktop.js) | 目录锚点定位、阅读位置与上下章、截图原生 `<dialog>` 大图查看；软件更新检查/下载/安装与重启确认 |
 | 首次启动引导 | [interactive-tour.js](../../../public/js/admin/interactive-tour.js) | 聚光灯首次启动引导与手动重看入口，完整流程与旧弹窗退役规则见 [interactive-tour.md](interactive-tour.md) |
+
+### 主播工作台同步
+
+- [账号与生命周期](../../../public/js/admin/streamer-planner-sync.js)：`todo.init()` 在桌面启动时先订阅 `window.plannerCloud.onChange`，再向 `getAccount()` 取得稳定 `owner`；展示名不参与分区。账号未确认不显示旧记录。停止或切换账号时撤下原列表、编辑内容、粉丝投影和提醒，丢弃旧请求结果；`pagehide` 解除订阅并取消重试。无此桥的本地环境沿用未认领的本机存储。
+- [本机存储](../../../public/js/admin/streamer-planner-storage.js)：`admin.streamerWorkbench.account:<owner>` 一次写入本机工作台、最近确认的快照和版本、在途批次、冲突标识及导入状态。旧记录按 `admin.streamerWorkbench.v3`、`admin.streamerWorkbench.v2`、`admin.streamerPlanner.v1` 顺序取首个存在的来源，不以空记录或旧版本覆盖损坏数据。只在工作台内提示，确认并复核账号后先写 `admin.streamerWorkbench.claim` 限定唯一归属，再合并；保留原键和待办进度，重映射冲突或不合规的 ID 及备忘关联。暂不合并不认领。
+- [差异与冲突](../../../public/js/admin/streamer-planner-merge.js)：同一账号与主播中心 `/manage?page=planner` 共享 `events`、`notes`、`tasks`，不上传 `session`、选中日期、筛选、草稿、粉丝投影或通知历史。启动、重连、版本变更和定期复查按已知版本拉取；本机先落盘，按本机与已确认快照的差异每批最多提交 100 项，删除传 `null`。离线等待重试并遵守 `retryAfterMs`；重启后先核对上次在途结果。云端合计上限 2000 条、1 MiB，超限或校验失败保留本机并提示，不循环提交。
+- 应用快照时合并互不冲突的修改，不把读到的内容再发回。遇到 `PLANNER_CONFLICT` 重读；同项两端变更（含修改与删除）持久化两侧内容，仅阻止该项提交。在工作台内选择本机或云端后继续；解决前用本机版本排提醒，不创建重复日程。刷新保留正在编辑的表单及待办标题，草稿保存时也检查其原记录是否已变更。
 
 ### 音乐展示（歌词组件与歌曲信息）
 

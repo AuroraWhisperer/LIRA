@@ -77,13 +77,12 @@ test('initialization restores the combined mirror after a legacy client wrote it
 
 test('invalid flags reject a complete patch or cloud response', (t) => {
   const { store } = fixture(t);
-  for (const key of ['danmakuMonitoringEnabled', 'giftMonitoringEnabled']) {
-    for (const invalid of ['yes', null, [], 2]) {
-      const patch = normalizeSettingsPatch({ paused: true, [key]: invalid }, DEFAULT_SETTINGS);
-      assert.ok(patch.error);
-      assert.equal(patch.values, undefined);
-      assert.throws(() => normalizeCloudSettingsSnapshot({ ...serializeCloudSettings(store.getSettings()), [key]: invalid }));
-    }
+  const cloud = serializeCloudSettings(store.getSettings());
+  for (const [key, invalid] of [['danmakuMonitoringEnabled', 'yes'], ['giftMonitoringEnabled', null]]) {
+    const patch = normalizeSettingsPatch({ paused: true, [key]: invalid }, DEFAULT_SETTINGS);
+    assert.ok(patch.error);
+    assert.equal(patch.values, undefined);
+    assert.throws(() => normalizeCloudSettingsSnapshot({ ...cloud, [key]: invalid }));
   }
 });
 

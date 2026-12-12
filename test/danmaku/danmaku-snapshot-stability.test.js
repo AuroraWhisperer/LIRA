@@ -6,18 +6,15 @@ const test = require('node:test');
 const { loadModuleExports } = require('../helpers/frontend-modules');
 const { FakeNode, allNodes } = require('../helpers/fake-dom');
 
-class Node {
+class Node extends FakeNode {
   constructor(tagName = '') {
-    this.tagName = tagName.toUpperCase();
-    this.children = [];
+    super(tagName);
     this.datasetWrites = 0;
-    this.dataset = new Proxy({}, { set: (target, key, value) => {
+    this.dataset = new Proxy(this.dataset, { set: (target, key, value) => {
       this.datasetWrites += 1;
       target[key] = value;
       return true;
     } });
-    this.className = '';
-    this.textContent = '';
     this.clientWidth = 1280;
     this.clientHeight = 720;
     this.offsetWidth = 120;
@@ -32,29 +29,15 @@ class Node {
       },
       getPropertyValue: (key) => values.get(key),
     };
-    this.classList = { add() {}, toggle() {} };
+    this.classList.toggle = () => {};
   }
-  append(...nodes) {
-    for (const node of nodes.flatMap((item) => (item.isFragment ? item.children : [item]))) {
-      node.parentNode = this;
-      this.children.push(node);
-    }
+  get parentNode() {
+    return this.parent;
   }
   replaceChildren(...nodes) {
     this.replacements += 1;
-    this.children.forEach((node) => {
-      node.parentNode = null;
-    });
-    this.children = [];
-    this.append(...nodes);
+    super.replaceChildren(...nodes);
   }
-  removeChild(node) {
-    this.children = this.children.filter((child) => child !== node);
-    node.parentNode = null;
-  }
-  remove() { this.parentNode?.removeChild(this); }
-  addEventListener() {}
-  setAttribute() {}
 }
 
 async function fixture({ scene = false } = {}) {

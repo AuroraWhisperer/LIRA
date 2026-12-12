@@ -8,15 +8,13 @@ const test = require('node:test');
 const { createFontLibrary } = require('../../src/fonts/font-library');
 const { fonts } = require('../../src/fonts/catalog.json');
 const { startComponentPreviewServer } = require('../helpers/component-preview-server');
+const { createScratchDirectory } = require('../helpers/scratch-directory');
 const { createResourceLibrary } = require('../../src/resources/resource-library');
 const { sha256 } = require('../../src/fonts/font-download');
 const { serveFontAsset } = require('../../src/server/font-assets');
 
 test('cold font HTTP never blocks rendering, then serves verified fonts with HEAD/CORS', async t => {
-  const scratch = path.resolve(__dirname, '../../tmp/font-tests');
-  await fs.mkdir(scratch, { recursive: true });
-  const dataDir = await fs.mkdtemp(path.join(scratch, 'http-'));
-  t.after(() => fs.rm(dataDir, { recursive: true, force: true }));
+  const dataDir = createScratchDirectory('font-http-', t);
   const font = { ...fonts.find(font => font.id === 'smiley'), bundled: [] };
   font.sources = [{ url: 'https://cdn.jsdelivr.net/test/font', downloadSize: font.size }];
   const bytes = await fs.readFile(path.resolve(__dirname, '../../public/fonts/player/smiley.woff2'));
@@ -68,10 +66,7 @@ test('cold font HTTP never blocks rendering, then serves verified fonts with HEA
 });
 
 test('CDN fonts and a cold image keep their original local URLs and never expose cache paths', async t => {
-  const scratch = path.resolve(__dirname, '../../tmp/font-tests');
-  await fs.mkdir(scratch, { recursive: true });
-  const dataDir = await fs.mkdtemp(path.join(scratch, 'resources-http-'));
-  t.after(() => fs.rm(dataDir, { recursive: true, force: true }));
+  const dataDir = createScratchDirectory('resources-http-', t);
   const font = fonts.find(font => font.id === 'smiley');
   const fontPath = `fonts/${font.bundled[0].path}`;
   const bytes = await fs.readFile(path.resolve(__dirname, '../../public', fontPath));

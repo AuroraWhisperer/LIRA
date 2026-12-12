@@ -49,10 +49,12 @@ test('admin overtime clock schedules displayed boundaries and preserves updates,
   advance(500);
   assert.equal(value(), '00:00:07');
   advance(2000);
-  view.renderState({ revision: 2, status: 'running', effectiveRemainingMs: 7500, pendingCount: 1 });
+  const pendingCounts = () => byId('overtimePendingCount').textContent.match(/\d+/g);
+  view.renderState({ revision: 2, status: 'running', effectiveRemainingMs: 7500, pendingCount: 2, quantityLimitedCount: 1 });
   assert.equal(value(), '00:00:05', 'equal-revision receipts merge summaries without rewinding the clock');
-  assert.equal(view.getState().pendingCount, 1);
-  render(3, 7000, 'paused');
+  assert.deepEqual(pendingCounts(), ['2', '1'], 'pending total and quantity-limited subset');
+  view.renderState({ revision: 3, status: 'paused', enabled: true, effectiveRemainingMs: 7000, pendingCount: 0, quantityLimitedCount: 0 });
+  assert.deepEqual(pendingCounts(), ['0'], 'clearing pending gifts removes the stale limit warning');
   assert.equal(timers.size, 0);
   advance(5000);
   assert.equal(value(), '00:00:07');

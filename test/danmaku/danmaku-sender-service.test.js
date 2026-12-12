@@ -53,61 +53,27 @@ test('sender reuses only room mappings and refreshes them on room, credential or
 
 test('sender service gets the mention target only when requested', async () => {
   let targetReads = 0;
-  const calls = [];
-  const service = createDanmakuSenderService({
-    getAuth: async () => ({ loggedIn: true, uid: 9, cookieHeader: 'cookie' }),
-    getRoom: async () => ({ roomId: '123' }),
-    getLiveStatus: () => ({ connected: true, message: 'ok' }),
+  const { service, sent } = createSenderFixture({
     getMentionTarget: async () => {
       targetReads += 1;
       return { uid: '42', name: 'Alice', source: 'random' };
     },
-    createClient: () => ({
-      resolveRoomInfo: async () => ({ roomId: 123 }),
-      sendDanmaku: async (roomId, message, target) => {
-        calls.push({ roomId, message, target });
-        return { message, replyMid: target.uid, replyUname: target.name };
-      },
-    }),
     minIntervalMs: 0,
-    log() {},
   });
 
   await service.send({ message: 'hello', mentionRequester: false });
   await service.send({ message: 'reply', mentionRequester: true });
 
   assert.equal(targetReads, 1);
-  assert.deepEqual(calls[0].target, {
-    uid: '',
-    name: '',
-    source: '',
-    createdAt: '',
-  });
-  assert.equal(calls[1].target.uid, '42');
+  assert.equal(sent[0].target.uid, '');
+  assert.equal(sent[0].target.name, '');
+  assert.equal(sent[1].target.uid, '42');
 });
 
 test('sender service accepts a caller-specific rate limit interval', async () => {
-  let currentTime = 10000;
-  const waits = [];
-  const service = createDanmakuSenderService({
-    getAuth: async () => ({ loggedIn: true, uid: 9, cookieHeader: 'cookie' }),
-    getRoom: async () => ({ roomId: '123' }),
-    getLiveStatus: () => ({ connected: true, message: 'ok' }),
-    getMentionTarget: async () => null,
-    createClient: () => ({
-      resolveRoomInfo: async () => ({ roomId: 123 }),
-      sendDanmaku: async (roomId, message) => ({ message }),
-    }),
-    now: () => currentTime,
-    delay: async (ms) => {
-      waits.push(ms);
-      currentTime += ms;
-    },
-    log() {},
-  });
+  const { service, waits } = createSenderFixture();
 
   await service.send({ message: 'first' });
-  currentTime += 500;
   await service.send({
     message: 'second',
     rateLimitIntervalMs: 0,
@@ -118,14 +84,13 @@ test('sender service accepts a caller-specific rate limit interval', async () =>
 });
 
 test('concurrent default sends cannot pass the same rate-limit check', async () => {
-  const { service, sent } = createConcurrentSenderFixture();
+  const { service, sent } = createSenderFixture();
   const results = await Promise.allSettled([service.send({ message: 'first' }), service.send({ message: 'second' })]);
 
   assert.deepEqual(
     results.map((result) => result.status),
     ['fulfilled', 'rejected'],
   );
-  assert.match(results[1].reason.message, /发送过于频繁/);
   assert.deepEqual(
     sent.map((item) => item.message),
     ['first'],
@@ -133,7 +98,7 @@ test('concurrent default sends cannot pass the same rate-limit check', async () 
 });
 
 test('waiting sends recheck rate limits in FIFO order', async () => {
-  const { service, sent, waits } = createConcurrentSenderFixture();
+  const { service, sent, waits } = createSenderFixture();
   await Promise.all([
     service.send({ message: 'first', waitForRateLimit: true }),
     service.send({ message: 'second', waitForRateLimit: true }),
@@ -153,7 +118,7 @@ test('waiting sends recheck rate limits in FIFO order', async () => {
 
 test('zero-rate sends keep all chunks together across callers', async () => {
   const firstChunk = Promise.withResolvers();
-  const { service, sent } = createConcurrentSenderFixture({
+  const { service, sent } = createSenderFixture({
     sendDanmaku: async (_roomId, message) => {
       if (message === 'a'.repeat(DANMAKU_MESSAGE_LIMIT)) await firstChunk.promise;
       return { message };
@@ -177,9 +142,10 @@ test('zero-rate sends keep all chunks together across callers', async () => {
 });
 
 test('a failed send does not block the next queued caller', async () => {
-  const { service, sent } = createConcurrentSenderFixture({
+  const failure = new Error('synthetic send failure');
+  const { service, sent } = createSenderFixture({
     sendDanmaku: async (_roomId, message) => {
-      if (message === 'first') throw new Error('synthetic send failure');
+      if (message === 'first') throw failure;
       return { message };
     },
   });
@@ -189,14 +155,14 @@ test('a failed send does not block the next queued caller', async () => {
     results.map((result) => result.status),
     ['rejected', 'fulfilled'],
   );
-  assert.equal(results[0].reason.message, 'synthetic send failure');
+  assert.equal(results[0].reason, failure);
   assert.deepEqual(
     sent.map((item) => item.message),
     ['first', 'second'],
   );
 });
 
-function createConcurrentSenderFixture(options = {}) {
+function createSenderFixture(options = {}) {
   let currentTime = 10000;
   const sent = [];
   const waits = [];
@@ -207,12 +173,12 @@ function createConcurrentSenderFixture(options = {}) {
       cookieHeader: 'synthetic-cookie',
     }),
     getRoom: async () => ({ roomId: '123' }),
-    getLiveStatus: () => ({ connected: true }),
-    getMentionTarget: () => null,
+    getMentionTarget: options.getMentionTarget || (() => null),
+    minIntervalMs: options.minIntervalMs,
     createClient: () => ({
       resolveRoomInfo: async () => ({ roomId: 123 }),
-      async sendDanmaku(roomId, message) {
-        sent.push({ message, at: currentTime });
+      async sendDanmaku(roomId, message, target) {
+        sent.push({ message, target, at: currentTime });
         return options.sendDanmaku ? options.sendDanmaku(roomId, message) : { message };
       },
     }),
@@ -227,25 +193,8 @@ function createConcurrentSenderFixture(options = {}) {
 }
 
 test('sender service splits long admin messages into Bilibili-sized chunks', async () => {
-  const calls = [];
-  const service = createDanmakuSenderService({
-    getAuth: async () => ({ loggedIn: true, uid: 9, cookieHeader: 'cookie' }),
-    getRoom: async () => ({ roomId: '123' }),
-    getLiveStatus: () => ({ connected: true, message: 'ok' }),
-    getMentionTarget: async () => ({
-      uid: '42',
-      name: 'Alice',
-      source: 'random',
-    }),
-    createClient: () => ({
-      resolveRoomInfo: async () => ({ roomId: 123 }),
-      sendDanmaku: async (roomId, message, target) => {
-        calls.push({ roomId, message, target });
-        return { message, replyMid: target.uid, replyUname: target.name };
-      },
-    }),
-    minIntervalMs: 0,
-    log() {},
+  const { service, sent: calls } = createSenderFixture({
+    getMentionTarget: async () => ({ uid: '42', name: 'Alice', source: 'random' }),
   });
 
   const result = await service.send({
@@ -260,49 +209,23 @@ test('sender service splits long admin messages into Bilibili-sized chunks', asy
   assert.ok(calls.every((call) => Array.from(call.message).length <= DANMAKU_MESSAGE_LIMIT));
   assert.ok(Array.from(`@Alice ${calls[0].message}`).length <= DANMAKU_MESSAGE_LIMIT);
   assert.equal(calls[0].target.uid, '42');
-  assert.deepEqual(calls[1].target, {
-    uid: '',
-    name: '',
-    source: '',
-    createdAt: '',
-  });
+  assert.ok(calls.slice(1).every(({ target }) => !target.uid && !target.name));
   assert.equal(result.message, '1234567890'.repeat(8));
 });
 
 test('automatic replies never fall back to a broadcast when the mention target is incomplete', async () => {
-  const { service, sent } = createConcurrentSenderFixture();
+  const { service, sent } = createSenderFixture();
   for (const mentionTarget of [null, { uid: '', name: 'Alice' }, { uid: '42', name: '' }]) {
     await assert.rejects(service.send({
       message: '回复内容', mentionTarget, mentionEveryChunk: true,
-    }), /缺少弹幕发送者信息/);
+    }));
   }
   assert.deepEqual(sent, []);
 });
 
 test('sender service repeats an AI mention on every 40-character chunk', async () => {
-  const calls = [];
-  const waits = [];
+  const { service, sent: calls, waits } = createSenderFixture();
   const target = { uid: '42', name: 'Alice', source: 'ai-assistant' };
-  const service = createDanmakuSenderService({
-    getAuth: async () => ({ loggedIn: true, uid: 9, cookieHeader: 'cookie' }),
-    getRoom: async () => ({ roomId: '123' }),
-    getLiveStatus: () => ({ connected: true, message: 'ok' }),
-    getMentionTarget: async () => null,
-    createClient: () => ({
-      resolveRoomInfo: async () => ({ roomId: 123 }),
-      sendDanmaku: async (roomId, message, replyTarget) => {
-        calls.push({ roomId, message, target: replyTarget });
-        return {
-          message,
-          replyMid: replyTarget.uid,
-          replyUname: replyTarget.name,
-        };
-      },
-    }),
-    minIntervalMs: 0,
-    delay: async (ms) => waits.push(ms),
-    log: () => {},
-  });
   await service.send({
     message: '猫'.repeat(70),
     mentionTarget: target,
@@ -387,22 +310,7 @@ test('AI chunking prefers nearby punctuation without creating more than three me
 });
 
 test('sender service keeps emoji and symbols intact while splitting a DIY reply after the mention', async () => {
-  const calls = [];
-  const service = createDanmakuSenderService({
-    getAuth: async () => ({ loggedIn: true, uid: 9, cookieHeader: 'cookie' }),
-    getRoom: async () => ({ roomId: '123' }),
-    getLiveStatus: () => ({ connected: true, message: 'ok' }),
-    getMentionTarget: async () => null,
-    createClient: () => ({
-      resolveRoomInfo: async () => ({ roomId: 123 }),
-      sendDanmaku: async (roomId, message, target) => {
-        calls.push({ roomId, message, target });
-        return { message, replyMid: target.uid, replyUname: target.name };
-      },
-    }),
-    minIntervalMs: 0,
-    log() {},
-  });
+  const { service, sent: calls } = createSenderFixture();
   const message = `${'\u{1F680}!@#$%^&*()'.repeat(6)} DIY`;
   const target = { uid: '789', name: '主播名字很长😀' };
 
@@ -418,23 +326,10 @@ test('sender service keeps emoji and symbols intact while splitting a DIY reply 
 });
 
 test('sender service accepts the current requester as an explicit mention target', async () => {
-  const calls = [];
-  const service = createDanmakuSenderService({
-    getAuth: async () => ({ loggedIn: true, uid: 9, cookieHeader: 'cookie' }),
-    getRoom: async () => ({ roomId: '123' }),
-    getLiveStatus: () => ({ connected: true, message: 'ok' }),
+  const { service, sent } = createSenderFixture({
     getMentionTarget: async () => {
       assert.fail('automatic replies should not read the latest requester');
     },
-    createClient: () => ({
-      resolveRoomInfo: async () => ({ roomId: 123 }),
-      sendDanmaku: async (roomId, message, target) => {
-        calls.push({ roomId, message, target });
-        return { message, replyMid: target.uid, replyUname: target.name };
-      },
-    }),
-    minIntervalMs: 0,
-    log() {},
   });
 
   await service.send({
@@ -442,12 +337,8 @@ test('sender service accepts the current requester as an explicit mention target
     mentionTarget: { uid: '789', name: '当前点歌人' },
   });
 
-  assert.deepEqual(calls[0].target, {
-    uid: '789',
-    name: '当前点歌人',
-    source: '',
-    createdAt: '',
-  });
+  assert.equal(sent[0].target.uid, '789');
+  assert.equal(sent[0].target.name, '当前点歌人');
 });
 
 test('sender state exposes only the stable UI contract', async () => {

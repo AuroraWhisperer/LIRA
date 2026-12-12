@@ -5,10 +5,20 @@ const fs = require('node:fs');
 const Module = require('node:module');
 const path = require('node:path');
 const test = require('node:test');
+const { createScratchDirectory } = require('../helpers/scratch-directory');
 
-function loadBilibiliAuth(cookies, safeStorage = { isEncryptionAvailable: () => false }) {
+function loggedInCookies() {
+  return [
+    { name: 'DedeUserID', value: '123', domain: '.bilibili.com' },
+    { name: 'SESSDATA', value: 'fake-session', domain: '.bilibili.com' },
+    { name: 'bili_jct', value: 'fake-csrf', domain: '.bilibili.com' },
+  ];
+}
+
+function loadBilibiliAuth(cookies = loggedInCookies(), safeStorage = { isEncryptionAvailable: () => false }) {
   const originalLoad = Module._load;
   const modulePath = require.resolve('../../src/electron/bilibili-auth');
+  const previous = require.cache[modulePath];
   const fakeElectron = {
     safeStorage,
     session: {
@@ -27,29 +37,19 @@ function loadBilibiliAuth(cookies, safeStorage = { isEncryptionAvailable: () => 
     return require(modulePath);
   } finally {
     Module._load = originalLoad;
+    delete require.cache[modulePath];
+    if (previous) require.cache[modulePath] = previous;
   }
-}
-
-function bilibiliCookie(name, value) {
-  return { name, value, domain: '.bilibili.com' };
-}
-
-function createDataDir(t) {
-  const scratchDir = path.join(__dirname, '../../tmp');
-  fs.mkdirSync(scratchDir, { recursive: true });
-  const dataDir = fs.mkdtempSync(path.join(scratchDir, 'bilibili-auth-profile-'));
-  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
-  return dataDir;
 }
 
 test('Bilibili session identity stays fresh without decrypting snapshot metadata', async (t) => {
   let decryptions = 0;
-  const cookies = [bilibiliCookie('DedeUserID', '123'), bilibiliCookie('SESSDATA', 'synthetic'), bilibiliCookie('bili_jct', 'synthetic')];
+  const cookies = loggedInCookies();
   const auth = loadBilibiliAuth(cookies, {
     isEncryptionAvailable: () => true,
     decryptString() { decryptions += 1; return JSON.stringify({ savedAt: 'saved', cookies: [] }); },
   });
-  const directory = createDataDir(t);
+  const directory = createScratchDirectory('bilibili-auth-profile-', t);
   fs.mkdirSync(path.join(directory, 'bilibili-auth'));
   fs.writeFileSync(path.join(directory, 'bilibili-auth', 'cookies.enc'), Buffer.from('synthetic').toString('base64'));
   assert.equal((await auth.getBilibiliSessionState()).uid, 123);
@@ -75,13 +75,7 @@ test('Bilibili account profile loads from the logged-in account when user cards 
       },
     } : { code: -412, data: null });
   });
-  const auth = loadBilibiliAuth([
-    bilibiliCookie('DedeUserID', '123'),
-    bilibiliCookie('SESSDATA', 'fake-session'),
-    bilibiliCookie('bili_jct', 'fake-csrf'),
-  ]);
-
-  const profile = await auth.getBilibiliAccountProfile(createDataDir(t));
+  const profile = await loadBilibiliAuth().getBilibiliAccountProfile();
 
   assert.deepEqual(profile, {
     uid: 123,
@@ -103,13 +97,7 @@ test('Bilibili account profile falls back to the user card when the login profil
       data: { card: { name: '主播小号', face: 'https://i0.hdslb.com/bfs/face/synthetic.jpg' } },
     });
   });
-  const auth = loadBilibiliAuth([
-    bilibiliCookie('DedeUserID', '123'),
-    bilibiliCookie('SESSDATA', 'fake-session'),
-    bilibiliCookie('bili_jct', 'fake-csrf'),
-  ]);
-
-  const profile = await auth.getBilibiliAccountProfile(createDataDir(t));
+  const profile = await loadBilibiliAuth().getBilibiliAccountProfile();
 
   assert.equal(profile.name, '主播小号');
   assert.equal(profile.avatarUrl, 'https://i0.hdslb.com/bfs/face/synthetic.jpg');
@@ -129,13 +117,7 @@ test('Bilibili account profile rejects another account returned by the login end
       card: { name: '当前账号', face: 'https://i0.hdslb.com/bfs/face/current.jpg' },
     },
   }));
-  const auth = loadBilibiliAuth([
-    bilibiliCookie('DedeUserID', '123'),
-    bilibiliCookie('SESSDATA', 'fake-session'),
-    bilibiliCookie('bili_jct', 'fake-csrf'),
-  ]);
-
-  const profile = await auth.getBilibiliAccountProfile(createDataDir(t));
+  const profile = await loadBilibiliAuth().getBilibiliAccountProfile();
 
   assert.equal(profile.uid, 123);
   assert.equal(profile.name, '当前账号');

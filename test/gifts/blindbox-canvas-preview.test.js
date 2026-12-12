@@ -333,11 +333,8 @@ test('blindbox desktop and attached canvas share preview selection and filters w
   await page.locator('.preview-canvas-status').filter({ hasText: '已保存并应用' }).waitFor();
   const saved = fixture.service.list()[0].document;
   assert.equal(Object.hasOwn(saved.items[0].appearance.config, 'previewMode'), false);
-  const source = fixture.service.getSource(saved.id);
-  const outputUrl = `${fixture.origin}/scene?id=${source.id}#token=${source.token}`;
-  assert.equal((await fetch(outputUrl)).status, 200);
   const output = await browser.newPage();
-  await output.goto(outputUrl);
+  await fixture.openOutput(output, saved.id);
   const published = output.frameLocator('.scene-version:not(.is-staging) iframe');
   await published.getByText('心动观众1', { exact: true }).waitFor();
   assert.deepEqual(await published.locator('.user-name').allTextContents(), ['心动观众0', '心动观众1']);

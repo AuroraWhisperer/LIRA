@@ -107,11 +107,8 @@ test('opening settings preview reuses a canvas layer and published output follow
   const saved = fixture.service.list()[0];
   assert.deepEqual(saved.document.items.map(item => [item.type, item.width, item.height, item.appearance.config]),
     [['opening', 960, 540, { style: 'original' }]]);
-  const source = fixture.service.getSource(saved.document.id);
-  const outputUrl = `${fixture.origin}/scene?id=${source.id}#token=${source.token}`;
-  assert.equal((await fetch(outputUrl)).status, 200);
   const output = await context.newPage();
-  await output.goto(outputUrl);
+  await fixture.openOutput(output, saved.document.id);
   const published = output.frameLocator('.scene-version:not(.is-staging) iframe');
   await published.getByText(title, { exact: true }).waitFor({ state: 'visible' });
   await updateSettings({ openingEnabled: 'false' });

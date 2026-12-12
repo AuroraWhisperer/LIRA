@@ -34,10 +34,7 @@ test('a native CSS text box can be selected, edited and published with its style
   await page.getByRole('textbox', { name: '文本框内容' }).fill('今晚见');
   await page.getByRole('button', { name: '保存并应用', exact: true }).click();
   await page.locator('.preview-canvas-status').filter({ hasText: '已保存并应用' }).waitFor();
-  const source = fixture.service.getSource(fixture.service.getCanvas().outputId);
-  const outputUrl = `${fixture.origin}/scene?id=${source.id}#token=${source.token}`;
-  assert.equal((await fetch(outputUrl)).status, 200);
-  await page.goto(outputUrl);
+  await fixture.openOutput(page, fixture.service.getCanvas().outputId);
   const text = page.frameLocator('.scene-version:not(.is-staging) iframe').locator('#textBox');
   await text.getByText('今晚见', { exact: true }).waitFor();
   assert.equal(await text.evaluate(node => getComputedStyle(node).getPropertyValue('--text-box-ink').trim()), '#123456');

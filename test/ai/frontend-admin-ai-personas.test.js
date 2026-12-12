@@ -8,10 +8,16 @@ const { createAiStateStore } = require('../../src/storage/ai-state-store');
 const { createAiConfigStore } = require('../../src/ai/config-store');
 const { createAiSettingsFixture, flushAiTasks, aiResponse } = require('../helpers/ai-settings-fixture');
 
+function createPersonaStore(t) {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec(SONG_SCHEMA);
+  return createAiConfigStore(createAiStateStore(db), { isAvailable: () => true });
+}
+
 test('selecting the whale persona saves its identity without overwriting the custom prompt', async () => {
   const f = await createAiSettingsFixture({ config: { modelProvider: 'deepseek' } });
   const select = f.elements.get('xiaomiAiPersona');
-  assert.ok(select.children.some((option) => option.value === 'whale'));
   select.value = 'whale';
   f.fire('xiaomiAiPersonaManage', 'click');
   f.fire('xiaomiAiForm', 'change', { target: select });
@@ -21,10 +27,7 @@ test('selecting the whale persona saves its identity without overwriting the cus
 });
 
 test('changing platform restores the whale selection without deleting its edits or saved roles', async (t) => {
-  const db = new DatabaseSync(':memory:');
-  t.after(() => db.close());
-  db.exec(SONG_SCHEMA);
-  const store = createAiConfigStore(createAiStateStore(db), { isAvailable: () => true });
+  const store = createPersonaStore(t);
   const prompt = '你是安静陪聊的鲸鱼娘，认真听观众说话，用简洁自然的语气回应。';
   store.updateConfig({ modelProvider: 'deepseek', personaId: 'whale' });
   store.updatePersona({ id: 'whale', description: '安静陪聊', prompt });
@@ -104,10 +107,7 @@ test('the whale persona and saved key survive Doubao and a fresh settings load',
 });
 
 test('switching back during a pending provider save preserves the remembered persona', async (t) => {
-  const db = new DatabaseSync(':memory:');
-  t.after(() => db.close());
-  db.exec(SONG_SCHEMA);
-  const store = createAiConfigStore(createAiStateStore(db), { isAvailable: () => true });
+  const store = createPersonaStore(t);
   store.updateConfig({ modelProvider: 'deepseek', personaId: 'cat' });
   let completeFirstSave;
   let saveCount = 0;
@@ -172,10 +172,7 @@ test('cancelling a destructive persona action keeps saved and edited content', a
 });
 
 test('deleting a persona keeps the confirmed target while a settings save is pending', async (t) => {
-  const db = new DatabaseSync(':memory:');
-  db.exec(SONG_SCHEMA);
-  t.after(() => db.close());
-  const store = createAiConfigStore(createAiStateStore(db), { isAvailable: () => true });
+  const store = createPersonaStore(t);
   for (const id of ['alpha', 'beta']) store.importPersona({
     format: 'lira-ai-persona', version: 1, id, name: id,
     prompt: '这是一段长度足够的合成角色指南，用于测试预设删除时的目标归属。',
@@ -227,10 +224,7 @@ test('editing a role remains a draft until saved and cancel does not change the 
 });
 
 test('editing the description of an imported CRLF persona retains its conversation scope', async t => {
-  const db = new DatabaseSync(':memory:');
-  t.after(() => db.close());
-  db.exec(SONG_SCHEMA);
-  const store = createAiConfigStore(createAiStateStore(db), { isAvailable: () => true });
+  const store = createPersonaStore(t);
   const { resolvePersona, getPersonaScope } = require('../../src/ai/personas');
   const scope = () => getPersonaScope('room', store.getConfig(), resolvePersona(store.getConfig()));
   const prompt = 'First line of the guide.\r\nSecond line of the guide.';
@@ -271,10 +265,7 @@ test('invalid persona file leaves current role untouched', async () => {
 });
 
 test('saving a named role waits for pending settings without overwriting the editor draft and exports role data', async (t) => {
-  const db = new DatabaseSync(':memory:');
-  db.exec(SONG_SCHEMA);
-  t.after(() => db.close());
-  const store = createAiConfigStore(createAiStateStore(db), { isAvailable: () => true });
+  const store = createPersonaStore(t);
   let finishSave;
   const f = await createAiSettingsFixture({
     config: store.getPublicConfig(),

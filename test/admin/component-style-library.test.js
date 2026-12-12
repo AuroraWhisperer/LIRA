@@ -13,9 +13,7 @@ test('canvas ZIP selection stays in the browser and wrong-category guidance reus
   const { fixture, context, page, media, errors } = await setup(t);
   const desktop = await context.newPage();
   const url = await openCanvasDesktop(desktop, fixture);
-  assert.equal((await fetch(url)).status, 200); await page.goto(url);
-  await page.getByRole('button', { name: '添加组件', exact: true }).click();
-  const picker = page.getByRole('dialog', { name: '添加组件', exact: true });
+  const picker = await fixture.openPicker(page, url);
   await picker.getByRole('button', { name: '背景', exact: true }).click();
   const { createStoredStyleZip } = require('../../scripts/component-style-zip');
   const manifest = { schemaVersion: 1, id: 'test.redirect', version: '1.0.0', name: '导入引导套装',
@@ -412,10 +410,7 @@ test('suite management groups versions, confirms whole deletion and replaces thr
   store.stage(pack); await createComponentStyleLibrary(dataDir).install(pack.id);
   const desktop = await context.newPage();
   const url = await openCanvasDesktop(desktop, fixture);
-  assert.equal((await fetch(url)).status, 200);
-  await page.goto(url);
-  await page.getByRole('button', { name: '添加组件', exact: true }).click();
-  const picker = page.getByRole('dialog', { name: '添加组件', exact: true });
+  const picker = await fixture.openPicker(page, url);
   await picker.getByRole('button', { name: '套装', exact: true }).click();
   const library = picker.locator('.component-style-library');
   const group = library.getByRole('region', { name: '测试套装 1.0.0', exact: true });
@@ -517,10 +512,7 @@ test('imported danmaku styles keep edits through reload and confirm library remo
   const { fixture, context, page, errors, media, request } = await setup(t);
   const desktop = await context.newPage();
   const url = await openCanvasDesktop(desktop, fixture);
-  assert.equal((await fetch(url)).status, 200);
-  await page.goto(url);
-  await page.getByRole('button', { name: '添加组件', exact: true }).click();
-  const picker = page.getByRole('dialog', { name: '添加组件', exact: true });
+  const picker = await fixture.openPicker(page, url);
   await picker.locator('[data-category="danmaku"]').click();
   await pickImportFile(page, picker, media);
   const editor = page.getByRole('dialog', { name: '添加弹幕装饰', exact: true });
@@ -560,10 +552,7 @@ test('local styles import, replace in place, publish and survive library removal
   const { fixture, context, page, errors, media, request } = await setup(t);
   const desktop = await context.newPage();
   const url = await openCanvasDesktop(desktop, fixture);
-  assert.equal((await fetch(url)).status, 200);
-  await page.goto(url);
-  await page.getByRole('button', { name: '添加组件', exact: true }).click();
-  const picker = page.getByRole('dialog', { name: '添加组件', exact: true });
+  const picker = await fixture.openPicker(page, url);
   await picker.locator('[data-category="clock"]').click();
   await pickImportFile(page, picker, media);
   const editor = page.getByRole('dialog', { name: '添加时钟底图', exact: true });
@@ -618,12 +607,9 @@ test('local styles import, replace in place, publish and survive library removal
   await page.getByRole('button', { name: '保存并应用', exact: true }).click();
   await page.locator('.preview-canvas-status').filter({ hasText: '已保存并应用' }).waitFor();
   const saved = fixture.service.list()[0];
-  const source = fixture.service.getSource(saved.document.id);
-  const outputUrl = `${fixture.origin}/scene?id=${source.id}#token=${source.token}`;
-  assert.equal((await fetch(outputUrl)).status, 200);
   const output = await context.newPage();
   output.on('pageerror', error => errors.push(error.message));
-  await output.goto(outputUrl);
+  await fixture.openOutput(output, saved.document.id);
   const live = output.frameLocator('.scene-version:not(.is-staging) iframe');
   await live.locator('.component-media-art').waitFor({ state: 'visible' });
   await page.getByRole('button', { name: '更换样式 / 添加素材', exact: true }).click();
@@ -689,11 +675,8 @@ test('background controls keep author defaults, instance isolation and published
   await page.locator('.preview-canvas-status').filter({ hasText: '已保存并应用' }).waitFor();
   const saved = fixture.service.list()[0];
   assert.equal(saved.document.items.at(-1).appearance.config.blur, 8);
-  const source = fixture.service.getSource(saved.document.id);
-  const outputUrl = `${fixture.origin}/scene?id=${source.id}#token=${source.token}`;
-  assert.equal((await fetch(outputUrl)).status, 200);
   const output = await context.newPage();
-  await output.goto(outputUrl);
+  await fixture.openOutput(output, saved.document.id);
   const published = output.frameLocator('.scene-version:not(.is-staging) iframe').last();
   await published.locator('.component-media-art').waitFor();
   assert.equal(await published.locator('body').evaluate(body => getComputedStyle(body).opacity), '0.55');

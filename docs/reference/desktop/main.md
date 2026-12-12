@@ -10,7 +10,7 @@
 - `desktop-lifecycle.js`：维护关闭任务、确认任务与总超时，统筹受控关闭与重启流程。
 - `desktop-main-window.js`：维护主窗口实例与服务 URL。
 - `desktop-readiness-controller.js`：负责授权与礼物目录就绪后的页面导航、路由代次与启动恢复协调。
-- `cloud-sync-controller.js`：协调设置、歌库、B 站凭据三个云端作用域的修订号、待同步标记（dirty）、SSE 失效通知、低频兜底与应用。
+- `cloud-sync-controller.js`：协调设置、歌库、B 站凭据三个云端作用域的修订号、待同步标记（dirty）、SSE 失效通知、低频兜底与应用。主播工作台复用它的账号、串行队列和连接，待传记录由工作台管理。
 - `remote-gift-controller.js`：负责服务端权威礼物的 DeviceBearer SSE、最终游标对账、断线重连和本地投影（由本地 `gift-sync-store` 在 SQLite 事务中按来源隔离保存恢复状态）。
 - `desktop-auth-controller.js`：管理平台登录窗口、认证队列串行化与加密快照。
 - `desktop-update-controller.js`：管理更新状态推送与启动检查定时器；更新状态唯一存放于 `update-manager.js`。
@@ -90,6 +90,8 @@
   - [cloud-settings-sync-controller.js](../../../src/electron/cloud-settings-sync-controller.js) 负责设置快照的待传读取、当前菜单投影、上传确认、失效盲盒身份修复（遇到 `INVALID_GIFT_BLIND_BOX_CONFIG` 时按服务器有效列表移除失效 `customId` 并重试一次）以及拉取应用（菜单上传签名随父控制器停止而重置）。
   - [cloud-bilibili-sync-controller.js](../../../src/electron/cloud-bilibili-sync-controller.js) 负责凭据上传与拉取应用，复用本地认证模块的会话代次校验；具体凭据清洗、退出意图持久化与防反向同步规则见 [auth.md §13](auth.md#13-云端-bilibili-凭据同步边界)。
   - [cloud-song-sync-controller.js](../../../src/electron/cloud-song-sync-controller.js) 负责歌曲恢复、上传与拉取（摘要的 `revision` 或 `updatedAt` 任一变化即重新拉取完整快照，覆盖服务端回档；本机待传编辑优先于远端替换）。
+  - [cloud-planner-sync-controller.js](../../../src/electron/cloud-planner-sync-controller.js) 仅向当前管理主窗口提供[工作台桥](preload.md)（§2.5）。`GET /api/device/cloud-state` 的可选 `planner.revision` 随启动、唤醒、重连和十分钟兜底核对；缺少有效摘要时提示工作台主动复查，不将缺失视为空数据。`cloud-state-changed` 的 `scopes.planner` 只通知版本，不另外开流，也不单独触发其他作用域的对账或上传。
+  - 工作台读写经 [cloud-account-protocol.js](../../../src/electron/license/cloud-account-protocol.js) 访问固定的 `GET /api/device/planner` 和 `PUT /api/device/planner`，沿用 DeviceBearer、取消信号与 1 MiB 响应上限。入队前、执行时和返回时检查当前账号与同步代次；连续相同的在途请求合并。请求期间暂存最高通知版本，回执已覆盖的版本不再通知。失权或换号时取消在途操作，丢弃旧队列结果与通知，不跨账号复用修订号。
   - [gift-interaction-controller.js](../../../src/electron/gift-interaction-controller.js) 维护自动感谢、数据查询开关与四组礼物答谢文案的提交状态，共用父控制器的账号代次与串行队列（文案字段与错误码见 [preload.md](preload.md) §2.4）。
 - **待传快照与歌库手动同步**：
   - 三个作用域各自跟踪修订号、待同步标记（dirty）与本地修改代次：本地修改先递增代次、持久化待传快照并立即串行上传，仅在完成时代次未变且匹配 `mutationId` 时清除待同步标记（存储格式见 [../backend/storage.md](../backend/storage.md#8-云端-scope-的本地落盘)）。
@@ -390,4 +392,4 @@ Windows 启动由 `configureNotificationIdentity` 设置应用身份（安装版
 
 总开关 `enabled` 默认关闭（关闭时停止两项功能但保留子配置，退出客户端不关闭云端开关）；`reportEnabled` 默认开启、`visitorWelcomeEnabled` 默认关闭、串门欢迎延时默认 5 秒（服务端提供 8 条默认词库，延时与词库共用独立草稿域，保存期间以代次保护，失败保留草稿且不离线重放）。对阵播报（大航海、对面在线榜与 1 元＝10 贡献值估算档位）与串门欢迎（依据对手在线榜 UID 与粉丝牌推断，独立于普通欢迎门槛）均由服务端实现，客户端不复制取数、统计或发送逻辑。
 
-服务端契约样例通过 `server-contract.lock.json` 与 `readServerFixture` 校验后使用；测试覆盖见 `test/gifts/pk-report-settings-ipc.test.js`、`test/gifts/pk-report-settings-owner.test.js`、`test/gifts/frontend-pk-report.test.js` 与 `scripts/verify-welcome-settings.cjs`。
+服务端契约样例通过 `server-contract.lock.json` 与 `readServerFixture` 校验后使用；测试覆盖见 `test/gifts/pk-report-settings-ipc.test.js`、`test/license/license-manager-operations.test.js`（换号后的回包与重试）、`test/gifts/frontend-pk-report.test.js` 与 `scripts/verify-welcome-settings.cjs`。

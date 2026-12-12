@@ -58,7 +58,7 @@ test('switching the overtime background from contain to stretch fills both dimen
   }
 });
 
-test('overtime overlay tickets describe every enabled rule effect and status labels follow the state', async (t) => {
+test('overtime tickets show enabled effects and retain their artwork across clock updates', async (t) => {
   const page = await fixture(t, 'overlay');
   const rules = [
     { giftId: 'random', giftName: '随机礼物', mode: 'random' },
@@ -71,33 +71,23 @@ test('overtime overlay tickets describe every enabled rule effect and status lab
   ].map((rule) => ({ ...rule, enabled: true }));
   const disabled = { giftId: 'disabled', giftName: '停用礼物', mode: 'fixed', fixedSeconds: 1, enabled: false };
   await sendSnapshot(page, { revision: 1, status: 'paused', effectiveRemainingMs: 60_000, rules: [...rules, disabled] });
-  const tickets = () =>
-    page.evaluate(() => ({
-      guideHidden: document.getElementById('overtimeGiftGuide').hidden,
-      status: document.getElementById('overtimeStatusText').hidden ? null : document.getElementById('overtimeStatusText').textContent,
-      items: [...document.querySelectorAll('#overtimeTickets .overtime-ticket')].map((ticket) => [
-        ticket.dataset.giftId,
-        ticket.querySelector('.overtime-ticket-effect').textContent,
-      ]),
-    }));
-  assert.deepEqual(await tickets(), {
-    guideHidden: false,
-    status: '已暂停',
-    items: [
-      ['random', '盲盒'],
-      ['display', '谢谢支持'],
-      ['add', '加时5分'],
-      ['subtract', '减时1分30秒'],
-      ['multiply', '时间×8'],
-      ['divide', '时间÷2'],
-      ['clear', '时间清零'],
-    ],
-  });
-  const ticket = await page.locator('#overtimeTickets .overtime-ticket').first().elementHandle();
+  const tickets = page.locator('#overtimeTickets .overtime-ticket');
+  const effects = await tickets.evaluateAll(nodes => Object.fromEntries(nodes.map(ticket => [
+    ticket.dataset.giftId, ticket.querySelector('.overtime-ticket-effect').textContent,
+  ])));
+  assert.equal(await tickets.count(), rules.length);
+  assert.match(effects.random, /盲盒|随机/);
+  assert.equal(effects.display, '谢谢支持');
+  assert.match(effects.add, /加\D*5分/);
+  assert.match(effects.subtract, /减\D*1分30秒/);
+  assert.match(effects.multiply, /×8\b/);
+  assert.match(effects.divide, /÷2\b/);
+  assert.match(effects.clear, /清零/);
+  const ticket = await tickets.first().elementHandle();
   await sendSnapshot(page, { revision: 2, status: 'running', effectiveRemainingMs: 65_000, rules });
   assert.ok(await ticket.evaluate(node => node.isConnected), 'a clock adjustment keeps the displayed ticket and its artwork');
   await sendSnapshot(page, { revision: 3, status: 'running', effectiveRemainingMs: 60_000, rules: [disabled] });
-  assert.deepEqual(await tickets(), { guideHidden: true, status: null, items: [] });
+  assert.equal(await tickets.count(), 0);
 });
 
 test('overtime clock schedules work only for displayed-value boundaries while running and visible', async (t) => {

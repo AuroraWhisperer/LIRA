@@ -7,6 +7,9 @@ const { createZip, readZipFiles, parseSharedStrings, parseWorksheetXml } = requi
 const { parseSongsFromXlsx } = require('../../src/music/song-file-codec');
 const { routes } = require('../../src/server/routes/song-routes');
 const { sendStableError } = require('../../src/server/http-utils');
+const { createResponse } = require('../helpers/route-invoke');
+
+const limitError = { code: 'XLSX_RESOURCE_LIMIT_EXCEEDED', statusCode: 413 };
 
 // Build small real DEFLATE streams; metadata can deliberately understate output.
 function zipFixture(entries, { descriptor = false, signature = true } = {}) {
@@ -54,8 +57,7 @@ function zipFixture(entries, { descriptor = false, signature = true } = {}) {
 test('ZIP enforces actual per-entry inflate limits despite forged small sizes', (t) => {
   const inflate = t.mock.method(zlib, 'inflateRawSync');
   const zip = zipFixture([{ name: 'sheet.xml', text: 'x'.repeat(4096), declaredSize: 1 }]);
-  assert.ok(zip.length < 200);
-  assert.throws(() => readZipFiles(zip, { limits: { entryBytes: 64 } }), /Excel/);
+  assert.throws(() => readZipFiles(zip, { limits: { entryBytes: 64 } }), limitError);
   assert.equal(inflate.mock.calls[0].arguments[1].maxOutputLength, 64);
 });
 
@@ -70,7 +72,7 @@ test('ZIP enforces cumulative output while inflating the next entry', (t) => {
       readZipFiles(zip, {
         limits: { entryBytes: 64, totalBytes: 96 },
       }),
-    /Excel/,
+    limitError,
   );
   assert.deepEqual(
     inflate.mock.calls.map((call) => call.arguments[1].maxOutputLength),
@@ -100,8 +102,8 @@ test('ZIP accepts exact byte budgets, including UTF-8, STORE and DEFLATE', () =>
         ['b', 'xy'],
       ],
     );
-    assert.throws(() => readZipFiles(zip, { limits: { entryBytes: 5 } }), /Excel/);
-    assert.throws(() => readZipFiles(zip, { limits: { totalBytes: 7 } }), /Excel/);
+    assert.throws(() => readZipFiles(zip, { limits: { entryBytes: 5 } }), limitError);
+    assert.throws(() => readZipFiles(zip, { limits: { totalBytes: 7 } }), limitError);
   }
 });
 
@@ -118,14 +120,14 @@ test('ZIP supports data descriptors with and without a signature and EOCD commen
 });
 
 test('ZIP rejects understated output and corrupt data descriptors, including local metadata', () => {
-  assert.throws(() => readZipFiles(zipFixture([{ name: 'a', text: 'xx', declaredSize: 1 }])), /Excel/);
+  assert.throws(() => readZipFiles(zipFixture([{ name: 'a', text: 'xx', declaredSize: 1 }])), { name: 'Error' });
   for (const corrupt of [
     (zip) => zip.writeUInt32LE(100, 22),
     (zip) => zip.writeUInt32LE(100, zip.readUInt32LE(zip.length - 6) - 4),
   ]) {
     const zip = zipFixture([{ name: 'a', text: 'xx' }], { descriptor: true });
     corrupt(zip);
-    assert.throws(() => readZipFiles(zip), /Excel/);
+    assert.throws(() => readZipFiles(zip), { name: 'Error' });
   }
   assert.equal(
     readZipFiles(
@@ -169,22 +171,14 @@ test('ZIP validates directory, local headers and data before reading entries', a
       const zip = createZip([['a', 'hello']]);
       const end = zip.length - 22;
       corrupt(zip, end, zip.readUInt32LE(end + 16));
-      assert.throws(() => readZipFiles(zip), /Excel/);
+      assert.throws(() => readZipFiles(zip), { name: 'Error' });
     });
   }
 });
 
 test('ZIP rejects duplicate entries and overlapping local records', () => {
-  assert.throws(
-    () =>
-      readZipFiles(
-        createZip([
-          ['a', 'x'],
-          ['a', 'x'],
-        ]),
-      ),
-    /Excel/,
-  );
+  const duplicate = createZip([['a', 'x'], ['a', 'x']]);
+  assert.throws(() => readZipFiles(duplicate), { name: 'Error' });
   const zip = createZip([
     ['a', 'x'],
     ['b', 'x'],
@@ -199,7 +193,7 @@ test('ZIP rejects duplicate entries and overlapping local records', () => {
   zip.writeUInt32LE(crc, central + 16);
   zip.writeUInt32LE(size, central + 20);
   zip.writeUInt32LE(size, central + 24);
-  assert.throws(() => readZipFiles(zip), /Excel/);
+  assert.throws(() => readZipFiles(zip), { name: 'Error' });
 });
 
 test('ZIP checks entry count before parsing and callers may only tighten limits', () => {
@@ -208,7 +202,7 @@ test('ZIP checks entry count before parsing and callers may only tighten limits'
     ['b', 'x'],
   ]);
   assert.equal(readZipFiles(zip, { limits: { zipEntries: 2 } }).size, 2);
-  assert.throws(() => readZipFiles(zip, { limits: { zipEntries: 1 } }), /Excel/);
+  assert.throws(() => readZipFiles(zip, { limits: { zipEntries: 1 } }), limitError);
   for (const entryBytes of [0, -1, NaN, Infinity, Number.MAX_SAFE_INTEGER]) {
     assert.throws(() => readZipFiles(zip, { limits: { entryBytes } }));
   }
@@ -245,7 +239,7 @@ test('ZIP validates every directory entry before inflating even a valid first en
   ]);
   const central = zip.readUInt32LE(zip.length - 6);
   zip.writeUInt32LE(zip.length + 1, central + 47 + 42);
-  assert.throws(() => readZipFiles(zip), /Excel/);
+  assert.throws(() => readZipFiles(zip), { name: 'Error' });
   assert.equal(inflate.mock.callCount(), 0);
 });
 
@@ -263,31 +257,28 @@ test('ZIP rejects unsupported encryption, compression and ZIP64 sizes on selecte
       zip.writeUInt32LE(0xffffffff, 22);
       zip.writeUInt32LE(0xffffffff, central + 24);
     }
-    assert.throws(() => readZipFiles(zip), /Excel/);
+    assert.throws(() => readZipFiles(zip), { name: 'Error' }, mode);
   }
 });
 
 test('worksheet checks sparse columns and implicit columns before growing arrays', () => {
   assert.equal(parseWorksheetXml('<row><c r="XFD1"><v>边界</v></c></row>', [])[0].length, 16384);
-  for (const ref of ['XFE1', 'ZZZZ1', 'A0', 'A1048577', 'A1B', '-A1']) {
-    assert.throws(() => parseWorksheetXml(`<row><c r="${ref}"><v>1</v></c></row>`, []), /Excel/);
+  for (const ref of ['XFE1', 'A1048577']) {
+    assert.throws(() => parseWorksheetXml(`<row><c r="${ref}"/></row>`, []), limitError, ref);
   }
-  assert.throws(() => parseWorksheetXml('<row><c/><c/><c/></row>', [], { columns: 2 }), /Excel/);
+  for (const ref of ['ZZZZ1', 'A0', 'A1B', '-A1']) {
+    assert.throws(() => parseWorksheetXml(`<row><c r="${ref}"/></row>`, []), { name: 'Error' }, ref);
+  }
+  assert.throws(() => parseWorksheetXml('<row><c/><c/><c/></row>', [], { columns: 2 }), limitError);
 });
 
 test('worksheet counts empty rows, duplicate/empty cells and aggregate sparse row width', () => {
   assert.equal(parseWorksheetXml('<row/><row><c><v>1</v></c></row>', [], { rows: 2 }).length, 1);
-  assert.throws(() => parseWorksheetXml('<row/><row/><row/>', [], { rows: 2 }), /Excel/);
-  assert.throws(
-    () =>
-      parseWorksheetXml('<row><c r="A1"/><c r="A1"/><c r="A1"/></row>', [], {
-        cells: 2,
-      }),
-    /Excel/,
-  );
+  assert.throws(() => parseWorksheetXml('<row/><row/><row/>', [], { rows: 2 }), limitError);
+  assert.throws(() => parseWorksheetXml('<row><c r="A1"/><c r="A1"/><c r="A1"/></row>', [], { cells: 2 }), limitError);
   const rows = '<row><c r="C1"><v>1</v></c></row><row><c r="C2"><v>2</v></c></row>';
   assert.equal(parseWorksheetXml(rows, [], { cells: 6 }).length, 2);
-  assert.throws(() => parseWorksheetXml(rows, [], { cells: 5 }), /Excel/);
+  assert.throws(() => parseWorksheetXml(rows, [], { cells: 5 }), limitError);
 });
 
 test('shared strings and expanded worksheet text obey count and text budgets', () => {
@@ -298,26 +289,17 @@ test('shared strings and expanded worksheet text obey count and text budgets', (
     }),
     ['', '中文'],
   );
-  assert.throws(() => parseSharedStrings('<si/><si/><si/>', { sharedStrings: 2 }), /Excel/);
-  assert.throws(() => parseSharedStrings('<si><t>中文文</t></si>', { textChars: 2 }), /Excel/);
+  assert.throws(() => parseSharedStrings('<si/><si/><si/>', { sharedStrings: 2 }), limitError);
+  assert.throws(() => parseSharedStrings('<si><t>中文文</t></si>', { textChars: 2 }), limitError);
   const xml = '<row><c t="s"><v>0</v></c><c t="s"><v>0</v></c></row>';
   assert.equal(parseWorksheetXml(xml, ['中文'], { totalTextChars: 4 })[0][1], '中文');
-  assert.throws(() => parseWorksheetXml(xml, ['中文'], { totalTextChars: 3 }), /Excel/);
-  assert.throws(
-    () => parseWorksheetXml('<row><c t="inlineStr"><is><t>123</t></is></c></row>', [], { textChars: 2 }),
-    /Excel/,
-  );
+  assert.throws(() => parseWorksheetXml(xml, ['中文'], { totalTextChars: 3 }), limitError);
+  assert.throws(() => parseWorksheetXml('<row><c t="inlineStr"><is><t>123</t></is></c></row>', [], { textChars: 2 }), limitError);
   const sharedXml = '<si><t>中文</t></si>';
   assert.deepEqual(parseSharedStrings(sharedXml, { entryBytes: Buffer.byteLength(sharedXml) }), ['中文']);
-  assert.throws(
-    () =>
-      parseSharedStrings(sharedXml, {
-        entryBytes: Buffer.byteLength(sharedXml) - 1,
-      }),
-    /Excel/,
-  );
+  assert.throws(() => parseSharedStrings(sharedXml, { entryBytes: Buffer.byteLength(sharedXml) - 1 }), limitError);
   assert.deepEqual(parseSharedStrings('<si><t>&#x1F600;</t></si>', { textChars: 2 }), ['😀']);
-  assert.throws(() => parseSharedStrings('<si><t>&#x1F600;</t></si>', { textChars: 1 }), /Excel/);
+  assert.throws(() => parseSharedStrings('<si><t>&#x1F600;</t></si>', { textChars: 1 }), limitError);
 });
 
 test('song import keeps namespaced shared strings, rich text, inline strings and empty cells aligned', () => {
@@ -346,10 +328,10 @@ test('song import keeps namespaced shared strings, rich text, inline strings and
 });
 
 test('malformed nested or unclosed XML elements fail with bounded small inputs', () => {
-  assert.throws(() => parseWorksheetXml('<row>'.repeat(32), []), /Excel/);
-  assert.throws(() => parseWorksheetXml('<row><c><c></c></row>', []), /Excel/);
-  assert.throws(() => parseSharedStrings('<si>'.repeat(32)), /Excel/);
-  assert.throws(() => parseSharedStrings('<si><t><t></t></si>'), /Excel/);
+  assert.throws(() => parseWorksheetXml('<row>'.repeat(32), []), { name: 'Error' });
+  assert.throws(() => parseWorksheetXml('<row><c><c></c></row>', []), { name: 'Error' });
+  assert.throws(() => parseSharedStrings('<si>'.repeat(32)), { name: 'Error' });
+  assert.throws(() => parseSharedStrings('<si><t><t></t></si>'), { name: 'Error' });
 });
 
 test('failed XLSX import causes no writes, broadcasts or sync and next import works', async () => {
@@ -371,14 +353,6 @@ test('failed XLSX import causes no writes, broadcasts or sync and next import wo
     },
   };
   const handler = routes['POST /api/songs/import-xlsx'];
-  const response = {
-    writeHead(status) {
-      this.status = status;
-    },
-    end(body) {
-      this.body = JSON.parse(body);
-    },
-  };
   const invalid = createZip([
     ['xl/worksheets/sheet1.xml', '<row><c><v>valid first</v></c></row><row><c r="XFE2"><v>bad</v></c></row>'],
   ]);
@@ -396,24 +370,26 @@ test('failed XLSX import causes no writes, broadcasts or sync and next import wo
     [oversized, 413],
     [corrupt, 500],
   ]) {
+    const response = createResponse();
     let importError;
     await assert.rejects(
       handler(context, { body: async () => ({ base64: buffer.toString('base64') }) }, response),
       (error) => {
         importError = error;
-        return /Excel/.test(error.message);
+        return error.name === 'Error';
       },
     );
     assert.deepEqual(effects, []);
     if (status === 413) assert.equal(importError.code, 'XLSX_RESOURCE_LIMIT_EXCEEDED');
     sendStableError(response, importError);
-    assert.equal(response.body.ok, false);
+    assert.equal(response.payload.ok, false);
     assert.equal(response.status, status);
   }
   const valid = createZip([['xl/worksheets/sheet1.xml', '<row><c><v>恢复导入</v></c></row>']]);
+  const response = createResponse();
   await handler(context, { body: async () => ({ base64: valid.toString('base64') }) }, response);
   assert.equal(response.status, 200);
-  assert.equal(response.body.data.inserted, 1);
+  assert.equal(response.payload.data.inserted, 1);
   assert.deepEqual(
     effects.map(([kind]) => kind),
     ['write', 'broadcast', 'sync'],

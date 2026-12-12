@@ -5,6 +5,7 @@ const { DatabaseSync } = require('node:sqlite');
 const test = require('node:test');
 const { DEFAULT_SETTINGS, bootstrapSettingsStore, migrateBlindBoxConfig } = require('../../src/storage/settings-store');
 const settingsRoutes = require('../../src/server/routes/settings-routes');
+const { invokeBodyRoute } = require('../helpers/route-invoke');
 const { normalizeGiftBlindBoxConfig } = require('../../src/bilibili/gift/blind-box-config');
 const defaultBlindBoxConfig = require('../../src/storage/default-blind-box-config.json');
 
@@ -72,22 +73,7 @@ test('settings route rejects malformed blind-box values and stores normalized JS
     system: { getState: () => ({ settings: {} }) },
   };
 
-  async function post(value) {
-    const response = {
-      writeHead(status) {
-        this.status = status;
-      },
-      end(payload) {
-        this.payload = JSON.parse(payload);
-      },
-    };
-    await settingsRoutes.routes['POST /api/settings'](
-      context,
-      { body: async () => ({ giftBlindBoxConfig: value }) },
-      response,
-    );
-    return response;
-  }
+  const post = value => invokeBodyRoute(settingsRoutes.routes['POST /api/settings'], context, { giftBlindBoxConfig: value });
 
   for (const invalid of [
     '',

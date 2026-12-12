@@ -152,6 +152,7 @@ test('disabling between actual sender chunks keeps the sent part and cancels the
 
 test('unrelated config updates and failed disabling do not cancel an accepted reply', async (t) => {
   const pending = Promise.withResolvers();
+  const saveError = new Error('Synthetic save failure');
   const sent = [];
   const config = {
     ...AI_CONFIG_DEFAULTS,
@@ -163,7 +164,7 @@ test('unrelated config updates and failed disabling do not cancel an accepted re
     store: {
       getConfig: () => ({ ...config }),
       updateConfig(changes) {
-        if (changes.enabled === false) throw new Error('Synthetic save failure');
+        if (changes.enabled === false) throw saveError;
         return Object.assign(config, changes);
       },
     },
@@ -178,8 +179,7 @@ test('unrelated config updates and failed disabling do not cancel an accepted re
   service.handleDanmaku({ uid: 'one', userName: '观众', message: '小米 测试' });
   await waitUntil(() => signal);
   service.updateConfig({ sendIntervalMs: 2000 });
-  assert.equal(signal.aborted, false);
-  assert.throws(() => service.updateConfig({ enabled: false }), /Synthetic save failure/);
+  assert.throws(() => service.updateConfig({ enabled: false }), error => error === saveError);
   assert.equal(signal.aborted, false);
   pending.resolve();
   await waitUntil(() => sent.length === 1);

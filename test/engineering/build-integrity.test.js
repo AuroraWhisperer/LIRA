@@ -6,14 +6,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const test = require('node:test');
+const { createScratchDirectory } = require('../helpers/scratch-directory');
 
 test('packaged Electron hashes the raw app.asar file', (t) => {
-  const tempRoot = path.resolve(__dirname, '../../tmp');
-  fs.mkdirSync(tempRoot, { recursive: true });
-  const tempDir = fs.mkdtempSync(path.join(tempRoot, 'lira-build-integrity-'));
-  t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
-
-  const appPath = path.join(tempDir, 'app.asar');
+  const appPath = path.join(createScratchDirectory('lira-build-integrity-', t), 'app.asar');
   const archive = Buffer.alloc(2 * 1024 * 1024 + 17, 'packaged-lira');
   fs.writeFileSync(appPath, archive);
 
@@ -64,11 +60,7 @@ test('build info preserves development, missing archive and failed read results'
 
 test('each build info request hashes the current archive bytes', async (t) => {
   const { getBuildInfo } = require('../../src/electron/license/build-integrity');
-  const tempRoot = path.resolve(__dirname, '../../tmp');
-  fs.mkdirSync(tempRoot, { recursive: true });
-  const tempDir = fs.mkdtempSync(path.join(tempRoot, 'lira-build-integrity-'));
-  t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
-  const appPath = path.join(tempDir, 'app.asar');
+  const appPath = path.join(createScratchDirectory('lira-build-integrity-', t), 'app.asar');
   for (const content of ['first archive', 'changed archive']) {
     fs.writeFileSync(appPath, content);
     const result = await getBuildInfo({ appVersion: '4.0.7', isPackaged: true, appPath });

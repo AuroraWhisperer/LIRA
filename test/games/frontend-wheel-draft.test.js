@@ -8,6 +8,27 @@ const { createWheelSessionService } = require('../../src/games/wheel-session-ser
 
 const fixture = createUiFixture();
 
+async function openWheel(t, initial = {}) {
+  const page = await fixture(t, 'wheel');
+  await page.setContent(readAdminFragmentHtml('pages/admin/toolbox/games.html'));
+  await page.evaluate(async initial => {
+    document.getElementById('otherGamesFeature').hidden = false;
+    window.wheelData = {
+      entries: [{ label: '唱歌', weight: 1 }, { label: '跳舞', weight: 1 }],
+      limits: { minEntries: 2, maxEntries: 10, minWeight: 1, maxWeight: 100, maxLabelLength: 20 },
+      spin: null,
+      ...initial,
+    };
+    window.fetch = async () => ({ json: async () => ({ ok: true, data: window.wheelData }) });
+    const { initWheelAdmin } = await import('/js/admin/games-wheel.js');
+    await initWheelAdmin();
+    const { eventBus } = await import('/js/shared/event-bus.js');
+    window.reconnectWheel = () => eventBus.emit('ws:connected');
+  }, initial);
+  await page.locator('#wheelCardTrigger').click();
+  return page;
+}
+
 test('wheel drafts block spins, survive broadcasts and can retry a failed save', async (t) => {
   const page = await fixture(t, 'wheel');
   await page.setContent(readAdminFragmentHtml('pages/admin/toolbox/games.html'));
@@ -34,10 +55,9 @@ test('wheel drafts block spins, survive broadcasts and can retry a failed save',
   assert.deepEqual(await page.evaluate(() => [window.wheelReadCount, window.wheelPreview.entries[0]]),
     [1, { label: '唱歌', weight: 1 }], 'the editor and preview share a read and only saved entries reach the preview');
   assert.equal(await page.locator('#wheelSpinBtn').isDisabled(), true);
-  assert.match(await page.locator('#wheelStatus').textContent(), /未保存/);
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('app:wheel-update', { detail: window.wheelData })));
   assert.equal(await page.locator('.wheel-label-input').first().inputValue(), '新的选项');
-  assert.equal(await page.locator('#wheelTotalWeight').textContent(), '总份数 7');
+  assert.match(await page.locator('#wheelTotalWeight').textContent(), /\b7\b/);
   await page.locator('#wheelSpinBtn').dispatchEvent('click');
   assert.equal(await page.evaluate(() => window.pendingSaves.length), 0);
   await page.locator('#wheelSaveBtn').click();
@@ -55,35 +75,23 @@ test('wheel drafts block spins, survive broadcasts and can retry a failed save',
   await page.waitForFunction(() => !document.getElementById('wheelSpinBtn').disabled);
   await page.locator('#wheelSpinBtn').click();
   assert.deepEqual(await page.evaluate(() => window.pendingSaves.map((call) => call.url)), ['/api/wheel/spin']);
-  await page.evaluate(() => window.pendingSaves.shift().resolve({ data: { ...window.wheelData, spin: {} } }));
-  await page.waitForFunction(() => document.getElementById('wheelStatus').textContent.includes('正在转动'));
+  await page.evaluate(() => window.pendingSaves.shift().resolve({ data: { ...window.wheelData, spin: { id: 'started' } } }));
+  await page.waitForFunction(() => window.wheelPreview.spin?.id === 'started');
   assert.equal(await page.locator('.wheel-label-input').first().isDisabled(), true);
 });
 
 test('wheel drafts compare against the latest saved options after a background update', async (t) => {
-  const page = await fixture(t, 'wheel');
-  await page.setContent(readAdminFragmentHtml('pages/admin/toolbox/games.html'));
-  await page.evaluate(async () => {
-    document.getElementById('otherGamesFeature').hidden = false;
-    window.wheel = await import('/js/admin/games-wheel.js');
-    window.wheelData = {
-      entries: [{ label: '原选项', weight: 1 }, { label: '另一个', weight: 1 }],
-      limits: { minEntries: 2, maxEntries: 10, minWeight: 1, maxWeight: 100, maxLabelLength: 20 },
-      spin: null,
-    };
-    window.fetch = async () => ({ json: async () => ({ ok: true, data: window.wheelData }) });
-    await window.wheel.initWheelAdmin();
-  });
-  await page.locator('#wheelCardTrigger').click();
+  const page = await openWheel(t);
   await page.locator('.wheel-label-input').first().fill('本地草稿');
   await page.evaluate(() => {
-    window.wheelData.entries[0].label = '其他入口保存的选项';
-    window.wheelData.limits = { ...window.wheelData.limits, maxLabelLength: 18, maxWeight: 50 };
-    window.wheel.renderWheelState(window.wheelData);
+    const detail = structuredClone(window.wheelData);
+    detail.entries[0].label = '其他入口保存的选项';
+    detail.limits.maxWeight = 50;
+    window.dispatchEvent(new CustomEvent('app:wheel-update', { detail }));
   });
   assert.equal(await page.locator('.wheel-label-input').first().inputValue(), '本地草稿');
   assert.equal(await page.locator('.wheel-weight-input').first().getAttribute('max'), '50');
-  await page.locator('.wheel-label-input').first().fill('原选项');
+  await page.locator('.wheel-label-input').first().fill('唱歌');
   assert.equal(await page.locator('#wheelSpinBtn').isDisabled(), true);
 });
 
@@ -91,20 +99,10 @@ test('a successful save after a reconnect read enables spinning even when its br
   const service = createWheelSessionService();
   t.after(() => service.dispose());
   const initial = service.configure([{ label: '旧节目', weight: 1 }, { label: '返场', weight: 1 }]);
-  const page = await fixture(t, 'wheel');
-  await page.setContent(readAdminFragmentHtml('pages/admin/toolbox/games.html'));
-  await page.evaluate(async initial => {
-    document.getElementById('otherGamesFeature').hidden = false;
-    window.fetch = async () => ({ json: async () => ({ ok: true, data: initial }) });
-    const { initWheelAdmin } = await import('/js/admin/games-wheel.js');
-    await initWheelAdmin();
-    const { eventBus } = await import('/js/shared/event-bus.js');
-    window.reconnect = () => eventBus.emit('ws:connected');
-  }, initial);
-  await page.locator('#wheelCardTrigger').click();
+  const page = await openWheel(t, initial);
   await page.locator('.wheel-label-input').first().fill('新节目');
   await page.locator('#wheelSaveBtn').click();
-  const entries = await page.evaluate(() => { window.reconnect(); return window.pendingSaves[0].body.entries; });
+  const entries = await page.evaluate(() => { window.reconnectWheel(); return window.pendingSaves[0].body.entries; });
   await page.evaluate(data => window.pendingSaves.shift().resolve({ data }), service.configure(entries));
   assert.equal(await page.locator('#wheelSpinBtn').isEnabled(), true);
   await page.evaluate(old => window.dispatchEvent(new CustomEvent('app:wheel-update', { detail: old })), initial);
@@ -112,19 +110,7 @@ test('a successful save after a reconnect read enables spinning even when its br
 });
 
 test('a late spin acknowledgement cannot overwrite its completion broadcast', async t => {
-  const page = await fixture(t, 'wheel');
-  await page.setContent(readAdminFragmentHtml('pages/admin/toolbox/games.html'));
-  await page.evaluate(async () => {
-    document.getElementById('otherGamesFeature').hidden = false;
-    window.wheelData = {
-      entries: [{ label: '唱歌', weight: 1 }, { label: '跳舞', weight: 1 }],
-      limits: { minEntries: 2, maxEntries: 10, minWeight: 1, maxWeight: 100, maxLabelLength: 20 }, spin: null,
-    };
-    window.fetch = async () => ({ json: async () => ({ ok: true, data: window.wheelData }) });
-    const { initWheelAdmin } = await import('/js/admin/games-wheel.js');
-    await initWheelAdmin();
-  });
-  await page.locator('#wheelCardTrigger').click();
+  const page = await openWheel(t);
   await page.locator('#wheelSpinBtn').click();
   await page.evaluate(() => {
     const initial = { ...window.wheelData, spin: { id: 'finished-spin' } };
@@ -140,19 +126,7 @@ test('a late spin acknowledgement cannot overwrite its completion broadcast', as
 });
 
 test('a delayed config acknowledgement preserves an active spin and its subsequent result', async t => {
-  const page = await fixture(t, 'wheel');
-  await page.setContent(readAdminFragmentHtml('pages/admin/toolbox/games.html'));
-  await page.evaluate(async () => {
-    document.getElementById('otherGamesFeature').hidden = false;
-    window.wheelData = {
-      entries: [{ label: '甲', weight: 1 }, { label: '乙', weight: 1 }],
-      limits: { minEntries: 2, maxEntries: 12, minWeight: 1, maxWeight: 100, maxLabelLength: 40 }, spin: null,
-    };
-    window.fetch = async () => ({ json: async () => ({ ok: true, data: window.wheelData }) });
-    const { initWheelAdmin } = await import('/js/admin/games-wheel.js');
-    await initWheelAdmin();
-  });
-  await page.locator('#wheelCardTrigger').click();
+  const page = await openWheel(t);
   for (const afterFinish of [false, true]) {
     const label = afterFinish ? '终场甲' : '新场甲';
     await page.locator('.wheel-label-input').first().fill(label);
@@ -176,21 +150,11 @@ test('a delayed config acknowledgement preserves an active spin and its subseque
 });
 
 test('wheel reconnect recovers a missed finish, preserves drafts and ignores older reads', async (t) => {
-  const page = await fixture(t, 'wheel');
-  await page.setContent(readAdminFragmentHtml('pages/admin/toolbox/games.html'));
-  await page.evaluate(async () => {
-    document.getElementById('otherGamesFeature').hidden = false;
-    window.wheelData = { entries: [{ label: '唱歌', weight: 1 }, { label: '跳舞', weight: 1 }],
-      limits: { minEntries: 2, maxEntries: 10, minWeight: 1, maxWeight: 100, maxLabelLength: 20 }, spin: {} };
-    window.fetch = async () => ({ json: async () => ({ ok: true, data: window.wheelData }) });
-    const { initWheelAdmin } = await import('/js/admin/games-wheel.js');
-    await initWheelAdmin();
-    const { eventBus } = await import('/js/shared/event-bus.js');
-    window.reconnectWheel = () => eventBus.emit('ws:connected');
+  const page = await openWheel(t, { spin: {} });
+  await page.evaluate(() => {
     window.wheelReads = [];
     window.fetch = () => new Promise(resolve => window.wheelReads.push(data => resolve({ json: async () => ({ ok: true, data }) })));
   });
-  await page.locator('#wheelCardTrigger').click();
   assert.equal(await page.locator('#wheelSpinBtn').isDisabled(), true);
   await page.evaluate(() => { window.reconnectWheel(); window.wheelReads.shift()({ ...window.wheelData, spin: null }); });
   await page.waitForFunction(() => !document.getElementById('wheelSpinBtn').disabled);

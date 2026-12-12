@@ -9,7 +9,7 @@ const { createGiftHistoryFixture } = require('../helpers/gift-history-fixture');
 
 const ROOT_DIR = path.join(__dirname, '../..');
 
-test('gift history builds pagination, sorting and filter requests and reports sync state', async () => {
+test('gift history encodes opaque cursors and amount filters without accepting source selectors', async () => {
   const modulePath = path.join(ROOT_DIR, 'public', 'js', 'admin', 'gifts', 'history.js');
   const ledger = await loadModuleExports(modulePath, {
     document: {},
@@ -17,120 +17,52 @@ test('gift history builds pagination, sorting and filter requests and reports sy
     URLSearchParams,
   });
 
-  assert.equal(ledger.buildGiftHistoryUrl(), '/api/gifts/history?range=all&limit=100');
-  assert.equal(
-    ledger.buildGiftHistoryUrl({ sourceId: 'private-source', source_id: 'private-source' }),
-    '/api/gifts/history?range=all&limit=100',
-  );
-  assert.equal(
-    ledger.buildGiftHistoryUrl({
-      cursor: 'opaque/+ token',
-      limit: 50,
-    }),
-    '/api/gifts/history?range=all&limit=50&cursor=opaque%2F%2B+token',
-  );
-  assert.equal(
-    ledger.buildGiftHistoryUrl({
-      limit: 50,
-      sortField: 'price',
-      sortDirection: 'asc',
-    }),
-    '/api/gifts/history?range=all&limit=50&sortField=price&sortDirection=asc',
-  );
-  assert.equal(
-    ledger.buildGiftHistoryUrl({ sortField: null, sortDirection: null }),
-    '/api/gifts/history?range=all&limit=100',
-  );
-  assert.equal(
-    ledger.buildGiftHistoryUrl({ filters: { amountAbove: '10.01' } }),
-    '/api/gifts/history?range=all&limit=100&amountAbove=10.01',
-  );
-  assert.equal(
-    ledger.buildGiftHistoryUrl({ filters: { amountAbove: 0 } }),
-    '/api/gifts/history?range=all&limit=100&amountAbove=0',
-  );
-  assert.equal(ledger.buildGiftHistoryUrl({ filters: { amountAbove: '' } }), '/api/gifts/history?range=all&limit=100');
-  assert.equal(ledger.describeGiftSyncStatus('LIVE', false).state, 'live');
-  assert.equal(ledger.describeGiftSyncStatus('LIVE', true).state, 'partial');
-  assert.equal(ledger.describeGiftSyncStatus('LEGACY_PARTIAL', true).state, 'partial');
-  assert.equal(ledger.describeGiftSyncStatus('OFFLINE', true).state, 'offline');
-  assert.equal(ledger.describeGiftSyncStatus('ERROR', true).state, 'error');
+  const params = options => new URL(ledger.buildGiftHistoryUrl(options), 'http://localhost').searchParams;
+  const page = params({ cursor: 'opaque/+ token', limit: 50, sourceId: 'private-source', source_id: 'private-source',
+    filters: { amountAbove: '10.01' } });
+  assert.equal(page.get('cursor'), 'opaque/+ token');
+  assert.equal(page.get('limit'), '50');
+  assert.equal(page.get('amountAbove'), '10.01');
+  assert.equal(page.has('sourceId') || page.has('source_id'), false);
+  assert.equal(params({ filters: { amountAbove: 0 } }).get('amountAbove'), '0');
+  assert.equal(params({ filters: { amountAbove: '' } }).has('amountAbove'), false);
+});
+
+test('gift history distinguishes incomplete live sync from current, offline and failed states', async () => {
+  const { describeGiftSyncStatus } = await loadModuleExports(path.join(ROOT_DIR, 'public/js/admin/gifts/history-view.js'));
+  assert.equal(describeGiftSyncStatus('LIVE', false).state, 'live');
+  assert.equal(describeGiftSyncStatus('LIVE', true).state, 'partial');
+  assert.equal(describeGiftSyncStatus('LEGACY_PARTIAL', true).state, 'partial');
+  assert.equal(describeGiftSyncStatus('OFFLINE', true).state, 'offline');
+  assert.equal(describeGiftSyncStatus('ERROR', true).state, 'error');
 });
 
 test('gift history headers sort from page one with click and keyboard input', async () => {
-  const headers = ['created_at', 'gift_name', 'price', 'remarks'].map((sort) => {
-    const arrow = { textContent: '' };
-    const attributes = new Map();
-    return {
-      dataset: { sort },
-      handlers: {},
-      arrow,
-      attributes,
-      querySelector(selector) {
-        return selector === '.sort-arrow' ? arrow : null;
-      },
-      setAttribute(name, value) {
-        attributes.set(name, value);
-      },
-      addEventListener(type, handler) {
-        this.handlers[type] = handler;
-      },
-    };
-  });
-  const requests = [];
-  const { elements } = await createGiftHistoryFixture({
-    headers,
-    fetch: async (url) => {
-      requests.push(url);
-      return {
-        ok: true,
-        status: 200,
-        text: async () =>
-          JSON.stringify({
-            ok: true,
-            data: {
-              items: [],
-              hasMore: false,
-              total: 0,
-              totalPages: 1,
-              syncState: 'LIVE',
-              partial: false,
-            },
-          }),
-      };
-    },
-  });
-
-  elements.get('giftHistoryOpenBtn').handlers.click();
-  await new Promise(setImmediate);
-  headers[1].handlers.click();
-  await new Promise(setImmediate);
-  assert.equal(requests.at(-1), '/api/gifts/history?range=all&limit=100&sortField=gift_name&sortDirection=asc');
-  headers[1].handlers.click();
-  await new Promise(setImmediate);
-  assert.equal(requests.at(-1), '/api/gifts/history?range=all&limit=100&sortField=gift_name&sortDirection=desc');
-  headers[1].handlers.click();
-  await new Promise(setImmediate);
-  assert.equal(requests.at(-1), '/api/gifts/history?range=all&limit=100');
-  headers[2].handlers.keydown({
-    key: 'Enter',
-    preventDefault() {},
-  });
-  await new Promise(setImmediate);
-  assert.equal(requests.at(-1), '/api/gifts/history?range=all&limit=100&sortField=price&sortDirection=asc');
-  const header = headers[0];
-  for (const direction of ['asc', 'desc', null]) {
-    header.handlers.click();
-    await new Promise(setImmediate);
-    const params = new URL(requests.at(-1), 'http://localhost').searchParams;
-    const isDefault = direction !== 'asc';
-    assert.equal(params.get('sortField'), isDefault ? null : header.dataset.sort);
-    assert.equal(params.get('sortDirection'), isDefault ? null : direction);
+  const headers = ['created_at', 'gift_name', 'price'].map(sort => ({
+    dataset: { sort }, handlers: {},
+    addEventListener(type, handler) { this.handlers[type] = handler; },
+  }));
+  const ui = await createGiftHistoryFixture({ headers });
+  const params = () => new URL(ui.requests.at(-1).url, 'http://localhost').searchParams;
+  const data = { items: [], total: 2, totalPages: 2, syncState: 'LIVE', partial: false };
+  ui.open();
+  await ui.reply({ ok: true, data: { ...data, hasMore: true, nextCursor: 'second' } });
+  ui.click('giftHistoryNext');
+  assert.equal(params().get('cursor'), 'second');
+  await ui.reply({ ok: true, data });
+  for (const [header, directions] of [[headers[1], ['asc', 'desc', null]], [headers[0], ['asc', null]]]) {
+    for (const direction of directions) {
+      header.handlers.click();
+      assert.equal(params().has('cursor'), false);
+      assert.equal(params().get('sortField'), direction ? header.dataset.sort : null);
+      assert.equal(params().get('sortDirection'), direction);
+      await ui.reply({ ok: true, data });
+    }
   }
-  assert.equal(
-    requests.some((url) => /source(?:Id|_id)/u.test(url)),
-    false,
-  );
+  headers[2].handlers.keydown({ key: 'Enter', preventDefault() {} });
+  assert.equal(params().get('sortField'), 'price');
+  assert.equal(params().get('sortDirection'), 'asc');
+  await ui.reply({ ok: true, data });
 });
 
 test('loadGiftHistory requests one history page and renders canonical escaped rows', async () => {

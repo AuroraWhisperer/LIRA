@@ -7,7 +7,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { NsisScriptGenerator } = require('app-builder-lib/out/targets/nsis/nsisScriptGenerator');
 const { LangConfigurator, addCustomMessageFileInclude } = require('app-builder-lib/out/targets/nsis/nsisLang');
-const { resolveInstallerTools } = require('../helpers/installer-tools');
+const { resolveInstallerTools, createInstallerEnv } = require('../helpers/installer-tools');
 const { createScratchDirectory } = require('../helpers/scratch-directory');
 
 const { compiler, plugins } = resolveInstallerTools();
@@ -17,11 +17,7 @@ test('embedded installer seeds only the installation-drive baseline and retires 
   skip: process.platform !== 'win32' || !compiler || !plugins,
 }, t => {
   const scratch = createScratchDirectory('installer-cache-', t);
-  const nativeTemp = path.join(scratch, 'native-temp');
-  fs.mkdirSync(nativeTemp);
-  const nativeOptions = {
-    windowsHide: true, timeout: 10000, env: { ...process.env, TEMP: nativeTemp, TMP: nativeTemp },
-  };
+  const nativeOptions = { windowsHide: true, timeout: 10000, env: createInstallerEnv(scratch) };
   const templates = path.dirname(require.resolve('app-builder-lib/templates/nsis/installer.nsi'));
   const read = name => fs.readFileSync(path.resolve(__dirname, '../..', name), 'utf8');
   const util = read('build/nsis/installUtil.nsh');
@@ -105,6 +101,7 @@ test('builder upgrade runs the current safe uninstaller instead of a destructive
   skip: process.platform !== 'win32' || !compiler || !plugins,
 }, async (t) => {
   const root = createScratchDirectory('installer-safe-upgrade-', t);
+  const nativeEnv = createInstallerEnv(root);
   const templates = path.dirname(require.resolve('app-builder-lib/templates/nsis/installer.nsi'));
   const buildDir = path.resolve(__dirname, '../../build');
   const installDir = path.join(root, 'Old LIRA');
@@ -141,7 +138,7 @@ test('builder upgrade runs the current safe uninstaller instead of a destructive
     'Section', 'SectionEnd', 'Section "Uninstall"',
     'StrCpy $installMode CurrentUser', '!insertmacro customUnInit', '!insertmacro customRemoveFiles', 'SectionEnd',
   ]);
-  assert.equal(spawnSync(writer, ['/S'], { windowsHide: true, timeout: 10000 }).status, 0);
+  assert.equal(spawnSync(writer, ['/S'], { windowsHide: true, timeout: 10000, env: nativeEnv }).status, 0);
   const installer = fs.readFileSync(path.join(buildDir, 'installer.nsh'), 'utf8');
   const customCheck = installer.match(/!macro customCheckAppRunning\b[\s\S]*?!macroend/)[0];
   const check = fs.readFileSync(path.join(templates, 'include/allowOnlyOneInstallerInstance.nsh'), 'utf8')
@@ -202,7 +199,7 @@ test('builder upgrade runs the current safe uninstaller instead of a destructive
         `StrCpy $INSTDIR "${quote(selected)}"`,
         `StrCpy $appExe "${quote(path.join(selected, 'LIRA.exe'))}"`, upgradeCalls, 'SectionEnd',
       ]);
-      const result = spawnSync(executable, ['/S', '--updated'], { windowsHide: true, timeout: 15000 });
+      const result = spawnSync(executable, ['/S', '--updated'], { windowsHide: true, timeout: 15000, env: nativeEnv });
       const fails = scenario === 'changed-registration' || scenario === 'failed-launch';
       assert.equal(result.status, fails ? 2 : 0, String(result.error || scenario));
       assert.equal(fs.existsSync(calledLegacy), false, 'the destructive old uninstaller must never execute');
@@ -237,10 +234,7 @@ test('NSIS updates show progress and close automatically while preserving restar
     : false,
 }, async (t) => {
   const root = createScratchDirectory('installer-update-', t);
-  // Native NSIS plugins unpack beside each isolated fixture, not in shared TEMP.
-  const nativeTemp = path.join(root, 'native-temp');
-  fs.mkdirSync(nativeTemp);
-  const nativeEnv = { ...process.env, TEMP: nativeTemp, TMP: nativeTemp };
+  const nativeEnv = createInstallerEnv(root);
   const executable = path.join(root, 'fixture.exe');
   const progress = path.join(root, 'progress.txt');
   const finish = path.join(root, 'finish.txt');

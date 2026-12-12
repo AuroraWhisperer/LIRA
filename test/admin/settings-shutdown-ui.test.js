@@ -4,10 +4,10 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const test = require('node:test');
 const { loadModuleExports } = require('../helpers/frontend-modules');
-const { readAdminHtml } = require('../helpers/admin-html');
+const { readAdminFragmentHtml } = require('../helpers/admin-html');
 
 async function fixture(api) {
-  const initialHtml = readAdminHtml();
+  const initialHtml = readAdminFragmentHtml('pages/admin/shell-start.html');
   const nodes = {};
   const documentRef = {
     body: { innerHTML: initialHtml },

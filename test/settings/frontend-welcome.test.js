@@ -50,7 +50,6 @@ async function fixture(initialProfile = account('one'), v2 = false) {
   const nodes = new Map(),
     reads = [],
     writes = [],
-    toasts = [],
     toastOptions = [];
   const get = (suffix) => {
     if (!nodes.has(suffix)) nodes.set(suffix, node());
@@ -67,16 +66,6 @@ async function fixture(initialProfile = account('one'), v2 = false) {
   const clock = createClock();
   windowRef.setTimeout = clock.setTimeout;
   windowRef.clearTimeout = clock.clearTimeout;
-  for (const [suffix, title] of Object.entries({
-    Title: '进场欢迎',
-    LiveGreetingTitle: '开播连接提示',
-    GreetingTitle: '二次问候',
-    AttentionTitle: '高荣耀文案',
-    OwnMedalTitle: '只欢迎佩戴本直播间粉丝牌的观众',
-    ReturningTitle: '多天未到欢迎',
-    PinyinTitle: '昵称生僻字自动注音',
-  }))
-    get(suffix).textContent = title;
   const module = await loadModuleExports(path.join(__dirname, '../../public/js/admin/danmaku-welcome.js'));
   windowRef.CustomEvent = class {
     constructor(type) {
@@ -105,10 +94,7 @@ async function fixture(initialProfile = account('one'), v2 = false) {
     },
     windowRef,
     bridge,
-    toast: (value, options) => {
-      toasts.push(value);
-      toastOptions.push(options);
-    },
+    toast: (_value, options) => toastOptions.push(options),
   });
   await flush();
   return {
@@ -116,7 +102,6 @@ async function fixture(initialProfile = account('one'), v2 = false) {
     get,
     reads,
     writes,
-    toasts,
     toastOptions,
     message,
     customField,
@@ -219,7 +204,6 @@ test('failed writes are not reported as saved, and failed disable warns of uncon
   f.writes[0].resolve({ ok: false, error: 'NETWORK_UNAVAILABLE' });
   await flush();
   assert.equal(f.get('Toggle').checked, true);
-  assert.match(f.toasts.at(-1), /进场欢迎关闭尚未确认/);
   assert.equal(f.toastOptions.at(-1).type, 'error');
   f.edit(0, '仍在草稿 {username}');
   f.click('SaveBtn');
@@ -613,7 +597,7 @@ test('empty first-delay and stage levels submit zero; unsupported and malformed 
   malformed.reads[0].resolve({ ...savedV2(), greetingDelaySeconds: '10' });
   await flush();
   assert.equal(malformed.get('ServerStatus').hidden, false);
-  assert.match(malformed.get('OverviewStatus').textContent, /尚未确认/);
+  assert.equal(malformed.get('Toggle').disabled, true);
 });
 
 test('user welcome rules save independently and preserve changes made during a write', async () => {
@@ -721,7 +705,7 @@ test('a user welcome write without echoed rules does not clear its draft', async
   await flush();
   assert.equal(f.customField(0, 'message').value, '欢迎老朋友');
   assert.equal(f.get('CustomSaveBtn').disabled, false);
-  assert.match(f.toasts.at(-1), /保存未确认/);
+  assert.equal(f.toastOptions.at(-1).type, 'error');
 });
 
 test('welcome audience saves each list independently and retains newer edits and failed drafts', async () => {

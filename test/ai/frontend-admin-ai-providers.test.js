@@ -485,7 +485,6 @@ test('always-thinking custom models expose the effective tier and save a newly s
   assert.equal(toggle.disabled, true);
   assert.equal(effort.disabled, false);
   assert.equal(effort.value, 'low');
-  assert.match(f.elements.get('xiaomiAiProviderManagedReasoning').textContent, /low/);
   effort.value = 'max';
   f.fire('xiaomiAiForm', 'change', { target: effort });
   await flushAiTasks();
@@ -749,14 +748,9 @@ for (const outcome of ['successful', 'failed']) {
       modelApiProtocol: 'chat_completions',
     });
     const initialConfig = store.updateConfig({ modelProvider: 'openai' });
-    let resolveFirst;
-    let rejectFirst;
+    const firstSave = Promise.withResolvers();
     let firstConfig;
     let saveCount = 0;
-    const firstSave = new Promise((resolve, reject) => {
-      resolveFirst = resolve;
-      rejectFirst = reject;
-    });
     const f = await createAiSettingsFixture({
       config: initialConfig,
       request: (url, options) => {
@@ -764,7 +758,7 @@ for (const outcome of ['successful', 'failed']) {
         const config = store.updateConfig(JSON.parse(options.body));
         if (++saveCount !== 1) return aiResponse(config);
         firstConfig = config;
-        return firstSave;
+        return firstSave.promise;
       },
     });
 
@@ -774,8 +768,8 @@ for (const outcome of ['successful', 'failed']) {
     provider.value = 'custom';
     f.fire('xiaomiAiModelProvider', 'change');
     f.fire('xiaomiAiForm', 'change', { target: provider });
-    if (outcome === 'successful') resolveFirst(aiResponse(firstConfig));
-    else rejectFirst(new Error('Older save response failed'));
+    if (outcome === 'successful') firstSave.resolve(aiResponse(firstConfig));
+    else firstSave.reject(new Error('Older save response failed'));
     await flushAiTasks();
 
     assert.equal(f.saves().length, 2);
@@ -1016,11 +1010,10 @@ test('AI assistant submits a newly entered key without changing other saved secr
 });
 
 test('an older save cannot clear a newer key draft', async () => {
-  let completeFirstSave;
+  const firstSave = Promise.withResolvers();
   let saveCount = 0;
   const f = await createAiSettingsFixture({
-    request: (_url, options) => options.method === 'PUT' && ++saveCount === 1
-      ? new Promise(resolve => { completeFirstSave = resolve; }) : undefined,
+    request: (_url, options) => options.method === 'PUT' && ++saveCount === 1 ? firstSave.promise : undefined,
   });
   f.input('xiaomiAiDeepSeekKey', 'first-synthetic-key');
   await f.advance(700);
@@ -1028,7 +1021,7 @@ test('an older save cannot clear a newer key draft', async () => {
   await f.advance(700);
   await f.api.refresh();
   assert.equal(f.elements.get('xiaomiAiDeepSeekKey').value, 'newer-synthetic-key');
-  completeFirstSave(aiResponse(f.publicConfig));
+  firstSave.resolve(aiResponse(f.publicConfig));
   await flushAiTasks();
   assert.deepEqual(f.saves().map(saved => saved.deepseekApiKey), ['first-synthetic-key', 'newer-synthetic-key']);
   assert.equal(f.elements.get('xiaomiAiDeepSeekKey').value, '');

@@ -95,9 +95,12 @@ test('local reply preferences can be saved before a room is configured', async t
 });
 
 async function deferSenderStateReads(page) {
-  await page.evaluate(() => {
+  return page.evaluate(() => {
     const read = window.fetch;
     window.pendingStates = [];
+    window.logoutSender = () => Object.assign(window.danmakuState, {
+      loggedIn: false, canSend: false, roomId: '', unavailableReason: 'synthetic logout',
+    });
     window.fetch = (url, options) => {
       if (url !== '/api/bilibili/danmaku/state') return read(url, options);
       const state = structuredClone(window.danmakuState);
@@ -106,15 +109,22 @@ async function deferSenderStateReads(page) {
         reject: () => reject(new Error('Earlier state read failed')),
       }));
     };
+    return window.danmakuState.accountName;
   });
+}
+
+async function assertLoggedOut(page, previousAccount) {
+  assert.notEqual(await page.locator('#danmakuAccountState').textContent(), previousAccount);
+  assert.equal(await page.locator('#danmakuToolStatus').textContent(), 'synthetic logout');
+  assert.equal(await page.locator('#danmakuSendBtn').isEnabled(), false);
 }
 
 test('sender state keeps the newer logout when an older account response arrives', async t => {
   const page = await createDanmakuPage(t);
-  await deferSenderStateReads(page);
+  const previousAccount = await deferSenderStateReads(page);
   await page.evaluate(() => {
     window.earlierStateRead = window.danmakuTool.refresh();
-    Object.assign(window.danmakuState, { loggedIn: false, canSend: false, roomId: '' });
+    window.logoutSender();
     document.dispatchEvent(new CustomEvent('app:bilibili-auth-changed'));
     window.pendingStates[1].resolve();
   });
@@ -123,27 +133,28 @@ test('sender state keeps the newer logout when an older account response arrives
     window.pendingStates[0].resolve();
     await window.earlierStateRead;
   });
-  assert.equal(await page.locator('#danmakuAccountState').textContent(), '未登录');
-  assert.equal(await page.locator('#danmakuSendBtn').isEnabled(), false);
+  await assertLoggedOut(page, previousAccount);
 });
 
 for (const finishEarlier of ['while-pending', 'after-new-result']) {
   test(`sender state ignores an obsolete failure ${finishEarlier}`, async t => {
     const page = await createDanmakuPage(t);
-    await deferSenderStateReads(page);
+    const previousAccount = await deferSenderStateReads(page);
     await page.evaluate(() => {
       window.earlierStateRead = window.danmakuTool.refresh();
-      Object.assign(window.danmakuState, { loggedIn: false, canSend: false });
+      window.logoutSender();
       window.latestStateRead = window.danmakuTool.refresh();
     });
     if (finishEarlier === 'after-new-result') await page.evaluate(async () => {
       window.pendingStates[1].resolve();
       await window.latestStateRead;
     });
+    const account = await page.locator('#danmakuAccountState').textContent();
     await page.evaluate(async () => {
       window.pendingStates[0].reject();
       await window.earlierStateRead;
     });
+    assert.equal(await page.locator('#danmakuAccountState').textContent(), account);
     if (finishEarlier === 'while-pending') {
       assert.equal(await page.locator('#danmakuRefreshBtn').isEnabled(), false);
       await page.evaluate(async () => {
@@ -151,22 +162,21 @@ for (const finishEarlier of ['while-pending', 'after-new-result']) {
         await window.latestStateRead;
       });
     }
-    assert.equal(await page.locator('#danmakuAccountState').textContent(), '未登录');
-    assert.equal(await page.locator('#danmakuSendBtn').isEnabled(), false);
+    await assertLoggedOut(page, previousAccount);
     assert.equal(await page.locator('#danmakuRefreshBtn').isEnabled(), true);
   });
 }
 
 test('sender state ignores a delayed post-reconnect response after logout', async t => {
   const page = await createDanmakuPage(t, { connected: false });
-  await deferSenderStateReads(page);
+  const previousAccount = await deferSenderStateReads(page);
   await page.evaluate(() => {
     window.earlierStateRead = window.danmakuTool.refresh({ reconnectIfDisconnected: true });
     window.pendingStates[0].resolve();
   });
   await page.waitForFunction(() => window.pendingStates.length === 2);
   await page.evaluate(() => {
-    Object.assign(window.danmakuState, { loggedIn: false, canSend: false, roomId: '' });
+    window.logoutSender();
     window.latestStateRead = window.danmakuTool.refresh();
     window.pendingStates[2].resolve();
   });
@@ -175,8 +185,7 @@ test('sender state ignores a delayed post-reconnect response after logout', asyn
     window.pendingStates[1].resolve();
     await window.earlierStateRead;
   });
-  assert.equal(await page.locator('#danmakuAccountState').textContent(), '未登录');
-  assert.equal(await page.locator('#danmakuSendBtn').isEnabled(), false);
+  await assertLoggedOut(page, previousAccount);
 });
 
 test('sending a danmaku clears only the submitted draft and preserves edits made while sending', async (t) => {
@@ -197,45 +206,41 @@ test('sending a danmaku clears only the submitted draft and preserves edits made
   }
 });
 
-test('automatic sending stops during the five-second wait and sends no remaining messages', async (t) => {
+async function startAutoSending(t) {
   const page = await createDanmakuPage(t);
   await page.clock.install();
+  const idleLabel = (await page.locator('#danmakuAutoBtn').textContent()).trim();
   await page.evaluate(() => {
     const read = window.fetch;
     window.autoMessages = [];
     window.fetch = async (url, options) => {
       if (url !== '/api/bilibili/danmaku/send') return read(url);
-      window.autoMessages.push(JSON.parse(options.body).message);
+      const body = JSON.parse(options.body);
+      window.autoMessages.push(body);
+      if (body.sendSession !== window.danmakuState.sendSession) {
+        return { ok: false, json: async () => ({ ok: false, error: 'Session changed' }) };
+      }
       return { ok: true, json: async () => ({ ok: true, data: {} }) };
     };
   });
   await page.locator('#danmakuAutoBtn').click();
   await page.waitForFunction(() => window.autoMessages.length === 1);
+  const waitUntilIdle = () => page.waitForFunction(label =>
+    document.getElementById('danmakuAutoBtn').textContent.trim() === label, idleLabel);
+  return { page, waitUntilIdle };
+}
+
+test('automatic sending stops during the five-second wait and sends no remaining messages', async (t) => {
+  const { page, waitUntilIdle } = await startAutoSending(t);
   await page.locator('#danmakuAutoBtn').click();
-  await page.waitForFunction(() => document.getElementById('danmakuAutoBtn').textContent === '自动钓鱼/打劫（15 条）');
+  await waitUntilIdle();
   await page.clock.runFor(10000);
-  assert.deepEqual(await page.evaluate(() => window.autoMessages), ['钓鱼']);
+  assert.deepEqual(await page.evaluate(() => window.autoMessages.map(item => item.message)), ['钓鱼']);
 });
 
 for (const change of ['account', 'room', 'unannounced-room']) {
   test(`automatic sending stops when its ${change} context changes`, async t => {
-    const page = await createDanmakuPage(t);
-    await page.clock.install();
-    await page.evaluate(() => {
-      const read = window.fetch;
-      window.autoMessages = [];
-      window.fetch = async (url, options) => {
-        if (url !== '/api/bilibili/danmaku/send') return read(url);
-        const body = JSON.parse(options.body);
-        if (body.sendSession !== window.danmakuState.sendSession) {
-          return { ok: false, json: async () => ({ ok: false, error: '直播账号或房间已变更，已停止剩余自动发送。' }) };
-        }
-        window.autoMessages.push(body);
-        return { ok: true, json: async () => ({ ok: true, data: {} }) };
-      };
-    });
-    await page.locator('#danmakuAutoBtn').click();
-    await page.waitForFunction(() => window.autoMessages.length === 1);
+    const { page, waitUntilIdle } = await startAutoSending(t);
     await page.evaluate(change => {
       window.danmakuState.sendSession = 'changed-session';
       if (change === 'account') {
@@ -247,30 +252,22 @@ for (const change of ['account', 'room', 'unannounced-room']) {
       }
     }, change);
     await page.clock.runFor(10000);
-    await page.waitForFunction(() => document.getElementById('danmakuAutoBtn').textContent === '自动钓鱼/打劫（15 条）');
-    assert.deepEqual(await page.evaluate(() => window.autoMessages), [{ message: '钓鱼', sendSession: 'synthetic-session' }]);
+    await waitUntilIdle();
+    const attempts = await page.evaluate(() => window.autoMessages);
+    assert.equal(attempts.length, change === 'unannounced-room' ? 2 : 1);
+    assert.ok(attempts.every(body => body.sendSession === 'synthetic-session'));
+    if (change === 'unannounced-room') assert.equal(await page.locator('#danmakuSendResult').textContent(), 'Session changed');
   });
 }
 
 test('automatic sending completes its fifteen messages with the original session assertion', async t => {
-  const page = await createDanmakuPage(t);
-  await page.clock.install();
-  await page.evaluate(() => {
-    const read = window.fetch;
-    window.autoMessages = [];
-    window.fetch = async (url, options) => {
-      if (url !== '/api/bilibili/danmaku/send') return read(url);
-      window.autoMessages.push(JSON.parse(options.body));
-      return { ok: true, json: async () => ({ ok: true, data: {} }) };
-    };
-  });
-  await page.locator('#danmakuAutoBtn').click();
-  await page.waitForFunction(() => window.autoMessages.length === 1);
+  const { page, waitUntilIdle } = await startAutoSending(t);
   await page.clock.runFor(70000);
-  await page.waitForFunction(() => document.getElementById('danmakuSendResult').textContent.includes('自动发送完成'));
+  await waitUntilIdle();
   const messages = await page.evaluate(() => window.autoMessages);
   assert.deepEqual(messages.map(message => message.message), [...Array(10).fill('钓鱼'), ...Array(5).fill('打劫')]);
   assert.ok(messages.every(message => message.sendSession === 'synthetic-session'));
+  assert.equal(await page.locator('#danmakuSendResult.good').count(), 1);
 });
 
 test('automatic refresh stays quiet and skips disabled monitoring or an unset room', async (t) => {

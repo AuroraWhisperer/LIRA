@@ -6,6 +6,7 @@ const test = require('node:test');
 const { LicenseState, parseExpiresIn, resolveTokenExpiresAt } = require('../../src/electron/license/license-manager');
 const { RemoteLicenseError } = require('../../src/electron/license/remote-license-client');
 const { createHarness } = require('../helpers/license-manager-harness');
+const { pendingRequest } = require('../helpers/pending-request');
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -273,12 +274,10 @@ test('heartbeat waits for an in-flight renewal and uses the replacement token', 
     verifyExpiresIn: (count) => (count === 1 ? '0s' : '10m'),
   });
   await manager.bootstrap();
-  let releaseVerify;
+  const renewal = pendingRequest();
   remote.verify = async () => {
     calls.verifies += 1;
-    await new Promise((resolve) => {
-      releaseVerify = resolve;
-    });
+    await renewal.start();
     return {
       accessToken: 'token-2',
       sessionId: 'session-1',
@@ -289,10 +288,9 @@ test('heartbeat waits for an in-flight renewal and uses the replacement token', 
   };
 
   const syncPromise = manager.syncSongs([]);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(typeof releaseVerify, 'function');
+  await renewal.started;
   const resumePromise = manager.resume();
-  releaseVerify();
+  renewal.resolve();
   await Promise.all([syncPromise, resumePromise]);
 
   assert.deepEqual(calls.syncTokens, ['token-2']);

@@ -90,7 +90,7 @@ test('former names retain distinct history, support edits and survive restart an
   assert.deepEqual(f.detail(p.id).formerNames, ['c', '手动昵称']);
   const revision = f.detail(p.id).revision;
   for (const formerNames of [[123], ['x'.repeat(201)], 'wrong']) {
-    assert.throws(() => f.run('save', { id: p.id, revision, formerNames }), /曾用名/);
+    assert.throws(() => f.run('save', { id: p.id, revision, formerNames }), { statusCode: 400 });
   }
   assert.equal(f.detail(p.id).revision, revision);
 });
@@ -210,7 +210,10 @@ test('A02/A03/A15: identical nicknames and UID-shaped open IDs never merge or bi
   assert.equal(f.run('find', { identity: IDENTITY }).id, uid.id);
   assert.equal(f.run('find', { identity: { ...IDENTITY, type: 'open_id' } }).id, openId.id);
   assert.equal(f.run('list', { query: '同一个昵称' }).profiles.length, 3);
-  assert.throws(() => f.run('save', { id: draft.id, revision: draft.revision, identity: IDENTITY }), /已有档案/);
+  assert.throws(
+    () => f.run('save', { id: draft.id, revision: draft.revision, identity: IDENTITY }),
+    { statusCode: 400, existingId: uid.id },
+  );
 });
 
 test('A14: profile CRUD and remote facts remain isolated by server and streamer', (t) => {
@@ -696,15 +699,12 @@ test('A13/A28: advance handling, birthday edits and restarts preserve this-year 
 test('A13: reopening lists only recent missed reminders and keeps handling durable', (t) => {
   const f = fanFixture(t);
   const p = f.create({ birthday: { monthDay: '09-16' } });
-  f.record(p.id, 'anniversary', { name: '很早以前', date: '2026-09-01' });
-  f.record(p.id, 'anniversary', { name: '昨天错过', date: '2026-09-17' });
+  const old = f.record(p.id, 'anniversary', { name: '很早以前', date: '2026-09-01' });
+  const recent = f.record(p.id, 'anniversary', { name: '昨天错过', date: '2026-09-17' });
   f.restart();
   const reminders = f.detail(p.id).reminders;
-  assert.equal(
-    reminders.some((r) => r.title === '很早以前'),
-    false,
-  );
-  assert.equal(reminders.find((r) => r.title === '昨天错过').group, 'missed');
+  assert.equal(reminders.some(r => r.recordId === old.id), false);
+  assert.equal(reminders.find(r => r.recordId === recent.id).group, 'missed');
   assert.equal(reminders.find((r) => r.key === 'birthday:2026').group, 'missed');
 });
 
@@ -810,7 +810,7 @@ test('A22: editing interaction date preserves its identity, original content and
   assert.equal(f.run('list').profiles[0].lastInteraction, NOW);
   assert.throws(
     () => f.record(p.id, 'note', { body: '迟到覆盖' }, { id: first.id, revision: first.revision }),
-    /已更新/,
+    { statusCode: 400 },
   );
   assert.equal(f.detail(p.id).records[0].data.body, '修订正文');
 });
@@ -842,7 +842,7 @@ test('A24: a same-date continuous baseline cannot exceed an already confirmed to
   f.record(p.id, 'membership', { type: 'baseline', totalDays: 120, asOf: '2026-09-18' });
   assert.throws(
     () => f.record(p.id, 'membership', { type: 'baseline', continuousDays: 130, asOf: '2026-09-18' }),
-    /累计|连续/,
+    { statusCode: 400 },
   );
   assert.equal(f.detail(p.id).membership.totalDays, 120);
 });

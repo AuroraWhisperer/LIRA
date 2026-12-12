@@ -40,7 +40,7 @@ test('runtime notifies configuration changes only after a successful update', as
   assert.equal(runtime.updateConfig({ trigger: '小梨' }).trigger, '小梨');
   assert.deepEqual(changedTriggers, ['小梨']);
   assert.throws(() => runtime.updateConfig({ trigger: 'x'.repeat(13) }));
-  assert.deepEqual(changedTriggers, ['小梨']);
+  assert.equal(changedTriggers.length, 1);
   assert.equal(runtime.configStore.getConfig().trigger, '小梨');
   runtime.configStore.updateConfig({ modelProvider: 'deepseek', model: 'fixture', deepseekApiKey: 'synthetic' });
   assert.equal(ingress().reason, 'not_triggered');

@@ -10,6 +10,10 @@ const { createDynamicLotteryAuth } = require('../../src/electron/dynamic-lottery
 const { createLotteryProvider } = require('../../src/bilibili/dynamic-lottery/provider');
 const { createFixture, settle, authCookies, uid } = require('../helpers/dynamic-lottery-auth-fixture');
 
+function accountStore(f) {
+  return createLotteryAuthStore({ ...f, streamerId: f.license.streamerId, serverOrigin: f.license.serverOrigin });
+}
+
 test('dedicated login, provider context, encrypted restore and logout never touch live credentials', async (t) => {
   const f = createFixture(t);
   const live = f.session.fromPartition('persist:bilibili');
@@ -30,7 +34,7 @@ test('dedicated login, provider context, encrypted restore and logout never touc
   assert.equal(snapshots.length, 1);
   const encrypted = fs.readFileSync(path.join(f.dataDir, 'dynamic-lottery-auth', snapshots[0]));
   assert.equal(encrypted.includes(Buffer.from('lottery-test-secret')), false);
-  const store = createLotteryAuthStore({ ...f, streamerId: 'streamer-a', serverOrigin: f.license.serverOrigin });
+  const store = accountStore(f);
   f.lotteryCookies().items = [];
   await store.restore();
   assert.equal((await store.getAuthState()).uid, uid);
@@ -115,8 +119,10 @@ test('login is single-flight and logout cancels the window before clearing its s
   assert.equal(f.auth.login(), pending);
   assert.equal(f.windows.length, 1);
   assert.equal(f.windows[0].focusCount, 1);
+  const [partition] = f.sessions.keys();
+  assert.match(partition, /^persist:bilibili-dynamic-lottery-/);
   assert.deepEqual(f.windows[0].options.webPreferences, {
-    partition: f.windows[0].options.webPreferences.partition,
+    partition,
     nodeIntegration: false,
     contextIsolation: true,
     sandbox: true,
@@ -287,10 +293,11 @@ test('logout invalidates a context read that was already waiting for cookies', a
 
 test('corrupt encrypted snapshots report a safe warning and allow explicit recovery', async (t) => {
   const f = createFixture(t);
-  const store = createLotteryAuthStore({ ...f, streamerId: 'streamer-a', serverOrigin: f.license.serverOrigin });
-  f.session.fromPartition(store.partition).cookies.items = authCookies();
+  const store = accountStore(f);
+  const { cookies } = f.session.fromPartition(store.partition);
+  cookies.items = authCookies();
   await store.persist();
-  f.session.fromPartition(store.partition).cookies.items = [];
+  cookies.items = [];
   f.safeStorage.decryptString = () => {
     throw new Error('sensitive test error');
   };
@@ -306,17 +313,19 @@ test('corrupt encrypted snapshots report a safe warning and allow explicit recov
 
 test('restore excludes other domains, expired cookies and malformed values', async (t) => {
   const f = createFixture(t);
-  const store = createLotteryAuthStore({ ...f, streamerId: 'streamer-a', serverOrigin: f.license.serverOrigin });
-  f.session.fromPartition(store.partition).cookies.items = [
-    ...authCookies(),
-    { ...authCookies()[0], name: 'other', domain: '.evil.example' },
-    { ...authCookies()[0], name: 'expired', expirationDate: 1 },
-    { ...authCookies()[0], name: 'invalid', value: 'bad\r\nvalue' },
+  const store = accountStore(f);
+  const { cookies } = f.session.fromPartition(store.partition);
+  const valid = authCookies();
+  cookies.items = [
+    ...valid,
+    { ...valid[0], name: 'other', domain: '.evil.example' },
+    { ...valid[0], name: 'expired', expirationDate: 1 },
+    { ...valid[0], name: 'invalid', value: 'bad\r\nvalue' },
   ];
   await store.persist();
-  f.session.fromPartition(store.partition).cookies.items = [];
+  cookies.items = [];
   await store.restore();
-  assert.equal((await store.getCookieHeader()).split('; ').length, 3);
+  assert.deepEqual((await store.getCookieHeader()).split('; ').sort(), valid.map(({ name, value }) => `${name}=${value}`).sort());
 });
 
 test('disposal cancels login and drains listeners without accessing another account', async (t) => {

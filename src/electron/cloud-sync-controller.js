@@ -6,6 +6,7 @@ const { isRetryableAuthError } = require('./license/license-response-utils');
 const { createCloudSettingsSyncController } = require('./cloud-settings-sync-controller');
 const { createCloudSongSyncController } = require('./cloud-song-sync-controller');
 const { createCloudBilibiliSyncController } = require('./cloud-bilibili-sync-controller');
+const { createCloudPlannerSyncController } = require('./cloud-planner-sync-controller');
 const { createGiftInteractionController, assertGiftInteractionResult } = require('./gift-interaction-controller');
 
 const DEFAULT_INTERVAL_MS = 600_000;
@@ -32,6 +33,7 @@ function createCloudSyncController(options = {}) {
   const dirty = new Set();
   const dirtyGenerations = { settings: 0, songs: 0, bilibili: 0 };
   const uncertainWrites = { settings: new Map(), songs: new Map(), bilibili: new Map() };
+  const planner = createCloudPlannerSyncController({ licenseManager, isCurrent, enqueue });
   const settingsSync = createCloudSettingsSyncController({
     runtime,
     licenseManager,
@@ -286,6 +288,7 @@ function createCloudSyncController(options = {}) {
         },
         onChange(event) {
           if (streamAbortController !== controller || controller.signal.aborted) return;
+          if (event?.scopes?.planner !== undefined) planner.observe(event.scopes.planner);
           if (!hasNewCloudRevision(event)) return;
           if (pendingSync) {
             pendingSync.localOnly = false;
@@ -490,7 +493,9 @@ function createCloudSyncController(options = {}) {
 
   async function runSync(work, localOnly) {
     if (!isCurrent(work)) return false;
+    let recheckPlanner = !localOnly && !work.notificationOnly;
     if (retryNotBefore > now()) {
+      if (recheckPlanner) planner.observe(null, true);
       if (!timer) schedule();
       return false;
     }
@@ -514,6 +519,8 @@ function createCloudSyncController(options = {}) {
         if (!work.cloudState) state = await readCloudState(work);
         if (!isCurrent(work)) return false;
       }
+      planner.observe(state?.planner?.revision, recheckPlanner);
+      recheckPlanner = false;
       await settingsSync.reconcile(state?.settings, work);
       let songError;
       try {
@@ -537,6 +544,7 @@ function createCloudSyncController(options = {}) {
       if (isCurrent(work)) giftInteraction.fail(error);
       throw error;
     } finally {
+      if (recheckPlanner && isCurrent(work)) planner.observe(null, true);
       if (isCurrent(work) && (!timer || retryNotBefore > now())) schedule();
     }
   }
@@ -574,11 +582,18 @@ function createCloudSyncController(options = {}) {
     return pending.promise;
   }
 
+  function activate() {
+    if (!active) {
+      requestController = new AbortController();
+      active = true;
+      planner.start({ generation: lifecycleGeneration, accountKey, signal: requestController.signal });
+    }
+    startEventStream();
+  }
+
   async function start() {
     if (!isAuthorized() || !prepareAccount()) return false;
-    if (!active) requestController = new AbortController();
-    active = true;
-    startEventStream();
+    activate();
     return syncNow();
   }
 
@@ -592,6 +607,7 @@ function createCloudSyncController(options = {}) {
     requestController = null;
     clearTimer();
     stopEventStream();
+    planner.stop();
     runtime.setBlindBoxMappingState?.(null);
     runtime.applyCloudFixedReplySettingsSnapshot?.(null);
     giftInteraction.stop();
@@ -616,9 +632,7 @@ function createCloudSyncController(options = {}) {
 
   function prepareBilibiliWork() {
     if (!isAuthorized() || !prepareAccount()) throw Object.assign(new Error(), { code: 'LICENSE_NOT_AUTHORIZED' });
-    if (!active) requestController = new AbortController();
-    active = true;
-    startEventStream();
+    activate();
     return { generation: lifecycleGeneration, accountKey, signal: requestController.signal };
   }
 
@@ -654,9 +668,7 @@ function createCloudSyncController(options = {}) {
   function prepareSongWork() {
     if (!isAuthorized()) throw Object.assign(new Error(), { code: 'LICENSE_NOT_AUTHORIZED' });
     if (!prepareAccount()) throw Object.assign(new Error(), { code: 'CLOUD_SONGS_CHANGED' });
-    if (!active) requestController = new AbortController();
-    active = true;
-    startEventStream();
+    activate();
     return { generation: lifecycleGeneration, accountKey, signal: requestController.signal };
   }
 
@@ -709,6 +721,7 @@ function createCloudSyncController(options = {}) {
 
   return {
     dispose,
+    planner: planner.api,
     getGiftInteractionState: giftInteraction.getState,
     onGiftInteractionStateChanged: giftInteraction.subscribe,
     refreshGiftInteractionState: giftInteraction.refresh,

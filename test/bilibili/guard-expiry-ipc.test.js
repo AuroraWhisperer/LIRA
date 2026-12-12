@@ -43,7 +43,7 @@ test('preload accepts only source choice and parameterless owner login/state/log
       ipcRenderer: { invoke: (...args) => calls.push(args) } }),
   });
   const bridge = bridges.get('guardExpiryAuth');
-  assert.deepEqual(Object.keys(bridge), ['getState', 'setSource', 'login', 'logout']);
+  assert.deepEqual(Object.keys(bridge).sort(), ['getState', 'login', 'logout', 'setSource']);
   await bridge.getState('secret'); await bridge.login('secret'); await bridge.logout('secret');
   await bridge.setSource('shared');
   assert.deepEqual(calls, [['guard-expiry:get-state'], ['guard-expiry:login'], ['guard-expiry:logout'], ['guard-expiry:set-source', 'shared']]);

@@ -250,17 +250,6 @@ test('song editing protects drafts when changing songs or clearing the form', as
   assert.equal(await page.locator('[role="dialog"]').count(), 0);
 });
 
-test('a completed song save clears the unchanged submitted form', async (t) => {
-  const page = await open(t);
-  await page.locator('#songName').fill('新歌曲');
-  await page.getByRole('button', { name: '保存歌曲', exact: true }).click();
-  await page.waitForFunction(() => window.pendingSaves.length === 1);
-  await page.evaluate(() => window.pendingSaves[0].resolve({ ok: true, data: { id: 3 } }));
-  await page.waitForFunction(() => window.messages.length === 1);
-  assert.equal(await page.locator('#songName').inputValue(), '');
-  assert.equal(await page.locator('#songId').inputValue(), '');
-});
-
 test('a completed song save preserves later edits and advances the saved baseline', async (t) => {
   const page = await open(t);
   await page.locator('[data-edit-song="1"]').dispatchEvent('click');
@@ -282,7 +271,7 @@ test('a completed song save preserves later edits and advances the saved baselin
   assert.equal(await page.locator('[role="dialog"]').count(), 0);
 });
 
-test('later edits to a newly saved song keep its id for the next save', async (t) => {
+test('a new song keeps its id for later edits and clears the unchanged form after saving them', async (t) => {
   const page = await open(t);
   await page.locator('#songName').fill('新歌曲');
   await page.getByRole('button', { name: '保存歌曲', exact: true }).click();
@@ -302,6 +291,7 @@ test('later edits to a newly saved song keep its id for the next save', async (t
   }), { id: '3', name: '新歌曲的后续标题' });
   await page.evaluate(() => window.pendingSaves[1].resolve({ ok: true, data: { id: 3 } }));
   await page.waitForFunction(() => document.getElementById('songName').value === '');
+  assert.equal(await page.locator('#songId').inputValue(), '');
 });
 
 test('a failed song save releases the submit control and preserves the draft for retry', async (t) => {
@@ -325,6 +315,7 @@ test('a failed song save releases the submit control and preserves the draft for
   await page.waitForFunction(() => window.pendingSaves.length === 2);
   await page.evaluate(() => window.pendingSaves[1].resolve({ ok: true, data: { id: 3 } }));
   await page.waitForFunction(() => document.getElementById('songName').value === '');
+  assert.equal(await page.locator('#songId').inputValue(), '');
 });
 
 test('an earlier save cannot clear a different song or a reopened editor', async (t) => {

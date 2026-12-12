@@ -67,11 +67,8 @@ async function publish(page) {
 
 async function openOutput(context, fixture) {
   const saved = fixture.service.list()[0];
-  const source = fixture.service.getSource(saved.document.id);
-  const url = `${fixture.origin}/scene?id=${source.id}#token=${source.token}`;
-  assert.equal((await fetch(url)).status, 200);
   const output = await context.newPage();
-  await output.goto(url);
+  await fixture.openOutput(output, saved.document.id);
   await output.locator('.scene-version:not(.is-staging)').waitFor();
   return output;
 }

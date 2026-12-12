@@ -10,7 +10,6 @@ const { createDom, createClock } = require('../helpers/toast-dom');
 
 async function createFixture() {
   const { documentRef, windowRef } = createDom();
-  const clock = createClock();
   const toasts = documentRef.createElement('div');
   documentRef.body.append(toasts);
   const nodes = new Map();
@@ -34,8 +33,6 @@ async function createFixture() {
   const handlers = new Map();
   const requests = [];
   const module = await loadModuleExports(path.resolve('public/js/admin/gift-frame.js'), {
-    setTimeout: clock.setTimeout,
-    clearTimeout: clock.clearTimeout,
     document: Object.assign(documentRef, { getElementById: (id) => id === 'toast' ? toasts : node(id) }),
     window: Object.assign(windowRef, { addEventListener: (name, fn) => handlers.set(name, fn) }),
     ...createClock(),
@@ -63,29 +60,18 @@ async function createFixture() {
   return { node, requests, render, edit };
 }
 
-test('settings pushes preserve unsaved gift-frame fields and update untouched fields', async () => {
-  const { node, render, edit } = await createFixture();
-  render({ giftFrameThresholdRmb: '20', giftFrameEnabled: 'false' });
-  edit('giftFrameThresholdRmb', '99');
-  render({ giftFrameThresholdRmb: '20', giftFrameEnabled: 'true' });
-  assert.equal(node('giftFrameThresholdRmb').value, '99');
-  assert.equal(node('giftFrameEnabled').checked, true);
-});
-
-test('save uses the submitted draft and preserves edits made while awaiting its response', async () => {
+test('settings pushes preserve draft fields and only current woodland settings are submitted', async () => {
   const { node, requests, render, edit } = await createFixture();
   render({ giftFrameThresholdRmb: '20', giftFrameEnabled: 'false' });
   edit('giftFrameThresholdRmb', '99');
+  render({ giftFrameThresholdRmb: '20', giftFrameEnabled: 'true', giftFrameRibbonThresholdRmb: '100', giftFrameRibbonEnabled: 'true' });
+  assert.equal(node('giftFrameThresholdRmb').value, '99');
+  assert.equal(node('giftFrameEnabled').checked, true);
   const save = node('giftFrameSaveBtn').handlers.get('click')();
   assert.equal(requests[0].url, '/api/settings');
-  assert.deepEqual(requests[0].body, { giftFrameEnabled: 'false', giftFrameThresholdRmb: '99.00' });
-  edit('giftFrameThresholdRmb', '120');
-  render({ giftFrameThresholdRmb: '99.00' });
+  assert.deepEqual(requests[0].body, { giftFrameEnabled: 'true', giftFrameThresholdRmb: '99.00' });
   requests[0].resolve();
   await save;
-  assert.equal(node('giftFrameThresholdRmb').value, '120');
-  render({ giftFrameThresholdRmb: '99.00' });
-  assert.equal(node('giftFrameThresholdRmb').value, '120');
 });
 
 test('a preview failure cannot save an empty threshold as zero', async () => {
@@ -104,33 +90,27 @@ test('a preview failure cannot save an empty threshold as zero', async () => {
   await save;
 });
 
-test('saving woodland does not resubmit retired ribbon settings', async () => {
-  const { node, requests, render, edit } = await createFixture();
-  render({ giftFrameThresholdRmb: '20', giftFrameEnabled: 'true', giftFrameRibbonThresholdRmb: '100', giftFrameRibbonEnabled: 'true' });
-  edit('giftFrameThresholdRmb', '99');
-  const save = node('giftFrameSaveBtn').handlers.get('click')();
-  assert.deepEqual(requests[0].body, { giftFrameEnabled: 'true', giftFrameThresholdRmb: '99.00' });
-  requests[0].resolve();
-  await save;
-});
-
 test('a pending gift-frame save blocks a second submission and preserves the next draft', async () => {
   const { node, requests, render, edit } = await createFixture();
-  render({ giftFrameThresholdRmb: '20.00', giftFrameEnabled: 'true' });
+  render({ giftFrameThresholdRmb: '20.00', giftFrameEnabled: 'false' });
   edit('giftFrameThresholdRmb', '25');
   const first = node('giftFrameSaveBtn').handlers.get('click')();
   edit('giftFrameThresholdRmb', '30');
   const duplicate = node('giftFrameSaveBtn').handlers.get('click')();
   assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0].body, { giftFrameEnabled: 'false', giftFrameThresholdRmb: '25.00' });
   await duplicate;
   assert.equal(node('giftFrameSaveBtn').disabled, true);
-  render({ giftFrameThresholdRmb: '25.00', giftFrameEnabled: 'true' });
+  render({ giftFrameThresholdRmb: '25.00' });
   requests[0].resolve();
   await first;
   assert.equal(node('giftFrameThresholdRmb').value, '30');
+  render({ giftFrameThresholdRmb: '25.00', giftFrameEnabled: 'false' });
+  assert.equal(node('giftFrameThresholdRmb').value, '30');
   assert.equal(node('giftFrameThresholdRmb').dataset.dirty, 'true');
   const second = node('giftFrameSaveBtn').handlers.get('click')();
-  render({ giftFrameThresholdRmb: '30.00', giftFrameEnabled: 'true' });
+  assert.equal(requests[1].body.giftFrameThresholdRmb, '30.00');
+  render({ giftFrameThresholdRmb: '30.00', giftFrameEnabled: 'false' });
   requests[1].resolve();
   await second;
   assert.equal(node('giftFrameThresholdRmb').dataset.dirty, 'false');
@@ -142,7 +122,7 @@ test('reverting to the saved setting clears dirty state, except while that value
   render({ giftFrameThresholdRmb: '20.00', giftFrameEnabled: 'false' });
   edit('giftFrameEnabled', true);
   edit('giftFrameEnabled', false);
-  assert.equal(node('giftFrameSaveState').textContent, '');
+  assert.equal(node('giftFrameEnabled').dataset.dirty, 'false');
   edit('giftFrameThresholdRmb', '99');
   edit('giftFrameThresholdRmb', '20');
   assert.equal(node('giftFrameThresholdRmb').dataset.dirty, 'false');

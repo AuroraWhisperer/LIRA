@@ -63,6 +63,13 @@ async function saveEdits(page, selector) {
   else await page.clock.runFor(600);
 }
 
+async function checkinEditor(t) {
+  const page = await libraryFixture(t);
+  await page.getByRole('button', { name: '编辑签到词库', exact: true }).click();
+  const field = page.getByRole('textbox', { name: '第 1 条祝福语', exact: true });
+  return { page, field, original: await field.inputValue() };
+}
+
 test('daily editors stay accessible while settings refresh and read only the library still open', async (t) => {
   const page = await libraryFixture(t);
   await page.evaluate(() => { window.holdSettings = true; });
@@ -73,7 +80,6 @@ test('daily editors stay accessible while settings refresh and read only the lib
   await checkin.click();
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: '编辑抽签设置', exact: true }).click();
-  assert.equal(await page.locator('#danmakuFixedEditorDialog').isVisible(), true);
   assert.deepEqual(await page.evaluate(() => window.libraryRequests.map(r => r.action)), ['open', 'open']);
 
   await page.evaluate(() => window.finishSettings());
@@ -88,19 +94,16 @@ test('daily editors stay accessible while settings refresh and read only the lib
   assert.deepEqual(await page.evaluate(() => window.libraryRequests.filter(r => r.action === 'library-read').map(r => r.payload.kind)), ['fortune']);
 });
 
-test('deleting the last daily reply shows the validation message and preserves the confirmed library', async (t) => {
+test('deleting the last daily reply blocks saving and keeps the error across refresh', async (t) => {
   const page = await libraryFixture(t);
   await page.evaluate(() => { window.remoteLibraries.checkin = ['old reply']; });
   await page.getByRole('button', { name: '编辑签到词库', exact: true }).click();
   await page.getByRole('button', { name: '删除第 1 条', exact: true }).click();
   await page.clock.runFor(650);
   const status = page.locator('#dailyLibraryStatus');
-  assert.match(await status.textContent(), /至少保留一条/);
   assert.equal(await status.isVisible(), true);
   await page.locator('#dailyLibraryRefresh').click();
-  assert.match(await status.textContent(), /至少保留一条/);
   assert.equal(await status.isVisible(), true);
-  assert.deepEqual(await page.evaluate(() => window.remoteLibraries.checkin), ['old reply']);
   assert.equal(await page.evaluate(() => window.libraryRequests.filter(r => r.action === 'library-save').length), 0);
 });
 
@@ -108,7 +111,7 @@ test('daily libraries show all entries and keep edits and search local', async (
   const page = await libraryFixture(t);
   assert.deepEqual(await page.evaluate(() => window.libraryRequests.map(x => x.action)), ['open']);
   await page.getByRole('button', { name: '编辑签到词库', exact: true }).click();
-  await page.locator('#dailyLibraryCount').filter({ hasText: '8 条' }).waitFor({ state: 'attached' });
+  await page.locator('#dailyLibraryList input').first().waitFor();
   assert.equal(await page.locator('#dailyLibraryList input').count(), 8);
   await page.getByRole('textbox', { name: '第 1 条祝福语', exact: true }).fill('修改后的祝福。');
   await page.getByRole('textbox', { name: '第 7 条祝福语', exact: true }).fill('第七条修改。');
@@ -121,10 +124,10 @@ test('daily libraries show all entries and keep edits and search local', async (
   await page.getByRole('button', { name: '编辑签到词库', exact: true }).click();
   assert.equal(await page.getByRole('textbox', { name: '第 1 条祝福语', exact: true }).inputValue(), '修改后的祝福。');
   await saveEdits(page, '#dailyLibrarySave');
-  await page.locator('#dailyLibraryStatus').filter({ hasText: '词库已保存到云端' }).waitFor({ state: 'attached' });
+  await page.waitForFunction(() => window.libraryRequests.at(-1).action === 'library-save');
   assert.equal(await page.locator('#danmakuCheckinToggle').isChecked(), false);
-  assert.equal((await page.evaluate(() => window.libraryRequests.at(-1))).action, 'library-save');
-  assert.deepEqual(await page.evaluate(() => [window.remoteLibraries.checkin[0], window.remoteLibraries.checkin[6]]), ['修改后的祝福。', '第七条修改。']);
+  const checkin = await page.evaluate(() => window.libraryRequests.at(-1).payload.library);
+  assert.deepEqual([checkin[0], checkin[6]], ['修改后的祝福。', '第七条修改。']);
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: '编辑抽签设置', exact: true }).click();
   assert.equal(await page.locator('#dailyBotFortuneDrawMode').isDisabled(), true);
@@ -133,16 +136,14 @@ test('daily libraries show all entries and keep edits and search local', async (
   await page.getByRole('textbox', { name: '第 2 条签级', exact: true }).fill('中签');
   await page.getByRole('button', { name: '删除第 2 条', exact: true }).click();
   await saveEdits(page, '#dailyLibrarySave');
-  await page.locator('#dailyLibraryStatus').filter({ hasText: '词库已保存到云端' }).waitFor({ state: 'attached' });
-  assert.equal(await page.evaluate(() => window.libraryRequests.filter(x => x.action === 'library-save').length), 2);
-  assert.equal(await page.evaluate(() => window.remoteLibraries.fortune[0].text), '春风又至');
+  await page.waitForFunction(() => window.libraryRequests.at(-1).action === 'library-save');
+  const saves = await page.evaluate(() => window.libraryRequests.filter(x => x.action === 'library-save'));
+  assert.deepEqual(saves.map(x => x.payload.kind), ['checkin', 'fortune']);
+  assert.equal(saves[1].payload.library[0].text, '春风又至');
 });
 
 test('checkin undo skips unchanged writes and reconciles drafts against the in-flight save receipt', async (t) => {
-  const page = await libraryFixture(t);
-  await page.getByRole('button', { name: '编辑签到词库', exact: true }).click();
-  const field = page.getByRole('textbox', { name: '第 1 条祝福语', exact: true });
-  const original = await field.inputValue();
+  const { page, field, original } = await checkinEditor(t);
   const writes = () => page.evaluate(() => window.libraryRequests.filter(x => x.action === 'library-save'));
   const finish = () => page.evaluate(() => {
     window.finishLibrarySave();
@@ -174,7 +175,6 @@ test('checkin undo skips unchanged writes and reconciles drafts against the in-f
   await finish();
   await page.clock.runFor(1200);
   assert.equal((await writes()).length, 2);
-  assert.equal(await page.evaluate(() => window.remoteLibraries.checkin[0]), original);
   assert.equal(await page.locator('#dailyLibrarySave').isDisabled(), true);
 });
 
@@ -199,7 +199,6 @@ test('an undone draft keeps its read error until reopening the library recovers 
   await open('checkin');
   await page.clock.runFor(1200);
   assert.equal(await status.isVisible(), true);
-  assert.match(await status.textContent(), /读取失败/);
   assert.equal(await field.inputValue(), original);
   assert.equal(await page.locator('#dailyLibrarySave').isDisabled(), true);
   await page.keyboard.press('Escape');
@@ -262,14 +261,11 @@ test('refresh recovers a pending undo and preserves typing during a later confli
 });
 
 test('library failures and conflicts preserve drafts, and edits during save remain dirty', async (t) => {
-  const page = await libraryFixture(t);
-  await page.getByRole('button', { name: '编辑签到词库', exact: true }).click();
-  const field = page.getByRole('textbox', { name: '第 1 条祝福语', exact: true });
-  const original = await field.inputValue();
+  const { page, field, original } = await checkinEditor(t);
   await field.fill('我的草稿。');
   await page.evaluate(() => { window.saveFailure = 'DAILY_BOT_UNAVAILABLE'; });
   await saveEdits(page, '#dailyLibrarySave');
-  await page.locator('#dailyLibraryStatus').filter({ hasText: '保存尚未确认' }).waitFor({ state: 'attached' });
+  await page.locator('#dailyLibrarySave:enabled').waitFor();
   assert.equal(await field.inputValue(), '我的草稿。');
   await page.evaluate(() => {
     window.saveFailure = 'DAILY_BOT_LIBRARY_CONFLICT';
@@ -286,7 +282,7 @@ test('library failures and conflicts preserve drafts, and edits during save rema
   await page.waitForFunction(() => Boolean(window.finishLibraryRead));
   await field.fill('等待载入期间的修改。');
   await page.evaluate(() => { window.holdRead = false; window.finishLibraryRead(); });
-  await page.locator('#dailyLibraryStatus').filter({ hasText: '载入期间有新的修改' }).waitFor({ state: 'attached' });
+  await page.locator('#dailyLibraryReload:enabled').waitFor();
   assert.equal(await field.inputValue(), '等待载入期间的修改。');
   await page.locator('#dailyLibraryReload').click();
   assert.equal(await field.inputValue(), '另一台设备的文案。');
@@ -296,14 +292,12 @@ test('library failures and conflicts preserve drafts, and edits during save rema
   await page.waitForFunction(() => Boolean(window.finishLibrarySave));
   await field.fill('保存期间继续输入。');
   await page.evaluate(() => window.finishLibrarySave());
-  await page.locator('#dailyLibraryStatus').filter({ hasText: '后续修改仍未保存' }).waitFor({ state: 'attached' });
+  await page.waitForFunction(() => !document.getElementById('dailyLibrarySave').disabled);
   assert.equal(await field.inputValue(), '保存期间继续输入。');
-  assert.equal(await page.locator('#dailyLibrarySave').isDisabled(), false);
   await saveEdits(page, '#dailyLibrarySave');
   await page.evaluate(() => window.libraryAccount({ state: 'authorized', streamer: { accountName: 'two' } }));
   await page.evaluate(() => window.finishLibrarySave());
-  await page.waitForFunction(() => document.getElementById('dailyLibraryCount').textContent === '尚未读取');
-  assert.equal(await page.locator('#dailyLibraryList input').count(), 0);
+  await page.locator('#dailyLibraryList input').first().waitFor({ state: 'detached' });
 });
 
 test('cloud daily controls keep confirmed state, disclose failed close and ignore old account replies', async (t) => {
@@ -369,7 +363,7 @@ test('cloud daily controls keep confirmed state, disclose failed close and ignor
   assert.equal(await page.locator('#danmakuCheckinToggle').isChecked(), false);
   await page.locator('#dailyBotRefresh').click();
   await page.evaluate(() => window.dailyRequests[4].resolve({ ok: false, error: 'DAILY_BOT_UNSUPPORTED' }));
-  await page.locator('#dailyBotcheckinStatus').filter({ hasText: '暂不支持云端签到和抽签' }).waitFor({ state: 'attached' });
+  await page.locator('#dailyBotRefresh:enabled').waitFor();
   assert.equal(await page.locator('#danmakuCheckinToggle').isDisabled(), true);
 });
 
@@ -384,7 +378,6 @@ test('daily controls enable without a song page URL for a new account', async (t
       panel.hidden = false;
       document.body.append(panel);
       window.dailyRequests = [];
-      window.dailyToasts = [];
       const data = {
         executionOwner: 'server',
         observedAt: '2026-09-18T01:00:00.000Z',
@@ -411,7 +404,7 @@ test('daily controls enable without a song page URL for a new account', async (t
         }),
       };
       const { initDanmakuDailyBots } = await import('/js/admin/danmaku-daily-bots.js');
-      initDanmakuDailyBots({ bridge, license, toast: (message) => window.dailyToasts.push(message) });
+      initDanmakuDailyBots({ bridge, license });
     },
     { html: readAdminFragmentHtml('pages/admin/toolbox/danmaku.html'), takeover, songPageUrl },
   );

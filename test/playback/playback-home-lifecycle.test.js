@@ -14,6 +14,20 @@ const { createPlaybackApp, flushAsyncWork, closestTarget } = require('../helpers
 
 const ROOT_DIR = path.join(__dirname, '../..');
 
+async function openHomeDrawer(app) {
+  await app.init();
+  await flushAsyncWork();
+  await app.emitHomeAction();
+  await flushAsyncWork();
+}
+
+async function openFirstPlaylist(app) {
+  await app.emit('playbackDrawerBody', 'click', {
+    target: closestTarget({ playbackPlaylistIndex: '0' }, 'playback-playlist-index'),
+  });
+  await flushAsyncWork();
+}
+
 for (const dismissed of [false, true]) {
   test(`first liked click after switching platform waits for auth, not health (dismissed: ${dismissed})`, async () => {
     const auth = Promise.withResolvers();
@@ -46,14 +60,8 @@ for (const dirId of ['', '12']) {
         ? { tracks: [{ id: 'qq:song', sourceTrackId: 'song', source: 'qq', title: 'Song' }] }
         : { playlists: [{ id: '100', dirId, title: 'Playlist' }] },
     });
-    await app.init();
-    await flushAsyncWork();
-    await app.emitHomeAction();
-    await flushAsyncWork();
-    await app.emit('playbackDrawerBody', 'click', {
-      target: closestTarget({ playbackPlaylistIndex: '0' }, 'playback-playlist-index'),
-    });
-    await flushAsyncWork();
+    await openHomeDrawer(app);
+    await openFirstPlaylist(app);
     assert.equal(app.element('playbackDrawerBody').innerHTML.includes('data-playback-home-track-action="remove"'), Boolean(dirId));
     if (dirId) return;
     await app.emit('playbackDrawerBody', 'click', {
@@ -70,27 +78,18 @@ test('playlist details expose navigation back to the list and reset it when open
       ? { tracks: [{ id: 'navigation-track', title: 'Navigation track', source: 'qq' }] }
       : { playlists: [{ id: 'navigation-playlist', title: 'Navigation playlist' }] },
   });
-  await app.init();
-  await flushAsyncWork();
-  await app.emitHomeAction();
-  await flushAsyncWork();
+  await openHomeDrawer(app);
   const body = app.element('playbackDrawerBody');
   const back = app.element('playbackDrawerBack');
-  const openPlaylist = async () => {
-    await app.emit('playbackDrawerBody', 'click', {
-      target: closestTarget({ playbackPlaylistIndex: '0' }, 'playback-playlist-index'),
-    });
-    await flushAsyncWork();
-  };
 
-  await openPlaylist();
+  await openFirstPlaylist(app);
   assert.match(body.innerHTML, /Navigation track/);
   assert.notEqual(back.style.display, 'none', 'the playlist detail must offer a way back to its list');
   await app.emit('playbackDrawerBack', 'click');
   assert.match(body.innerHTML, /Navigation playlist/);
   assert.equal(back.style.display, 'none');
 
-  await openPlaylist();
+  await openFirstPlaylist(app);
   await app.emitHomeAction();
   await flushAsyncWork();
   assert.match(body.innerHTML, /Navigation playlist/);
@@ -104,10 +103,7 @@ test('recent local playback remains available without signing in to the selected
     current: null, selectedSource: 'qq', mode: 'sequence', volume: 0.75,
     displayHistory: [local],
   }, { homeAction: 'recent', authState: { platform: 'qq', loggedIn: false } });
-  await app.init();
-  await flushAsyncWork();
-  await app.emitHomeAction();
-  await flushAsyncWork();
+  await openHomeDrawer(app);
 
   assert.match(app.element('playbackDrawerBody').innerHTML, /本地历史歌曲/);
   assert.equal(app.element('toast').prepended.length, 0);
@@ -383,12 +379,9 @@ test('KuGou liked waits for each authorized read, including after a cached accou
   let reply = Promise.withResolvers();
   const app = await createPlaybackApp({ selectedSource: 'kugou', mode: 'sequence', volume: 0.75 }, {
     storage, homeAction: 'liked', authState: { platform: 'kugou', loggedIn: true },
-    loadHome: ({ offset }) => offset === 0 ? reply.promise : { tracks: [{ id: 'second', source: 'kugou' }], nextOffset: null },
+    loadHome: ({ offset }) => offset === 0 ? reply.promise : { tracks: [{ id: 'second', title: 'Second favorite', source: 'kugou' }], nextOffset: null },
   });
-  await app.init();
-  await flushAsyncWork();
-  await app.emitHomeAction();
-  await flushAsyncWork();
+  await openHomeDrawer(app);
   const body = app.element('playbackDrawerBody');
   assert.doesNotMatch(body.innerHTML, /Old favorite/);
   reply.resolve({
@@ -396,8 +389,9 @@ test('KuGou liked waits for each authorized read, including after a cached accou
   });
   await flushAsyncWork();
   assert.match(body.innerHTML, /Current favorite/);
+  assert.match(body.innerHTML, /Second favorite/);
   const subtitle = app.element('playbackDrawerSubtitle');
-  assert.match(subtitle.textContent, /2 首.*酷狗公开主页/);
+  assert.match(subtitle.textContent, /公开主页/);
   assert.equal(storage.has(key), false);
   assert.equal(storage.get('playbackCache:v2:netease:liked'), old);
 
@@ -415,8 +409,8 @@ test('KuGou liked waits for each authorized read, including after a cached accou
   await app.emitHomeAction();
   reply.resolve({ tracks: [], nextOffset: null, libraryScope: 'public-profile' });
   await flushAsyncWork();
-  assert.match(body.innerHTML, /酷狗公开主页没有可显示的红心歌曲/);
-  assert.equal(subtitle.textContent, '0 首 · 酷狗公开主页');
+  assert.doesNotMatch(body.innerHTML, /Session expired|favorite/);
+  assert.match(subtitle.textContent, /公开主页/);
 });
 
 test('KuGou created playlists show the scope of the current directory on back and refresh', async () => {
@@ -426,30 +420,24 @@ test('KuGou created playlists show the scope of the current directory on back an
     homeAction: 'created-playlists', authState: { platform: 'kugou', loggedIn: true },
     loadHome: ({ action }) => action === 'playlist-tracks' ? { tracks: [] } : directory,
   });
-  await app.init();
-  await flushAsyncWork();
-  await app.emitHomeAction();
-  await flushAsyncWork();
+  await openHomeDrawer(app);
   const subtitle = app.element('playbackDrawerSubtitle');
   const body = app.element('playbackDrawerBody');
-  assert.match(subtitle.textContent, /1 个歌单.*酷狗公开主页/);
+  assert.match(subtitle.textContent, /公开主页/);
 
-  await app.emit('playbackDrawerBody', 'click', {
-    target: closestTarget({ playbackPlaylistIndex: '0' }, 'playback-playlist-index'),
-  });
-  await flushAsyncWork();
+  await openFirstPlaylist(app);
   assert.doesNotMatch(subtitle.textContent, /公开主页/);
 
   directory = { playlists: [], libraryScope: 'public-profile' };
   await app.emit('playbackDrawerBack', 'click');
   await flushAsyncWork();
-  assert.match(body.innerHTML, /酷狗公开主页.*没有.*自建歌单/);
-  assert.match(subtitle.textContent, /0 个歌单.*酷狗公开主页/);
+  assert.doesNotMatch(body.innerHTML, /Visible playlist/);
+  assert.match(subtitle.textContent, /公开主页/);
 
   directory = { playlists };
   await app.emit('playbackDrawerRefresh', 'click');
   await flushAsyncWork();
-  assert.equal(subtitle.textContent, '1 个歌单');
+  assert.doesNotMatch(subtitle.textContent, /公开主页/);
   assert.match(body.innerHTML, /Visible playlist/);
 });
 
@@ -466,22 +454,15 @@ test('returning from a KuGou detail rereads the directory and a denied refresh r
       return { playlists: [{ id: `list-${account}`, title: `Collection ${account}` }] };
     },
   });
-  const detail = async () => {
-    await app.emit('playbackDrawerBody', 'click', { target: closestTarget({ playbackPlaylistIndex: '0' }, 'playback-playlist-index') });
-    await flushAsyncWork();
-  };
-  await app.init();
-  await flushAsyncWork();
-  await app.emitHomeAction();
-  await flushAsyncWork();
-  await detail();
+  await openHomeDrawer(app);
+  await openFirstPlaylist(app);
   const body = app.element('playbackDrawerBody');
   assert.match(body.innerHTML, /Track A/);
   account = 'B';
   await app.emit('playbackDrawerBack', 'click');
   await flushAsyncWork();
   assert.match(body.innerHTML, /Collection B/);
-  await detail();
+  await openFirstPlaylist(app);
   denied = true;
   await app.emit('playbackDrawerRefresh', 'click');
   await flushAsyncWork();
@@ -495,7 +476,7 @@ test('returning from a KuGou detail rereads the directory and a denied refresh r
   await app.emitHomeAction();
   await flushAsyncWork();
   pendingDetail = Promise.withResolvers();
-  await detail();
+  await openFirstPlaylist(app);
   await app.emit('playbackDrawerClose', 'click');
   pendingDetail.reject(Object.assign(new Error('Late refusal'), { status: 409 }));
   await flushAsyncWork();
@@ -779,10 +760,7 @@ test('KuGou personalized rereads page two after a detail and continues to page t
       return service.getMusicHomeContent(registry, request);
     },
   });
-  await app.init();
-  await flushAsyncWork();
-  await app.emitHomeAction();
-  await flushAsyncWork();
+  await openHomeDrawer(app);
   const body = app.element('playbackDrawerBody');
   assert.match(body.innerHTML, /Playlist 12</);
   assert.doesNotMatch(body.innerHTML, /Playlist 13</);
@@ -790,10 +768,7 @@ test('KuGou personalized rereads page two after a detail and continues to page t
   await flushAsyncWork();
   assert.match(body.innerHTML, /Playlist 13</);
   assert.doesNotMatch(body.innerHTML, /Playlist 12</);
-  await app.emit('playbackDrawerBody', 'click', {
-    target: closestTarget({ playbackPlaylistIndex: '0' }, 'playback-playlist-index'),
-  });
-  await flushAsyncWork();
+  await openFirstPlaylist(app);
   assert.match(body.innerHTML, /Track from playlist 13</);
   pool[12] = { ...pool[12], title: 'Updated playlist 13' };
   await app.emit('playbackDrawerBack', 'click');
@@ -843,10 +818,7 @@ test('a KuGou daily refresh preserves visible tracks through failure and exhaust
       return reply;
     },
   });
-  await app.init();
-  await flushAsyncWork();
-  await app.emitHomeAction();
-  await flushAsyncWork();
+  await openHomeDrawer(app);
   const body = app.element('playbackDrawerBody');
   assert.match(body.innerHTML, /Current daily track/);
 

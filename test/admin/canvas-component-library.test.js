@@ -33,11 +33,8 @@ test('songlist and blindbox follow the saved low-power preference in the editor,
   }
   await editor.getByRole('button', { name: '保存并应用', exact: true }).click();
   await editor.locator('.preview-canvas-status').filter({ hasText: '已保存并应用' }).waitFor();
-  const source = fixture.service.getSource(fixture.service.list()[0].document.id);
   const output = await browser.newPage();
-  const outputUrl = `${fixture.origin}/scene?id=${source.id}#token=${source.token}`;
-  assert.equal((await fetch(outputUrl)).status, 200);
-  await output.goto(outputUrl);
+  await fixture.openOutput(output, fixture.service.list()[0].document.id);
   const views = [];
   for (const type of types) {
     const standalone = await browser.newPage();
@@ -173,12 +170,9 @@ test('canvas library saves variant layouts and shared parameters and renders rea
   await page.waitForFunction((count) => document.querySelectorAll('.scene-editor-item').length === count, cases.length);
   const sizes = await page.locator('.scene-editor-item').evaluateAll((items) => items.map((item) => [item.style.width, item.style.height]));
   assert.deepEqual(sizes, saved.document.items.map(item => [`${item.width}px`, `${item.height}px`]));
-  const source = fixture.service.getSource(saved.document.id);
   const output = await context.newPage();
   output.on('pageerror', (error) => errors.push(error.message));
-  const outputUrl = `${fixture.origin}/scene?id=${source.id}#token=${source.token}`;
-  assert.equal((await fetch(outputUrl)).status, 200);
-  await output.goto(outputUrl);
+  const source = await fixture.openOutput(output, saved.document.id);
   await output.waitForFunction((count) => document.querySelectorAll('.scene-version:not(.is-staging) iframe').length === count, cases.length).catch(async error => {
     throw new Error(`Scene output: ${await output.locator('#sceneStatus').textContent()}; errors: ${JSON.stringify(errors)}`, { cause: error });
   });
@@ -269,11 +263,8 @@ test('canvas games follow the live session and clear stopped games', { timeout: 
   await page.getByRole('button', { name: '保存并应用', exact: true }).click();
   await page.locator('.preview-canvas-status').filter({ hasText: '已保存并应用' }).waitFor();
   const saved = fixture.service.list()[0];
-  const source = fixture.service.getSource(saved.document.id);
   const output = await browser.newPage();
-  const outputUrl = `${fixture.origin}/scene?id=${source.id}#token=${source.token}`;
-  assert.equal((await fetch(outputUrl)).status, 200);
-  await output.goto(outputUrl);
+  await fixture.openOutput(output, saved.document.id);
   await output.locator('.scene-version:not(.is-staging) iframe').first().waitFor();
   for (const frame of await output.locator('.scene-version:not(.is-staging) iframe').all()) {
     assert.equal(await frame.contentFrame().locator('#gameEmptyView').isHidden(), true, 'Waiting hints stay out of live output.');

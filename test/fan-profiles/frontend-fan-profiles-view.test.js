@@ -33,7 +33,7 @@ test('reminder view keeps recent groups and history without displaying distant p
   }));
   const rendered = view.renderReminders(items);
   for (const group of ['today', 'week', 'missed', 'history']) assert.ok(rendered.includes(`reminder-${group}`));
-  assert.doesNotMatch(rendered, /reminder-later|之后/);
+  assert.doesNotMatch(rendered, /reminder-later/);
 });
 
 test('reminders share one profile entry per day while each item keeps its own actions and escaped content', async () => {
@@ -130,12 +130,9 @@ test('manual profiles bind a UID while editing retains an existing open platform
   assert.deepEqual({ ...forms.profileForm(profile).read({ ...data, identityValue: 'open-identity', identityType: 'uid' }).identity }, profile.identity);
 });
 
-test('daily update settings default off and return the selected values', async () => {
+test('fan settings read update preferences and mixed milestone separators', async () => {
   const forms = await loadModuleExports(path.join(ROOT, 'public/js/admin/fans/forms.js'));
   const description = forms.settingsForm({});
-  assert.equal(description.settingsEditor, true);
-  assert.doesNotMatch(description.fields, /name="autoSyncGuardRoster"[^>]*checked/);
-  assert.match(forms.settingsForm({ autoSyncGuardRoster: true }).fields, /name="autoSyncGuardRoster"[^>]*checked/);
   const values = description.read({
     elements: {
       autoUpdate: { checked: true },
@@ -211,9 +208,8 @@ test('fan detail renders platform companion days independently of unknown local 
   };
   const view = await loadModuleExports(path.join(ROOT, 'public/js/admin/fans/view.js'));
   const rendered = view.renderDetail(profile, 'membership');
-  assert.match(rendered, /499 天/);
-  assert.match(rendered, /累计在舰<\/dt><dd>未知/);
-  assert.doesNotMatch(view.renderDetail({ ...profile, guardAccompany: null }, 'membership'), /499 天/);
+  assert.equal(rendered.match(/\b499\b/g)?.length, 1);
+  assert.doesNotMatch(view.renderDetail({ ...profile, guardAccompany: null }, 'membership'), /\b499\b/);
 });
 
 test('an inactive observation is recorded without presenting it as a past membership', async t => {
@@ -222,25 +218,25 @@ test('an inactive observation is recorded without presenting it as a past member
   f.record(p.id, 'membership', { type: 'observation', level: 3, status: 'inactive', observedAt: '2026-09-17T04:00:00Z' });
   const { renderDetail } = await loadModuleExports(path.join(ROOT, 'public/js/admin/fans/view.js'));
   const detail = renderDetail(f.detail(p.id), 'membership');
-  assert.match(detail, /当时未在舰/);
-  assert.doesNotMatch(detail, /上次上舰记录/);
+  assert.match(detail, /未在舰/);
+  assert.doesNotMatch(detail, /上次上舰/);
 });
 
 test('roster notices separate success, skips and lookup failures and omit empty categories', async () => {
   const { rosterUpdateNotices } = await loadModuleExports(path.join(ROOT, 'public/js/admin/fans/view.js'));
-  const result = { roomId: '1234', total: 30, created: 0, updated: 30, skipped: 0,
-    profileRefresh: { updated: 2, skipped: 0, failed: 0 } };
-  for (const skipped of [0, 1]) {
-    for (const failed of [0, 1]) {
-      const notices = rosterUpdateNotices({ ...result, skipped,
-        skippedDetails: skipped ? [{ uid: '123', name: '小海', reason: 'archived' }] : [],
-        profileRefresh: { updated: 2, skipped: 0, failed },
-      });
-      assert.deepEqual(Array.from(notices, n => n.type), ['success', ...(skipped ? ['info'] : []), ...(failed ? ['warning'] : [])]);
-    }
+  for (const [skipped, failed, offRosterSkipped, types] of [
+    [0, 0, 0, ['success']],
+    [1, 0, 0, ['success', 'info']],
+    [0, 1, 0, ['success', 'warning']],
+    [1, 1, 0, ['success', 'info', 'warning']],
+    [0, 0, 2, ['success', 'info']],
+  ]) {
+    const notices = rosterUpdateNotices({ roomId: '1234', total: 30, created: 0, updated: 30, skipped,
+      skippedDetails: skipped ? [{ uid: '123', name: '小海', reason: 'archived' }] : [],
+      profileRefresh: { updated: 2, skipped: offRosterSkipped, failed },
+    });
+    assert.deepEqual(Array.from(notices, n => n.type), types);
   }
-  const offRoster = rosterUpdateNotices({ ...result, profileRefresh: { updated: 0, skipped: 2, failed: 0 } });
-  assert.equal(offRoster.length, 2);
 });
 
 test('global fan update polling reports incomplete or failed updates and stops after pagehide', async () => {

@@ -10,17 +10,12 @@ const { startComponentPreviewServer } = require('../helpers/component-preview-se
 
 const openBrowserSession = useSharedBrowser();
 
-async function openPage(t, html) {
+async function setup(t, html) {
   const browser = openBrowserSession();
   t.after(() => browser.close());
   const page = await browser.newPage();
   page.setDefaultTimeout(5000);
-  await page.setContent(html);
-  return page;
-}
-
-async function setup(t, html) {
-  const page = await openPage(t, html ?? `<section id="otherUsageGuideFeature">
+  await page.setContent(html ?? `<section id="otherUsageGuideFeature">
     <input id="usageGuideSearchInput"><button class="usage-guide-search-clear" hidden>Clear</button>
     <div class="usage-guide-search-results" hidden>
       <p class="usage-guide-search-status"></p><ul class="usage-guide-search-list"></ul>
@@ -54,20 +49,21 @@ test('search navigation follows a matching passage late in an article', async (t
   })), { text: 'late-match', inPassage: true, inLink: 'match' });
 });
 
-test('search opens a collapsed FAQ and clears highlights without changing the original text', async (t) => {
+test('successive searches open a collapsed FAQ and nested steps once and clear old highlights', async (t) => {
   const page = await setup(t);
-  const faq = page.locator('details.usage-guide-faq');
-  const originalText = await faq.textContent();
   const input = page.locator('#usageGuideSearchInput');
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    await input.fill('collapsed-match');
+  for (const [query, selector] of [['collapsed-match', 'details.usage-guide-faq'], ['nested-match', 'article details']]) {
+    const details = page.locator(selector);
+    const originalText = await details.textContent();
+    await input.fill(query);
+    assert.equal(await page.locator('.usage-guide-search-result').count(), 1);
     await input.press('Enter');
-    assert.equal(await faq.evaluate((node) => node.open), true);
-    assert.equal(await page.evaluate(() => window.guideSearchTarget.textContent), 'collapsed-match');
-    assert.equal(await faq.locator('.usage-guide-search-match').count(), 1);
+    assert.equal(await details.evaluate(node => node.open), true);
+    assert.equal(await page.evaluate(() => window.guideSearchTarget.textContent), query);
+    assert.equal(await details.locator('.usage-guide-search-match').count(), 1);
     await input.press('Escape');
     assert.equal(await page.locator('.usage-guide-search-match').count(), 0);
-    assert.equal(await faq.textContent(), originalText);
+    assert.equal(await details.textContent(), originalText);
   }
 });
 
@@ -87,21 +83,6 @@ test('search navigates to each standalone introduction in the composed guide', a
       return target.matches(`#${id} .usage-guide-feature-list > p mark`) ? target.textContent : null;
     }, sectionId), query);
   }
-});
-
-test('every internal guide link has exactly one target', async (t) => {
-  const page = await openPage(t, readAdminFragmentHtml('pages/admin/toolbox/usage-guide.html'));
-  assert.deepEqual(await page.evaluate(() => Array.from(document.querySelectorAll('a[href^="#ug-"]'))
-    .map((link) => link.hash).filter((hash) => document.querySelectorAll(hash).length !== 1)), []);
-});
-
-test('nested steps produce one search result and open their containing details', async (t) => {
-  const page = await setup(t);
-  await page.locator('#usageGuideSearchInput').fill('nested-match');
-  assert.equal(await page.locator('.usage-guide-search-result').count(), 1);
-  await page.locator('.usage-guide-search-result').click();
-  assert.equal(await page.locator('article details').evaluate(node => node.open), true);
-  assert.equal(await page.evaluate(() => window.guideSearchTarget.textContent), 'nested-match');
 });
 
 async function openGuideNavigation(t, featurePages) {
@@ -152,9 +133,10 @@ test('reopening the guide at the top keeps the directory links visible', async t
   await chapterLink.waitFor({ state: 'visible' });
 });
 
-test('functional page guide links open the guide and reveal folded destinations', async t => {
+test('internal guide links have unique targets and navigation reveals folded destinations', async t => {
   const { page, errors } = await openGuideNavigation(t, ['dynamic-lottery', 'danmaku', 'games']);
-  const landings = [];
+  assert.deepEqual(await page.evaluate(() => Array.from(document.querySelectorAll('#otherUsageGuideFeature a[href^="#ug-"]'))
+    .map(link => link.hash).filter(hash => document.querySelectorAll(hash).length !== 1)), []);
   async function checkLanding(hash) {
     await page.waitForFunction(hash => {
       const section = document.querySelector(hash);
@@ -166,12 +148,6 @@ test('functional page guide links open the guide and reveal folded destinations'
       const tocBottom = panel.querySelector('.usage-guide-toc').getBoundingClientRect().bottom;
       return target.height > 0 && target.top >= Math.max(scroller.top, tocBottom) && target.top < scroller.bottom;
     }, hash);
-    landings.push(await page.evaluate(hash => {
-      const section = document.querySelector(hash);
-      const node = section.querySelector('.usage-guide-section-title, .usage-guide-feature-head strong') || section;
-      const scroller = node.closest('.other-feature-panel-body').getBoundingClientRect();
-      return { hash, targetTop: Math.round(node.getBoundingClientRect().top), viewportTop: Math.round(scroller.top), viewportBottom: Math.round(scroller.bottom) };
-    }, hash));
   }
   for (const hash of ['#ug-dynamic-lottery', '#ug-doubao-recovery', '#ug-cloud-runtime', '#ug-game-audience']) {
     const link = page.locator(`[data-other-feature-panel]:not(#otherUsageGuideFeature) [data-usage-guide-link][href="${hash}"]`);
@@ -211,6 +187,5 @@ test('functional page guide links open the guide and reveal folded destinations'
   await fontLink.click();
   await checkLanding('#ug-font-library');
   assert.equal(await font.evaluate(node => node.closest('details').open), true);
-  t.diagnostic(`Guide navigation landings: ${JSON.stringify(landings)}`);
   assert.deepEqual(errors, []);
 });

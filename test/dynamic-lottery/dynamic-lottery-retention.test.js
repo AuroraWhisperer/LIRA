@@ -1,10 +1,10 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 const { commentRecord, openLotteryDatabase } = require('../helpers/dynamic-lottery-fixture');
+const { SCRATCH_ROOT, createScratchDirectory, removeScratchDirectory } = require('../helpers/scratch-directory');
 const { createDynamicLotteryStore } = require('../../src/storage/dynamic-lottery-store');
 const { createLotteryDrawStore } = require('../../src/storage/dynamic-lottery-draw-store');
 const { createDynamicLotteryRuntime } = require('../../src/server/dynamic-lottery-runtime');
@@ -44,11 +44,14 @@ function snapshot(db) {
   return Object.fromEntries(tables.map((table) => [table, db.prepare(`SELECT * FROM ${table}`).all()]));
 }
 
-test('current results remain readable until successful creation deletes the complete prior task tree', (t) => {
+function historyFixture(t) {
   const db = openLotteryDatabase();
   t.after(() => db.close());
-  const store = createDynamicLotteryStore(db);
-  const drawStore = createLotteryDrawStore(db);
+  return { db, store: createDynamicLotteryStore(db), drawStore: createLotteryDrawStore(db) };
+}
+
+test('current results remain readable until successful creation deletes the complete prior task tree', (t) => {
+  const { db, store, drawStore } = historyFixture(t);
   const previous = task(store, 'previous');
   finish(store, drawStore, previous);
   const result = drawStore.getResult(previous.id);
@@ -78,10 +81,7 @@ test('current results remain readable until successful creation deletes the comp
 });
 
 test('new draws remove completed and exhausted tasks only within their streamer while preserving resumable work', (t) => {
-  const db = openLotteryDatabase();
-  t.after(() => db.close());
-  const store = createDynamicLotteryStore(db);
-  const drawStore = createLotteryDrawStore(db);
+  const { db, store, drawStore } = historyFixture(t);
   const completed = task(store, 'completed');
   const exhausted = task(store, 'exhausted');
   const paused = task(store, 'paused');
@@ -108,18 +108,16 @@ test('new draws remove completed and exhausted tasks only within their streamer 
 });
 
 test('restart cleanup follows the default selected task and preserves paused progress across reopen', async (t) => {
-  const scratch = path.resolve(__dirname, '../../tmp');
-  fs.mkdirSync(scratch, { recursive: true });
-  const dir = fs.mkdtempSync(path.join(scratch, 'lottery-retention-'));
+  const dir = createScratchDirectory('lottery-retention-');
   const file = path.join(dir, 'lottery.db');
   let db = openLotteryDatabase(file);
   let runtime;
   t.after(async () => {
     await runtime?.dispose();
     db.close();
-    assert.equal(path.dirname(path.resolve(dir)), scratch);
+    assert.equal(path.dirname(path.resolve(dir)), SCRATCH_ROOT);
     assert.ok(path.basename(dir).startsWith('lottery-retention-'));
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeScratchDirectory(dir);
   });
   let store = createDynamicLotteryStore(db);
   let drawStore = createLotteryDrawStore(db);
@@ -206,10 +204,7 @@ test('server account scopes isolate history and leave legacy tasks outside autom
 });
 
 test('cleanup and creation roll back together if evidence deletion or request receipt persistence fails', (t) => {
-  const db = openLotteryDatabase();
-  t.after(() => db.close());
-  const store = createDynamicLotteryStore(db);
-  const drawStore = createLotteryDrawStore(db);
+  const { db, store, drawStore } = historyFixture(t);
   const previous = task(store, 'previous');
   finish(store, drawStore, previous);
   const before = snapshot(db);

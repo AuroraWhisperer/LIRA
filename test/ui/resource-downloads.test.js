@@ -104,7 +104,7 @@ test('active downloads remain visible after dismissing toast; terminal rows and 
   controller.dispose();
 });
 
-test('initial progress is restored once; newer events win over late snapshots and disposal unsubscribes', async () => {
+test('initialization subscribes once; newer events win over late snapshots and disposal unsubscribes', async () => {
   let resolveSnapshot;
   const snapshot = new Promise(resolve => { resolveSnapshot = resolve; });
   const { controller, emit, list, listeners } = await fixture({ fontSnapshot: snapshot });
@@ -115,27 +115,19 @@ test('initial progress is restored once; newer events win over late snapshots an
   emit('fonts', { status: 'downloading', total: 4, completed: 3 });
   resolveSnapshot({ status: 'downloading', total: 4, completed: 0 });
   await initialization;
-  assert.match(list.children[0].textContent, /75%/);
+  assert.equal(list.children[0].children[1].value, 3);
   controller.dispose();
   assert.equal(listeners.fonts.size, 0);
   assert.equal(listeners.gifts.size, 0);
 });
 
-test('opening during a download renders the current snapshot without waiting for another event', async () => {
-  const { controller, region, list } = await fixture({
-    fontSnapshot: { status: 'downloading', total: 4, completed: 2 },
-  });
-  await controller.init();
-  assert.equal(region.hidden, false);
-  assert.match(list.children[0].textContent, /50%/);
-  controller.dispose();
-});
-
-test('large resource progress uses received bytes rather than completed file count', async () => {
-  const { controller, list } = await fixture({ fontSnapshot: { status: 'downloading', total: 62, completed: 58,
+test('opening during a large download shows byte progress from the snapshot before any event', async () => {
+  const { controller, region, list } = await fixture({ fontSnapshot: { status: 'downloading', total: 62, completed: 58,
     totalBytes: 100 * 1024 * 1024, downloadedBytes: 25 * 1024 * 1024 } });
   await controller.init();
-  assert.match(list.children[0].textContent, /25%.*25.0 MB \/ 100.0 MB/);
-  assert.equal(list.children[0].children[1].value, 25 * 1024 * 1024);
+  assert.equal(region.hidden, false);
+  const progress = list.children[0].children.find(child => child.tagName === 'progress');
+  assert.equal(progress.value, 25 * 1024 * 1024);
+  assert.equal(progress.max, 100 * 1024 * 1024);
   controller.dispose();
 });

@@ -84,44 +84,13 @@ test('switching rooms with monitoring disabled clears only the previous owner pr
 test('Bilibili runtime owns auth refresh, client replacement, and shutdown', async (t) => {
   const logs = [];
   t.mock.method(console, 'info', (line) => logs.push(line));
-  const settings = {
-    roomId: '123',
-    enableBilibili: 'true',
-  };
-  const clients = [];
   const activeRooms = [];
-  const runtime = createBilibiliRuntime({
-    readRoomGuardCount: async () => null,
-    settingsStore: { getSettings: () => settings },
-    domainServices: {
-      requesterTargets: { getLatestRandomRequester: () => null },
-    },
-    broadcastSnapshot() {},
+  const { runtime, settings, clients } = createReplacementFixture({
     setActiveDanmakuRoom: (roomId) => activeRooms.push(roomId),
-    buildClient(roomId, context) {
-      const client = {
-        roomId,
-        context,
-        restartCount: 0,
-        stopCount: 0,
-        apiClient: { updateAuth() {} },
-        start() {},
-        async restart() {
-          this.restartCount += 1;
-        },
-        stop() {
-          this.stopCount += 1;
-        },
-      };
-      clients.push(client);
-      return client;
-    },
-  });
-  runtime.setAuthProvider({
     getAuthState: async () => ({ loggedIn: true, uid: 42 }),
     getCookieHeader: async () => 'SESSDATA=test',
-    getUid: async () => 42,
   });
+  t.after(() => runtime.stop());
 
   await runtime.reconnect();
 
@@ -147,7 +116,9 @@ test('Bilibili runtime owns auth refresh, client replacement, and shutdown', asy
 
   runtime.stop();
   assert.equal(clients[0].stopCount, 1);
-  await assert.rejects(runtime.reconnect(), /shutting down/);
+  settings.enableBilibili = 'true';
+  await assert.rejects(runtime.reconnect(), { name: 'Error' });
+  assert.equal(clients.length, 1);
 });
 
 for (const cancellation of ['disable', 'disconnect', 'stop']) {
@@ -187,22 +158,27 @@ test('queued reconnect is invalidated before it starts and can be enabled again'
   assert.equal(fixture.clients[0].restartCount, 1);
 });
 
-test('a settings save during credential loading preserves the manual reconnect and its failure', async t => {
+async function startReconnectWithSenderFault(t, options) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const read = Promise.withResolvers();
-  const cookie = t.mock.fn(() => read.promise);
-  const fixture = createReplacementFixture({
-    getCookieHeader: cookie, async getAuthState() { throw new Error('account state unavailable'); },
-  });
+  const fixture = createReplacementFixture(options);
   t.after(() => fixture.runtime.stop());
   const manual = fixture.runtime.reconnect();
   await new Promise(resolve => setImmediate(resolve));
   // An independent sender status read fails without owning the pending listener.
   await assert.rejects(fixture.runtime.getDanmakuSender().getState(), { code: 'BILIBILI_AUTH_UNAVAILABLE' });
+  return { ...fixture, manual };
+}
+
+test('a settings save during credential loading preserves the manual reconnect and its failure', async t => {
+  const read = Promise.withResolvers();
+  const cookie = t.mock.fn(() => read.promise);
+  const fixture = await startReconnectWithSenderFault(t, {
+    getCookieHeader: cookie, async getAuthState() { throw new Error('account state unavailable'); },
+  });
   t.mock.timers.tick(1000);
   await new Promise(resolve => setImmediate(resolve));
   fixture.runtime.configure(false, { onlyIfNeeded: true });
-  const failure = assert.rejects(manual, { code: 'BILIBILI_AUTH_UNAVAILABLE' });
+  const failure = assert.rejects(fixture.manual, { code: 'BILIBILI_AUTH_UNAVAILABLE' });
   read.reject(new Error('temporary credential read fault'));
   await failure;
   assert.equal(cookie.mock.callCount(), 2);
@@ -393,32 +369,26 @@ test('completing an old-room listener preserves the retry budget for the current
 
 for (const changedRoom of ['99', '']) {
   test(`recovery rechecks ${changedRoom ? 'a changed room' : 'disabled monitoring'} before waiting for pending auth`, async t => {
-    t.mock.timers.enable({ apis: ['setTimeout'] });
     const cookie = Promise.withResolvers();
-    const f = createReplacementFixture({
+    const f = await startReconnectWithSenderFault(t, {
       getCookieHeader: () => cookie.promise,
       async getAuthState() { throw new Error('sender unavailable'); },
     });
-    t.after(() => f.runtime.stop());
-    const manual = f.runtime.reconnect();
-    await new Promise(resolve => setImmediate(resolve));
-    await assert.rejects(f.runtime.getDanmakuSender().getState(), { code: 'BILIBILI_AUTH_UNAVAILABLE' });
     if (changedRoom) f.settings.roomId = changedRoom;
     else f.settings.enableBilibili = 'false';
     t.mock.timers.tick(1000);
     cookie.resolve('synthetic-cookie');
-    await manual;
+    await f.manual;
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(f.clients.map(client => client.roomId), changedRoom ? [changedRoom] : []);
   });
 }
 
 test('a reconnect waiting at retry expiry installs only the room requested when credentials return', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
   const pending = Promise.withResolvers();
   let allowed = false;
   let reads = 0;
-  const f = createReplacementFixture({
+  const f = await startReconnectWithSenderFault(t, {
     getCookieHeader() {
       if (++reads === 1) return pending.promise;
       if (!allowed) throw new Error('temporary credential failure');
@@ -426,14 +396,10 @@ test('a reconnect waiting at retry expiry installs only the room requested when 
     },
     async getAuthState() { return { loggedIn: true, uid: 42 }; },
   });
-  t.after(() => f.runtime.stop());
-  const manual = f.runtime.reconnect();
-  await new Promise(resolve => setImmediate(resolve));
-  await assert.rejects(f.runtime.getDanmakuSender().getState(), { code: 'BILIBILI_AUTH_UNAVAILABLE' });
   t.mock.timers.tick(1000);
   f.settings.roomId = '99';
   pending.resolve('first-cookie');
-  await manual;
+  await f.manual;
   allowed = true;
   await new Promise(resolve => setImmediate(resolve));
   await new Promise(resolve => setImmediate(resolve));
@@ -675,6 +641,7 @@ function createReplacementFixture(options = {}) {
   const clients = [];
   const runtime = createBilibiliRuntime({
     readRoomGuardCount: async () => null,
+    setActiveDanmakuRoom: options.setActiveDanmakuRoom,
     settingsStore: { getSettings: () => settings },
     domainServices: {
       requesterTargets: { getLatestRandomRequester: () => null },

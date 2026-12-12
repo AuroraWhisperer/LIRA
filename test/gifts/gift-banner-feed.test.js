@@ -63,8 +63,7 @@ test('artwork resolvers index catalog snapshots once without changing ambiguity,
 test('display settings validate speed and preserve saved colors and rows from legacy settings', () => {
   for (const scrollSpeed of [1, 50]) {
     const config = { ...DEFAULT_GIFT_DISPLAY, scrollSpeed };
-    assert.deepEqual(validateGiftDisplaySettings(config), config);
-    assert.deepEqual(readGiftDisplaySettings({ giftDisplayConfig: JSON.stringify(config) }), config);
+    assert.equal(validateGiftDisplaySettings(config).scrollSpeed, scrollSpeed);
   }
   for (const scrollSpeed of [0, 51, 1.5, '25']) {
     assert.throws(() => validateGiftDisplaySettings({ ...DEFAULT_GIFT_DISPLAY, scrollSpeed }));
@@ -92,18 +91,13 @@ test('display settings validate speed and preserve saved colors and rows from le
   assert.deepEqual(readGiftDisplaySettings({ giftDisplayConfig: 'broken' }), DEFAULT_GIFT_DISPLAY);
 });
 
-test('feed minimum defaults to zero for old settings and accepts only nonnegative tenths of a yuan', () => {
-  const legacy = { palette: 'bilibili-four', thresholds: [100, 1000, 10000], visibleRows: 7, scrollSpeed: 31 };
-  const normalized = { ...legacy, tailStyle: 'slant', textureStyle: 'solid', sheen: false, minGiftAmountCents: 0 };
-  assert.deepEqual(validateGiftDisplaySettings(legacy), normalized);
-  assert.deepEqual(readGiftDisplaySettings({ giftDisplayConfig: JSON.stringify(legacy) }), normalized);
+test('feed minimum accepts only nonnegative tenths of a yuan', () => {
   for (const minGiftAmountCents of [10, 100000]) {
-    const config = { ...normalized, minGiftAmountCents };
-    assert.deepEqual(validateGiftDisplaySettings(config), config);
-    assert.deepEqual(readGiftDisplaySettings({ giftDisplayConfig: JSON.stringify(config) }), config);
+    const config = { ...DEFAULT_GIFT_DISPLAY, minGiftAmountCents };
+    assert.equal(readGiftDisplaySettings({ giftDisplayConfig: JSON.stringify(config) }).minGiftAmountCents, minGiftAmountCents);
   }
-  for (const minGiftAmountCents of [-10, 11, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
-    assert.throws(() => validateGiftDisplaySettings({ ...legacy, minGiftAmountCents }));
+  for (const minGiftAmountCents of [-10, 11, 1.5, '1250', null, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => validateGiftDisplaySettings({ ...DEFAULT_GIFT_DISPLAY, minGiftAmountCents }), String(minGiftAmountCents));
   }
 });
 

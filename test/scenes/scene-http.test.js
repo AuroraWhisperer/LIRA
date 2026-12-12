@@ -5,8 +5,9 @@ const http = require('node:http');
 const path = require('node:path');
 const test = require('node:test');
 const { DatabaseSync } = require('node:sqlite');
-const { createCipheriv, createDecipheriv, randomBytes, randomUUID } = require('node:crypto');
+const { randomBytes, randomUUID } = require('node:crypto');
 const { createSceneStore } = require('../../src/storage/scene-store');
+const { createSceneSecretCodec } = require('../helpers/scene-secret-codec');
 const { migrateTestSongDb } = require('../helpers/song-database');
 const { createSceneService } = require('../../src/scenes/scene-service');
 const { createSceneComponentPorts } = require('../../src/server/scene-components');
@@ -20,25 +21,6 @@ const ADMIN = 'scene-http-synthetic-admin-credential';
 const PRIVATE = 'SCENE-HTTP-PRIVATE-SENTINEL';
 const PUBLIC_DIRECTORY = path.resolve(__dirname, '../../public');
 
-function secretCodec() {
-  const key = randomBytes(32);
-  return {
-    isAvailable: () => true,
-    encrypt(value) {
-      const nonce = randomBytes(12);
-      const cipher = createCipheriv('aes-256-gcm', key, nonce);
-      const bytes = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
-      return Buffer.concat([nonce, cipher.getAuthTag(), bytes]).toString('base64');
-    },
-    decrypt(value) {
-      const bytes = Buffer.from(value, 'base64');
-      const decipher = createDecipheriv('aes-256-gcm', key, bytes.subarray(0, 12));
-      decipher.setAuthTag(bytes.subarray(12, 28));
-      return Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString('utf8');
-    },
-  };
-}
-
 async function fixture(t) {
   const db = new DatabaseSync(':memory:');
   migrateTestSongDb(db);
@@ -50,7 +32,7 @@ async function fixture(t) {
   };
   let events;
   const service = createSceneService({
-    store: createSceneStore(db), getOwner: () => state.owner, secretCodec: secretCodec(),
+    store: createSceneStore(db), getOwner: () => state.owner, secretCodec: createSceneSecretCodec(),
     ...createSceneComponentPorts({ getState: () => display, cloud: { getSnapshot: () => ({ events: [] }) } }),
     onOutputChanged: (change) => events?.notify(change),
   });

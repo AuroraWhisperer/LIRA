@@ -35,16 +35,13 @@ test('server compatibility wrappers reuse one runtime and preserve stop defaults
     start: (options) => calls.push(['start', options]),
     stop: (options) => calls.push(['stop', options]),
   };
-  let factoryCalls = 0;
   const compatibility = createServerCompatibility((options) => {
-    factoryCalls += 1;
     calls.push(['factory', options]);
     return runtime;
   });
   compatibility.startServer({ dataDir: 'data-a', startPort: 0 });
   compatibility.shutdownApplication();
 
-  assert.equal(factoryCalls, 1);
   assert.deepEqual(calls, [
     ['factory', { dataDir: 'data-a' }],
     ['start', { dataDir: 'data-a', startPort: 0 }],

@@ -12,13 +12,12 @@ async function fixture() {
   const { createFontLibraryToast } = await loadModuleExports(path.resolve(__dirname, '../../public/js/admin/font-library-toast.js'), {
     document: {}, window: {}, setTimeout: () => 0, clearTimeout() {},
   });
-  const listeners = new Set(); let retries = 0;
+  const listeners = new Set();
   const bridge = { getFontLibraryState: async () => ({ status: 'idle' }),
-    retryFontLibrary: async () => { retries++; },
     onFontLibraryStateChanged: listener => { listeners.add(listener); return () => listeners.delete(listener); } };
   const controller = createFontLibraryToast({ document: dom.documentRef, window: dom.windowRef, bridge,
     eventBus: { on: () => () => {} } });
-  return { ...dom, controller, listeners, getRetries: () => retries };
+  return { ...dom, controller, listeners };
 }
 
 test('font toast is silent for unchanged cache and updates the same node for progress and completion', async () => {
@@ -33,9 +32,13 @@ test('font toast is silent for unchanged cache and updates the same node for pro
   const progress = node.children[0].children.find(child => child.tagName === 'progress');
   assert.equal(progress.value, 3);
   assert.equal(progress.max, 8);
-  controller.handleState({ status: 'ready', total: 8, completed: 8, completedAt: 'done' });
-  assert.match(node.className, /\btoast-success\b/);
-  controller.handleState({ status: 'ready', total: 8, completed: 8, completedAt: 'done' });
+  const completed = { status: 'ready', total: 8, completed: 8, completedAt: 'done' };
+  controller.handleState(completed);
+  assert.equal(container.children[0], node);
+  assert.equal(progress.isConnected, false);
+  controller.handleState({ status: 'downloading', total: 2, completed: 1 });
+  controller.handleState(completed);
+  assert.equal(node.children[0].children.find(child => child.tagName === 'progress').value, 1);
   assert.equal(container.children.length, 1);
   controller.dispose();
 });

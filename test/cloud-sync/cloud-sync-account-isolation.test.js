@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createCloudSyncController } = require('../../src/electron/cloud-sync-controller');
+const { pendingRequest } = require('../helpers/pending-request');
 
 function createFixture(t, initialAccount = 'first') {
   let account = initialAccount;
@@ -127,24 +128,16 @@ test('account switch discards old dirty credentials and resets revision baseline
 
 test('late credentials from the previous account cannot reach the new account', async (t) => {
   const fixture = createFixture(t);
-  let release;
-  let entered;
-  const pending = new Promise((resolve) => {
-    release = resolve;
-  });
-  const started = new Promise((resolve) => {
-    entered = resolve;
-  });
+  const pending = pendingRequest();
   const original = fixture.licenseManager.getBilibiliCredentialsInternal;
   fixture.licenseManager.getBilibiliCredentialsInternal = async () => {
     fixture.licenseManager.getBilibiliCredentialsInternal = original;
-    entered();
-    return pending;
+    return pending.start();
   };
   const firstSync = fixture.controller.start();
-  await started;
+  await pending.started;
   fixture.setAccount('second');
-  release({ loggedIn: true, cookie: 'late-first-cookie', revision: 99 });
+  pending.resolve({ loggedIn: true, cookie: 'late-first-cookie', revision: 99 });
   await firstSync;
   await fixture.controller.whenIdle();
   assert.equal(fixture.getCookie(), 'second-cloud-cookie');

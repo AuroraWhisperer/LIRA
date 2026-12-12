@@ -49,6 +49,7 @@ function fixture(t, groups = {}) {
     fs.writeFileSync(target, source);
   };
   put('scripts/run-tests.js', fs.readFileSync(RUNNER, 'utf8'));
+  put('scripts/test-process-env.js', fs.readFileSync(path.join(ROOT, 'scripts/test-process-env.js'), 'utf8'));
   put('scripts/test-results-reporter.js', fs.readFileSync(path.join(ROOT, 'scripts/test-results-reporter.js'), 'utf8'));
   put('scripts/test-progress-reporter.js', fs.readFileSync(path.join(ROOT, 'scripts/test-progress-reporter.js'), 'utf8'));
   put(groupManifest, JSON.stringify(groups));

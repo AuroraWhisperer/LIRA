@@ -116,6 +116,7 @@ npm test -- --failed
 选择器不自动推断源码依赖。修改共享资源、权限、存储或跨模块接线时，按实际受影响的调用方补充测试文件；仅调整普通页面样式时，按根目录 `AGENTS.md` 的低风险（Small）流程做针对性检查即可，不默认拉起领域全组、浏览器全组或完整发布验证。已通过且相关输入未变的检查不重复执行。
 
 - **共享浏览器与 Electron 宿主**：同一文件的多个浏览器用例通过 [shared-browser.js](../../../test/helpers/shared-browser.js) 共用一个 Chromium 与各自独立的 context；桌面测试统一经 [shared-electron.js](../../../test/helpers/shared-electron.js) 的 `launchElectron` 启动 Playwright 的 Electron 宿主（会在子进程环境中删除 `ELECTRON_RUN_AS_NODE`，防止 Electron 退化为纯 Node 导致握手超时报 `Process failed to launch!`；直接以 Node 方式启动 Electron 的测试自行管理环境）。
+- **Windows 图形进程**：部分精简环境缺少 `ProgramData`，NVIDIA 驱动会在工作目录创建 `NVIDIA Corporation/umdlogs/`。测试执行器和上述宿主通过 [testProcessEnv](../../../scripts/test-process-env.js) 仅在缺失时为子进程指定本次运行目录，直接启动宿主时使用仓库 `tmp/`。独立探针也应传入自己的临时目录，不改系统环境。
 - **并发界面等待原则**：并发运行的界面测试须区分页面导航、模块就绪与业务操作。仅验证重载后状态时等待 `domcontentloaded` 与目标组件就绪（避免无关图片阻塞整页 `load`）；画布发布前等待自动尺寸回传草稿，写入后等待画布恢复可操作；保存失败后的重试用目标按钮 `click({ trial: true })` 检查真实可操作性；下载进度在暂停期间检查，绝对时间动效用受控时钟推进至截止点。
 - **离屏渲染与探针清理**：Windows 发布环境的隐藏 Electron 测试窗口使用 `offscreen: true`、`backgroundThrottling: false` 启用离屏渲染，保留真实 preload、IPC 与沙箱。三个交互夹具（自动回复编辑器、弹幕画布编辑器与到期设置）在 `app.whenReady()` 前关闭硬件加速改用软件离屏渲染，避免多个隐藏 GPU 窗口并发时随机卡顿；资源与媒体生命周期探针保留硬件加速以验证 WebGL/GPU 资源释放。动画像素回归先暂停入场再等字体与布局就绪，不得通过延长等待或删断言规避时序问题。
 - **探针收尾约定**：[资源生命周期探针](../../../test/fixtures/resource-lifecycle-probe.cjs) 在释放断言完成后保留一条空闲 HTTP 连接以验证测试服务器主动清理连接；两个原生认证探针（[账号竞态](../../../test/desktop/desktop-auth-race-electron.test.js)、[请求权限](../../../test/desktop/desktop-request-auth-electron.test.js)）在 `tmp/` 隔离目录运行，等待子进程与管道关闭后再清理目录。
@@ -156,7 +157,7 @@ npm run verify:roundtrip
 以下测试需要 Windows 与 NSIS 环境，编译并静默执行隔离夹具程序（重定向注册表、AppData、临时目录与安装目录，不触碰真实安装或用户数据库）：
 
 - **[安装目录测试](../../../test/engineering/installer-directory.test.js)**：验证默认目录、沿用旧路径、用户指定路径优先、无 D 盘及重解析点/ACL 拒绝。
-- **[数据保护测试](../../../test/engineering/installer-migration.test.js)**：验证同目录快路径原地保留（及卸载器被替换/路径不匹配时回退）、换目录、旧数据迁回、备份恢复、冲突中止与文件占用重试。
+- **[数据保护测试](../../../test/engineering/installer-migration.test.js)**：与更新测试共用原生插件解包目录的隔离逻辑，每个迁移场景使用独立目录。验证同目录快路径原地保留（及卸载器被替换/路径不匹配时回退）、换目录、旧数据迁回、备份恢复、冲突中止与文件占用重试。
 - **[自动关闭测试](../../../test/engineering/installer-app-exit.test.js)**：覆盖原生窗口/无窗口进程确认关闭、取消、超时重试、静默退出、其他目录同名隔离，以及电音助手真实命名事件退出。
 - **[卸载保留与清理测试](../../../test/engineering/installer-uninstall.test.js)**：原生卸载进程在各用例自己的临时目录解包插件。通过独立就绪文件区分启动（限时 30 秒）与删除执行（限时 10 秒），超时终止子进程后再清理隔离目录，验证默认保留数据、确认删除、静默/升级、无关文件保留与目录链接保护。使用真实文件句柄验证程序短暂占用后能完成卸载、持续占用时报告对应路径并保留卸载器。
 - **[更新管理回归](../../../test/desktop/update-manager.test.js)**：以真实 `NsisUpdater` 与本地 HTTP 服务验证增量传输字节、已下载包离线复用、缺块图/Range 失败回退整包及摘要校验失败拦截。
@@ -282,7 +283,7 @@ npm run verify
 | [websocket-transport.test.js](../../../test/transport/websocket-transport.test.js) | `server/ws`（WS 传输） | [backend/ws.md](../backend/ws.md) |
 | **桌面层** | | 见各列 |
 | [bilibili-login-window.test.js](../../../test/bilibili/bilibili-login-window.test.js) | `electron/bilibili-login-window`（登录窗口） | [desktop/auth.md](../desktop/auth.md) |
-| [bilibili-startup-wiring.test.js](../../../test/bilibili/bilibili-startup-wiring.test.js) | `electron/cloud-sync-controller`（取消登录不上传，登录成功上传凭据） | [desktop/main.md](../desktop/main.md) |
+| [cloud-sync-controller.test.js](../../../test/cloud-sync/cloud-sync-controller.test.js) | `electron/cloud-sync-controller`（云端快照同步、重试节流、B 站登录完成后才上传凭据） | [desktop/main.md](../desktop/main.md) |
 | [desktop-lyrics.test.js](../../../test/lyrics/desktop-lyrics.test.js) | 直播歌词浏览器源状态与时间轴规范化 | [frontend/playback.md](../frontend/playback.md) + [frontend/overlays.md](../frontend/overlays.md) |
 | [floating-lyric-editor.test.js](../../../test/admin/floating-lyric-editor.test.js) / [floating-lyric-renderer.test.js](../../../test/lyrics/floating-lyric-renderer.test.js) | 管理页同步桌面外观和歌词快照，悬浮窗按播放位置和曲目更新时间轴 | [frontend/app.md](../frontend/app.md) |
 | [floating-lyrics-electron.test.js](../../../test/desktop/floating-lyrics-electron.test.js) | 悬浮窗的调用来源、账户边界、生命周期与锁定穿透 | [desktop/windows.md](../desktop/windows.md) |
@@ -292,7 +293,7 @@ npm run verify
 | [desktop-lyric-layout-browser.test.js](../../../test/lyrics/desktop-lyric-layout-browser.test.js) | 用户选定对齐、逐字高亮及独立颜色设置的应用 | 同上 |
 | [desktop-lyric-publication.test.js](../../../test/lyrics/desktop-lyric-publication.test.js) | 授权发布、顺序、调度器与共享时钟 | [frontend/playback.md](../frontend/playback.md) + [frontend/overlays.md](../frontend/overlays.md) |
 | [desktop-lyric-renderer.test.js](../../../test/lyrics/desktop-lyric-renderer.test.js) | 当前行、卡拉 OK 模式、连写文字完整性、隐藏时不重启动画与可见行渲染 | 同上 |
-| [license-manager-operations.test.js](../../../test/license/license-manager-operations.test.js) | 歌曲、背景、目录、礼物与渲染器边界的受保护操作 | [desktop/auth.md](../desktop/auth.md) |
+| [license-manager-operations.test.js](../../../test/license/license-manager-operations.test.js) | 歌曲、背景、目录、礼物与渲染器边界的受保护操作，PK 播报、欢迎语与弹幕设置的换号隔离 | [desktop/auth.md](../desktop/auth.md) |
 | [license-manager-renewal.test.js](../../../test/license/license-manager-renewal.test.js) | 授权启动引导、续期、撤销、心跳与暂时性受保护失败 | 同上 |
 | [license-manager-revalidation.test.js](../../../test/license/license-manager-revalidation.test.js) | 云读取、共享重验证、代次、销毁与挑战竞态 | 同上 |
 | [license-manager-identity.test.js](../../../test/license/license-manager-identity.test.js) | 跨账号迟到请求、ABA 切换、续期与心跳生命周期隔离 | 同上 |

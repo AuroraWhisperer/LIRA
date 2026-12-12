@@ -6,6 +6,7 @@ const { app, autoUpdater: nativeUpdater } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { resolveDesktopUserDataPaths } = require('./desktop-user-data');
+const { pruneObsoletePendingUpdate } = require('./pending-update-cache');
 
 // 延迟加载 autoUpdater 避免在 app ready 之前初始化
 let autoUpdater = null;
@@ -42,6 +43,7 @@ let lastProgressTime = 0;
 let _onStateChange = null;
 let _writeLog = () => {};
 let lastUpdateError = null;
+let pendingCleanup = null;
 let pendingDownload = null;
 let pendingInstall = null;
 let workspaceRelaunch = false;
@@ -57,6 +59,11 @@ function configureAutoUpdater({ onStateChange, writeLog, updater }) {
   const log = typeof writeLog === 'function' ? writeLog : () => {};
   _writeLog = log;
   configuredUpdater = updater || getAutoUpdater();
+  if (app.isPackaged && process.platform === 'win32' && configuredUpdater.currentVersion) {
+    pendingCleanup = pruneObsoletePendingUpdate(configuredUpdater.app.baseCachePath, configuredUpdater.currentVersion)
+      .catch(error => log('update', { event: 'pending-cleanup-skipped', code: error.code || 'INVALID_CACHE' }))
+      .finally(() => { pendingCleanup = null; });
+  }
 
   // electron-builder writes the packaged feed to resources/app-update.yml.
   configuredUpdater.autoDownload = true;
@@ -178,6 +185,7 @@ function setUpdateState(nextState, onStateChange) {
 }
 
 async function checkForUpdates() {
+  if (pendingCleanup) await pendingCleanup;
   if (pendingDownload) return updateState;
   if (!app.isPackaged) {
     setUpdateState({
@@ -206,6 +214,7 @@ function trackDownload(promise) {
 
 async function downloadUpdate() {
   if (!app.isPackaged) return checkForUpdates();
+  if (pendingCleanup) await pendingCleanup;
   if (pendingDownload) {
     await pendingDownload;
     return updateState;

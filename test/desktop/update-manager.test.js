@@ -50,6 +50,58 @@ test('packaged startup leaves the update feed to app-update.yml and enables auto
   assert.equal(updater.disableDifferentialDownload, false);
 });
 
+test('Windows startup retires only verified obsolete pending downloads before the first update check',
+  { skip: process.platform !== 'win32' }, async t => {
+    const { NsisUpdater } = require('electron-updater');
+    const { createHash } = require('node:crypto');
+    for (const scenario of ['obsolete', 'current', 'newer', 'mismatch', 'linked', 'busy', 'interrupted']) {
+      await t.test(scenario, async st => {
+        const root = createScratchDirectory('updater-retention-', st);
+        const updates = path.join(root, 'updates');
+        const cache = path.join(updates, 'lira-updater');
+        const pending = path.join(cache, 'pending');
+        fs.mkdirSync(cache, { recursive: true });
+        if (scenario === 'linked') {
+          const outside = path.join(root, 'outside');
+          fs.mkdirSync(outside);
+          fs.symlinkSync(outside, pending, 'junction');
+        } else fs.mkdirSync(pending);
+        const version = scenario === 'newer' ? '6.11.0' : scenario === 'current' ? '6.10.0' : '6.9.9';
+        const fileName = `lira-setup-${version}.exe`;
+        const file = path.join(pending, fileName);
+        const info = path.join(pending, 'update-info.json');
+        const blockmap = path.join(pending, 'current.blockmap');
+        const sha512 = createHash('sha512').update('package').digest('base64');
+        fs.writeFileSync(file, scenario === 'mismatch' ? 'unrelated' : 'package');
+        fs.writeFileSync(info, JSON.stringify({ fileName, sha512, isAdminRightsRequired: false }));
+        fs.writeFileSync(blockmap, 'pending map');
+        fs.writeFileSync(path.join(cache, 'installer.exe'), 'base');
+        fs.writeFileSync(path.join(cache, 'current.blockmap'), 'base map');
+        if (scenario === 'interrupted') fs.writeFileSync(path.join(pending, 'temp-lira-setup-6.11.0.exe'), 'partial');
+        if (scenario === 'busy') {
+          const unlink = fs.unlinkSync;
+          st.mock.method(fs, 'unlinkSync', target => {
+            if (target === file) throw Object.assign(new Error('locked'), { code: 'EBUSY' });
+            return unlink(target);
+          });
+        }
+        const updater = new NsisUpdater(null, { version: '6.10.0', name: 'LIRA', isPackaged: true,
+          baseCachePath: updates, whenReady: async () => {}, onQuit() {} });
+        const { manager } = loadUpdateManager(st, updater);
+        let filesAtCheck;
+        updater.checkForUpdates = async () => { filesAtCheck = fs.readdirSync(pending); };
+        const state = await manager.checkForUpdates();
+        assert.notEqual(state.status, 'error');
+        for (const name of [fileName, 'update-info.json', 'current.blockmap']) {
+          assert.equal(filesAtCheck.includes(name), scenario !== 'obsolete', name);
+        }
+        if (scenario === 'interrupted') assert.ok(filesAtCheck.includes('temp-lira-setup-6.11.0.exe'));
+        assert.equal(fs.readFileSync(path.join(cache, 'installer.exe'), 'utf8'), 'base');
+        assert.equal(fs.readFileSync(path.join(cache, 'current.blockmap'), 'utf8'), 'base map');
+      });
+    }
+  });
+
 test('workspace relaunch suppresses installation for both an existing package and a download finishing during drain', async t => {
   const { manager, updater } = loadUpdateManager(t);
   updater.emit('update-downloaded', { version: '6.5.0' });
@@ -416,7 +468,7 @@ test(
     const app = Object.assign(new EventEmitter(), {
       getVersion: () => '4.1.0',
       getName: () => 'LIRA',
-      getPath: (name) => (name === 'exe' ? 'D:\\Apps\\LIRA\\LIRA.exe' : 'D:\\Apps\\LIRA\\data\\browser'),
+      getPath: name => path.join(directory, name === 'exe' ? 'LIRA.exe' : 'data/browser'),
       isPackaged: true,
       whenReady: async () => {},
     });
@@ -449,7 +501,7 @@ test(
       // Resolve the actual download helper using the same packaged configuration.
       updater.logger = null;
       const helper = await updater.getOrCreateDownloadHelper();
-      assert.equal(helper.cacheDir, path.join('D:\\Apps\\LIRA', 'updates', 'lira-updater'));
+      assert.equal(helper.cacheDir, path.join(directory, 'updates', 'lira-updater'));
     } finally {
       delete require.cache[modulePath];
       delete require.cache[updaterPath];

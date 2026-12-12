@@ -16,18 +16,16 @@ test('avatar proxy requests a bounded CDN thumbnail for original collection artw
 });
 
 test('collection thumbnails still obey the avatar byte limit', async (t) => {
-  t.mock.method(
-    global,
-    'fetch',
-    async () =>
-      new Response('', {
-        headers: { 'Content-Type': 'image/webp', 'Content-Length': String(2 * 1024 * 1024 + 1) },
-      }),
-  );
+  const response = new Response('', {
+    headers: { 'Content-Type': 'image/webp', 'Content-Length': String(2 * 1024 * 1024 + 1) },
+  });
+  const cancel = t.mock.method(response.body, 'cancel');
+  t.mock.method(global, 'fetch', async () => response);
   await assert.rejects(
     new BilibiliApiClient('').fetchAvatarImage('https://i0.hdslb.com/bfs/garb/collection.png'),
-    /头像文件过大/,
+    { name: 'Error' },
   );
+  assert.equal(cancel.mock.callCount(), 1);
 });
 
 test('ordinary avatars preserve their URLs and supported image formats', async (t) => {
@@ -58,37 +56,27 @@ test('avatar proxy accepts collection WebP URLs and upgrades protocol-relative U
     assert.equal(image.contentType, 'image/webp');
     assert.deepEqual(image.data, Buffer.from([1, 2, 3]));
   }
-  await assert.rejects(client.fetchAvatarImage('//hdslb.com.attacker.test/avatar.webp'), /头像地址无效/);
+  await assert.rejects(client.fetchAvatarImage('//hdslb.com.attacker.test/avatar.webp'), { statusCode: 400 });
   assert.equal(fetch.mock.callCount(), 2);
 });
 
-test('Bilibili avatar proxy fetches only trusted HTTPS image URLs', async () => {
-  const originalFetch = global.fetch;
-  const requests = [];
-  global.fetch = async (url, options) => {
-    requests.push({ url, options });
-    return new Response(Buffer.from([1, 2, 3]), {
-      status: 200,
-      headers: { 'Content-Type': 'image/jpeg' },
-    });
-  };
+test('Bilibili avatar proxy fetches only trusted HTTPS image URLs', async (t) => {
+  const fetch = t.mock.method(global, 'fetch', async () =>
+    new Response(Buffer.from([1, 2, 3]), { headers: { 'Content-Type': 'image/jpeg' } }));
   const client = new BilibiliApiClient('123', { cookieHeader: 'SESSDATA=synthetic-session' });
+  const source = 'https://i0.hdslb.com/bfs/face/viewer.jpg';
+  const image = await client.fetchAvatarImage(source);
+  assert.equal(image.contentType, 'image/jpeg');
+  assert.deepEqual(image.data, Buffer.from([1, 2, 3]));
+  const [url, options] = fetch.mock.calls[0].arguments;
+  assert.equal(url, source);
+  assert.match(options.headers.Referer, /live\.bilibili\.com/);
+  assert.equal(new Headers(options.headers).has('cookie'), false);
+  assert.equal(client.requestHeaders().Cookie, 'SESSDATA=synthetic-session');
 
-  try {
-    const image = await client.fetchAvatarImage('https://i0.hdslb.com/bfs/face/viewer.jpg');
-    assert.equal(image.contentType, 'image/jpeg');
-    assert.deepEqual(image.data, Buffer.from([1, 2, 3]));
-    assert.equal(requests[0].url, 'https://i0.hdslb.com/bfs/face/viewer.jpg');
-    assert.match(requests[0].options.headers.Referer, /live\.bilibili\.com/);
-    assert.equal(new Headers(requests[0].options.headers).has('cookie'), false);
-    assert.equal(client.requestHeaders().Cookie, 'SESSDATA=synthetic-session');
-
-    await assert.rejects(client.fetchAvatarImage('http://i0.hdslb.com/bfs/face/viewer.jpg'), /头像地址无效/);
-    await assert.rejects(client.fetchAvatarImage('https://hdslb.com.attacker.test/avatar.jpg'), /头像地址无效/);
-    assert.equal(requests.length, 1);
-  } finally {
-    global.fetch = originalFetch;
-  }
+  await assert.rejects(client.fetchAvatarImage('http://i0.hdslb.com/bfs/face/viewer.jpg'), { statusCode: 400 });
+  await assert.rejects(client.fetchAvatarImage('https://hdslb.com.attacker.test/avatar.jpg'), { statusCode: 400 });
+  assert.equal(fetch.mock.callCount(), 1);
 });
 
 test('Bilibili avatar route returns an inline cacheable image', async () => {

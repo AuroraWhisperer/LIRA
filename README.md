@@ -116,7 +116,7 @@ Changing the remote server address does not change the `127.0.0.1` URLs used by 
 
 **Streamer Planner**
 
-- A local workbench with calendar events; pre-stream, live, and post-stream tasks; notes; promises to viewers; and reviews. The v3 model migrates older planner data
+- Plan streams with calendar events, notes, and tasks. With a compatible server, these sync with the web dashboard for the same account. Older local records sync only after you confirm the merge. Calendar reminders from fan profiles stay on this computer
 - Weekly schedule generator in Toolbox → Streamer Tools: six layouts, editable text and images, local templates, and 1920×1080 PNG export
 
 **Desktop Features**

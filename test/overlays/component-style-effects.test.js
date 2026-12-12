@@ -6,14 +6,19 @@ const contract = require('../../public/js/shared/component-style-parameters.js')
 
 const openBrowserSession = useSharedBrowser();
 
-test('fixed danmaku keeps perspective separate from filter reset and restores it across style switches', async t => {
-  const fixture = await startComponentPreviewServer({ parentHtml: '<!doctype html><button id="reset">恢复默认</button><div id="parameters"></div>' });
+async function openEffectsPage(t, parentHtml, options) {
+  const fixture = await startComponentPreviewServer({ parentHtml });
   const browser = openBrowserSession();
   t.after(async () => { await browser.close(); await fixture.close(); });
-  const page = await browser.newPage();
+  const page = await browser.newPage(options);
   const url = `${fixture.origin}/preview-test-host`;
   assert.equal((await fetch(url)).status, 200);
   await page.goto(url);
+  return page;
+}
+
+test('fixed danmaku keeps perspective separate from filter reset and restores it across style switches', async t => {
+  const page = await openEffectsPage(t, '<!doctype html><button id="reset">恢复默认</button><div id="parameters"></div>');
   await page.evaluate(async () => {
     const { mountDanmakuParameters } = await import('/js/shared/danmaku-parameter-controls.js');
     const { styleParameterDefaults } = await import('/js/shared/component-style-parameters.js');
@@ -67,17 +72,11 @@ test('fixed danmaku keeps perspective separate from filter reset and restores it
 });
 
 test('signed perspective control swaps near edges without adding a planar rotation', async t => {
-  const fixture = await startComponentPreviewServer({ parentHtml: `<!doctype html>
+  const page = await openEffectsPage(t, `<!doctype html>
     <link rel="stylesheet" href="/css/overlays/danmaku.css">
     <div class="danmaku-signal-stage" style="width:560px;height:300px">
       <div id="danmakuFeed" class="draw-danmaku-feed"></div>
-    </div><div id="parameters"></div>` });
-  const browser = openBrowserSession();
-  t.after(async () => { await browser.close(); await fixture.close(); });
-  const page = await browser.newPage();
-  const url = `${fixture.origin}/preview-test-host`;
-  assert.equal((await fetch(url)).status, 200);
-  await page.goto(url);
+    </div><div id="parameters"></div>`);
   await page.evaluate(async () => {
     const { mountStyleParameters } = await import('/js/shared/component-style-parameter-view.js');
     const { createComponentStyleEffects } = await import('/js/overlays/component-style-effects.js');
@@ -235,17 +234,11 @@ test('native panel, text, artwork and moving surfaces apply effects and restore 
 });
 
 test('Glass applies panel and text effects to every message while retaining rotation during live entry', { timeout: 15000 }, async t => {
-  const fixture = await startComponentPreviewServer({ parentHtml: `<!doctype html>
+  const page = await openEffectsPage(t, `<!doctype html>
     <link rel="stylesheet" href="/css/overlays/danmaku.css">
     <body data-style="glass"><div class="danmaku-signal-stage" style="width:696px;height:900px">
       <div id="danmakuFeed" class="draw-danmaku-feed"></div>
-    </div></body>` });
-  const browser = openBrowserSession();
-  t.after(async () => { await browser.close(); await fixture.close(); });
-  const page = await browser.newPage({ viewport: { width: 720, height: 940 } });
-  const url = `${fixture.origin}/preview-test-host`;
-  assert.equal((await fetch(url)).status, 200);
-  await page.goto(url);
+    </div></body>`, { viewport: { width: 720, height: 940 } });
   const result = await page.evaluate(async () => {
     const { createComponentStyleEffects } = await import('/js/overlays/component-style-effects.js');
     const { createDanmakuFeed } = await import('/js/overlays/danmaku-feed.js');
@@ -300,15 +293,9 @@ test('Glass applies panel and text effects to every message while retaining rota
 });
 
 test('dark moon text effects cover chat, room role and alert lettering without replaying messages', async t => {
-  const fixture = await startComponentPreviewServer({ parentHtml: `<!doctype html>
+  const page = await openEffectsPage(t, `<!doctype html>
     <link rel="stylesheet" href="/css/overlays/danmaku.css">
-    <body data-style="dark-moon"><div id="danmakuFeed" class="draw-danmaku-feed" style="width:640px;height:900px"></div></body>` });
-  const browser = openBrowserSession();
-  t.after(async () => { await browser.close(); await fixture.close(); });
-  const page = await browser.newPage();
-  const url = `${fixture.origin}/preview-test-host`;
-  assert.equal((await fetch(url)).status, 200);
-  await page.goto(url);
+    <body data-style="dark-moon"><div id="danmakuFeed" class="draw-danmaku-feed" style="width:640px;height:900px"></div></body>`);
   const result = await page.evaluate(async () => {
     const { createComponentStyleEffects } = await import('/js/overlays/component-style-effects.js');
     const { createDanmakuFeed } = await import('/js/overlays/danmaku-feed.js');
@@ -382,13 +369,9 @@ test('white balance, levels and Bloom affect native pixels and preserve transpar
 });
 
 test('isolated HTML supports native whole-frame effects without document access', { timeout: 15000 }, async t => {
-  const fixture = await startComponentPreviewServer({ parentHtml: `<!doctype html><style>body{margin:20px;background:#203040}iframe{border:0;width:180px;height:180px}</style>
-    <iframe sandbox="allow-scripts" srcdoc="<style>body{margin:30px;background:transparent}div{width:80px;height:80px;background:#808080}</style><div></div>"></iframe>` });
-  const browser = openBrowserSession();
-  t.after(async () => { await browser.close(); await fixture.close(); });
-  const page = await browser.newPage({ viewport: { width: 240, height: 240 } });
-  assert.equal((await fetch(`${fixture.origin}/preview-test-host`)).status, 200);
-  await page.goto(`${fixture.origin}/preview-test-host`);
+  const page = await openEffectsPage(t, `<!doctype html><style>body{margin:20px;background:#203040}iframe{border:0;width:180px;height:180px}</style>
+    <iframe sandbox="allow-scripts" srcdoc="<style>body{margin:30px;background:transparent}div{width:80px;height:80px;background:#808080}</style><div></div>"></iframe>`,
+    { viewport: { width: 240, height: 240 } });
   const original = await page.screenshot();
   await page.evaluate(async () => {
     const { createComponentStyleEffects } = await import('/js/overlays/component-style-effects.js');
@@ -406,12 +389,8 @@ test('isolated HTML supports native whole-frame effects without document access'
 });
 
 test('recognized imported CSS applies effects to existing and arriving messages', { timeout: 15000 }, async t => {
-  const fixture = await startComponentPreviewServer({ parentHtml: '<!doctype html><style>body{margin:30px;background:#203040}#app{width:180px}article{display:block;background:#808080;padding:10px;margin:12px}</style><div id="app"></div>' });
-  const browser = openBrowserSession();
-  t.after(async () => { await browser.close(); await fixture.close(); });
-  const page = await browser.newPage({ viewport: { width: 320, height: 300 } });
-  assert.equal((await fetch(`${fixture.origin}/preview-test-host`)).status, 200);
-  await page.goto(`${fixture.origin}/preview-test-host`);
+  const page = await openEffectsPage(t, '<!doctype html><style>body{margin:30px;background:#203040}#app{width:180px}article{display:block;background:#808080;padding:10px;margin:12px}</style><div id="app"></div>',
+    { viewport: { width: 320, height: 300 } });
   for (const engine of ['blc', 'blivechat']) {
     await page.evaluate(async engine => {
       const { createComponentStyleEffects } = await import('/js/overlays/component-style-effects.js');

@@ -66,6 +66,16 @@ contextBridge.exposeInMainWorld('plannerReminders', {
   sync: (reminders) => ipcRenderer.invoke('planner-reminders:sync', reminders),
 });
 
+contextBridge.exposeInMainWorld('plannerCloud', {
+  getAccount: async () => {
+    const account = await ipcRenderer.invoke('planner-cloud:get-account');
+    return account?.owner ? account : null;
+  },
+  read: (owner, since) => ipcRenderer.invoke('planner-cloud:read', owner, since),
+  update: (owner, body) => ipcRenderer.invoke('planner-cloud:update', owner, body),
+  onChange: subscribe('planner-cloud:changed'),
+});
+
 contextBridge.exposeInMainWorld('desktopNotifications', {
   getState: () => ipcRenderer.invoke('desktop-notifications:get-state'),
   update: (patch) => ipcRenderer.invoke('desktop-notifications:update', patch),

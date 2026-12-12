@@ -48,10 +48,15 @@ async function clockValue(page) {
   return page.locator('#overtimeClock').textContent();
 }
 
-test('initial HTTP snapshot restores state before a socket is available', async (t) => {
+test('initial HTTP restores the clock before the first socket takes over from a restarted service', async (t) => {
   const page = await fixture(t, 'overlay');
-  await resolveSnapshot(page, 0, snapshot(10, 300));
-  assert.equal(await clockValue(page), '00:05:00');
+  await resolveSnapshot(page, 0, snapshot(50, 600));
+  assert.equal(await clockValue(page), '00:10:00');
+  await openSocket(page);
+  await sendState(page, snapshot(1, 60));
+  assert.equal(await clockValue(page), '00:01:00');
+  await sendState(page, snapshot(2, 120), 'overtime:update');
+  assert.equal(await clockValue(page), '00:02:00');
 });
 
 test('an old initial HTTP response cannot roll back a newer WebSocket state', async (t) => {
@@ -120,15 +125,6 @@ test('clear-all synchronizes the existing overtime socket and rejects pre-clear 
   assert.equal(await clockValue(page), '00:01:00');
 });
 
-test('the first socket after an HTTP-only load can restore a restarted service', async (t) => {
-  const page = await fixture(t, 'overlay');
-  await resolveSnapshot(page, 0, snapshot(50, 600));
-  await openSocket(page);
-  await sendState(page, snapshot(1, 60));
-  await sendState(page, snapshot(2, 120), 'overtime:update');
-  assert.equal(await clockValue(page), '00:02:00');
-});
-
 for (const first of ['http', 'websocket']) {
   test(`reconnect accepts a lower restart revision with ${first} first`, async (t) => {
     const page = await fixture(t, 'overlay');
@@ -168,8 +164,12 @@ test('old-connection HTTP completion is ignored while disconnected', async (t) =
   const page = await fixture(t, 'overlay');
   await openSocket(page);
   await sendState(page, snapshot(10, 300));
+  const status = page.locator('#overtimeStatusText');
+  const connected = await status.textContent();
   await page.evaluate(() => window.socketOptions.onClose());
+  const disconnected = await status.textContent();
+  assert.ok(disconnected && disconnected !== connected);
   await resolveSnapshot(page, 0, snapshot(99, 900));
   assert.equal(await clockValue(page), '00:05:00');
-  assert.equal(await page.locator('#overtimeStatusText').textContent(), '连接中断');
+  assert.equal(await status.textContent(), disconnected);
 });

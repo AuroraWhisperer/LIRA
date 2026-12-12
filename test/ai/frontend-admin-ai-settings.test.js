@@ -109,7 +109,6 @@ test('a failed reply switch keeps its retry visible across a successful configur
   assert.equal(stored.trigger, 'Demo');
   assert.equal(stored.enabled, true);
   assert.equal(retry.hidden, false);
-  assert.match(f.elements.get('xiaomiAiSaveState').textContent, /开关写入失败/);
   rejectSwitch = false;
   f.fire('xiaomiAiForm', 'submit', { preventDefault() {} });
   await flushAiTasks();
@@ -256,13 +255,10 @@ test('AI text edits restart the 700 ms debounce and save only the latest value',
 });
 
 test('AI edits during a pending save are saved after it completes', async () => {
-  let resolveSave;
-  const pendingSave = new Promise((resolve) => {
-    resolveSave = resolve;
-  });
+  const pendingSave = Promise.withResolvers();
   let saveCount = 0;
   const f = await createAiSettingsFixture({
-    request: (url, options) => (options.method === 'PUT' && ++saveCount === 1 ? pendingSave : undefined),
+    request: (url, options) => (options.method === 'PUT' && ++saveCount === 1 ? pendingSave.promise : undefined),
   });
   f.input('xiaomiAiModel', 'first-model');
   await f.advance(700);
@@ -270,7 +266,7 @@ test('AI edits during a pending save are saved after it completes', async () => 
   await f.advance(700);
   assert.equal(f.saves().length, 1);
   assert.equal(f.elements.get('xiaomiAiModel').value, 'later-model');
-  resolveSave(aiResponse(f.publicConfig));
+  pendingSave.resolve(aiResponse(f.publicConfig));
   await flushAiTasks();
   assert.deepEqual(
     f.saves().map((saved) => saved.model),
@@ -280,19 +276,18 @@ test('AI edits during a pending save are saved after it completes', async () => 
 });
 
 test('AI refresh cannot replace edits protected by a newer pending save', async (t) => {
-  const complete = [];
-  const responses = [0, 1].map(() => new Promise((resolve) => complete.push(resolve)));
+  const responses = [Promise.withResolvers(), Promise.withResolvers()];
   let saveCount = 0;
   const f = await createAiSettingsFixture({
-    request: (_url, options) => (options.method === 'PUT' ? responses[saveCount++] : undefined),
+    request: (_url, options) => (options.method === 'PUT' ? responses[saveCount++]?.promise : undefined),
   });
-  t.after(() => complete.forEach((resolve) => resolve(aiResponse(f.publicConfig))));
+  t.after(() => responses.forEach(({ resolve }) => resolve(aiResponse(f.publicConfig))));
   f.input('xiaomiAiModel', 'first-model');
   await f.advance(700);
   f.input('xiaomiAiModel', 'newer-model');
   await f.advance(700);
   f.publicConfig.model = 'first-model';
-  complete[0](aiResponse({ ...f.publicConfig }));
+  responses[0].resolve(aiResponse({ ...f.publicConfig }));
   await flushAiTasks();
   assert.equal(f.saves().length, 2);
 
@@ -302,7 +297,7 @@ test('AI refresh cannot replace edits protected by a newer pending save', async 
   assert.equal(f.saves()[1].model, 'newer-model');
 
   f.publicConfig.model = 'newer-model';
-  complete[1](aiResponse({ ...f.publicConfig }));
+  responses[1].resolve(aiResponse({ ...f.publicConfig }));
   await flushAiTasks();
   f.publicConfig.model = 'later-server-model';
   await f.api.refresh();

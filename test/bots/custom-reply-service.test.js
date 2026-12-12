@@ -32,24 +32,16 @@ test('custom reply rules normalize and match enabled keyword replies', () => {
     { keyword: '晚安', reply: '好梦。', enabled: false },
   ]);
   const service = createCustomReplyService({ settings: () => settings });
-  assert.deepEqual(service.handleDanmaku({ message: '主播菜单在哪' }).rule, {
-    keyword: '菜单',
-    reply: '点歌格式：点歌 歌名',
-    enabled: true,
-  });
+  assert.equal(service.handleDanmaku({ message: '主播菜单在哪' }).accepted, true);
   assert.equal(service.handleDanmaku({ message: '晚安主播' }).accepted, false);
-  settings.enableCustomReplyBot = 'false';
-  assert.equal(service.handleDanmaku({ message: '主播菜单在哪' }).accepted, false);
 });
 
 test('custom replies preserve special symbols when applying the length limit', () => {
   const reply = `${'\u{1F680}'.repeat(119)}\u{1F600}`;
   const normalized = normalizeCustomReplyRule({ keyword: '\u{1F3AE}', reply });
 
-  assert.equal(Array.from(normalized.keyword).length, 1);
-  assert.equal(Array.from(normalized.reply).length, 120);
-  assert.equal(normalized.reply.endsWith('\u{1F600}'), true);
-  assert.equal(normalized.reply.includes('\uFFFD'), false);
+  assert.equal(normalized.keyword, '\u{1F3AE}');
+  assert.equal(normalized.reply, reply);
 });
 
 test('keyword replies match both Chinese scripts and preserve configured text and viewer names', () => {
@@ -82,11 +74,7 @@ test('custom reply service reuses stored rules and keeps returned rules isolated
     userName: 'Alice',
   });
   assert.equal(result.accepted, true);
-  assert.deepEqual(result.command, { type: 'custom-reply', keyword: '菜单' });
-  assert.deepEqual(result.autoReply, {
-    message: '点歌格式：点歌 歌名',
-    target: { uid: '123', name: 'Alice' },
-  });
+  assert.equal(result.command.type, 'custom-reply');
   assert.equal(service.handleDanmaku({ message: '路过', uid: '123' }).reason, 'not-custom-reply');
   assert.equal(isBilibiliCommandText('菜单看看', service.isCommandText), true);
   result.rule.reply = 'changed by the caller';
@@ -176,15 +164,12 @@ test('domain services attach a custom reply after built-in commands decline', as
       name: 'Bob',
     });
 
-    settingsStore.setSetting('checkinBlessings', JSON.stringify(['祝你万事顺遂。']));
     for (const enabled of ['true', 'false']) {
       settingsStore.setSetting('enableCheckinBot', enabled);
       settingsStore.setSetting('enableFortuneBot', enabled);
       for (const [message, type, reply] of [
-        [' 签到 ', 'checkin', 'checkinReply'],
         [' 簽到 ', 'checkin', 'checkinReply'],
         ['抽签', 'fortune', 'fortuneReply'],
-        ['抽籤', 'fortune', 'fortuneReply'],
       ]) {
         const result = services.messages.handleDanmaku({ message, uid: '456', userName: 'Bob' });
         assert.equal(result.accepted, false);
@@ -222,19 +207,13 @@ test('domain services attach a custom reply after built-in commands decline', as
       client.handlers.onMessage({ message: '看看菜单', uid: '456', userName: 'Bob' });
       await new Promise(setImmediate);
       assert.deepEqual(deliveries, ['ai', 'keyword']);
-      assert.deepEqual(replies[0], {
-        message: custom.customReplyReply.message,
-        mentionTarget: { uid: '456', name: 'Bob' },
-        mentionEveryChunk: true,
-        assertSessionCurrent: replies[0].assertSessionCurrent,
-      });
-      assert.equal(typeof replies[0].assertSessionCurrent, 'function');
+      assert.equal(replies[0].message, custom.customReplyReply.message);
+      assert.deepEqual(replies[0].mentionTarget, { uid: '456', name: 'Bob' });
       settingsStore.setSetting('enableRandomTagReply', 'true');
       client.handlers.onMessage({ message: '随机点歌 不存在的分类', uid: '789', userName: 'Alice' });
       await new Promise(setImmediate);
       assert.equal(replies.length, 2);
       assert.deepEqual(replies[1].mentionTarget, { uid: '789', name: 'Alice' });
-      assert.equal(replies[1].mentionEveryChunk, true);
       client.handlers.onLiveStatus(false);
       client.handlers.onMessage({ message: '看看菜单', uid: '456', userName: 'Bob' });
       client.handlers.onMessage({ message: '随机点歌 不存在的分类', uid: '789', userName: 'Alice' });

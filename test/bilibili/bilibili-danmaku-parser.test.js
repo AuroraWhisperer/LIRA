@@ -29,9 +29,8 @@ test('danmaku avatar parser supports the nested base face field', () => {
 
 test('danmaku avatar parser supports JSON encoded user metadata', () => {
   const avatarUrl = 'https://i2.hdslb.com/bfs/face/encoded.jpg';
-  const info = [];
-  info[0] = Array(16).fill(null);
-  info[0][15] = JSON.stringify({ user: { base: { face: avatarUrl } } });
+  const info = createInfo({ base: { face: avatarUrl } });
+  info[0][15] = JSON.stringify(info[0][15]);
 
   assert.equal(extractBilibiliDanmakuAvatarUrl(info), avatarUrl);
 });

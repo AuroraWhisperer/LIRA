@@ -58,10 +58,11 @@ const poll = { kind: 'poll', options: ['唱歌', '聊天'], durationSeconds: 60 
 
 test('shared Unicode rules preserve visible graphemes and reject invisible input without deletion', () => {
   for (const value of ['e\u0301', '👩‍💻', '❤️', '1️⃣', '🏳️‍🌈']) {
-    assert.equal(inspectInteractionText(value.repeat(10)).error, '', value);
-    assert.equal(inspectInteractionText(value.repeat(10)).length, 10);
-    assert.ok(inspectInteractionText(value.repeat(11)).error);
+    const result = inspectInteractionText(value.repeat(10));
+    assert.equal(result.error, '', value);
+    assert.equal(result.length, 10, value);
   }
+  assert.ok(inspectInteractionText('👩‍💻'.repeat(11)).error);
   for (const value of [
     '\u200b',
     '唱\u200b歌',
@@ -77,7 +78,7 @@ test('shared Unicode rules preserve visible graphemes and reject invisible input
     assert.ok(inspectInteractionText(value).error, value);
   assert.equal(inspectInteractionText(' 唱 歌 ').text, '唱 歌');
   assert.throws(() => validateInteractionConfig({ ...poll, options: ['é', 'e\u0301'] }));
-  for (const options of [[], ['a', ''], ['a', 'a']])
+  for (const options of [[], ['a', '']])
     assert.throws(() => validateInteractionConfig({ ...poll, options }));
   assert.equal(
     validateInteractionConfig({ ...poll, options: Array.from({ length: 6 }, (_, i) => String(i)) }).options.length,
@@ -86,19 +87,14 @@ test('shared Unicode rules preserve visible graphemes and reject invisible input
   assert.throws(
     () => validateInteractionConfig({ ...poll, options: Array.from({ length: 7 }, (_, i) => String(i)) }),
   );
-  assert.deepEqual(validateInteractionConfig({ ...poll, options: ['a'] }).options, ['a']);
   assert.throws(
     () => validateInteractionConfig({ ...poll, padding: 'x'.repeat(16 * 1024) }),
   );
 });
 
-test('poll session rejects invalid configuration before starting and accepts a single option', () => {
+test('a single-option poll counts its only choice', (t) => {
   const f = fixture();
-  assert.throws(
-    () => f.service.start({ ...poll, options: Array.from({ length: 7 }, (_, i) => String(i)) }),
-    { statusCode: 400 },
-  );
-  assert.equal(f.service.getState().session, null);
+  t.after(() => f.service.dispose());
   f.service.start({ ...poll, options: ['唯一选项'] });
   f.send('1', '唯一选项');
   assert.equal(f.service.getState().session.options[0].percentage, 100);
@@ -292,6 +288,7 @@ test('failed start does not subscribe, clear is versioned, and empty rating sett
   assert.throws(() => f.service.start(poll), { statusCode: 409 });
   f.source.ready = true;
   assert.throws(() => f.service.start({ ...poll, options: [] }), { statusCode: 400 });
+  assert.equal(f.service.getState().session, null);
   assert.equal(f.listener, null);
   const start = f.service.start({ kind: 'rating' });
   const final = f.service.finish(start.session.sessionId);

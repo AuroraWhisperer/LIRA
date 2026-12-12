@@ -182,12 +182,9 @@ test('canvas browser sources keep independent viewports through editing, saving 
   await assertSource(second.frameLocator('iframe'), 'second', 640, 360);
   assert.deepEqual((await geometry()).slice(2), [400, 300]);
 
-  const source = fixture.service.getSource(saved.document.id);
-  const outputUrl = `${fixture.origin}/scene?id=${source.id}#token=${source.token}`;
-  assert.equal((await fetch(outputUrl)).status, 200);
   const output = await context.newPage();
   output.on('pageerror', (error) => errors.push(error.message));
-  await output.goto(outputUrl);
+  const source = await fixture.openOutput(output, saved.document.id);
   await output.locator('.scene-version:not(.is-staging)').waitFor();
   const frames = output.locator('.scene-version:not(.is-staging) iframe');
   assert.equal(await frames.count(), 2);

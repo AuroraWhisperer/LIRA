@@ -21,7 +21,6 @@ function verifiedAccountResponse() {
       sub_url: 'https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png' } } });
 }
 
-let recordSequence = 100;
 function seedTask(store, id, streamerId, overrides = {}) {
   store.createTask({
     id,
@@ -37,14 +36,15 @@ function seedTask(store, id, streamerId, overrides = {}) {
   store.beginScan({ id: `scan-${id}`, taskId: id, sessionEpoch: 1, sources: ['comment'], startedAtMs: 1_000 });
   store.commitPage({
     taskId: id, scanId: `scan-${id}`, source: 'comment', expectedCursor: null, sessionEpoch: 1, committedAtMs: 2_000,
-    page: { records: overrides.records || [commentRecord(String(recordSequence += 1), '7')], nextCursor: null, ended: true },
+    page: { records: overrides.records || [commentRecord('1', '7')], nextCursor: null, ended: true },
   });
   return store.getTask(id);
 }
 
 // The fake upstream never answers by itself: each call waits until the test
 // releases it, and an aborted job rejects with its abort reason.
-function createFixture(t, db = openLotteryDatabase()) {
+function createFixture(t, database) {
+  const db = database ?? openLotteryDatabase();
   const store = createDynamicLotteryStore(db);
   const drawStore = createLotteryDrawStore(db);
   let identity = { streamerId: '42', authorizationEpoch: 3 };
@@ -65,7 +65,9 @@ function createFixture(t, db = openLotteryDatabase()) {
     resumeRequests: (streamerId) => resumed.push(streamerId),
     pauseRequests: (streamerId, code) => paused.push([streamerId, code]),
   });
-  t.after(() => service.dispose());
+  if (!database) t.after(async () => {
+    try { await service.dispose(); } finally { db.close(); }
+  });
   return {
     db, store, drawStore, service, requests, paused, resumed,
     // A lagging account context can still report the previous identity.

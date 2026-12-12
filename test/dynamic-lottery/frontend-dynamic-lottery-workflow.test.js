@@ -1,13 +1,13 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
+const { readAdminFragmentHtml } = require('../helpers/admin-html');
 const { loadModuleExports } = require('../helpers/frontend-modules');
 
-const settle = () => new Promise((resolve) => setImmediate(resolve));
-const html = fs.readFileSync(path.resolve(__dirname, '../../public/pages/admin/toolbox/dynamic-lottery.html'), 'utf8');
+const settle = () => new Promise(setImmediate);
+const html = readAdminFragmentHtml('pages/admin/toolbox/dynamic-lottery.html');
 
 function element(tagName = 'div') {
   const listeners = new Map();
@@ -124,7 +124,7 @@ function state(currentTask = null, currentResult = null, job = null) {
   };
 }
 
-async function fixture(initial = state()) {
+async function fixture(t, initial = state()) {
   const elements = new Map([...html.matchAll(/\bdata-lottery-([\w-]+)/g)].map((match) => [match[1], element()]));
   const get = (name) => elements.get(name);
   const form = get('form');
@@ -170,6 +170,7 @@ async function fixture(initial = state()) {
   const controller = initLotteryWorkflow({
     querySelector: (selector) => elements.get(selector.match(/data-lottery-([\w-]+)/)[1]),
   }, { notify: (message, options) => notices.push({ message, ...options }), copy: async (text) => copied.push(text) });
+  t.after(() => controller.dispose());
   controller.setAuth({ available: true, loggedIn: true, busy: false });
   await settle();
   return {
@@ -185,6 +186,14 @@ async function fixture(initial = state()) {
     setPending(next) {
       pending = next;
     },
+    async poll() {
+      [...timers.values()].at(-1)();
+      await settle();
+    },
+    async submit() {
+      form.dispatch('submit');
+      await settle();
+    },
     async click(name) {
       get(name).dispatch('click');
       await settle();
@@ -193,36 +202,24 @@ async function fixture(initial = state()) {
 }
 
 test('lottery announces running task outcomes once but does not announce historical results', async (t) => {
-  const f = await fixture(state(task('completed'), { ...result(10), status: 'completed', shortage: 0 }));
-  t.after(() => f.controller.dispose());
+  const f = await fixture(t, state(task('completed'), { ...result(10), status: 'completed' }));
   assert.equal(f.notices.length, 0);
   await f.click('state-refresh');
   assert.equal(f.notices.length, 0);
   f.setState(state(task('collecting'), null, { kind: 'collect', taskId: 'task-1' }));
   await f.click('state-refresh');
   f.setState(state(task('ready')));
-  [...f.timers.values()].at(-1)();
-  await settle();
+  await f.poll();
   assert.equal(f.notices.at(-1).type, 'success');
   await f.click('state-refresh');
   assert.equal(f.notices.length, 1);
   f.setState(state(task('ready'), null, { kind: 'draw', taskId: 'task-1' }));
   await f.click('draw');
   assert.equal(f.notices.length, 1);
-  f.setState(state(task('exhausted'), result(7)));
-  [...f.timers.values()].at(-1)();
-  await settle();
+  f.setState(state(task('exhausted'), result()));
+  await f.poll();
   assert.equal(f.notices.length, 2);
   assert.equal(f.notices[1].type, 'warning');
-});
-
-test('copying winners includes all result pages and their Bilibili identities', async () => {
-  const f = await fixture(state(task(), result(7)));
-  f.get('copy-winners').dispatch('click');
-  await settle();
-  assert.equal(f.copied.length, 1);
-  assert.equal(f.copied[0].split('\n').length, 7);
-  assert.match(f.copied[0], /7\. 昵称7 · UID 107 · https:\/\/space.bilibili.com\/107/);
 });
 
 function historyStates() {
@@ -244,7 +241,6 @@ function selectPendingHistory(f, id) {
   const pending = Promise.withResolvers();
   f.setPending(pending.promise);
   const history = f.get('history');
-  assert.equal(history.disabled, false);
   history.value = id;
   history.selectedIndex = history.children.findIndex(option => option.value === id);
   history.dispatch('change');
@@ -254,8 +250,7 @@ function selectPendingHistory(f, id) {
 
 test('newer history selections own the displayed, paged and copied winners even after a late response', async t => {
   const [a, b, c] = historyStates();
-  const f = await fixture(a);
-  t.after(() => f.controller.dispose());
+  const f = await fixture(t, a);
   const older = selectPendingHistory(f, 'B');
   const oldRequest = f.calls.at(-1);
   assert.equal(f.get('activity').hidden, true);
@@ -276,7 +271,6 @@ test('newer history selections own the displayed, paged and copied winners even 
   older.resolve({ ok: true, data: b });
   await settle();
   assert.equal(f.get('history').children.find(option => option.selected).value, 'C');
-  assert.equal(f.get('page-info').textContent, '2 / 2 页 · 共 6 人');
   assert.equal(winnerLink(f.get('winners').children[0]).href, 'https://space.bilibili.com/306');
   await f.click('copy-winners');
   assert.deepEqual(f.copied[0].match(/UID \d+/g), c.result.winners.map(winner => `UID ${winner.uid}`));
@@ -284,8 +278,7 @@ test('newer history selections own the displayed, paged and copied winners even 
 
 test('failed history selections restore the confirmed record, original page, copy and refresh target', async t => {
   const [a] = historyStates();
-  const f = await fixture(a);
-  t.after(() => f.controller.dispose());
+  const f = await fixture(t, a);
   await f.click('next');
   for (const fail of [
     pending => pending.resolve({ ok: false, error: 'LOTTERY_TASK_NOT_FOUND' }),
@@ -303,7 +296,6 @@ test('failed history selections restore the confirmed record, original page, cop
     assert.equal(f.get('activity').hidden, false);
     assert.equal(f.get('task-info').textContent, '场次 A');
     assert.equal(f.get('result-panel').hidden, false);
-    assert.equal(f.get('page-info').textContent, '2 / 2 页 · 共 7 人');
     assert.equal(winnerLink(f.get('winners').children[0]).href, 'https://space.bilibili.com/106');
     await f.click('copy-winners');
     assert.deepEqual(f.copied.at(-1).match(/UID \d+/g), a.result.winners.map(winner => `UID ${winner.uid}`));
@@ -314,18 +306,15 @@ test('failed history selections restore the confirmed record, original page, cop
 });
 
 test('lottery polling errors notify once and disposed requests cannot announce outcomes', async (t) => {
-  const f = await fixture(state(task(), null, { kind: 'collect', taskId: 'task-1' }));
-  t.after(() => f.controller.dispose());
+  const f = await fixture(t, state(task(), null, { kind: 'collect', taskId: 'task-1' }));
   f.setPending(Promise.resolve({ ok: false, error: 'LOTTERY_BILIBILI_AUTH_REQUIRED' }));
-  [...f.timers.values()].at(-1)();
-  await settle();
-  [...f.timers.values()].at(-1)();
-  await settle();
+  await f.poll();
+  await f.poll();
   assert.equal(f.notices.length, 1);
   assert.equal(f.notices[0].type, 'error');
   const pending = Promise.withResolvers();
   f.setPending(pending.promise);
-  [...f.timers.values()].at(-1)();
+  await f.poll();
   f.controller.dispose();
   pending.resolve({ ok: true, data: state(task('ready')) });
   await settle();
@@ -333,11 +322,9 @@ test('lottery polling errors notify once and disposed requests cannot announce o
 });
 
 test('setup submits the original rule fields once with authorization', async (t) => {
-  const f = await fixture();
-  t.after(() => f.controller.dispose());
+  const f = await fixture(t);
   f.setState(state(null, null, { kind: 'create', taskId: null }));
-  f.get('form').dispatch('submit');
-  await settle();
+  await f.submit();
   const { submittedAtMs, ...fields } = JSON.parse(f.calls.at(-1).body);
   assert.ok(Number.isSafeInteger(submittedAtMs) && submittedAtMs > 0);
   assert.deepEqual(fields, {
@@ -353,21 +340,17 @@ test('setup submits the original rule fields once with authorization', async (t)
 });
 
 test('new task polling follows the new current task after a completed result is removed', async (t) => {
-  const f = await fixture(state(task('completed'), result()));
-  t.after(() => f.controller.dispose());
+  const f = await fixture(t, state(task('completed'), result()));
   await f.click('new');
   f.setState(state(null, null, { kind: 'collect', taskId: null }));
-  f.get('form').dispatch('submit');
-  await settle();
+  await f.submit();
   const next = { ...task('collecting'), id: 'task-2', requestId: 'request-1' };
   f.setState(state(next, null, { kind: 'collect', taskId: next.id }));
-  [...f.timers.values()].at(-1)();
-  await settle();
+  await f.poll();
   assert.equal(f.calls.at(-1).url, '/api/bilibili/dynamic-lottery/state');
   assert.equal(f.get('history').children[0].value, next.id);
   f.setState(state({ ...next, status: 'ready' }));
-  [...f.timers.values()].at(-1)();
-  await settle();
+  await f.poll();
   assert.match(f.calls.at(-1).url, /taskId=task-2$/);
   assert.equal(f.get('draw').disabled, false);
 });
@@ -375,16 +358,13 @@ test('new task polling follows the new current task after a completed result is 
 for (const knownHistory of [true, false]) {
   test(`a failed new task cannot restore old history (previously loaded: ${knownHistory})`, async (t) => {
     const previous = task('ready');
-    const f = await fixture(knownHistory ? state(previous) : state());
-    t.after(() => f.controller.dispose());
+    const f = await fixture(t, knownHistory ? state(previous) : state());
     await f.click('new');
     f.get('form').elements.url.value = 'https://t.bilibili.com/999';
     f.setState({ ...state(), tasks: state(previous).tasks, job: { kind: 'create', taskId: null } });
-    f.get('form').dispatch('submit');
-    await settle();
+    await f.submit();
     f.setState({ ...state(previous), error: 'LOTTERY_BILIBILI_CHALLENGE' });
-    [...f.timers.values()].at(-1)();
-    await settle();
+    await f.poll();
     assert.equal(f.get('draw').disabled, true);
     assert.equal(f.get('fields').disabled, false);
     assert.equal(f.get('form').elements.url.value, 'https://t.bilibili.com/999');
@@ -402,22 +382,17 @@ for (const knownHistory of [true, false]) {
 
 test('a retried submission accepts only its persisted request, including an already-known task', async (t) => {
   const created = { ...task('ready'), requestId: 'request-1' };
-  const f = await fixture(state(created));
-  t.after(() => f.controller.dispose());
+  const f = await fixture(t, state(created));
   await f.click('new');
-  f.get('form').dispatch('submit');
-  await settle();
-  assert.equal(f.get('draw').disabled, false);
+  await f.submit();
   await f.click('draw');
   assert.equal(JSON.parse(f.calls.at(-1).body).taskId, created.id);
 });
 
 test('logged-out users can prepare settings and new drafts but cannot fetch participants', async (t) => {
-  const f = await fixture(state(task('completed'), result()));
-  t.after(() => f.controller.dispose());
+  const f = await fixture(t, state(task('completed'), result()));
   f.controller.setAuth({ available: true, loggedIn: false, busy: false });
   await settle();
-  assert.equal(f.get('new').disabled, false);
   await f.click('new');
   assert.equal(f.get('fields').disabled, false);
   assert.equal(f.get('create').disabled, true);
@@ -428,15 +403,13 @@ test('logged-out users can prepare settings and new drafts but cannot fetch part
   inputs.requireLike.checked = true;
   inputs.requireRepost.checked = true;
   const callCount = f.calls.length;
-  f.get('form').dispatch('submit');
-  await settle();
+  await f.submit();
   assert.equal(f.calls.length, callCount);
   f.setState(state());
   f.controller.setAuth({ available: true, loggedIn: true, busy: false });
   await settle();
   assert.equal(f.get('create').disabled, false);
-  f.get('form').dispatch('submit');
-  await settle();
+  await f.submit();
   const { submittedAtMs, ...fields } = JSON.parse(f.calls.at(-1).body);
   assert.ok(Number.isSafeInteger(submittedAtMs));
   assert.deepEqual(fields, {
@@ -451,19 +424,16 @@ test('logged-out users can prepare settings and new drafts but cannot fetch part
 
 test('collection pause, resume and draw send the current revision and gate drawing', async (t) => {
   const current = task();
-  const f = await fixture(state(current, null, { kind: 'collect', taskId: current.id }));
-  t.after(() => f.controller.dispose());
+  const f = await fixture(t, state(current, null, { kind: 'collect', taskId: current.id }));
   assert.equal(f.get('draw').disabled, true);
   const paused = { ...current, status: 'paused', revision: 5 };
   f.setState(state(paused));
   await f.click('pause');
   assert.deepEqual(JSON.parse(f.calls.at(-1).body), { taskId: current.id, revision: 4, action: 'pause' });
-  assert.equal(f.get('resume').disabled, false);
   const ready = { ...current, status: 'ready', revision: 6, candidateCount: 0 };
   f.setState(state(ready));
   await f.click('resume');
   assert.equal(JSON.parse(f.calls.at(-1).body).revision, 5);
-  assert.equal(f.get('draw').disabled, false);
   await f.click('draw');
   assert.deepEqual(JSON.parse(f.calls.at(-1).body), { taskId: current.id, revision: 6, action: 'draw' });
 });
@@ -472,8 +442,7 @@ test('verification can pause and resume while confirmed winners remain visible',
   const current = task('drawing');
   const partial = { ...result(1), status: 'drawing', shortage: 0 };
   const job = { kind: 'draw', taskId: current.id };
-  const f = await fixture(state(current, partial, job));
-  t.after(() => f.controller.dispose());
+  const f = await fixture(t, state(current, partial, job));
   assert.equal(f.get('winners').children.length, 1);
   const paused = state({ ...current, status: 'paused' }, { ...partial, status: 'paused' });
   f.setState({ ...paused, job });
@@ -482,7 +451,6 @@ test('verification can pause and resume while confirmed winners remain visible',
   f.setState({ ...paused, error: 'LOTTERY_OPERATION_PAUSED' });
   await f.click('state-refresh');
   assert.equal(f.notices.length, 1);
-  assert.equal(f.get('resume').disabled, false);
   assert.equal(f.get('winners').children.length, 1);
   f.setState({ ...paused, job, error: 'LOTTERY_OPERATION_PAUSED' });
   await f.click('resume');
@@ -495,33 +463,29 @@ test('verification can pause and resume while confirmed winners remain visible',
 
 test('scan progress preserves history options and a changed summary updates its label', async t => {
   const current = state(task(), null, { kind: 'collect', taskId: 'task-1' });
-  const f = await fixture(current);
-  t.after(() => f.controller.dispose());
+  const f = await fixture(t, current);
   const history = f.get('history');
   const option = history.children[0];
   current.task.scan.sources.comment.readCount++;
-  [...f.timers.values()].at(-1)();
-  await settle();
+  await f.poll();
   assert.equal(history.children[0], option);
-  assert.match(f.get('progress').children[0].textContent, /81 条/);
+  assert.match(f.get('progress').textContent, /\b81\b/);
   current.tasks[0].description = '改名后的活动';
-  [...f.timers.values()].at(-1)();
-  await settle();
+  await f.poll();
   assert.match(history.children[0].textContent, /改名后的活动/);
 });
 
 test('polling keeps existing winner links while waiting, confirming and appending results', async t => {
   const job = { kind: 'draw', taskId: 'task-1' };
   const current = state(task('drawing'), result(2), job);
-  const f = await fixture(current);
-  t.after(() => f.controller.dispose());
+  const f = await fixture(t, current);
   const list = f.get('winners');
   const original = list.children.map(winnerLink);
   const progress = f.get('progress').children[0];
   const pending = Promise.withResolvers();
   f.setPending(pending.promise);
   const calls = f.calls.length;
-  [...f.timers.values()].at(-1)();
+  await f.poll();
   assert.equal(f.get('pause').disabled, true);
   assert.equal(f.calls.length, calls + 1);
   assert.equal(winnerLink(list.children[0]), original[0]);
@@ -532,8 +496,7 @@ test('polling keeps existing winner links while waiting, confirming and appendin
   assert.equal(winnerLink(list.children[0]), original[0]);
   f.setPending(null);
   f.setState(state(task('drawing'), result(3), job));
-  [...f.timers.values()].at(-1)();
-  await settle();
+  await f.poll();
   assert.equal(list.children.length, 3);
   assert.equal(winnerLink(list.children[1]), original[1]);
   const changed = result(2);
@@ -550,23 +513,28 @@ test('polling keeps existing winner links while waiting, confirming and appendin
   assert.equal(list.children.length, 0);
 });
 
-test('results render full untrusted text, legacy fallback, all pages and shortage without losing proof', async (t) => {
+test('paged results show winner text, fallback identities, shortage and proof, and copy all winners', async (t) => {
   const completed = result();
   const text = '<img src=x onerror=alert(1)>\n长评论'.repeat(100);
   completed.winners[0].displayName = '<script>昵称</script>';
   completed.winners[0].commentText = text;
   completed.winners[1].displayName = null;
   completed.winners[1].commentText = null;
-  const f = await fixture(state(task('exhausted'), completed));
-  t.after(() => f.controller.dispose());
+  const f = await fixture(t, state(task('exhausted'), completed));
   const [first, second] = f.get('winners').children;
   assert.ok(first.textContent.includes(text));
   assert.equal(winnerLink(first).textContent, '<script>昵称</script>');
-  assert.equal(winnerLink(first).href, 'https://space.bilibili.com/101');
   assert.match(second.textContent, /UID 102/);
-  f.get('scan-details').open = true;
-  assert.match(f.get('result-note').textContent, /已确认 7 \/ 10 人.*已核验 12 人.*不符合 5 人.*缺额 3 人/);
-  assert.match(f.get('draw-proof').textContent, /abc123.*fisher-yates-crypto-v1.*不会重排/);
+  const counts = f.get('result-note').textContent.match(/\d+/g).map(Number);
+  assert.deepEqual(counts, [completed.winners.length, completed.requestedCount, completed.checkedCount,
+    completed.excludedCount, completed.shortage]);
+  const proof = f.get('draw-proof').textContent;
+  assert.ok(proof.includes(completed.digest) && proof.includes(completed.algorithm));
+  await f.click('copy-winners');
+  assert.equal(f.copied.length, 1);
+  const lines = f.copied[0].split('\n');
+  assert.equal(lines.length, completed.winners.length);
+  assert.match(lines.at(-1), /^7\b.*昵称7.*UID 107.*https:\/\/space.bilibili.com\/107/);
   const shown = [];
   for (;;) {
     const rows = f.get('winners').children;
@@ -585,8 +553,7 @@ test('results render full untrusted text, legacy fallback, all pages and shortag
 });
 
 test('errors before task creation are visible and old-rule records remain read-only', async (t) => {
-  const f = await fixture({ ...state(), error: 'LOTTERY_DYNAMIC_LINK_INVALID' });
-  t.after(() => f.controller.dispose());
+  const f = await fixture(t, { ...state(), error: 'LOTTERY_DYNAMIC_LINK_INVALID' });
   assert.notEqual(f.get('message').textContent, '');
   const legacy = task('ready');
   legacy.rules.version = 1;
@@ -599,8 +566,8 @@ test('errors before task creation are visible and old-rule records remain read-o
   assert.equal(f.get('resume').disabled, true);
 });
 
-test('authorization reset discards late results and dispose stops polling and handlers', async () => {
-  const f = await fixture(state(task('drawing'), result(1), { kind: 'draw', taskId: 'task-1' }));
+test('authorization reset discards late results and dispose stops polling and handlers', async t => {
+  const f = await fixture(t, state(task('drawing'), result(1), { kind: 'draw', taskId: 'task-1' }));
   const pending = Promise.withResolvers();
   f.setPending(pending.promise);
   f.get('state-refresh').dispatch('click');

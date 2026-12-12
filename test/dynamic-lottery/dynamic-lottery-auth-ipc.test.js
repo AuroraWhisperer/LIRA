@@ -57,13 +57,12 @@ test('all dedicated auth IPC requires the actual main window, main frame and exa
         ok: false,
         error: 'IPC_SOURCE_INVALID',
       });
-    f.frame.url = 'https://www.bilibili.com';
-    assert.equal((await handler(f.event)).error, 'IPC_SOURCE_INVALID');
-    f.frame.url = 'http://127.0.0.1:3001/admin';
-    assert.equal((await handler(f.event)).error, 'IPC_SOURCE_INVALID');
-    f.frame.url = 'http://127.0.0.1:3000/license';
-    assert.equal((await handler(f.event)).error, 'IPC_SOURCE_INVALID');
-    f.frame.url = 'http://127.0.0.1:3000/admin';
+    const originalUrl = f.frame.url;
+    for (const url of ['https://www.bilibili.com', 'http://127.0.0.1:3001/admin', 'http://127.0.0.1:3000/license']) {
+      f.frame.url = url;
+      assert.equal((await handler(f.event)).error, 'IPC_SOURCE_INVALID', url);
+    }
+    f.frame.url = originalUrl;
   }
   assert.deepEqual(f.calls, []);
   f.dispose();
@@ -111,8 +110,9 @@ test('preload exposes separate parameterless state/login/logout methods, never a
     }),
   });
   const bridge = exposed.get('dynamicLotteryAuth');
-  assert.deepEqual(Object.keys(bridge), ['getState', 'login', 'logout']);
-  for (const method of Object.values(bridge)) await method({ cookie: 'must-not-be-forwarded' });
+  const methods = ['getState', 'login', 'logout'];
+  assert.deepEqual(Object.keys(bridge).sort(), methods);
+  for (const method of methods) await bridge[method]({ cookie: 'must-not-be-forwarded' });
   assert.deepEqual(invocations, [
     ['dynamic-lottery-auth:get-state', []],
     ['dynamic-lottery-auth:login', []],

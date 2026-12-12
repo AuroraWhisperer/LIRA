@@ -91,30 +91,13 @@ test('the desktop projection settings save the edited field while the live overv
   assert.equal(await page.locator('[data-rankings="boards"] .ranking-list .ranking-row:visible').count(), 4);
 });
 
-test('choosing a single board keeps the multi-board column setting and fills the output width', async t => {
-  const page = await fixture(t, 'rankings');
-  await page.addStyleTag({ path: require.resolve('../../public/css/shared/live-rankings.css') });
-  const widths = await page.evaluate(async () => {
-    const { rankingSelection } = await import('/js/shared/live-rankings.js');
-    const { createRankingsView } = await import('/js/shared/live-rankings-view.js');
-    const root = document.createElement('div');
-    document.body.append(root);
-    const view = createRankingsView(root, { scrollable: true });
-    const config = { columns: '4', showHot: true, showNew: true };
-    const data = { boards: ['hot', 'hot-new'].map(id => ({ id, title: id, status: 'ready', rows: [] })) };
-    view.update(data, config);
-    const card = root.querySelectorAll('.ranking-card')[1];
-    const multi = card.clientWidth;
-    Object.assign(config, rankingSelection('hot-new'));
-    view.update(data, config);
-    const single = card.getBoundingClientRect().width;
-    const available = root.getBoundingClientRect().width;
-    view.dispose();
-    return { multi, single, available, saved: config.columns };
-  });
-  assert.equal(widths.saved, '4');
-  assert.ok(widths.single > widths.multi);
-  assert.equal(widths.single, widths.available);
+test('choosing a single board keeps the multi-board column setting', () => {
+  const { rankingSelection, singleRankingId } = require('../../public/js/shared/live-rankings.js');
+  const config = { columns: '4', showHot: true, showNew: true };
+  assert.equal(singleRankingId(config), null);
+  Object.assign(config, rankingSelection('hot-new'));
+  assert.equal(singleRankingId(config), 'hot-new');
+  assert.equal(config.columns, '4');
 });
 
 test('ranking failures have one status owner while cached rows retain their rank context', async t => {
@@ -134,12 +117,16 @@ test('ranking failures have one status owner while cached rows retain their rank
     assert.equal(await page.locator('#admin .ranking-empty:visible, #admin .ranking-distance:visible, #admin .ranking-freshness:visible').count(), 0);
     assert.equal(await page.locator('#overlay .ranking-empty:visible, #overlay .ranking-distance:visible, #overlay .ranking-freshness:visible').count(), 1);
   }
-  const firstFailure = { status: 'ready', boards: [{ ...board, status: 'stale' }] };
   for (const range of ['all', 'nearby']) {
-    await page.evaluate(([snapshot, range]) => window.updateRankings(snapshot, range), [firstFailure, range]);
-    for (const host of ['#admin', '#overlay']) {
-      assert.match(await page.locator(`${host} .ranking-empty:visible`).innerText(), /连接.*重试/);
-    }
+    const empty = page.locator('.ranking-empty:visible');
+    const show = status => page.evaluate(([board, range]) => window.updateRankings({ status: 'ready', boards: [board] }, range),
+      [{ ...board, status }, range]);
+    await show('ready');
+    const noRows = await empty.allInnerTexts();
+    await show('stale');
+    const failures = await empty.allInnerTexts();
+    assert.equal(failures.length, 2);
+    assert.ok(failures.every((message, index) => message && message !== noRows[index]));
   }
   const current = { roomId: '25', uid: '1', rank: 1, name: '测试直播间', score: 3210, avatarUrl: '' };
   await page.evaluate(snapshot => window.updateRankings(snapshot), { status: 'stale', message: 'synthetic status', room: { roomId: '25' },

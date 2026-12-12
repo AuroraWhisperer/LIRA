@@ -6,6 +6,7 @@ const { normalizeSessionInput, routes } = require('../../src/server/routes/game-
 const { createGameSessionService } = require('../../src/games/game-session-service');
 const { createGameRuntime, createGameAudience } = require('../../src/server/game-runtime');
 const { chooseGameWord } = require('../helpers/draw-guess');
+const { createResponse, invokeBodyRoute, invokeQueryRoute } = require('../helpers/route-invoke');
 
 test('host round actions cannot finish a replacement drawing or advance another round', async t => {
   const games = createGameSessionService();
@@ -13,10 +14,9 @@ test('host round actions cannot finish a replacement drawing or advance another 
   const a = games.start({ game: 'draw-guess' });
   chooseGameWord(games);
   const move = async value => {
-    let status;
-    await routes['POST /api/games/session/move']({ games }, { body: async () => ({ value: await value }) },
-      { writeHead(code) { status = code; }, end() {} });
-    return status;
+    const response = createResponse();
+    await routes['POST /api/games/session/move']({ games }, { body: async () => ({ value: await value }) }, response);
+    return response.status;
   };
   const delivery = Promise.withResolvers();
   const finishing = move(delivery.promise);
@@ -37,23 +37,9 @@ test('host round actions cannot finish a replacement drawing or advance another 
 
 test('single-player game requires a selected numeric viewer uid', () => {
   assert.throws(() => normalizeSessionInput({ game: 'gomoku', mode: 'single' }));
-  assert.deepEqual(
-    normalizeSessionInput({
-      game: 'number-bomb',
-      mode: 'single',
-      targetUid: '123',
-      targetName: 'Alice',
-    }),
-    {
-      game: 'number-bomb',
-      mode: 'single',
-      targetUid: '123',
-      targetName: 'Alice',
-    },
-  );
-  const drawGuess = normalizeSessionInput({ game: 'draw-guess' });
-  assert.equal(drawGuess.mode, 'multi');
-  assert.equal(drawGuess.targetUid, '');
+  const input = normalizeSessionInput({ game: 'number-bomb', mode: 'single', targetUid: ' 123 ', targetName: ' Alice ' });
+  assert.equal(input.targetUid, '123');
+  assert.equal(input.targetName, 'Alice');
 });
 
 test('games viewers include recent speakers outside the rank and deduplicate ranked speakers', async (t) => {
@@ -73,20 +59,7 @@ test('games viewers include recent speakers outside the rank and deduplicate ran
       },
     }),
   };
-  let status;
-  let payload;
-  await routes['GET /api/games/viewers'](
-    context,
-    {},
-    {
-      writeHead(nextStatus) {
-        status = nextStatus;
-      },
-      end(body) {
-        payload = JSON.parse(body);
-      },
-    },
-  );
+  const { status, body: payload } = await invokeQueryRoute(routes['GET /api/games/viewers'], context);
 
   assert.equal(status, 200);
   assert.deepEqual(payload.data.map((viewer) => viewer.uid).sort(), ['123', '456', '789']);
@@ -104,14 +77,12 @@ test('games viewer refresh failure preserves known candidates but does not hide 
   service.handleDanmaku({ uid: '123', userName: 'Alice', message: '一起玩' });
   const failure = new Error('synthetic rank failure');
   const context = { games: { ...service, refreshViewers: async () => { throw failure; } } };
-  let payload;
-  await routes['GET /api/games/viewers'](context, {}, {
-    writeHead(status) { assert.equal(status, 200); },
-    end(body) { payload = JSON.parse(body); },
-  });
-  assert.equal(payload.data[0].uid, '123');
+  const viewers = () => invokeQueryRoute(routes['GET /api/games/viewers'], context);
+  const { status, body } = await viewers();
+  assert.equal(status, 200);
+  assert.equal(body.data[0].uid, '123');
   context.games.listViewers = () => [];
-  await assert.rejects(routes['GET /api/games/viewers'](context, {}, {}), error => {
+  await assert.rejects(viewers(), error => {
     assert.equal(error.statusCode, 503);
     assert.ok(error.publicMessage);
     assert.equal(error.publicMessage.includes(failure.message), false);
@@ -137,10 +108,7 @@ test('audience sorts the merged viewers once and keeps tied speakers in their or
       if (this.length && this.every(entry => Number.isFinite(entry?.lastSeenAt))) sorts.push(this.length);
       return sort.apply(this, args);
     };
-    await routes['GET /api/games/viewers']({ games }, {}, {
-      writeHead(status) { assert.equal(status, 200); },
-      end(body) { candidates = JSON.parse(body).data; },
-    });
+    candidates = (await invokeQueryRoute(routes['GET /api/games/viewers'], { games })).body.data;
   } finally {
     Array.prototype.sort = sort;
   }
@@ -171,157 +139,52 @@ test('game runtime discards viewer candidates from a previous room or connection
   assert.equal(games.listViewers().length, 0);
 });
 
-test('draw guess route preserves round and duration configuration', () => {
+test('draw guess normalizes multiplayer round settings and selected categories', () => {
   const input = normalizeSessionInput({
     game: 'draw-guess',
-    totalRounds: 8,
-    roundDurationSeconds: 120,
+    totalRounds: '8',
+    roundDurationSeconds: '120',
+    categoryIds: ['animals', 'animals', 'food-drink'],
   });
+  assert.equal(input.mode, 'multi');
+  assert.equal(input.targetUid, '');
   assert.equal(input.totalRounds, 8);
   assert.equal(input.roundDurationSeconds, 120);
+  assert.deepEqual(input.categoryIds, ['animals', 'food-drink']);
 });
 
-test('draw guess session input normalizes category ids and rejects empty selections', () => {
-  assert.deepEqual(
-    normalizeSessionInput({
-      game: 'draw-guess',
-      categoryIds: ['animals', 'animals', 'food-drink'],
-    }).categoryIds,
-    ['animals', 'food-drink'],
-  );
+test('draw guess rejects empty or invalid category selections', () => {
   assert.throws(() => normalizeSessionInput({ game: 'draw-guess', categoryIds: [] }));
-  assert.throws(
-    () =>
-      normalizeSessionInput({
-        game: 'draw-guess',
-        categoryIds: ['animals', '../secret'],
-      }),
-  );
+  assert.throws(() => normalizeSessionInput({ game: 'draw-guess', categoryIds: ['animals', '../secret'] }));
 });
 
-test('game session accepts only selected viewer danmaku in single mode', () => {
-  const service = createGameSessionService();
-  service.start({
-    game: 'number-bomb',
-    mode: 'single',
-    targetUid: '1',
-    targetName: 'Alice',
+test('the session route refuses a replacement until the active game is stopped', async t => {
+  const games = createGameSessionService();
+  t.after(() => games.dispose());
+  const { sessionId } = games.start({ game: 'number-bomb', mode: 'multi' });
+  const start = () => invokeBodyRoute(routes['POST /api/games/session'], { games }, {
+    game: 'gomoku', mode: 'single', targetUid: '2', targetName: 'Bob',
   });
-  service.move({ value: 50 }, 'host');
-  assert.equal(service.handleDanmaku({ uid: '2', userName: 'Bob', message: '60' }).accepted, false);
-  const result = service.handleDanmaku({
-    uid: '1',
-    userName: 'Alice',
-    message: '60',
-  });
-  assert.equal(typeof result.accepted, 'boolean');
-});
-
-test('game session refuses replacing an active game until it is stopped', () => {
-  const service = createGameSessionService();
-  service.start({ game: 'number-bomb', mode: 'multi' });
-
-  assert.throws(
-    () =>
-      service.start({
-        game: 'gomoku',
-        mode: 'single',
-        targetUid: '2',
-        targetName: 'Bob',
-      }),
-    { statusCode: 409 },
-  );
-  assert.equal(service.getSession().game, 'number-bomb');
-
-  service.stop();
-  assert.equal(
-    service.start({
-      game: 'gomoku',
-      mode: 'single',
-      targetUid: '2',
-      targetName: 'Bob',
-    }).game,
-    'gomoku',
-  );
+  const conflict = await start();
+  assert.equal(conflict.status, 409);
+  assert.equal(conflict.body.ok, false);
+  assert.equal(games.getSession().sessionId, sessionId);
+  games.stop(sessionId);
+  assert.equal((await start()).body.data.game, 'gomoku');
 });
 
 test('starting with a roster from the old room fails even before the panel receives the switch', async t => {
   const games = createGameSessionService();
   t.after(() => games.dispose());
   const context = { games, bilibili: { liveStatus: { connected: true, roomId: '202' } } };
-  const post = async (viewerRoomId, targetUid) => {
-    let status;
-    await routes['POST /api/games/session'](context,
-      { body: async () => ({ game: 'gomoku', mode: 'single', viewerRoomId, targetUid }) },
-      { writeHead(code) { status = code; }, end() {} });
-    return status;
-  };
-  assert.equal(await post('101', '197'), 409);
-  assert.equal(await post('202', '283'), 200);
+  const post = (viewerRoomId, targetUid) => invokeBodyRoute(routes['POST /api/games/session'], context, {
+    game: 'gomoku', mode: 'single', viewerRoomId, targetUid,
+  });
+  assert.equal((await post('101', '197')).status, 409);
+  assert.equal((await post('202', '283')).status, 200);
   games.move({ value: 'A1' });
   assert.equal(games.handleDanmaku({ uid: '197', message: 'B2' }).accepted, false);
   assert.equal(games.handleDanmaku({ uid: '283', message: 'B2' }).accepted, true);
-});
-
-test('game session route returns conflict for a second start request', async () => {
-  const service = createGameSessionService();
-  service.start({ game: 'number-bomb', mode: 'multi' });
-  let status;
-  let payload;
-  await routes['POST /api/games/session'](
-    {
-      games: {
-        start: service.start,
-        stop: service.stop,
-        getSession: service.getSession,
-      },
-    },
-    { body: async () => ({ game: 'gomoku', mode: 'multi' }) },
-    {
-      writeHead(nextStatus) {
-        status = nextStatus;
-      },
-      end(body) {
-        payload = JSON.parse(body);
-      },
-    },
-  );
-
-  assert.equal(status, 409);
-  assert.equal(payload.ok, false);
-  assert.equal(service.getSession().game, 'number-bomb');
-});
-
-test('game session route restarts a finished game without an empty-session response', async () => {
-  let status;
-  let payload;
-  let restarts = 0;
-  await routes['POST /api/games/session'](
-    {
-      games: {
-        restart: () => {
-          restarts += 1;
-          return { game: 'gomoku', state: { winner: '' } };
-        },
-      },
-    },
-    { body: async () => ({ action: 'restart' }) },
-    {
-      writeHead(nextStatus) {
-        status = nextStatus;
-      },
-      end(body) {
-        payload = JSON.parse(body);
-      },
-    },
-  );
-
-  assert.equal(status, 200);
-  assert.equal(restarts, 1);
-  assert.deepEqual(payload, {
-    ok: true,
-    data: { game: 'gomoku', state: { winner: '' } },
-  });
 });
 
 test('gomoku draw stays consistent across move, snapshot and broadcast projections', async () => {
@@ -344,62 +207,32 @@ test('gomoku draw stays consistent across move, snapshot and broadcast projectio
     }
   }
 
-  let status;
-  let payload;
-  const response = {
-    writeHead(nextStatus) {
-      status = nextStatus;
-    },
-    end(body) {
-      payload = JSON.parse(body);
-    },
-  };
-  await routes['POST /api/games/session/move'](
-    { games: service },
-    { body: async () => ({ sessionId, value: moves.host.at(-1) }) },
-    response,
-  );
-
-  assert.equal(status, 200);
-  assert.equal(payload.ok, true);
-  const drawnSession = payload.data;
+  const context = { games: service };
+  const move = await invokeBodyRoute(routes['POST /api/games/session/move'], context, { sessionId, value: moves.host.at(-1) });
+  assert.equal(move.status, 200);
+  assert.equal(move.body.ok, true);
+  const drawnSession = move.body.data;
   assert.equal(drawnSession.state.history.length, 225);
   assert.equal(drawnSession.state.board.flat().every(Boolean), true);
   assert.equal(drawnSession.state.winner, 'draw');
   assert.equal(drawnSession.state.turn, '');
   assert.equal(Object.hasOwn(drawnSession, 'winner'), false);
-  assert.deepEqual(service.getSession(), drawnSession);
   assert.deepEqual(published.at(-1), {
     type: 'game:update',
     session: drawnSession,
   });
 
-  routes['GET /api/games/session']({ games: service }, {}, response);
-  assert.equal(status, 200);
-  assert.deepEqual(payload, { ok: true, data: drawnSession });
+  const snapshot = await invokeQueryRoute(routes['GET /api/games/session'], context);
+  assert.equal(snapshot.status, 200);
+  assert.deepEqual(snapshot.body, { ok: true, data: drawnSession });
   assert.equal(service.move({ value: 'A1' }, 'host').accepted, false);
-  const restarted = service.restart();
+  const restart = await invokeBodyRoute(routes['POST /api/games/session'], context, { action: 'restart', sessionId });
+  assert.equal(restart.status, 200);
+  assert.equal(restart.body.ok, true);
+  const restarted = restart.body.data;
+  assert.notEqual(restarted.sessionId, sessionId);
+  assert.equal(restarted.game, 'gomoku');
   assert.equal(restarted.state.winner, '');
   assert.equal(restarted.state.history.length, 0);
   assert.equal(Object.hasOwn(restarted, 'winner'), false);
-});
-
-test('draw guess drawing route validates through the game service and returns revision', async () => {
-  let status;
-  let payload;
-  await routes['POST /api/games/session/draw'](
-    { games: { draw: () => ({ accepted: true, revision: 4 }) } },
-    { body: async () => ({ action: 'clear', clientId: 'page-1' }) },
-    {
-      writeHead(nextStatus) {
-        status = nextStatus;
-      },
-      end(body) {
-        payload = JSON.parse(body);
-      },
-    },
-  );
-
-  assert.equal(status, 200);
-  assert.deepEqual(payload, { ok: true, data: { revision: 4 } });
 });

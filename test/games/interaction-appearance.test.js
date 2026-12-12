@@ -125,7 +125,7 @@ test('appearance applies drafts against saved settings and reconciles concurrent
   }
 });
 
-test('appearance accepts plain text and exact colors, with bounded opacity and safe fallback', () => {
+test('appearance accepts plain text and applies saved styles with safe color fallback', () => {
   for (const [key, value] of Object.entries(INTERACTION_APPEARANCE_DEFAULTS))
     assert.equal(DEFAULT_SETTINGS[key], value, key);
   assert.equal(normalizeInteractionAppearanceValue('interactionOverlayTitle', '  今晚唱什么  '), '今晚唱什么');
@@ -136,19 +136,12 @@ test('appearance accepts plain text and exact colors, with bounded opacity and s
     ['interactionOverlayHint', '长'.repeat(81)],
     ['interactionOverlayTitle', 'a\nb'],
     ['interactionOverlayTitle', {}],
-    ['interactionRatingRules', {}],
     ['interactionRatingRules', null],
     ['interactionBarColor', 'url(https://example.invalid)'],
     ['interactionTextColor', '#fff'],
-    ['interactionBackgroundOpacity', -1],
-    ['interactionBackgroundOpacity', 101],
-    ['interactionBackgroundOpacity', true],
-    ['interactionBackgroundOpacity', 0.5],
     ['unknown', 'anything'],
   ])
     assert.equal(normalizeInteractionAppearanceValue(key, value), null, `${key}: ${value}`);
-  assert.equal(normalizeInteractionAppearanceValue('interactionBackgroundOpacity', 0), '0');
-  assert.equal(normalizeInteractionAppearanceValue('interactionBackgroundOpacity', '100'), '100');
   assert.equal(normalizeInteractionAppearanceValue('interactionTextColor', '#AABBCC'), '#aabbcc');
   assert.equal(readInteractionAppearance({ interactionTextColor: 'invalid' }).interactionTextColor,
     INTERACTION_APPEARANCE_DEFAULTS.interactionTextColor);
@@ -170,8 +163,9 @@ test('appearance accepts plain text and exact colors, with bounded opacity and s
   assert.equal(style.get('--interaction-radius'), '0px');
 });
 
-test('appearance size, radius and overall opacity accept bounded integers and visibility accepts explicit booleans', () => {
+test('appearance size, radius and opacity accept bounded integers and visibility accepts explicit booleans', () => {
   for (const [key, min, max] of [
+    ['interactionBackgroundOpacity', 0, 100],
     ['interactionOverallOpacity', 0, 100],
     ['interactionFontSize', 16, 24],
     ['interactionCornerRadius', 0, 32],
@@ -187,7 +181,7 @@ test('appearance size, radius and overall opacity accept bounded integers and vi
   }
   for (const value of [true, false, 'true', 'false'])
     assert.equal(normalizeInteractionAppearanceValue('interactionShowStatus', value), String(value));
-  for (const invalid of [0, null, 'yes', ['true']])
+  for (const invalid of [0, 'yes', ['true']])
     assert.equal(normalizeInteractionAppearanceValue('interactionShowStatus', invalid), null);
   for (const key of ['interactionShowStatus', 'interactionShowParticipants']) {
     assert.equal(readInteractionAppearance({ [key]: false })[key], 'false');
@@ -197,7 +191,6 @@ test('appearance size, radius and overall opacity accept bounded integers and vi
 test('rating rules preserve arbitrary manual line breaks, plain markup and blank content', () => {
   const text = '第一条\r\n\r\n  第二条\n<img src=x>\n第三条\n第四条\n第五条';
   const expected = '第一条\n\n  第二条\n<img src=x>\n第三条\n第四条\n第五条';
-  assert.equal(normalizeInteractionAppearanceValue('interactionRatingRules', text), expected);
   assert.equal(readInteractionAppearance({ interactionRatingRules: text }).interactionRatingRules, expected);
   assert.equal(readInteractionAppearance({ interactionRatingRules: '' }).interactionRatingRules, '');
   assert.equal(

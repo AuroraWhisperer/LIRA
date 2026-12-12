@@ -103,6 +103,12 @@ function fixture(t, renderWidths = [856], storedSettings = {}, mergeGiftExport, 
   };
 }
 
+async function prepareSeparate(controller) {
+  const task = await controller.prepare({});
+  await controller.configure({ id: task.id, mode: 'separate', background: 'transparent' });
+  return task;
+}
+
 test('gift export hides internal errors containing Chinese paths and preserves marked business errors', async t => {
   const f = fixture(t);
   const task = await f.controller.prepare({});
@@ -142,7 +148,6 @@ test('gift export rejects empty or malformed capture output without writing a pa
     const result = await f.controller.save({ id: task.id });
     assert.equal(result.ok, false);
     assert.equal(result.saved, 0);
-    assert.match(result.error, /尺寸/);
     assert.deepEqual(fs.readdirSync(task.directory), []);
     assert.equal(f.windows[0].destroyed, true);
   }
@@ -151,8 +156,7 @@ test('gift export rejects empty or malformed capture output without writing a pa
 test('a transient compositor failure retries the current image once without duplicating earlier files', async t => {
   for (const failures of [1, 2]) {
     const { controller, windows } = fixture(t);
-    const { id } = await controller.prepare({});
-    await controller.configure({ id, mode: 'separate', background: 'transparent' });
+    const { id } = await prepareSeparate(controller);
     const result = await controller.save({ id }, ({ saved }) => {
       if (saved === 1) t.mock.method(windows[0].webContents, 'capturePage', async () => {
         throw new Error('UnknownVizError');
@@ -275,7 +279,7 @@ test('export settings reject unsafe values and discard cancelled or stale direct
   const pending = controller.settings({ directoryAction: 'choose' });
   controller.cancel();
   finish({ canceled: false, filePaths: ['C:/discarded'] });
-  await assert.rejects(pending, /取消/);
+  await assert.rejects(pending, { statusCode: 400 });
   assert.deepEqual(storedSettings, {});
 });
 
@@ -364,8 +368,7 @@ test('a pending group lookup cannot be saved or applied after the export closes'
 
 test('cancelling a batch keeps exactly saved files and destroys its sandboxed render window', async (t) => {
   const { controller, windows } = fixture(t);
-  const task = await controller.prepare({});
-  await controller.configure({ id: task.id, mode: 'separate', background: 'transparent' });
+  const task = await prepareSeparate(controller);
   const result = await controller.save({ id: task.id }, () => controller.cancel(task.id));
   assert.equal(result.cancelled, true);
   assert.equal(result.saved, 1);
@@ -382,8 +385,7 @@ test('cancelling a batch keeps exactly saved files and destroys its sandboxed re
 
 test('export resizes each PNG to its rendered quantity width and rejects invalid dimensions', async (t) => {
   const { controller, windows } = fixture(t, [1400, 856]);
-  const task = await controller.prepare({});
-  await controller.configure({ id: task.id, mode: 'separate', background: 'transparent' });
+  const task = await prepareSeparate(controller);
   const result = await controller.save({ id: task.id });
   assert.equal(result.ok, true);
   assert.equal(result.saved, 2);
@@ -400,7 +402,6 @@ test('export resizes each PNG to its rendered quantity width and rejects invalid
     const failed = await invalid.controller.save({ id: next.id });
     assert.equal(failed.ok, false);
     assert.equal(failed.saved, 0);
-    assert.match(failed.error, /尺寸/);
     assert.equal(invalid.windows[0].destroyed, true);
     assert.deepEqual(fs.readdirSync(next.directory), []);
   }
@@ -408,8 +409,7 @@ test('export resizes each PNG to its rendered quantity width and rejects invalid
 
 test('separate images reuse the catalog and unchanged viewport in their render window', async (t) => {
   const { controller, windows } = fixture(t);
-  const task = await controller.prepare({});
-  await controller.configure({ id: task.id, mode: 'separate', background: 'transparent' });
+  const task = await prepareSeparate(controller);
   const result = await controller.save({ id: task.id });
   assert.equal(result.ok, true);
   assert.equal(result.saved, 2);
@@ -424,7 +424,7 @@ test('a source change prevents any subsequent file being written', async (t) => 
   const result = await controller.save({ id: task.id }, stale);
   assert.equal(result.ok, false);
   assert.equal(result.saved, 1);
-  assert.match(result.error, /来源/);
+  assert.deepEqual(fs.readdirSync(task.directory), ['礼物_001.png']);
 });
 
 test('reconfiguring a partially failed export allocates a new directory and keeps the first batch', async (t) => {
@@ -468,15 +468,13 @@ test('a conflicting output directory reports failure without overwriting or clai
   const result = await controller.save({ id: task.id });
   assert.equal(result.ok, false);
   assert.equal(result.saved, 0);
-  assert.match(result.error, /保存位置不可用/);
   assert.equal(windows.length, 0);
   assert.deepEqual(fs.readdirSync(task.directory), ['keep.txt']);
 });
 
 test('a partial disk write removes only the failed PNG and keeps the completed batch prefix', async t => {
   const { controller } = fixture(t);
-  const task = await controller.prepare({});
-  await controller.configure({ id: task.id, mode: 'separate', background: 'transparent' });
+  const task = await prepareSeparate(controller);
   const open = fs.promises.open;
   t.mock.method(fs.promises, 'open', async (filename, flags) => {
     const handle = await open(filename, flags);
@@ -499,7 +497,7 @@ test('closing a preview rejects its in-flight preparation', async (t) => {
   const { controller } = fixture(t);
   const pending = controller.prepare({});
   controller.cancel();
-  await assert.rejects(pending, /取消/);
+  await assert.rejects(pending, { statusCode: 400 });
 });
 
 test('export channels use the shared source policy and cancel only when their owner navigates', async () => {

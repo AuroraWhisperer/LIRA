@@ -5,6 +5,7 @@ const test = require('node:test');
 const { createHook } = require('node:async_hooks');
 const { createRemoteLicenseClient } = require('../../src/electron/license/remote-license-client');
 const { createFixture, CLOUD_BLIND_BOX_CONFIG } = require('../helpers/cloud-sync-controller-fixture');
+const { pendingRequest } = require('../helpers/pending-request');
 
 test('the authoritative song snapshot recovers from a restored backup and a reused revision', async (t) => {
   let summary = { initialized: true, revision: 42, updatedAt: '2026-11-18 03:00:00' };
@@ -131,7 +132,7 @@ test('a dropped settings acknowledgement is confirmed from the summary without r
 });
 
 test('queued cloud events merge scopes and still fetch changes newer than the running read', async (t) => {
-  let release;
+  const initial = pendingRequest();
   let reads = 0;
   const state = (settings, songs) => ({
     settings: { initialized: true, revision: settings, values: { giftBlindBoxConfig: [] } },
@@ -141,20 +142,16 @@ test('queued cloud events merge scopes and still fetch changes newer than the ru
   const fixture = createFixture({ licenseManager: {
     async getCloudState() {
       reads += 1;
-      if (reads === 1) {
-        await new Promise((resolve) => { release = resolve; });
-        return state(2, 3);
-      }
-      return state(2, 9);
+      return reads === 1 ? initial.start() : state(2, 9);
     },
     getCloudSongs: async () => ({ initialized: true, revision: reads === 1 ? 3 : 9, songs: [] }),
   } });
   t.after(() => fixture.controller.dispose());
   const starting = fixture.controller.start();
-  await new Promise(setImmediate);
+  await initial.started;
   fixture.emitCloud({ scopes: { settings: 2 } });
   fixture.emitCloud({ scopes: { songs: 9 } });
-  release();
+  initial.resolve(state(2, 3));
   await starting;
   await fixture.controller.whenIdle();
   assert.equal(reads, 2);
@@ -162,7 +159,7 @@ test('queued cloud events merge scopes and still fetch changes newer than the ru
 
 test('cloud notification bursts need at most one trailing sync while a read is pending', async (t) => {
   let reads = 0;
-  let release;
+  const initial = pendingRequest();
   const state = {
     settings: { initialized: true, revision: 2000, values: { giftBlindBoxConfig: [] } },
     songs: { initialized: true, revision: 3 },
@@ -172,17 +169,13 @@ test('cloud notification bursts need at most one trailing sync while a read is p
     licenseManager: {
       getCloudState: async () => {
         reads += 1;
-        if (reads === 1)
-          await new Promise((resolve) => {
-            release = resolve;
-          });
-        return state;
+        return reads === 1 ? initial.start() : state;
       },
     },
   });
   t.after(() => fixture.controller.dispose());
   const starting = fixture.controller.start();
-  await new Promise(setImmediate);
+  await initial.started;
   let promises = 0;
   const hook = createHook({
     init(_id, type) {
@@ -197,7 +190,7 @@ test('cloud notification bursts need at most one trailing sync while a read is p
   } finally {
     hook.disable();
   }
-  release();
+  initial.resolve(state);
   await starting;
   await fixture.controller.whenIdle();
   assert.ok(reads <= 2, `burst caused ${reads} cloud reads`);

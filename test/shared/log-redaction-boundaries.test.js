@@ -15,7 +15,9 @@ test('deep upstream error data preserves the original Bilibili error boundary', 
     new BilibiliApiClient('123').fetchJson('gethistory', 'https://api.example.test/fixture'),
     (error) => {
       assert.equal(error.name, 'Error');
-      assert.match(error.message, /http=403 code=-352 message=verification failed/);
+      assert.match(error.message, /403/);
+      assert.match(error.message, /code=-352/);
+      assert.match(error.message, /verification failed/);
       assert.doesNotMatch(error.message, /synthetic-secret|call stack/);
       return true;
     },
@@ -30,11 +32,12 @@ test('redaction bounds nested arrays and produces serializable safe diagnostics'
 });
 
 test('redaction handles cyclic Error details without discarding sibling diagnostics', () => {
-  const error = new Error('upstream failed');
+  const message = 'upstream failed';
+  const error = new Error(message);
   error.details = { error, token: 'synthetic-secret', attempts: 2 };
   const result = redactCredentials(error);
   assert.ok(result instanceof Error);
-  assert.equal(result.message, 'upstream failed');
+  assert.equal(result.message, message);
   assert.equal(result.details.error, '[Circular]');
   assert.equal(result.details.token, '[REDACTED]');
   assert.equal(result.details.attempts, 2);
@@ -102,10 +105,11 @@ test('URL string redaction retains hosts, ports and noncredential path text', ()
 });
 
 test('scene fragment secrets are redacted in URL objects, strings and errors while ordinary anchors survive', () => {
-  for (const input of ['http://127.0.0.1/scene?id=one#token=private&view=one',
-    new URL('http://127.0.0.1/scene?id=one#token=private&view=one'),
-    new Error('Failed http://127.0.0.1/scene?id=one#token=private')]) {
-    assert.doesNotMatch(JSON.stringify(redactCredentials(input)), /private/);
+  const scene = 'http://127.0.0.1/scene?id=one#token=synthetic-fragment-secret';
+  const link = `${scene}&view=one`;
+  const error = redactCredentials(new Error(`Failed ${scene}`));
+  for (const text of [redactCredentials(link), redactCredentials(new URL(link)), error.message, error.stack]) {
+    assert.doesNotMatch(text, /synthetic-fragment-secret/);
   }
   assert.match(redactCredentials(new URL('https://example.test/doc#chapter-1')), /#chapter-1$/);
 });

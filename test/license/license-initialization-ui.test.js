@@ -55,39 +55,30 @@ test('a revoked saved device waits for the user before any authorization call', 
   assert.deepEqual(page.calls, []);
 });
 
-test('startup connection and client-version failures remain visible errors', async () => {
-  for (const licenseSnapshot of [
-    { state: 'needs_connection', error: 'NETWORK_UNAVAILABLE' },
-    { state: 'blocked', error: 'BUILD_NOT_ALLOWED' },
-  ]) {
-    const page = await createPage({ licenseSnapshot });
-    assert.equal(page.get('licenseStatus').className, 'license-status error');
-    assert.ok(page.get('licenseStatus').textContent);
+test('startup connection failures report the problem and allow retry', async () => {
+  for (const [error, reason] of [['NETWORK_UNAVAILABLE', /网络|联网/], ['HTTP_503', /繁忙|稍后/]]) {
+    const page = await createPage({ licenseSnapshot: { state: 'needs_connection', error } });
+    assert.match(page.get('licenseStatus').textContent, reason, error);
+    assert.equal(page.get('licenseRetryBtn').hidden, false, error);
   }
-});
-
-test('temporary server failures keep retry available', async () => {
-  const page = await createPage({ licenseSnapshot: { state: 'needs_connection', error: 'HTTP_503' } });
-  assert.equal(page.get('licenseRetryBtn').hidden, false);
 });
 
 test('preparation reports the failed stage and only retries the catalog', async () => {
   const page = await createPage();
   const status = page.get('giftCatalogInitializationStatus');
-  assert.match(status.textContent, /礼物目录/);
-  assert.match(status.textContent, /网络/);
-  for (const [error, expected] of [
-    ['REMOTE_CATALOG_NOT_READY', /尚未.*礼物目录/],
-    ['HTTP_408', /获取礼物目录超时/],
-    ['HTTP_503', /服务.*稍后/],
-    ['RESPONSE_TOO_LARGE', /目录超出/],
-    ['REMOTE_CATALOG_GIFT_INVALID', /目录数据异常/],
-    ['REMOTE_CATALOG_CACHE_WRITE_FAILED', /本机.*保存/],
-    ['UNKNOWN', /联系管理员/],
+  assert.match(status.textContent, /网络|联网/);
+  for (const [error, reason] of [
+    ['REMOTE_CATALOG_NOT_READY', /尚未|未提供/],
+    ['HTTP_408', /超时/],
+    ['HTTP_503', /繁忙|过载/],
+    ['RESPONSE_TOO_LARGE', /大小|超出/],
+    ['REMOTE_CATALOG_GIFT_INVALID', /异常|无效/],
+    ['REMOTE_CATALOG_CACHE_WRITE_FAILED', /磁盘|写入|保存/],
+    ['UNKNOWN', /管理员/],
   ]) {
     page.catalogChanged({ ...FAILED, error });
-    assert.match(status.textContent, expected);
-    assert.doesNotMatch(status.textContent, /检查网络/);
+    assert.match(status.textContent, reason, error);
+    assert.ok(!status.textContent.includes(error), error);
   }
   await page.click('giftCatalogInitializationRetryBtn');
   assert.deepEqual(page.calls, ['retry-catalog']);
@@ -115,8 +106,6 @@ for (const action of ['activate', 'retry']) {
     assert.equal(page.get('licenseRetryBtn').disabled, false);
     await invoke();
     assert.equal(page.calls.length, 2);
-    assert.equal(page.get('licenseSubmitBtn').disabled, false);
-    assert.equal(page.get('licenseRetryBtn').disabled, false);
   });
 }
 

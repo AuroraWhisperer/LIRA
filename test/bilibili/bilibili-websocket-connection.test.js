@@ -37,74 +37,59 @@ class FakeWebSocket {
   }
 }
 
-test('forwards WebSocket error and close event evidence', async () => {
-  const originalWebSocket = global.WebSocket;
-  const connection = new WebSocketConnection();
-  const events = [];
-  global.WebSocket = FakeWebSocket;
-
-  try {
-    connection.on('error', (event) => events.push({ type: 'error', event }));
-    connection.on('close', (event) => events.push({ type: 'close', event }));
-    await connection.connect('wss://example.test/sub', {});
-
-    FakeWebSocket.latest.readyState = FakeWebSocket.OPEN;
-    FakeWebSocket.latest.emit('error', { message: 'socket failed' });
-    FakeWebSocket.latest.emit('close', {
-      code: 4001,
-      reason: 'risk control',
-      wasClean: false,
-    });
-
-    assert.deepEqual(events, [
-      { type: 'error', event: { message: 'socket failed' } },
-      {
-        type: 'close',
-        event: {
-          code: 0,
-          reason: 'socket failed',
-          wasClean: false,
-          connectionError: true,
-        },
-      },
-    ]);
-  } finally {
-    connection.close();
-    global.WebSocket = originalWebSocket;
-  }
-});
-
-test('closes a half-open connection after a missed Bilibili heartbeat reply', async (t) => {
+function createConnection(t, options) {
   t.mock.property(global, 'WebSocket', FakeWebSocket);
-  t.mock.timers.enable({ apis: ['setInterval'] });
-  const connection = new WebSocketConnection({ heartbeatIntervalMs: 8 });
+  const connection = new WebSocketConnection(options);
   t.after(() => connection.close());
-  const closes = [];
-  connection.on('close', (event) => closes.push(event));
+  return connection;
+}
+
+async function openSocket(connection, auth = {}) {
+  await connection.connect('wss://example.test/sub', auth);
+  const socket = FakeWebSocket.latest;
+  socket.readyState = FakeWebSocket.OPEN;
+  socket.emit('open', {});
+  return socket;
+}
+
+test('forwards WebSocket error and close event evidence', async (t) => {
+  const connection = createConnection(t);
+  const events = [];
+  connection.on('error', (event) => events.push({ type: 'error', event }));
+  connection.on('close', (event) => events.push({ type: 'close', event }));
   await connection.connect('wss://example.test/sub', {});
   FakeWebSocket.latest.readyState = FakeWebSocket.OPEN;
-  FakeWebSocket.latest.emit('open', {});
-  t.mock.timers.tick(8);
-  assert.equal(closes.length, 0);
-  t.mock.timers.tick(8);
+  FakeWebSocket.latest.emit('error', { message: 'socket failed' });
+  FakeWebSocket.latest.emit('close', { code: 4001, reason: 'risk control', wasClean: false });
 
+  assert.deepEqual(events, [
+    { type: 'error', event: { message: 'socket failed' } },
+    { type: 'close', event: { code: 0, reason: 'socket failed', wasClean: false, connectionError: true } },
+  ]);
+});
+
+async function firstHeartbeat(t) {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const connection = createConnection(t, { heartbeatIntervalMs: 20 });
+  const closes = [];
+  connection.on('close', (event) => closes.push(event));
+  const socket = await openSocket(connection);
+  t.mock.timers.tick(20);
+  assert.equal(closes.length, 0);
+  return { connection, socket, closes };
+}
+
+test('closes a half-open connection after a missed Bilibili heartbeat reply', async (t) => {
+  const { connection, closes } = await firstHeartbeat(t);
+  t.mock.timers.tick(20);
   assert.equal(closes.length, 1);
   assert.equal(closes[0].heartbeatTimeout, true);
   assert.equal(connection.ws, null);
 });
 
 test('keeps a connection open when Bilibili answers the heartbeat', async (t) => {
-  t.mock.property(global, 'WebSocket', FakeWebSocket);
-  t.mock.timers.enable({ apis: ['setInterval'] });
-  const connection = new WebSocketConnection({ heartbeatIntervalMs: 20 });
-  t.after(() => connection.close());
-  const closes = [];
-  connection.on('close', (event) => closes.push(event));
-  await connection.connect('wss://example.test/sub', {});
-  FakeWebSocket.latest.readyState = FakeWebSocket.OPEN;
-  FakeWebSocket.latest.emit('open', {});
-  t.mock.timers.tick(20);
-  FakeWebSocket.latest.emit('message', { data: operationPacket(3) });
+  const { connection, socket, closes } = await firstHeartbeat(t);
+  socket.emit('message', { data: operationPacket(3) });
   await new Promise((resolve) => setImmediate(resolve));
   t.mock.timers.tick(20);
 
@@ -124,9 +109,7 @@ function operationPacket(operation, body = Buffer.alloc(4)) {
 }
 
 test('rejected or invalid authentication closes the transport and keeps diagnostics free of secrets', async (t) => {
-  t.mock.property(global, 'WebSocket', FakeWebSocket);
-  const connection = new WebSocketConnection();
-  t.after(() => connection.close());
+  const connection = createConnection(t);
   const diagnostics = [];
   connection.on('diagnostic', (entry) => diagnostics.push(entry));
   for (const [body, status, code] of [
@@ -134,10 +117,7 @@ test('rejected or invalid authentication closes the transport and keeps diagnost
     ['invalid private response', 'invalid', null],
     ['{"code":null}', 'invalid', null],
   ]) {
-    await connection.connect('wss://example.test/sub', { key: 'synthetic-token' });
-    const socket = FakeWebSocket.latest;
-    socket.readyState = FakeWebSocket.OPEN;
-    socket.emit('open', {});
+    const socket = await openSocket(connection, { key: 'synthetic-token' });
     const packet = Buffer.concat([Buffer.from(operationPacket(3)), Buffer.from(operationPacket(8, Buffer.from(body)))]);
     socket.emit('message', { data: packet.buffer.slice(packet.byteOffset, packet.byteOffset + packet.byteLength) });
     socket.emit('message', { data: operationPacket(8, Buffer.from('{"code":0}')) });
@@ -149,23 +129,15 @@ test('rejected or invalid authentication closes the transport and keeps diagnost
 });
 
 test('missing authentication closes the socket once, and old callbacks cannot contaminate a new connection', async (t) => {
-  t.mock.property(global, 'WebSocket', FakeWebSocket);
   t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
-  const connection = new WebSocketConnection();
-  t.after(() => connection.close());
+  const connection = createConnection(t);
   const diagnostics = [];
   connection.on('diagnostic', (entry) => diagnostics.push(entry));
-  await connection.connect('wss://example.test/sub', {});
-  const oldSocket = FakeWebSocket.latest;
-  oldSocket.readyState = FakeWebSocket.OPEN;
-  oldSocket.emit('open', {});
+  const oldSocket = await openSocket(connection);
   t.mock.timers.tick(10000);
   assert.equal(oldSocket.readyState, 3);
   assert.equal(diagnostics.filter((entry) => entry.event === 'auth-no-reply').length, 1);
-  await connection.connect('wss://example.test/sub', {});
-  const newSocket = FakeWebSocket.latest;
-  newSocket.readyState = FakeWebSocket.OPEN;
-  newSocket.emit('open', {});
+  const newSocket = await openSocket(connection);
   const count = diagnostics.length;
   oldSocket.emit('open', {});
   oldSocket.emit('message', { data: operationPacket(8, Buffer.from('{"code":-101}')) });
@@ -181,33 +153,25 @@ test('missing authentication closes the socket once, and old callbacks cannot co
 });
 
 test('async binary reads preserve ingress order and drop callbacks from replaced sockets', async (t) => {
-  t.mock.property(global, 'WebSocket', FakeWebSocket);
-  const connection = new WebSocketConnection();
-  t.after(() => connection.close());
+  const connection = createConnection(t);
   await connection.connect('wss://example.test/sub', {});
   const received = [];
   connection.on('message', (data, metadata) => received.push({ data, ...metadata }));
-  let resolveFirst;
-  const first = new Promise((resolve) => {
-    resolveFirst = resolve;
-  });
-  FakeWebSocket.latest.emit('message', { data: { arrayBuffer: () => first } });
+  const first = Promise.withResolvers();
+  FakeWebSocket.latest.emit('message', { data: { arrayBuffer: () => first.promise } });
   FakeWebSocket.latest.emit('message', { data: operationPacket(3) });
   assert.equal(received.length, 0);
-  resolveFirst(operationPacket(8, Buffer.from('{"code":0}')));
+  first.resolve(operationPacket(8, Buffer.from('{"code":0}')));
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(
     received.map((event) => event.frameSeq),
     [1, 2],
   );
   assert.ok(received[0].receivedAt <= received[1].receivedAt);
-  let resolveOld;
-  const old = new Promise((resolve) => {
-    resolveOld = resolve;
-  });
-  FakeWebSocket.latest.emit('message', { data: { arrayBuffer: () => old } });
+  const old = Promise.withResolvers();
+  FakeWebSocket.latest.emit('message', { data: { arrayBuffer: () => old.promise } });
   await connection.connect('wss://example.test/sub', {});
-  resolveOld(operationPacket(8, Buffer.from('{"code":-101}')));
+  old.resolve(operationPacket(8, Buffer.from('{"code":-101}')));
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(received.length, 2);
   assert.equal(connection.connectionTrace.authStatus, 'pending');

@@ -3,18 +3,10 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const test = require('node:test');
-const { randomUUID } = require('node:crypto');
 const { loadModuleExports } = require('../helpers/frontend-modules');
-const { getClockConfig } = require('../../src/server/clock-contract');
-const { DEFAULT_SETTINGS } = require('../../src/storage/settings-store');
+const { defaultClock, item, documentOf } = require('../helpers/scene-document');
 const entry = file => path.resolve(__dirname, '../../public/js', file);
 const load = (file, globals = {}) => loadModuleExports(entry(file), { TextEncoder, queueMicrotask, structuredClone, ...globals });
-const clockConfig = getClockConfig(DEFAULT_SETTINGS);
-function item(type = 'clock', mode = 'independent', config = clockConfig) {
-  return { id: randomUUID(), type, name: type, x: 0, y: 0, width: 320, height: 180, visible: true, locked: false,
-    appearance: mode === 'shared' ? { mode } : { mode, config } };
-}
-const documentOf = (items = [item()]) => ({ schemaVersion: 1, id: randomUUID(), title: 'Audit', canvas: { width: 1920, height: 1080 }, items });
 
 test('selecting per-wish styles gives the layer the follow limit without saving a shared limit', async () => {
   const { COMPONENT_PREVIEW_DEFINITIONS } = await load('admin/component-preview-definitions.js');
@@ -142,6 +134,7 @@ test('same-style instances share edits while a different clock style and scene g
   const { createSceneDocumentModel } = await load('admin/scene-document-model.js');
   const { createSceneItemController } = await load('admin/scene-item-controller.js');
   const { createComponentConfigController } = await load('admin/component-config-controller.js');
+  const clockConfig = defaultClock();
   const document = documentOf([item(), item(), item('clock', 'shared'), item('clock', 'independent', { ...clockConfig, style: 'flip' })]);
   const model = createSceneDocumentModel(document);
   const defaults = createComponentConfigController({ initial: clockConfig });

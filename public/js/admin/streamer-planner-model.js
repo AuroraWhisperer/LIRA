@@ -109,12 +109,17 @@ function inferStage(value = {}) {
   return 'before';
 }
 
+function plannerText(value, limit) {
+  return String(value || '')
+    .trim()
+    .slice(0, limit)
+    .replace(/[\uD800-\uDBFF]$/, '')
+    .trimEnd();
+}
+
 export function normalizeTask(value, fallbackId = '') {
   if (!value || typeof value !== 'object') return null;
-  const title = String(value.title || '')
-    .trim()
-    .slice(0, 80)
-    .replace(/[\uD800-\uDBFF]$/, '');
+  const title = plannerText(value.title, 80);
   if (!title) return null;
   return {
     id: String(value.id || fallbackId || createItemId('task')),
@@ -135,9 +140,7 @@ export function normalizeTasks(values, fallbackPrefix = 'restored-task', removeS
 
 export function normalizeNote(value, fallbackId = '') {
   if (!value || typeof value !== 'object') return null;
-  const body = String(value.body || '')
-    .trim()
-    .slice(0, 2000);
+  const body = plannerText(value.body, 2000);
   if (!body) return null;
   return {
     id: String(value.id || fallbackId || createItemId('note')),
@@ -183,9 +186,7 @@ export function shiftMonth(monthValue, offset) {
 
 export function normalizeEvent(value, fallbackId = '') {
   if (!value || typeof value !== 'object') return null;
-  const title = String(value.title || '')
-    .trim()
-    .slice(0, 80);
+  const title = plannerText(value.title, 80);
   const date = String(value.date || '');
   const time = String(value.time || '');
   const reminderTime = String(value.reminderTime || '');
@@ -199,9 +200,7 @@ export function normalizeEvent(value, fallbackId = '') {
     time,
     reminderTime: reminderTime ? time || reminderTime : '',
     type: EVENT_TYPES.includes(value.type) ? value.type : 'live',
-    detail: String(value.detail || '')
-      .trim()
-      .slice(0, 500),
+    detail: plannerText(value.detail, 500),
     createdAt: String(value.createdAt || new Date().toISOString()),
   };
 }

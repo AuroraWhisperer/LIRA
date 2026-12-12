@@ -1,9 +1,6 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
 const test = require('node:test');
 const songService = require('../../src/music/song-service');
 const { createServerRuntime } = require('../../src/server');
@@ -12,20 +9,31 @@ const { createQueueStore } = require('../../src/storage/queue-store');
 const { createSongStore } = require('../../src/storage/song-store');
 const { createScratchDirectory, removeScratchDirectory } = require('../helpers/scratch-directory');
 
-test('account recovery gates song edits and current-library reads until the replacement reaches storage', async () => {
-  const dataDir = createScratchDirectory('cloud-song-account-runtime-');
+async function withCloudRuntime(onDirty, run) {
+  const dataDir = createScratchDirectory('cloud-runtime-');
   const runtime = createServerRuntime({ dataDir, licenseGate: { isAuthorized: () => true } });
+  const unsubscribe = runtime.onCloudSyncRequested(scope => onDirty(scope, runtime));
   try {
-    const server = await runtime.start({ host: '127.0.0.1', startPort: 0 });
+    const { baseUrl } = await runtime.start({ host: '127.0.0.1', startPort: 0 });
+    const headers = { authorization: `Bearer ${runtime.getApiToken()}`, 'content-type': 'application/json', origin: baseUrl };
+    const request = (endpoint, body) => fetch(`${baseUrl}/api/${endpoint}`, {
+      method: body === undefined ? 'GET' : 'POST', headers, body: JSON.stringify(body),
+    });
+    await run(runtime, request);
+  } finally {
+    unsubscribe();
+    await runtime.stop({ exitProcess: false });
+    removeScratchDirectory(dataDir);
+  }
+}
+
+test('account recovery gates song edits and current-library reads until the replacement reaches storage', async () => {
+  await withCloudRuntime(() => {}, async (runtime, request) => {
     runtime.prepareCloudRoomAccount('first');
     runtime.replaceCloudSongsSnapshot([{ title: 'First library' }], 'first');
     runtime.prepareCloudRoomAccount('second');
     assert.throws(() => runtime.getCloudSongsSnapshot('second'), { code: 'CLOUD_SONGS_NOT_READY' });
-    const save = () => fetch(`${server.baseUrl}/api/songs/save`, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${runtime.getApiToken()}`, 'content-type': 'application/json', origin: server.baseUrl },
-      body: JSON.stringify({ name: 'Second edit' }),
-    });
+    const save = () => request('songs/save', { name: 'Second edit' });
     const rejected = await save();
     assert.equal(rejected.status, 503);
     const error = await rejected.json();
@@ -39,22 +47,12 @@ test('account recovery gates song edits and current-library reads until the repl
     assert.equal(saved.status, 200);
     assert.deepEqual(runtime.getCloudSongsSnapshot('second').map((song) => song.name).sort(), ['Second edit', 'Second library']);
     assert.ok(runtime.hasPendingCloudSongs('second'));
-  } finally {
-    await runtime.stop({ exitProcess: false });
-    removeScratchDirectory(dataDir);
-  }
+  });
 });
 
 test('room account preparation reaches the runtime without dirty echo or metadata exposure', async () => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cloud-room-runtime-'));
-  const runtime = createServerRuntime({
-    dataDir,
-    licenseGate: { isAuthorized: () => true },
-  });
   const dirty = [];
-  const unsubscribe = runtime.onCloudSyncRequested((scope) => dirty.push(scope));
-  try {
-    await runtime.start({ host: '127.0.0.1', startPort: 0 });
+  await withCloudRuntime(scope => dirty.push(scope), async runtime => {
     assert.equal(runtime.prepareCloudRoomAccount('first'), true);
     runtime.applyCloudSettingsSnapshot({
       ...runtime.getCloudSettingsSnapshot(),
@@ -70,40 +68,20 @@ test('room account preparation reaches the runtime without dirty echo or metadat
     assert.equal(runtime.getSetting('cloudRoomAccountKey'), undefined);
     assert.equal(runtime.getCloudSettingsSnapshot().cloudRoomAccountKey, undefined);
     assert.deepEqual(dirty, []);
-  } finally {
-    unsubscribe();
-    await runtime.stop({ exitProcess: false });
-    fs.rmSync(dataDir, { recursive: true, force: true });
-  }
+  });
 });
 
 test('previewed song updates run through the API facade and request one complete cloud snapshot', async () => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'song-import-update-runtime-'));
-  const runtime = createServerRuntime({
-    dataDir,
-    licenseGate: { isAuthorized: () => true },
-  });
   const snapshots = [];
-  const unsubscribe = runtime.onCloudSyncRequested((scope) => {
+  await withCloudRuntime((scope, runtime) => {
     if (scope === 'songs') snapshots.push(runtime.getCloudSongsSnapshot());
-  });
-  try {
-    const server = await runtime.start({ host: '127.0.0.1', startPort: 0 });
+  }, async (runtime, request) => {
     const accountKey = JSON.stringify(['https://api.example.test', 'fixture', 1]);
     runtime.prepareCloudRoomAccount(accountKey);
     assert.equal(runtime.hasPendingCloudSongs(accountKey), false);
     assert.equal(runtime.getPendingCloudSongs(accountKey), null);
-    const headers = {
-      authorization: `Bearer ${runtime.getApiToken()}`,
-      'content-type': 'application/json',
-      origin: server.baseUrl,
-    };
     async function call(endpoint, body) {
-      const response = await fetch(`${server.baseUrl}/api/songs/${endpoint}`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(body),
-      });
+      const response = await request(`songs/${endpoint}`, body);
       return { status: response.status, body: await response.json() };
     }
     await call('save', {
@@ -143,7 +121,7 @@ test('previewed song updates run through the API facade and request one complete
     const pending = runtime.getPendingCloudSongs(accountKey);
     assert.equal(pending.songs.length, 2);
     assert.equal(pending.songs.find((song) => song.name === '本地原曲').request_price, '30元SC');
-    const response = await fetch(`${server.baseUrl}/api/state`, { headers });
+    const response = await request('state');
     assert.equal(response.status, 200);
     const settings = (await response.json()).data.settings;
     assert.equal(
@@ -154,11 +132,7 @@ test('previewed song updates run through the API facade and request one complete
     assert.equal(runtime.hasPendingCloudSongs(accountKey), false);
     assert.equal(runtime.getPendingCloudSongs(accountKey), null);
     assert.equal(snapshots.length, 1, 'acknowledgement does not emit a dirty echo');
-  } finally {
-    unsubscribe();
-    await runtime.stop({ exitProcess: false });
-    fs.rmSync(dataDir, { recursive: true, force: true });
-  }
+  });
 });
 
 const TEST_BLIND_BOX_CONFIG = [
@@ -170,7 +144,7 @@ const TEST_BLIND_BOX_CONFIG = [
 ];
 
 test('cloud song replacement is atomic, deduplicates local identities, and preserves history text', () => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cloud-songs-'));
+  const dataDir = createScratchDirectory('cloud-songs-');
   const databases = createDatabases({ dataDir });
   const { songDb } = databases;
   const songStore = createSongStore(songDb);
@@ -236,55 +210,34 @@ test('cloud song replacement is atomic, deduplicates local identities, and prese
     );
   } finally {
     closeDatabases(databases);
-    fs.rmSync(dataDir, { recursive: true, force: true });
+    removeScratchDirectory(dataDir);
   }
 });
 
 test('runtime applies cloud snapshots without echo and emits dirty scopes after local writes', async () => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cloud-runtime-'));
-  const runtime = createServerRuntime({
-    dataDir,
-    licenseGate: { isAuthorized: () => true },
-  });
   const dirty = [];
-  const unsubscribe = runtime.onCloudSyncRequested((scope) => dirty.push(scope));
-
-  try {
-    const server = await runtime.start({ host: '127.0.0.1', startPort: 0 });
+  await withCloudRuntime(scope => dirty.push(scope), async (runtime, request) => {
     const localBlindBoxConfig = runtime.getCloudSettingsSnapshot().giftBlindBoxConfig;
-    runtime.applyCloudSettingsSnapshot({
-      roomId: 'https://live.bilibili.com/1963694209',
-      enableBilibili: false,
-      paused: true,
-      queueLimit: 75,
-      userCooldownSeconds: 12,
-      onlyFromLibrary: true,
-      allowDuplicate: false,
-    });
-    const appliedSettings = runtime.getCloudSettingsSnapshot();
-    for (const [key, value] of Object.entries({
+    const settings = {
       roomId: '1963694209',
       enableBilibili: false,
-      danmakuMonitoringEnabled: false,
-      giftMonitoringEnabled: false,
       paused: true,
       queueLimit: 75,
       userCooldownSeconds: 12,
       onlyFromLibrary: true,
       allowDuplicate: false,
+    };
+    runtime.applyCloudSettingsSnapshot({ ...settings, roomId: `https://live.bilibili.com/${settings.roomId}` });
+    const appliedSettings = runtime.getCloudSettingsSnapshot();
+    for (const [key, value] of Object.entries({
+      ...settings,
+      danmakuMonitoringEnabled: false,
+      giftMonitoringEnabled: false,
     })) assert.equal(appliedSettings[key], value, key);
     assert.deepEqual(appliedSettings.giftBlindBoxConfig, localBlindBoxConfig);
 
-    runtime.applyCloudSettingsSnapshot({
-      roomId: '1963694209',
-      enableBilibili: false,
-      paused: true,
-      queueLimit: 75,
-      userCooldownSeconds: 12,
-      onlyFromLibrary: true,
-      allowDuplicate: false,
-      giftBlindBoxConfig: TEST_BLIND_BOX_CONFIG,
-    });
+    const applyBoxes = giftBlindBoxConfig => runtime.applyCloudSettingsSnapshot({ ...settings, giftBlindBoxConfig });
+    applyBoxes(TEST_BLIND_BOX_CONFIG);
     assert.deepEqual(runtime.getCloudSettingsSnapshot().giftBlindBoxConfig, [
       {
         name: '测试盲盒',
@@ -298,42 +251,15 @@ test('runtime applies cloud snapshots without echo and emits dirty scopes after 
     );
 
     const beforeInvalid = runtime.getSetting('giftBlindBoxConfig');
-    assert.throws(
-      () =>
-        runtime.applyCloudSettingsSnapshot({
-          roomId: '1963694209',
-          enableBilibili: false,
-          paused: true,
-          queueLimit: 75,
-          userCooldownSeconds: 12,
-          onlyFromLibrary: true,
-          allowDuplicate: false,
-          giftBlindBoxConfig: [{ name: '非法盲盒', price: 1, outputs: [] }],
-        }),
-      /INVALID_GIFT_BLIND_BOX_CONFIG/,
-    );
+    assert.throws(() => applyBoxes([{ name: '非法盲盒', price: 1, outputs: [] }]), /INVALID_GIFT_BLIND_BOX_CONFIG/);
     assert.equal(runtime.getSetting('giftBlindBoxConfig'), beforeInvalid);
 
-    runtime.applyCloudSettingsSnapshot({
-      roomId: '1963694209',
-      enableBilibili: false,
-      paused: true,
-      queueLimit: 75,
-      userCooldownSeconds: 12,
-      onlyFromLibrary: true,
-      allowDuplicate: false,
-      giftBlindBoxConfig: [],
-    });
+    applyBoxes([]);
     assert.deepEqual(runtime.getCloudSettingsSnapshot().giftBlindBoxConfig, []);
     runtime.replaceCloudSongsSnapshot([{ title: '云端初始化', enabled: true }]);
     assert.equal(runtime.getCloudSongsSnapshot()[0].name, '云端初始化');
     assert.deepEqual(dirty, []);
 
-    const headers = {
-      authorization: `Bearer ${runtime.getApiToken()}`,
-      'content-type': 'application/json',
-      origin: server.baseUrl,
-    };
     const mappingState = {
       mode: 'v2',
       catalogVersion: 'sha256:catalog',
@@ -344,39 +270,18 @@ test('runtime applies cloud snapshots without echo and emits dirty scopes after 
       applied: true,
     };
     runtime.setBlindBoxMappingState(mappingState);
-    const stateResponse = await fetch(`${server.baseUrl}/api/state`, {
-      headers,
-    });
+    const stateResponse = await request('state');
     assert.equal(stateResponse.status, 200);
     assert.deepEqual((await stateResponse.json()).data.blindBoxMapping, mappingState);
-    const settingsResponse = await fetch(`${server.baseUrl}/api/settings`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ paused: false }),
-    });
-    assert.equal(settingsResponse.status, 200);
-    const songResponse = await fetch(`${server.baseUrl}/api/songs/save`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ name: '本地新增', artist: '歌手' }),
-    });
-    assert.equal(songResponse.status, 200);
+    assert.equal((await request('settings', { paused: false })).status, 200);
+    assert.equal((await request('songs/save', { name: '本地新增', artist: '歌手' })).status, 200);
     assert.deepEqual(dirty, ['settings', 'songs']);
-  } finally {
-    unsubscribe();
-    await runtime.stop({ exitProcess: false });
-    fs.rmSync(dataDir, { recursive: true, force: true });
-  }
+  });
 });
 
 test('local song mutations emit complete snapshots for cloud upload', async () => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cloud-song-mutations-'));
-  const runtime = createServerRuntime({
-    dataDir,
-    licenseGate: { isAuthorized: () => true },
-  });
   const requestedSnapshots = [];
-  const unsubscribe = runtime.onCloudSyncRequested((scope) => {
+  await withCloudRuntime((scope, runtime) => {
     if (scope !== 'songs') return;
     requestedSnapshots.push(
       runtime.getCloudSongsSnapshot().map((song) => ({
@@ -386,31 +291,11 @@ test('local song mutations emit complete snapshots for cloud upload', async () =
         is_enabled: song.is_enabled,
       })),
     );
-  });
-
-  try {
-    const server = await runtime.start({ host: '127.0.0.1', startPort: 0 });
-    const headers = {
-      authorization: `Bearer ${runtime.getApiToken()}`,
-      'content-type': 'application/json',
-      origin: server.baseUrl,
-    };
-    const save = async (body) => {
-      const response = await fetch(`${server.baseUrl}/api/songs/save`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(body),
-      });
+  }, async (_runtime, request) => {
+    const save = async body => {
+      const response = await request('songs/save', body);
       assert.equal(response.status, 200);
       return (await response.json()).data;
-    };
-    const remove = async (id) => {
-      const response = await fetch(`${server.baseUrl}/api/songs/delete`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ id }),
-      });
-      assert.equal(response.status, 200);
     };
 
     const first = await save({ name: '本地新增', artist: '原歌手' });
@@ -422,43 +307,12 @@ test('local song mutations emit complete snapshots for cloud upload', async () =
       tags: '编辑标签',
       isEnabled: false,
     });
-    await remove(second.id);
+    assert.equal((await request('songs/delete', { id: second.id })).status, 200);
+    assert.equal((await request('database/clear', { confirm: true })).status, 200);
 
-    const clearResponse = await fetch(`${server.baseUrl}/api/database/clear`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ confirm: true }),
-    });
-    assert.equal(clearResponse.status, 200);
-
-    assert.deepEqual(requestedSnapshots, [
-      [{ name: '本地新增', artist: '原歌手', tags: '', is_enabled: true }],
-      [
-        { name: '本地新增', artist: '原歌手', tags: '', is_enabled: true },
-        { name: '另一首', artist: '另一歌手', tags: '', is_enabled: true },
-      ],
-      [
-        {
-          name: '本地编辑',
-          artist: '新歌手',
-          tags: '编辑标签',
-          is_enabled: false,
-        },
-        { name: '另一首', artist: '另一歌手', tags: '', is_enabled: true },
-      ],
-      [
-        {
-          name: '本地编辑',
-          artist: '新歌手',
-          tags: '编辑标签',
-          is_enabled: false,
-        },
-      ],
-      [],
-    ]);
-  } finally {
-    unsubscribe();
-    await runtime.stop({ exitProcess: false });
-    fs.rmSync(dataDir, { recursive: true, force: true });
-  }
+    const added = { name: '本地新增', artist: '原歌手', tags: '', is_enabled: true };
+    const other = { name: '另一首', artist: '另一歌手', tags: '', is_enabled: true };
+    const edited = { name: '本地编辑', artist: '新歌手', tags: '编辑标签', is_enabled: false };
+    assert.deepEqual(requestedSnapshots, [[added], [added, other], [edited, other], [edited], []]);
+  });
 });

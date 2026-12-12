@@ -1,8 +1,6 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const test = require('node:test');
 const { createDesktopNotifications } = require('../../src/electron/desktop-notifications');
@@ -12,6 +10,7 @@ const { createGiftEndpoints, createGiftOperations } = require('../../src/electro
 const { createGiftProjectionService } = require('../../src/bilibili/gift/projection-service');
 const { createGiftRetentionStore } = require('../../src/storage/gift-retention-store');
 const { createFixture: createDatabaseFixture } = require('../helpers/gift-query-fixture');
+const { SCRATCH_ROOT, createScratchDirectory, removeScratchDirectory } = require('../helpers/scratch-directory');
 const { makeProcessedGiftEvent } = require('../helpers/processed-gift-fixture');
 const { capabilityPage, historyPage, createDeferred } = require('../helpers/remote-gift-controller-fixture');
 
@@ -20,9 +19,7 @@ const SOURCE_TIME = Date.parse('2026-11-26T12:00:00Z');
 // The source owns its clock and final ledger. Only the desktop clock is skewed;
 // HTTP responses pass through the real transport, protocol and source fences.
 function fixture(t, skewMs = 0) {
-  const scratchDir = path.resolve(__dirname, '../../tmp');
-  fs.mkdirSync(scratchDir, { recursive: true });
-  const dataDir = fs.mkdtempSync(path.join(scratchDir, 'gift-notification-cutoff-'));
+  const dataDir = createScratchDirectory('gift-notification-cutoff-');
   const requests = [];
   const historyRequests = [];
   const summaryRequests = [];
@@ -47,7 +44,7 @@ function fixture(t, skewMs = 0) {
     return sources.get(account);
   };
   const database = createDatabaseFixture({
-    scratchDir,
+    scratchDir: SCRATCH_ROOT,
     importHistoryRecord: (record, sourceId) => projection.importProcessedHistoryRecord(record, sourceId),
     importLiveEvent(event, sourceId, options) {
       if (event.eventId === failImport) throw new Error('synthetic transaction failure');
@@ -185,7 +182,7 @@ function fixture(t, skewMs = 0) {
     await notifications.whenIdle();
     projection.dispose();
     database.close();
-    fs.rmSync(dataDir, { recursive: true, force: true });
+    removeScratchDirectory(dataDir);
   });
   return {
     controller, requests, historyRequests, summaryRequests, shown, deliveries, database, source,
@@ -420,14 +417,19 @@ test('a legacy source without an epoch never substitutes local arrival or a resp
   assert.equal(f.requests.filter(item => item.limit === 1).length, 0);
 });
 
-test('a late boundary from a previous account cannot arm or replace the new source', async (t) => {
-  const f = fixture(t);
-  await f.controller.start();
+async function startPendingBoundary(t, skewMs) {
   const delayed = createDeferred();
   t.after(() => delayed.resolve());
+  const f = fixture(t, skewMs);
+  await f.controller.start();
   const boundaryStarted = f.deferBoundary(delayed);
   const enabling = f.notifications.update({ largeGiftEnabled: true });
   await boundaryStarted;
+  return { f, delayed, enabling };
+}
+
+test('a late boundary from a previous account cannot arm or replace the new source', async (t) => {
+  const { f, delayed, enabling } = await startPendingBoundary(t);
   f.switchAccount();
   f.append('new-source-history');
   await f.controller.start();
@@ -445,13 +447,7 @@ test('a late boundary from a previous account cannot arm or replace the new sour
 });
 
 test('disposal during the boundary read cannot arm a notification after shutdown', async (t) => {
-  const f = fixture(t);
-  await f.controller.start();
-  const delayed = createDeferred();
-  t.after(() => delayed.resolve());
-  const boundaryStarted = f.deferBoundary(delayed);
-  const enabling = f.notifications.update({ largeGiftEnabled: true });
-  await boundaryStarted;
+  const { f, delayed, enabling } = await startPendingBoundary(t);
   f.notifications.dispose();
   delayed.resolve();
   await enabling;
@@ -460,13 +456,7 @@ test('disposal during the boundary read cannot arm a notification after shutdown
 });
 
 test('finals received while establishing the boundary stay silent without later replay', async (t) => {
-  const f = fixture(t, -60_000);
-  await f.controller.start();
-  const delayed = createDeferred();
-  t.after(() => delayed.resolve());
-  const boundaryStarted = f.deferBoundary(delayed);
-  const enabling = f.notifications.update({ largeGiftEnabled: true });
-  await boundaryStarted;
+  const { f, delayed, enabling } = await startPendingBoundary(t, -60_000);
   // Do not await notification.whenIdle here: the enable read is deliberately held.
   const during = f.append('while-arming', SOURCE_TIME + 1000);
   const delivery = f.deliver(during);

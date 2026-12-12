@@ -9,6 +9,7 @@ const songService = require('../../src/music/song-service');
 const { buildSongsWorkbook } = require('../../src/music/song-file-codec');
 const { previewSongImport, applySongImport } = require('../../src/music/song-import-update');
 const { routes } = require('../../src/server/routes/song-routes');
+const { invokeBodyRoute } = require('../helpers/route-invoke');
 const { listenHttpServer } = require('../helpers/transport-fixtures');
 
 const limitError = { code: 'SONG_IMPORT_LIMIT_EXCEEDED', statusCode: 422 };
@@ -170,18 +171,9 @@ for (const format of ['import', 'import-xlsx']) {
       broadcastSnapshot: (reason) => signals.push(reason),
       cloudSync: { request: (scope) => signals.push(scope) },
     };
-    async function call(rows) {
-      const response = {
-        writeHead(status) {
-          this.status = status;
-        },
-        end(body) {
-          this.body = JSON.parse(body);
-        },
-      };
+    function call(rows) {
       const body = format === 'import' ? { rows } : { base64: buildSongsWorkbook(rows).toString('base64') };
-      await routes[`POST /api/songs/${format}`](context, { body: async () => body }, response);
-      return response;
+      return invokeBodyRoute(routes[`POST /api/songs/${format}`], context, body);
     }
     const before = snapshot();
     const rejected = await call(songs(2, '新增'));
@@ -201,15 +193,11 @@ for (const format of ['import', 'import-xlsx']) {
 test('manual save route reports the capacity error without broadcasts or cloud writes', async (t) => {
   const { store } = fixture(t, 5000);
   const signals = [];
-  const response = {
-    writeHead(status) { this.status = status; },
-    end(body) { this.body = JSON.parse(body); },
-  };
-  await routes['POST /api/songs/save']({
+  const response = await invokeBodyRoute(routes['POST /api/songs/save'], {
     songs: { save: (song) => songService.saveSong(store, song) },
     broadcastSnapshot: (reason) => signals.push(reason),
     cloudSync: { request: (scope) => signals.push(scope) },
-  }, { body: async () => songs(1, '新增')[0] }, response);
+  }, songs(1, '新增')[0]);
   assert.equal(response.status, 422);
   assert.equal(response.body.error, limitError.code);
   assert.deepEqual(signals, []);

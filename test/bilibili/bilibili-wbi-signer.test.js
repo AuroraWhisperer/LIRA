@@ -46,33 +46,16 @@ test('WBI query builder removes forbidden characters before encoding', () => {
 });
 
 test('legacy WBI signer keeps its network-facing contract', async (t) => {
-  const originalFetch = global.fetch;
-  const originalNow = Date.now;
-  const calls = [];
-  t.after(() => {
-    global.fetch = originalFetch;
-    Date.now = originalNow;
-  });
-  global.fetch = async (url, options) => {
-    calls.push({ url, options });
-    return {
-      ok: true,
-      status: 200,
-      text: async () =>
-        JSON.stringify({
-          code: 0,
-          data: { wbi_img: { img_url: IMG_URL, sub_url: SUB_URL } },
-        }),
-    };
-  };
-  Date.now = () => 1_702_204_169_000;
+  const request = t.mock.method(global, 'fetch', keyResponse);
+  t.mock.method(Date, 'now', () => 1_702_204_169_000);
 
   const query = await signBilibiliWbiParams({ foo: '114', bar: '514', baz: 1919810 }, { Cookie: 'SESSDATA=fixture' });
 
   assert.equal(query, 'bar=514&baz=1919810&foo=114&wts=1702204169&w_rid=6149fdadf571698ca7e6a567265cd0ee');
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].url, 'https://api.bilibili.com/x/web-interface/nav');
-  assert.equal(calls[0].options.headers.Cookie, 'SESSDATA=fixture');
+  assert.equal(request.mock.callCount(), 1);
+  const [url, options] = request.mock.calls[0].arguments;
+  assert.equal(url, 'https://api.bilibili.com/x/web-interface/nav');
+  assert.equal(options.headers.Cookie, 'SESSDATA=fixture');
 });
 
 test('concurrent WBI callers share one key request and a ten-minute success cache', async (t) => {

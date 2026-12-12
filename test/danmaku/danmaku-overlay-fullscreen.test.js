@@ -3,60 +3,18 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const test = require('node:test');
+const { FakeNode, allNodes, createFakeDocument } = require('../helpers/fake-dom');
 const { loadModuleExports } = require('../helpers/frontend-modules');
 
-const ROOT_DIR = path.join(__dirname, '../..');
+const FEED_PATH = path.join(__dirname, '../../public/js/overlays/danmaku-feed.js');
 
 test('fullscreen random danmaku positions are stable, bounded, and expire from timers', async () => {
-  class FakeNode {
-    constructor(tagName = '') {
-      this.tagName = tagName.toUpperCase();
-      this.children = [];
-      this.dataset = {};
-      this.className = '';
-      this.textContent = '';
+  class MeasuredNode extends FakeNode {
+    constructor(tagName) {
+      super(tagName);
       this.offsetWidth = tagName === 'article' ? 120 : 0;
       this.offsetHeight = tagName === 'article' ? 42 : 0;
-      this.clientWidth = 0;
-      this.clientHeight = 0;
-      const values = new Map();
-      this.style = {
-        values,
-        setProperty(name, value) {
-          values.set(name, String(value));
-        },
-        getPropertyValue(name) {
-          return values.get(name) || '';
-        },
-      };
     }
-
-    append(...nodes) {
-      nodes.forEach((node) => {
-        if (node.isFragment) {
-          node.children.forEach((child) => {
-            child.parentNode = this;
-          });
-          this.children.push(...node.children);
-        } else {
-          node.parentNode = this;
-          this.children.push(node);
-        }
-      });
-    }
-
-    replaceChildren(...nodes) {
-      this.children = [];
-      this.append(...nodes);
-    }
-
-    removeChild(node) {
-      this.children = this.children.filter((child) => child !== node);
-      node.parentNode = null;
-    }
-
-    addEventListener() {}
-    setAttribute() {}
   }
 
   const root = new FakeNode('section');
@@ -84,19 +42,13 @@ test('fullscreen random danmaku positions are stable, bounded, and expire from t
       this.callback(target && [{ target }]);
     }
   }
-  const module = await loadModuleExports(path.join(ROOT_DIR, 'public', 'js', 'overlays', 'danmaku-feed.js'), {
-    document: {
-      createElement: (tagName) => new FakeNode(tagName),
-      createDocumentFragment: () => Object.assign(new FakeNode(), { isFragment: true }),
-    },
+  const { createDanmakuFeed } = await loadModuleExports(FEED_PATH, {
+    document: { ...createFakeDocument(), createElement: tag => new MeasuredNode(tag) },
     ResizeObserver: FakeResizeObserver,
     matchMedia: () => motionPreference,
   });
-  const feed = module.createDanmakuFeed(root, {
+  const timedOptions = {
     layout: 'fullscreen-random',
-    maxItems: 5,
-    itemLifetimeMs: 500,
-    expireItems: true,
     autoScroll: false,
     now: () => now,
     scheduleTimeout(callback, delay) {
@@ -107,7 +59,8 @@ test('fullscreen random danmaku positions are stable, bounded, and expire from t
     cancelTimeout(timer) {
       cancelled.push(timer);
     },
-  });
+  };
+  const feed = createDanmakuFeed(root, { ...timedOptions, maxItems: 5, itemLifetimeMs: 500 });
   const item = {
     id: 'stable',
     uid: '17',
@@ -120,8 +73,7 @@ test('fullscreen random danmaku positions are stable, bounded, and expire from t
 
   feed.render([item]);
   const firstNode = root.children[0];
-  const firstLeft = firstNode.style.getPropertyValue('left');
-  const firstTop = firstNode.style.getPropertyValue('top');
+  const { left: firstLeft, top: firstTop } = firstNode.style;
   assert.ok(Number.parseFloat(firstLeft) >= 8);
   assert.ok(Number.parseFloat(firstLeft) <= root.clientWidth - firstNode.offsetWidth - 8);
   assert.ok(Number.parseFloat(firstTop) >= 8);
@@ -130,8 +82,8 @@ test('fullscreen random danmaku positions are stable, bounded, and expire from t
 
   now = 1100;
   feed.render([{ ...item, guardLevel: 1, medalName: '新牌' }]);
-  assert.equal(root.children[0].style.getPropertyValue('left'), firstLeft);
-  assert.equal(root.children[0].style.getPropertyValue('top'), firstTop);
+  assert.equal(root.children[0].style.left, firstLeft);
+  assert.equal(root.children[0].style.top, firstTop);
   assert.equal(scheduled.at(-1).delay, 100);
   assert.ok(cancelled.length >= 1);
 
@@ -140,19 +92,18 @@ test('fullscreen random danmaku positions are stable, bounded, and expire from t
   assert.equal(root.children.length, 0);
 
   feed.append({ id: 'after-expiry', name: '下一条', message: '上一条已过期', timestamp: 1100 });
-  const placedLeft = root.children[0].style.getPropertyValue('left');
+  const placedLeft = root.children[0].style.left;
   feed.setRandomPlacement({ centerBias: 1, dispersion: 1 });
   resizeObservers.at(-1).trigger();
-  assert.equal(root.children[0].style.getPropertyValue('left'), placedLeft, 'placement edits and resize keep shown positions');
+  assert.equal(root.children[0].style.left, placedLeft, 'placement edits and resize keep shown positions');
 
   feed.render([{ ...item, timestamp: 1100 }]);
   const activeTimer = scheduled.at(-1);
   feed.destroy();
   assert.ok(cancelled.includes(activeTimer));
   assert.equal(root.children.length, 0);
-  assert.ok(resizeObservers.length > 0);
 
-  const collisionFeed = module.createDanmakuFeed(root, {
+  const collisionFeed = createDanmakuFeed(root, {
     layout: 'fullscreen-random',
     maxItems: 50,
     expireItems: false,
@@ -160,10 +111,10 @@ test('fullscreen random danmaku positions are stable, bounded, and expire from t
   });
   const assertClearLayout = () => {
     const boxes = root.children.map((node) => {
-      const zoom = Number.parseFloat(node.style.getPropertyValue('zoom')) || 1;
+      const zoom = Number.parseFloat(node.style.zoom) || 1;
       return {
-        left: Number.parseFloat(node.style.getPropertyValue('left')) * zoom,
-        top: Number.parseFloat(node.style.getPropertyValue('top')) * zoom,
+        left: Number.parseFloat(node.style.left) * zoom,
+        top: Number.parseFloat(node.style.top) * zoom,
         width: node.offsetWidth * zoom,
         height: node.offsetHeight * zoom,
       };
@@ -193,13 +144,13 @@ test('fullscreen random danmaku positions are stable, bounded, and expire from t
   assert.ok(root.children.length > 1);
   assertClearLayout();
   const retainedNode = root.children.at(-1);
-  const retainedPosition = retainedNode.style.getPropertyValue('left');
+  const retainedPosition = retainedNode.style.left;
   let widthReads = 0;
   const naturalWidth = retainedNode.offsetWidth;
   Object.defineProperty(retainedNode, 'offsetWidth', { get() { widthReads++; return naturalWidth; } });
   collisionFeed.append({ id: 'newest', name: '最新消息', message: '新弹幕' });
   assert.equal(widthReads, 0, 'an ordinary append reuses the settled occupied boxes, including during eviction');
-  if (root.children.includes(retainedNode)) assert.equal(retainedNode.style.getPropertyValue('left'), retainedPosition);
+  if (root.children.includes(retainedNode)) assert.equal(retainedNode.style.left, retainedPosition);
   assertClearLayout();
   root.children.at(-1).offsetHeight = 90;
   resizeObservers.at(-1).trigger(root.children.at(-1));
@@ -208,7 +159,7 @@ test('fullscreen random danmaku positions are stable, bounded, and expire from t
   root.clientHeight = 140;
   resizeObservers.at(-1).trigger();
   assert.equal(root.children.length, 1, 'a full viewport must make room for the latest message');
-  assert.equal(root.children[0].children[0].children[0].children[0].textContent, '最新消息');
+  assert.ok(allNodes(root).some(node => node.textContent === '最新消息'));
   assertClearLayout();
   root.clientWidth = 400;
   root.clientHeight = 240;
@@ -223,32 +174,21 @@ test('fullscreen random danmaku positions are stable, bounded, and expire from t
   assert.equal(root.children.length, 2);
   assert.equal(root.children[0], fittingNode, 'a fitted item must not evict messages that still fit');
   assert.equal(root.children[1], oversizedNode, 'an oversized message must shrink instead of disappearing');
-  assert.ok(Number(oversizedNode.style.getPropertyValue('zoom')) < 1);
+  assert.ok(Number(oversizedNode.style.zoom) < 1);
   assertClearLayout();
   oversizedNode.offsetHeight = 42;
   resizeObservers.at(-1).trigger();
-  assert.equal(oversizedNode.style.getPropertyValue('zoom'), '', 'natural size returns when the content fits');
+  assert.equal(oversizedNode.style.zoom, '', 'natural size returns when the content fits');
   assertClearLayout();
   collisionFeed.destroy();
 
   const animations = [];
-  FakeNode.prototype.animate = function (keyframes, options) {
-    const animation = { keyframes, options, cancelled: false, cancel() { this.cancelled = true; } };
+  MeasuredNode.prototype.animate = function () {
+    const animation = { cancelled: false, cancel() { this.cancelled = true; } };
     animations.push(animation);
     return animation;
   };
-  const animatedFeed = module.createDanmakuFeed(root, {
-    layout: 'fullscreen-random',
-    itemLifetimeMs: 2000,
-    autoScroll: false,
-    now: () => now,
-    scheduleTimeout(callback, delay) {
-      const timer = { callback, delay };
-      scheduled.push(timer);
-      return timer;
-    },
-    cancelTimeout: (timer) => cancelled.push(timer),
-  });
+  const animatedFeed = createDanmakuFeed(root, { ...timedOptions, itemLifetimeMs: 2000 });
   now = 5000;
   animatedFeed.append({ id: 'fading', timestamp: now, message: '正常到期' });
   const fadingNode = root.children[0];
@@ -290,12 +230,7 @@ test('fullscreen random danmaku positions are stable, bounded, and expire from t
   assert.equal(root.children.length, 0);
 
   now = 20000;
-  const timedFeed = module.createDanmakuFeed(root, {
-    layout: 'fullscreen-random', itemLifetimeMs: 2000, exitDurationMs: 600,
-    now: () => now, autoScroll: false,
-    scheduleTimeout(callback, delay) { const timer = { callback, delay }; scheduled.push(timer); return timer; },
-    cancelTimeout: timer => cancelled.push(timer),
-  });
+  const timedFeed = createDanmakuFeed(root, { ...timedOptions, itemLifetimeMs: 2000, exitDurationMs: 600 });
   timedFeed.append({ id: 'old-timing', timestamp: now, message: '保留本条到期点' });
   const oldNode = root.children[0];
   const oldFade = scheduled.at(-1);
@@ -320,92 +255,24 @@ test('fullscreen random danmaku positions are stable, bounded, and expire from t
 });
 
 test('fullscreen random preview keeps rendered items without expiration timers', async () => {
-  class FakeNode {
-    constructor(tagName = '') {
-      this.tagName = tagName.toUpperCase();
-      this.children = [];
-      this.dataset = {};
-      this.className = '';
-      this.textContent = '';
-      this.style = { setProperty() {} };
-    }
-    append(...nodes) {
-      nodes.forEach((node) => {
-        if (node.isFragment) this.children.push(...node.children);
-        else this.children.push(node);
-      });
-    }
-    replaceChildren(...nodes) {
-      this.children = [];
-      this.append(...nodes);
-    }
-    removeChild(node) {
-      this.children = this.children.filter((child) => child !== node);
-    }
-    addEventListener() {}
-    setAttribute() {}
-  }
   const root = new FakeNode('section');
-  const scheduled = [];
-  const module = await loadModuleExports(path.join(ROOT_DIR, 'public', 'js', 'overlays', 'danmaku-feed.js'), {
-    document: {
-      createElement: (tagName) => new FakeNode(tagName),
-      createDocumentFragment: () => Object.assign(new FakeNode(), { isFragment: true }),
-    },
-  });
-  const feed = module.createDanmakuFeed(root, {
+  const { createDanmakuFeed } = await loadModuleExports(FEED_PATH, { document: createFakeDocument() });
+  const feed = createDanmakuFeed(root, {
     layout: 'fullscreen-random',
     itemLifetimeMs: 500,
     expireItems: false,
-    scheduleTimeout(callback, delay) {
-      scheduled.push({ callback, delay });
-    },
+    scheduleTimeout: () => assert.fail('preview must not schedule expiration'),
   });
   feed.render([{ id: 'preview', timestamp: 1, message: '预览' }]);
   assert.equal(root.children.length, 1);
-  assert.equal(scheduled.length, 0);
+  feed.destroy();
 });
 
 test('fullscreen random live items without a timestamp still expire from arrival time', async () => {
-  class FakeNode {
-    constructor(tagName = '') {
-      this.children = [];
-      this.dataset = {};
-      this.className = '';
-      this.textContent = '';
-      this.clientWidth = 0;
-      this.clientHeight = 0;
-      this.style = { setProperty() {} };
-      this.tagName = tagName.toUpperCase();
-    }
-    append(...nodes) {
-      nodes.forEach((node) => {
-        if (node.isFragment) this.children.push(...node.children);
-        else {
-          node.parentNode = this;
-          this.children.push(node);
-        }
-      });
-    }
-    replaceChildren(...nodes) {
-      this.children = [];
-      this.append(...nodes);
-    }
-    removeChild(node) {
-      this.children = this.children.filter((child) => child !== node);
-    }
-    addEventListener() {}
-    setAttribute() {}
-  }
   const root = new FakeNode('section');
   const scheduled = [];
-  const module = await loadModuleExports(path.join(ROOT_DIR, 'public', 'js', 'overlays', 'danmaku-feed.js'), {
-    document: {
-      createElement: (tagName) => new FakeNode(tagName),
-      createDocumentFragment: () => Object.assign(new FakeNode(), { isFragment: true }),
-    },
-  });
-  const feed = module.createDanmakuFeed(root, {
+  const { createDanmakuFeed } = await loadModuleExports(FEED_PATH, { document: createFakeDocument() });
+  const feed = createDanmakuFeed(root, {
     layout: 'fullscreen-random',
     itemLifetimeMs: 500,
     now: () => 1000,
@@ -417,4 +284,7 @@ test('fullscreen random live items without a timestamp still expire from arrival
   feed.append({ id: 'arrival-only', message: '没有时间戳' });
   assert.equal(root.children.length, 1);
   assert.equal(scheduled[0].delay, 500);
+  scheduled[0].callback();
+  assert.equal(root.children.length, 0);
+  feed.destroy();
 });

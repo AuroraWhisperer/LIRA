@@ -1,6 +1,7 @@
 'use strict';
 
 const { DatabaseSync } = require('node:sqlite');
+const assert = require('node:assert/strict');
 const { migrateTestSongDb } = require('./song-database');
 const { createSceneRuntime } = require('../../src/server/scene-runtime');
 const { createSceneComponentPorts } = require('../../src/server/scene-components');
@@ -57,6 +58,19 @@ async function startCanvasOutputFixture({ extraContext, notifications = false, d
     parentHtml: '<!doctype html><html><body></body></html>' });
   return { ...server, service, runtime, owner, liveRankings: sceneRuntime.liveRankings, appearance: sceneRuntime.appearance, updateCloud, receiveGift: sceneRuntime.receiveGift, notify: sceneRuntime.notify,
     configs,
+    async openPicker(page, url) {
+      assert.equal((await fetch(url)).status, 200);
+      await page.goto(url);
+      await page.getByRole('button', { name: '添加组件', exact: true }).click();
+      return page.getByRole('dialog', { name: '添加组件', exact: true });
+    },
+    async openOutput(page, documentId) {
+      const source = service.getSource(documentId);
+      const url = `${server.origin}/scene?id=${source.id}#token=${source.token}`;
+      assert.equal((await fetch(url)).status, 200);
+      await page.goto(url);
+      return source;
+    },
     failPublication(value) { failPublish = value; },
     async close() { sceneRuntime.dispose(); await server.close(); db.close(); },
   };

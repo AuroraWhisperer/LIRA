@@ -4,31 +4,15 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const { MessageDeduplicator } = require('../../src/bilibili/danmaku/message-deduplicator');
 
-test('deduplicates a masked live name and full history name with different casing', () => {
+test('masked names match across case and repeated history polls log only one rejection', (t) => {
+  const log = t.mock.method(console, 'log', () => {});
   const deduplicator = new MessageDeduplicator();
   const timestamp = Date.now();
+  const poll = () => deduplicator.remember(12345, '点歌1', timestamp + 500, { userName: 'alice', source: 'history' });
 
-  assert.equal(
-    deduplicator.remember(0, '点歌1', timestamp, {
-      userName: 'A***E',
-      source: 'danmaku',
-    }),
-    true,
-  );
-  assert.equal(
-    deduplicator.remember(12345, '点歌1', timestamp, {
-      userName: 'alice',
-      source: 'history',
-    }),
-    false,
-  );
-  assert.equal(
-    deduplicator.remember(12345, '点歌1', timestamp, {
-      userName: 'alice',
-      source: 'history',
-    }),
-    false,
-  );
+  assert.equal(deduplicator.remember(0, '点歌1', timestamp, { userName: 'A**E', source: 'danmaku' }), true);
+  assert.deepEqual([poll(), poll()], [false, false]);
+  assert.equal(log.mock.callCount(), 1);
 });
 
 test('keeps simultaneous commands from different viewers', () => {
@@ -178,45 +162,3 @@ test('expiry removes text candidates after a clock correction while preserving n
   assert.equal(deduplicator.remember(12345, '点歌 older', timestamp, history), true);
   assert.equal(deduplicator.remember(12345, '点歌 newer', timestamp + 20 * 60 * 1000, history), false);
 });
-
-test('logs one cross-source rejection without repeating on every history poll', () => {
-  const deduplicator = new MessageDeduplicator();
-  const timestamp = Date.now();
-  const logs = captureConsoleLogs(() => {
-    assert.equal(
-      deduplicator.remember(0, '点歌 日落', timestamp, {
-        userName: 'A**e',
-        source: 'danmaku',
-      }),
-      true,
-    );
-    assert.equal(
-      deduplicator.remember(12345, '点歌 日落', timestamp + 500, {
-        userName: 'Alice',
-        source: 'history',
-      }),
-      false,
-    );
-    assert.equal(
-      deduplicator.remember(12345, '点歌 日落', timestamp + 500, {
-        userName: 'Alice',
-        source: 'history',
-      }),
-      false,
-    );
-  });
-
-  assert.equal(logs.length, 1);
-});
-
-function captureConsoleLogs(callback) {
-  const originalLog = console.log;
-  const logs = [];
-  console.log = (...args) => logs.push(args.join(' '));
-  try {
-    callback();
-  } finally {
-    console.log = originalLog;
-  }
-  return logs;
-}

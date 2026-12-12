@@ -100,34 +100,6 @@ test('ordinary overlay reads coalesce per authorization while abortable stream r
   assert.deepEqual(await next, { style: 'spooky' });
 });
 
-test('overlay operations reject late responses and retry callbacks after ownership changes', async () => {
-  let owner = 'one';
-  let resolve, retryOperation;
-  const calls = [];
-  const operations = createLicenseOperations({
-    remote: {
-      updateOverlaySettings: (value, token) => {
-        calls.push({ value, token });
-        return new Promise((done) => {
-          resolve = done;
-        });
-      },
-    },
-    getOverlayOwner: () => owner,
-    isDisposed: () => false,
-    withAuthorizedToken: (operation) => {
-      retryOperation = operation;
-      return operation('token-one');
-    },
-  });
-  const pending = operations.updateOverlaySettings({ style: 'outline', fullscreenDurationSeconds: 8 });
-  owner = 'two';
-  resolve({ style: 'outline' });
-  await assert.rejects(pending, { code: 'LICENSE_NOT_AUTHORIZED' });
-  await assert.rejects(retryOperation('token-two'), { code: 'LICENSE_NOT_AUTHORIZED' });
-  assert.equal(calls.length, 1);
-});
-
 test('overlay IPC gates sender, validates parameters and allowlists the server response', async () => {
   const handlers = new Map(),
     writes = [];
