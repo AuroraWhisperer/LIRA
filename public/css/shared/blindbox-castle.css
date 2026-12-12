@@ -1,0 +1,135 @@
+.blindbox-panel[data-blindbox-style='castle'] {
+  --blindbox-card-width: 560px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  scrollbar-gutter: auto;
+}
+
+.blindbox-panel[data-blindbox-style='castle'] > :is(.blindbox-header, .blindbox-content) {
+  display: none;
+}
+
+.blindbox-panel[data-blindbox-style='castle'] .blindbox-heart-progress {
+  overflow: hidden;
+  border-radius: calc(15px * var(--bb-s));
+  background: var(--blindboxCastleBackground);
+  color: var(--blindboxCastleTitleColor);
+  font-size: calc(19px * var(--bb-fs));
+  line-height: 1.25;
+}
+
+.bb-castle-head,
+.bb-castle-rounds {
+  --bb-castle-gap: calc(8px * var(--bb-s));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--bb-castle-gap);
+  padding: calc(12px * var(--bb-s)) calc(16px * var(--bb-s));
+}
+
+.bb-castle-head {
+  background: var(--blindboxCastleHeaderBackground);
+  overflow-wrap: anywhere;
+}
+
+.bb-castle-head > strong {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: var(--blindboxCastleTitleAlign);
+  font-size: calc(var(--blindboxCastleTitleSize) * var(--bb-fs));
+}
+
+.blindbox-heart-progress[data-badge-side='left'] .bb-castle-details {
+  order: -1;
+}
+
+.bb-castle-details {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 0.14em 0.65em;
+  border-radius: 1em;
+  max-width: 100%;
+  box-sizing: border-box;
+  background: var(--blindboxCastleBadgeBackground);
+  color: var(--blindboxCastleBadgeColor);
+  font-size: calc(var(--blindboxCastleBadgeSize) * var(--bb-fs));
+  font-weight: 700;
+}
+
+.bb-castle-details span + span {
+  margin-inline-start: 0.4em;
+  padding-inline-start: 0.4em;
+  border-inline-start: 1px solid currentColor;
+}
+
+.bb-castle-rounds {
+  justify-content: var(--blindboxCastleCardsAlign);
+  align-items: stretch;
+}
+
+.bb-castle-round {
+  box-sizing: border-box;
+  flex-basis: calc((100% - 2 * var(--bb-castle-gap)) / 3);
+  min-width: min(100%, calc(170px * var(--bb-fs)));
+  max-width: 100%;
+  padding: 0.55em 0.8em;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 0.55em;
+  background: var(--blindboxCastleActiveBackground);
+  color: var(--blindboxCastleActiveText);
+  text-align: var(--blindboxCastleActiveAlign);
+  --bb-number-size: var(--blindboxCastleActiveSize);
+  --bb-label-size: var(--blindboxCastleActiveLabelSize);
+  --bb-number-color: var(--blindboxCastleActiveNumber);
+}
+
+.bb-castle-round.is-complete {
+  background: var(--blindboxCastleDoneBackground);
+  color: var(--blindboxCastleDoneText);
+  text-align: var(--blindboxCastleDoneAlign);
+  --bb-number-size: var(--blindboxCastleDoneSize);
+  --bb-label-size: var(--blindboxCastleDoneLabelSize);
+  --bb-number-color: var(--blindboxCastleDoneNumber);
+}
+
+.bb-castle-count {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5em;
+  font-weight: var(--overlay-font-weight, 700);
+  color: var(--bb-number-color);
+}
+
+.bb-castle-count strong {
+  min-width: 0;
+  flex: 1;
+  font-size: calc(var(--bb-number-size) * var(--bb-fs));
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+
+.bb-castle-round small {
+  display: block;
+  margin-top: 0.3em;
+  font-size: calc(var(--bb-label-size) * var(--bb-fs));
+  overflow-wrap: anywhere;
+}
+
+.bb-castle-check {
+  width: 0.9em;
+  height: 0.9em;
+  margin-inline-start: 0.24em;
+  vertical-align: -0.05em;
+}
+
+.bb-castle-round small:empty,
+.bb-castle-count span:empty {
+  display: none;
+}

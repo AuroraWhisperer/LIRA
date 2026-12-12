@@ -79,6 +79,8 @@ const state = {
   settings: {
     roomId: secret,
     songRequestUserBlacklist: JSON.stringify([{ uid: '123', name: secret, expiresAt: 0 }]),
+    queueLivePinMode: 'keep',
+    queueLivePinModeConfigured: 'true',
     aiApiKey: secret,
     songBoardTitle: '歌单',
     overlayTitle: '队列',
@@ -96,7 +98,7 @@ const state = {
   },
   queue: {
     current: { song_name: '歌', requester_name: '观众', is_live: true, requester_uid: secret, secret },
-    waiting: [],
+    waiting: [41, 42].map(id => ({ id, song_name: '歌', requester_name: '观众', requester_uid: secret, song_id: secret })),
     requestResult: { id: 'request', accepted: false, requesterName: '观众', songName: '歌', reason: '用户点歌间隔尚未结束', expiresAt: 123, requesterUid: secret, secret },
     requestResults: [{ id: 'buffered', accepted: true, requesterName: '另一位观众', songName: '另一首歌', expiresAt: 456, requesterUid: secret, secret }],
     history: secret,
@@ -174,7 +176,10 @@ test('every scope receives only its own snapshot fields and unknown principals f
     assert.equal(result.state.settings?.giftWishRibbonDecorationStyle, scope === 'gift-wishes' ? 'sakura' : undefined);
     assert.equal(result.state.settings?.wheelTextColor, scope === 'wheel' ? '#ffebae' : undefined);
     assert.equal(result.state.settings?.gameOpacity, scope === 'games' ? '0.75' : undefined);
+    assert.equal(result.state.settings?.queueLivePinMode, undefined);
+    assert.equal(result.state.settings?.queueLivePinModeConfigured, undefined);
     if (scope === 'queue') {
+      assert.deepEqual(result.state.queue.waiting.map(row => row.id), [41, 42]);
       assert.equal(result.state.queue.current.is_live, true);
       assert.equal(result.state.queue.requestResult.id, 'request');
       assert.equal(result.state.queue.requestResult.accepted, false);
@@ -390,7 +395,7 @@ test('REST projections retain display fields, strip nested ledger/config metadat
       {
         summary: { boxCount: 2, totalCost: 5, totalValue: 8, totalProfit: 3, secret },
         perUser: [{ userName: '人', boxCount: 1, totalProfit: 3, uid: secret }],
-        heartBoxProgress: { openedSinceCastle: 12, sourceId: secret },
+        heartBoxProgress: { totalDraws: 201, openedSinceCastle: 12, lastCastleDraws: 100, previousCastleDraws: 42, sourceId: secret },
       },
     ],
     [
@@ -479,7 +484,7 @@ test('REST projections retain display fields, strip nested ledger/config metadat
     assert.doesNotMatch(JSON.stringify(projected), /PRIVATE_SENTINEL/);
     if (owner === 'blindbox') {
       assert.deepEqual(projected.summary, { boxCount: 2, totalCost: 5, totalValue: 8, totalProfit: 3 });
-      assert.deepEqual(projected.heartBoxProgress, { openedSinceCastle: 12 });
+      assert.deepEqual(projected.heartBoxProgress, { totalDraws: 201, openedSinceCastle: 12, lastCastleDraws: 100, previousCastleDraws: 42 });
     }
     if (pathname === '/api/gifts/history') {
       assert.equal(projected.delta, true);

@@ -1,6 +1,7 @@
 /* 盲盒盈亏共享卡片样式：同时服务 /blindbox 浏览器源与客户端实时预览。 */
+@import url('./blindbox-castle.css');
 
-/* ── 公共结构与语义状态（5 种样式共用） ── */
+/* ── 公共结构与语义状态 ── */
 
 .blindbox-panel {
   --bb-s: var(--blindbox-scale, 1);

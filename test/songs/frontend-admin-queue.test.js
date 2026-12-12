@@ -10,6 +10,7 @@ const { allNodes, findByClass } = require('../helpers/fake-dom');
 
 const ROOT_DIR = path.join(__dirname, '../..');
 const MESSAGE = '测试 "SC" & <留言>\n继续加油 ⚡🥵';
+const LIVE_MODE_URL = '/api/settings?return=minimal';
 
 async function createQueueRuntime({ clipboardMode = 'native', fallbackOk = true, fetch } = {}) {
   const dom = createDom();
@@ -36,6 +37,7 @@ async function createQueueRuntime({ clipboardMode = 'native', fallbackOk = true,
   function createList() {
     const list = createViewNode('div');
     list.closest = () => list;
+    list.getElementsByClassName = name => allNodes(list).filter(node => node.classList.contains(name));
     list.style.setProperty = () => {};
     list.addEventListener = (type, fn) => {
       if (!list.listeners.has(type)) list.listeners.set(type, new Set());
@@ -50,13 +52,23 @@ async function createQueueRuntime({ clipboardMode = 'native', fallbackOk = true,
   const elements = {
     superChatList: createList(),
     queueList: createList(),
+    queueLiveModeDialog: dom.documentRef.createElement('dialog'),
     superChatSize: {},
     songCount: {},
     queueSize: {},
     liveStatus: {},
     toast: dom.container,
-    ...Object.fromEntries(['superChatUndo', 'superChatUndoMessage', 'superChatUndoBtn', 'randomSongBtn', 'nextBtn', 'clearBtn']
+    ...Object.fromEntries(['superChatUndo', 'superChatUndoMessage', 'superChatUndoBtn', 'randomSongBtn', 'clearBtn']
       .map((id) => [id, dom.documentRef.createElement(id.endsWith('Btn') ? 'button' : 'div')])),
+  };
+  const dialog = elements.queueLiveModeDialog;
+  dialog.open = false;
+  dialog.showModal = () => { assert.equal(dialog.open, false); dialog.open = true; };
+  dialog.close = value => {
+    assert.equal(dialog.open, true);
+    dialog.open = false;
+    if (value !== undefined) dialog.returnValue = value;
+    dialog.fire('close');
   };
   elements.superChatUndo.hidden = true;
   const globals = {
@@ -110,7 +122,7 @@ async function createQueueRuntime({ clipboardMode = 'native', fallbackOk = true,
   return {
     queue,
     superChats,
-    renderPanels: state => render({ state }),
+    renderPanels: (state, changedKeys) => render({ state, changedKeys }),
     elements,
     copied,
     messages,
@@ -120,109 +132,191 @@ async function createQueueRuntime({ clipboardMode = 'native', fallbackOk = true,
 }
 
 function renderState(renderPanels, message = MESSAGE) {
-  renderPanels(
-    {
-      queue: { current: { id: 2, song_name: '测试歌名' }, waiting: [] },
-      superChats: [{ id: 1, price: 30, message }],
-    },
-    [],
-  );
+  renderPanels({
+    queue: { current: { id: 2, song_name: '测试歌名' }, waiting: [] },
+    superChats: [{ id: 1, price: 30, message }],
+  });
 }
 
-test('completing the queue head targets the displayed song and ignores clicks while pending', async () => {
+function recordQueueRequests(statusFor = () => 200) {
   const requests = [];
+  async function fetch(url, options) {
+    const body = options.body && JSON.parse(options.body);
+    requests.push({ url, body });
+    const status = await statusFor(url, body);
+    const ok = status === 200;
+    return { ok, status, text: async () => JSON.stringify({ ok }), json: async () => ({ ok, data: {} }) };
+  }
+  return { requests, fetch };
+}
+
+function rowAction(list, id, action) {
+  return list.queueActions.find(button => button.dataset.id === String(id) && button.dataset.action === action);
+}
+
+test('removing a song targets its row once even if the queue reorders', async () => {
   const pending = Promise.withResolvers();
-  const { queue, elements } = await createQueueRuntime({ fetch: async (url, options) => {
-    if (url === '/api/state') return { json: async () => ({ ok: true, data: {} }) };
-    requests.push(JSON.parse(options.body));
-    await pending.promise;
-    return { ok: true, text: async () => JSON.stringify({ ok: true }) };
-  } });
-  queue.initQueueForm();
-  const first = { id: 1, song_name: '正在完成的歌' };
-  const priority = { id: 2, song_name: '新插队的歌' };
-  queue.renderQueueState({ waiting: [first] });
-  const click = elements.nextBtn.fire('click');
-  queue.renderQueueState({ waiting: [priority, first] });
-  const repeated = elements.nextBtn.fire('click');
-  pending.resolve();
+  const { requests, fetch } = recordQueueRequests(() => pending.promise);
+  const { queue, elements: { queueList } } = await createQueueRuntime({ fetch });
+  const first = { id: 1, song_name: '队首歌曲' };
+  const selected = { id: 2, song_name: '要移除的歌' };
+  queue.renderQueueState({ waiting: [first, selected] });
+  const click = rowAction(queueList, selected.id, 'delete').fire('click');
+  queue.renderQueueState({ waiting: [selected, first] });
+  const repeated = rowAction(queueList, selected.id, 'delete').fire('click');
+  pending.resolve(200);
   await Promise.all([click, repeated]);
-  assert.deepEqual(requests, [{ action: 'done', id: 1 }]);
-  assert.equal(elements.nextBtn.disabled, false);
-  await elements.nextBtn.fire('click');
-  assert.deepEqual(requests[1], { action: 'done', id: 2 });
-  queue.renderQueueState({ waiting: [] });
-  await elements.nextBtn.fire('click');
-  assert.equal(requests.length, 2, 'an empty queue cannot complete another song');
+  assert.deepEqual(requests.filter(r => r.body).map(r => r.body), [{ action: 'delete', id: '2' }]);
 });
 
-test('queue completion reports failure once and allows a retry', async () => {
-  let calls = 0;
-  const { queue, elements } = await createQueueRuntime({ fetch: async (url) => {
-    if (url === '/api/state') return { json: async () => ({ ok: true, data: {} }) };
-    calls += 1;
-    return calls === 1
-      ? { ok: false, status: 503, text: async () => JSON.stringify({ ok: false, error: '暂时无法完成，请重试' }) }
-      : { ok: true, text: async () => JSON.stringify({ ok: true }) };
-  } });
-  queue.initQueueForm();
-  queue.renderQueueState({ waiting: [{ id: 1, song_name: '待完成的歌' }] });
-  await elements.nextBtn.fire('click');
+test('row removal reports failure once and allows a retry', async () => {
+  const { requests, fetch } = recordQueueRequests(() => requests.length === 1 ? 503 : 200);
+  const { queue, elements } = await createQueueRuntime({ fetch });
+  queue.renderQueueState({ waiting: [{ id: 1, song_name: '待移除的歌' }] });
+  const remove = rowAction(elements.queueList, 1, 'delete');
+  await remove.fire('click');
   assert.equal(elements.toast.children.length, 1);
-  await elements.nextBtn.fire('click');
-  assert.equal(calls, 2);
+  await remove.fire('click');
+  assert.equal(requests.filter(r => r.url === '/api/queue/action').length, 2);
 });
 
-test('only the queue head offers LIVE, its state toggles, and repeated clicks submit once', async () => {
-  const requests = [];
-  const pending = Promise.withResolvers();
-  const { queue, elements } = await createQueueRuntime({ fetch: async (url, options) => {
-    if (url === '/api/state') return { json: async () => ({ ok: true, data: {} }) };
-    assert.equal(url, '/api/queue/action');
-    requests.push(JSON.parse(options.body));
-    await pending.promise;
-    return { ok: true, text: async () => JSON.stringify({ ok: true }) };
-  } });
+test('every row offers LIVE and cross-row clicks wait for the pending action and snapshot', async () => {
+  const reloading = Promise.withResolvers();
+  const finishReload = Promise.withResolvers();
+  const { requests, fetch } = recordQueueRequests(async url => {
+    if (url === '/api/state') {
+      reloading.resolve();
+      await finishReload.promise;
+    }
+    return 200;
+  });
+  const { queue, elements } = await createQueueRuntime({ fetch });
   const items = [{ id: 1, song_name: '<歌曲>' }, { id: 2, song_name: '待唱' }];
   const render = () => queue.renderQueueState({ waiting: items });
   render();
   const originalAction = elements.queueList.queueActions.find(button => button.dataset.action === 'live');
   queue.renderQueueState({ waiting: items.map(item => ({ ...item })), requestResult: { id: 'rejected', accepted: false } });
-  let actions = elements.queueList.queueActions.filter((button) => button.dataset.action === 'live');
+  const actions = elements.queueList.queueActions.filter(button => button.dataset.action === 'live');
   assert.equal(actions[0], originalAction, 'request feedback preserves existing queue controls');
-  assert.equal(actions.length, 1);
-  assert.equal(actions[0].dataset.id, '1');
+  assert.deepEqual(actions.map(button => button.dataset.id), ['1', '2']);
   assert.match(findByClass(elements.queueList, 'song').innerHTML, /&lt;歌曲&gt;/);
   const click = actions[0].fire('click');
+  assert.equal(elements.queueLiveModeDialog.open, false, 'the head works before a mode has been chosen');
+  await actions[1].fire('click');
   items.push({ id: 3, song_name: '新增' });
   render();
-  const pendingLive = elements.queueList.queueActions.find(button => button.dataset.action === 'live');
-  assert.equal(pendingLive, originalAction, 'appending a song preserves the pending head button');
-  await pendingLive.fire('click');
-  pending.resolve();
+  assert.equal(rowAction(elements.queueList, 1, 'live'), originalAction);
+  await reloading.promise;
+  await rowAction(elements.queueList, 3, 'live').fire('click');
+  await originalAction.fire('click');
+  finishReload.resolve();
   await click;
-  assert.deepEqual(requests, [{ action: 'live', id: '1' }]);
+  assert.deepEqual(requests.map(request => request.url), ['/api/queue/action', '/api/state']);
+  assert.deepEqual(requests[0].body, { action: 'live', id: '1' });
   elements.queueList.hidden = true;
   items[0].is_live = true;
   render();
   elements.queueList.hidden = false;
-  actions = elements.queueList.queueActions.filter((button) => button.dataset.action === 'unlive');
-  assert.equal(actions.length, 1);
-  await actions[0].fire('click');
-  assert.deepEqual(requests[1], { action: 'unlive', id: '1' });
+  assert.equal(rowAction(elements.queueList, 1, 'unlive'), originalAction);
+  await originalAction.fire('click');
+  assert.deepEqual(requests[2].body, { action: 'unlive', id: '1' });
 });
 
-test('changing the queue head reorders retained rows and removes replaced songs', async () => {
-  const { queue, elements } = await createQueueRuntime();
+test('the first non-head LIVE saves the chosen mode before acting on the clicked song', async () => {
+  const saving = Promise.withResolvers();
+  const saved = Promise.withResolvers();
+  const { requests, fetch } = recordQueueRequests(async url => {
+    if (url === LIVE_MODE_URL) {
+      saving.resolve();
+      await saved.promise;
+    }
+    return 200;
+  });
+  const { renderPanels, elements: { queueList, queueLiveModeDialog: dialog } } = await createQueueRuntime({ fetch });
+  const items = [1, 2, 3].map(id => ({ id, song_name: `Song ${id}` }));
+  const state = { queue: { waiting: items }, settings: { queueLivePinMode: 'pin', queueLivePinModeConfigured: 'false' } };
+  renderPanels(state);
+  const target = rowAction(queueList, 2, 'live');
+  const click = target.fire('click');
+  assert.equal(dialog.open, true);
+  await rowAction(queueList, 3, 'live').fire('click');
+  dialog.close('keep');
+  await saving.promise;
+  await rowAction(queueList, 1, 'live').fire('click');
+  assert.deepEqual(requests, [{ url: LIVE_MODE_URL, body: { queueLivePinMode: 'keep', queueLivePinModeConfigured: 'true' } }]);
+
+  // A remote mark arrives while saving. Keep the original intent and ID.
+  state.queue = { waiting: [items[2], { ...items[1], is_live: true }, items[0]] };
+  renderPanels(state, ['queue']);
+  saved.resolve();
+  await click;
+  assert.deepEqual(requests.map(request => request.url), [LIVE_MODE_URL, '/api/queue/action', '/api/state']);
+  assert.deepEqual(requests[1].body, { action: 'live', id: '2' });
+
+  const next = rowAction(queueList, 1, 'live');
+  state.settings = { queueLivePinMode: 'keep', queueLivePinModeConfigured: 'true' };
+  renderPanels(state, ['settings']);
+  assert.equal(rowAction(queueList, 2, 'unlive'), target);
+  assert.equal(target.getAttribute('aria-pressed'), 'true');
+  await next.fire('click');
+  assert.deepEqual(requests.slice(3).map(request => request.url), ['/api/queue/action', '/api/state']);
+  assert.deepEqual(requests[3].body, { action: 'live', id: '1' });
+});
+
+test('cancelling or failing the first mode save leaves LIVE untouched and allows retry', async () => {
+  const { requests, fetch } = recordQueueRequests(() => 503);
+  const { queue, elements: { queueList, queueLiveModeDialog: dialog, toast } } = await createQueueRuntime({ fetch });
+  queue.renderQueueState({ waiting: [{ id: 1 }, { id: 2 }] });
+  const target = rowAction(queueList, 2, 'live');
+  const cancelled = target.fire('click');
+  dialog.close('');
+  await cancelled;
+  assert.equal(requests.length, 0);
+  const failedSave = target.fire('click');
+  dialog.close('pin');
+  await failedSave;
+  assert.equal(toast.children.length, 1);
+  const retry = target.fire('click');
+  dialog.close(); // Escape closes a native dialog without setting a new returnValue.
+  await retry;
+  assert.deepEqual(requests.map(request => request.url), [LIVE_MODE_URL]);
+  assert.equal(target.getAttribute('aria-pressed'), 'false');
+});
+
+test('a 409 refreshes the queue once and releases LIVE for the remaining song', async () => {
+  const { requests, fetch } = recordQueueRequests((_url, body) => body?.id === '2' ? 409 : 200);
+  const { queue, elements: { queueList } } = await createQueueRuntime({ fetch });
+  const current = { id: 1, is_live: true };
+  const settings = { queueLivePinModeConfigured: 'true' };
+  queue.renderQueueState({ current, waiting: [{ id: 2 }] }, settings);
+  await rowAction(queueList, 2, 'live').fire('click');
+  assert.deepEqual(requests.map(request => request.url), ['/api/queue/action', '/api/state']);
+  queue.renderQueueState({ current }, settings);
+  await rowAction(queueList, 1, 'unlive').fire('click');
+  assert.deepEqual(requests[2].body, { action: 'unlive', id: '1' });
+});
+
+test('changing the head reuses rows and keeps manual pinning independent of LIVE', async () => {
+  const { requests, fetch } = recordQueueRequests();
+  const { queue, elements } = await createQueueRuntime({ fetch });
   const songs = [1, 2, 3, 4].map(id => ({ id, song_name: `Song ${id}` }));
   queue.renderQueueState({ waiting: songs.slice(0, 3) });
   const [removed, second, third] = elements.queueList.children;
-  queue.renderQueueState({ waiting: [songs[2], songs[3], songs[1]] });
+  const live = rowAction(elements.queueList, 3, 'live');
+  live.focus();
+  queue.renderQueueState({ waiting: [{ ...songs[2], is_live: true }, songs[3], songs[1]] });
   assert.equal(elements.queueList.children.length, 3);
   assert.equal(elements.queueList.children[0], third);
   assert.equal(elements.queueList.children[2], second);
   assert.equal(removed.parentNode, null);
-  assert.equal(elements.queueList.queueActions.find(button => button.dataset.action === 'live').dataset.id, '3');
+  assert.equal(rowAction(elements.queueList, 3, 'unlive'), live);
+  assert.equal(live.ownerDocument.activeElement, live);
+  assert.equal(rowAction(elements.queueList, 3, 'pin'), undefined);
+  assert.equal(rowAction(elements.queueList, 3, 'unpin'), undefined);
+  await rowAction(elements.queueList, 4, 'pin').fire('click');
+  queue.renderQueueState({ waiting: [{ ...songs[3], is_pinned: true, is_live: true }, songs[2], songs[1]] });
+  await rowAction(elements.queueList, 4, 'unpin').fire('click');
+  assert.deepEqual(requests.filter(r => r.body).map(r => r.body), [{ action: 'pin', id: '4' }, { action: 'unpin', id: '4' }]);
 });
 
 test('request feedback preserves an empty queue while receiving settings still update its hint', async () => {
@@ -345,7 +439,7 @@ test('queue random click stays disabled while pending and recovers after success
   const dom = createDom();
   const clock = createClock();
   const elements = Object.fromEntries(
-    ['randomSongBtn', 'nextBtn', 'clearBtn'].map((id) => [id, dom.documentRef.createElement('button')]),
+    ['randomSongBtn', 'clearBtn'].map((id) => [id, dom.documentRef.createElement('button')]),
   );
   const calls = [];
   let pending = Promise.withResolvers();

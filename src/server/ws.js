@@ -21,6 +21,7 @@ const MUSIC_EVENT_FIELDS = ['lyricState', 'lyricTimeline', 'nowPlaying', 'lyricS
 const ACCOUNT_AVATAR_REASON = 'settings:account-avatar';
 const HOT_SNAPSHOT_FIELDS = {
   [ACCOUNT_AVATAR_REASON]: ['settings'],
+  'gift:blind-box-viewers': [],
   'bilibili:gift': ['gifts', 'giftSprint', 'giftDetection', 'blindBoxMapping', 'overtime', 'danmakuFeed', 'bilibiliDiagnostics'],
   'bilibili:danmaku': ['queue', 'danmakuFeed', 'bilibiliDiagnostics'],
   'bilibili:superchat': ['queue', 'superChats', 'danmakuFeed', 'bilibiliDiagnostics'],
@@ -35,6 +36,7 @@ const OVERLAY_REASON_SCOPES = new Map([
   ...['songs:save', 'songs:delete', 'songs:toggle', 'songs:import', 'songs:import-xlsx', 'cloud:songs']
     .map(reason => [reason, ['queue', 'songlist']]),
   ['gift:wishes', ['gift-wishes']], ['gift:heart-box-collection', ['heart-box-collection']],
+  ['gift:blind-box-viewers', ['blindbox']],
 ]);
 const SHARED_OVERLAY_REASONS = new Set(['settings', 'live:status', 'database:clear', 'database:clear-all',
   'database:clear-gifts', 'gift:source', 'gift:clear-recent', 'gift:sprint:reset']);

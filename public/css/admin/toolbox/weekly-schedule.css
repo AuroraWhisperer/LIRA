@@ -1,6 +1,6 @@
 @import url('./weekly-schedule-art.css');
 
-.other-feature-panel-body.weekly-schedule-editor { padding: 12px; color: var(--text); scrollbar-width: none; scrollbar-gutter: auto; }
+.other-feature-panel-body.weekly-schedule-editor { container: weekly-schedule / inline-size; padding: 12px; color: var(--text); scrollbar-width: none; scrollbar-gutter: auto; }
 .weekly-schedule-editor::-webkit-scrollbar { display: none; }
 .weekly-editor-actions, .weekly-template-toolbar, .weekly-preview-heading, .weekly-preview-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .weekly-editor-error { color: var(--danger); }
@@ -135,10 +135,10 @@ body:has(.weekly-schedule-editor[data-weekly-expanded='true']) .topbar :is(.prim
 .weekly-schedule-editor[data-weekly-expanded='true'] .weekly-preview-actions { display: none; }
 .weekly-preview-actions { margin-top: 12px; }
 .weekly-preview-warning { color: var(--danger); font-size: var(--type-size-caption); line-height: 1.7; margin: 12px 0 0; }
-@media (max-width: 1250px) {
+@container weekly-schedule (max-width: 950px) {
   .weekly-editor-workspace { grid-template-columns: minmax(250px, 300px) minmax(0, 1fr); gap: 12px; }
 }
-@media (max-width: 1050px) {
+@container weekly-schedule (max-width: 750px) {
   .weekly-editor-workspace { grid-template-columns: minmax(0, 1fr); }
   .weekly-preview-panel { position: static; grid-row: 1; }
   .weekly-template-toolbar label { min-width: 130px; }

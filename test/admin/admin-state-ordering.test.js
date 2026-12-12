@@ -325,6 +325,25 @@ test('gift events are forwarded only for gift snapshot reasons', async () => {
   assert.deepEqual(reasons, ['bilibili:gift', 'gift:clear-recent', 'database:clear-gifts', 'database:clear-all', 'gift:source', 'connect']);
 });
 
+test('song statistics distinguish a successful board entry from ordinary SC updates and retractions', async () => {
+  const { service, eventBus } = await createFixture();
+  let changes = 0;
+  eventBus.on('queue:song-statistics-changed', () => changes++);
+  const sc = (requestResults, superChats) => service.ws.receive({
+    type: 'snapshot:patch', reason: 'bilibili:superchat', state: { queue: { requestResults }, superChats },
+  });
+  const rejected = { id: 'first', accepted: false };
+  const accepted = { id: 'second', accepted: true };
+  sc([rejected], [{ id: 1 }]);
+  assert.equal(changes, 0);
+  sc([rejected, accepted], [{ id: 1 }]);
+  sc([accepted], []);
+  assert.equal(changes, 1);
+  service.ws.receive({ type: 'snapshot', reason: 'connect', state: { queue: { requestResults: [accepted] } } });
+  service.ws.receive({ type: 'snapshot', reasons: ['database:clear', 'queue:add'], state: { queue: {} } });
+  assert.equal(changes, 3);
+});
+
 test('catalog changes forward new asset revisions once and reject unversioned frames', async () => {
   const { service, eventBus } = await createFixture();
   const updates = [];

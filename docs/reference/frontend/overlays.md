@@ -144,9 +144,9 @@
 
 | Scope | 专用 HTTP 读取与允许操作 | 快照字段与专用 WS 消息 |
 |---|---|---|
-| `queue` | 无 | `queue.current/waiting` 的歌名、请求者显示名、置顶、`is_live` 与大航海/灯牌展示字段；`superChats.message/price`；本页主题设置 |
+| `queue` | 无 | `queue.current/waiting` 的队列行 `id`、歌名、请求者显示名、置顶、`is_live` 与大航海/灯牌展示字段；`superChats.message/price`；本页主题设置 |
 | `songlist` | GET `/songs`，服务端固定 `enabledOnly: true`，保留曲风筛选 | 本页歌单主题设置；歌曲仅 `id/name/artist/category_name/language/name_initial` |
-| `blindbox` | GET `/gifts/blind-box-stats`，保留 `boxName` 筛选 | 本页主题与心动盲盒展示设置；统计仅盒数、总成本、开出礼物总价值、总盈亏、榜单显示名/盒数/盈亏及 `heartBoxProgress.openedSinceCastle` |
+| `blindbox` | GET `/gifts/blind-box-stats`，保留 `boxName` 筛选 | 本页主题与心动盲盒展示设置；统计仅盒数、总成本、开出礼物总价值、总盈亏、榜单显示名/盒数/盈亏及 `heartBoxProgress` 的 `totalDraws` / `openedSinceCastle` / `lastCastleDraws` / `previousCastleDraws` |
 | `overtime` | 无 | `overtime` 的 revision、状态、服务端时间、有效余时、背景与展示规则；`overtime:update` 的同一状态及结算动画字段 |
 | `gift-effects` | GET `/bilibili/avatar` | `giftEffectDanmakuEnabled`；`gift:frame` 的礼物铭牌/特效身份字段，`gift:effect` 的播放 URL 与 RGB/alpha 布局，`gift:guard-thanks` 的等级/昵称/月数/头像/文字模式 |
 | `gift-feed` | GET `/gifts/display-settings`、`/gifts/history`、`/gifts/card-profiles`、`/overtime/gifts/catalog`、`/bilibili/avatar` | `gifts.viewRevision` 与刷新 reason；`gift-catalog:update` 仅为失效通知，不附完整目录 |
@@ -324,7 +324,7 @@
 - **状态获取**：队列、歌单、盲盒和加班机通过 `/api/state` 获取首帧，通过 `/ws` 接收后续快照。断线后按指数退避重连。盲盒使用连接首帧刷新统计，其他三页在重连时补读状态。见 [comms.md §3](comms.md#33-断线重连与退避)。
 - **字体**：中文字体栈 `Microsoft YaHei / PingFang SC` + 多语言回退（`overlay-utils.js` 的 `multilingualFontFallback`）；队列/歌单板经 CSS 变量 `--overlay-font-family` 由管理页设置注入，加班机数字与 LIVE 徽标用 Bahnschrift / Bahnschrift SemiCondensed（见 §4）。
 - **指纹去重**：内容未变不重渲染（队列层 `computeStateKey`、歌单层三段指纹、加班机 revision 比较，详见 [comms.md](comms.md) §3.2）。
-- **点歌 LIVE**：所有点歌板样式仅在单项 `is_live` 为 true 时显示深珊瑚红底、白色圆点与 LIVE 字样的紧凑徽标；预览与实际浏览器源复用同一徽标，预览示例通过 `is_live` 标记，不把状态文字写入歌名。使用后端队列顺序，不根据第 1 位猜测演唱状态。`is_live` 纳入队列指纹，单独切换标记也会刷新。
+- **点歌 LIVE**：所有样式按后端队列顺序渲染。任意位置的 `is_live` 项用 `.is-live[data-live="true"]` 标识，并显示深珊瑚红徽标。预览、独立源、组合场景和循环滚动副本复用同一行模板。长队列中，LIVE 歌曲从后方浮到队首时，纵向滚动从顶部开始。原位切换徽标和普通队列更新延续当前进度。
 - **低功耗模式**：`overlay-utils.js` 的 `overlayLowPowerEnabled(settings)`——URL 参数 `?quality=low` 强制开启、`?quality=pretty|smooth` 强制关闭、否则读设置 `overlayLowPowerMode`（[overlay-utils.js:48-53](../../../public/js/overlays/overlay-utils.js#L48-L53)）。低功耗下加班机走 `low-motion` 类（动画 180ms、关闭 transform/filter，[overtime.css:307-310](../../../public/css/overlays/overtime.css#L307-L310)）。
 
 ### 1.2 CSS 变量注入表(唯一成文处)
@@ -539,6 +539,7 @@ HTTP 初始/重连请求带本页读取代次，较新的完整 WS 状态使旧�
   - **动画与减弱动态降级**：提示以 240ms 轻微下滑淡入、180ms 淡出退出，不模糊文字；系统开启「减弱动态效果」（`prefers-reduced-motion`）时仅保留短淡入淡出并取消垂直位移，必要横移降为约 1em/秒。
 - **提示顺序与重排**：[queue-request-notice.js](../../../public/js/overlays/queue-request-notice.js) 读取[临时结果窗口](../backend/music/services.md#81-统一队列语义)，独立来源与场景使用同一投影；首次只建立基线，之后的新 ID 按顺序排队，不覆盖正在阅读的结果，重复快照不续时、不重复播放，旧快照兼容单条字段。接收后等待的结果有独立阅读期，不按接收期限提前取消。宽度、字号或字体实际变化时重新测量当前文字并给予完整阅读期；重复主题或相同尺寸不重启动画。提示浮在面板顶部，不改变歌曲行、队列尺寸或滚动位置；没有独立请求或订阅。卸载取消提示动画/计时并释放尺寸与字体监听。
 - **六种风格**：`classic`（默认，经典卡片列表）、`identity`（身份版，观众名突出，含 SC 置顶区）、`storybook`（奶油蓝插画画框）、`neon-vinyl`（甜粉麦克风舞台）、`cherry-ribbon`（紫金星月梦境）与 `golden-lily`（奶油金唱片铃兰）；由设置 `overlayQueueStyle` 决定，遗留 `festival` 归一为 `identity`，未知值回退 `classic`。样式由 `overlays/base.css` 导入的 `.queue-*` 主题类承载。
+- 内置风格 2 的 `identityQueueMedalStyle` 默认取 `level`，沿用等级色块。选 `level-name` 时，行内用一枚双色灯牌显示点歌记录中的本房信息，左侧是 `requester_medal_level`，右侧是 `requester_medal_name`。大航海身份单独显示。记录只有等级时仍用等级色块。
 - **风格 3**：框体与词条素材位于 `public/img/overlays/song-board-style-3/`；原始框体保留 alpha，`.queue-storybook::before` 在框内开口后叠加不透明白层，框外仍透明。词条黄色端点恒显示队列序号，浅蓝固定宽度区域复用身份版的歌名、点歌人、大航海/灯牌名与灯牌等级格式；没有大航海或灯牌时省略对应字段。内容实际宽度溢出时由 `scheduleIdentityContentScroll` 在该区域内左右往返，不会扩张词条素材。纵向超出画框时复用身份版的循环/往返滚动测量。
 - **月渡花汀点歌板**：资源套装预设 `moonlit-queue` 使用 `overlayQueueStyle: identity`，复用风格 2 的内容、置顶、SC 与滚动；大航海身份使用应用内保存的 B 站舰长、提督、总督图片，保留粉丝牌名称与等级。`queue-moonlit.css` 根据已导入的资源选择边框，当前套装使用 v4 暖月山水。旧版边框的选择顺序见[套装指南](../../guides/component-style-packages.md#月渡花汀与多素材样式)。面板和列表横条完全透明；歌名使用深紫粗体，点歌人略小，序号为赭金色；文字配浅金描边与轻微阴影，徽章采用暖金细边及浅绿、藕紫、胭脂浅底，在山水背景上保持可读。预设显式携带内容字号（30px）、序号开关与阈值、滚动参数；画布中可编辑置顶、字号和序号显示。本样式不显示标题及底部规则，对应参数也不展示，旧配置中的标题和规则不影响输出；内置风格 2 保持原有行为。仅在导入并选用该资源样式时生效；切回内置风格会移除资源样式。当前套装清单声明 391×506，内部按 430px 设计宽度等比适配。
 - **风格 4 / 5**：各自的框体与词条素材位于 `public/img/overlays/song-board-style-4/` 和 `song-board-style-5/`；框体和词条素材自带粉色或紫金渐变底色。两种风格隐藏通用顶部标题和点歌顺序数字，省略四组字段的说明标签并将短内容居中。每条记录输出歌名、点歌人，并在有数据时输出大航海等级、灯牌名与等级；没有大航海或灯牌时省略对应字段。大航海身份按总督红、提督紫、舰长蓝区分，同一条记录后接的灯牌名与等级徽章沿用该身份色；无大航海时才使用灯牌自身等级色。整组内容实际宽度溢出时复用 `scheduleIdentityContentScroll` 左右往返，纵向超出画框时复用插画风格滚动测量。风格 4 的列表下边界与前景底边内沿对齐，保证滚动终点的最后一条完整露出；风格 5 的列表窗口顶部与首条词条上边缘对齐、底部收进 30px。`prefers-reduced-motion` 下停用横纵动画。
@@ -599,7 +600,7 @@ HTTP 初始/重连请求带本页读取代次，较新的完整 WS 状态使旧�
 
 ## 5. 盲盒叠加层(/blindbox)
 
-客户端「组件 → 礼物姬 → 盲盒盈亏榜」和画布共用卡片样式（`blindboxStyle`）、标题、榜单人数、盈利筛选、心动盲盒筛选、城堡展示、紧凑布局、自动翻页及字体配色设置。样式目录由 `shared/blindbox-styles.js` 定义，提供 5 套内置风格（`classic` 经典暗夜、`porcelain` 霜瓷双栏、`layers` 无界切片、`prism` 琉璃雅集、`podium` 浅金席卡），客户端与画布右侧参数栏均提供可视化按钮切换。`classic` 继续沿用点歌板通用字体与配色；其余 4 套面向亮色系直播间背景专门调校对比度、投影与紧凑结构，并沿用点歌板字体与字号比例。画布只显示一个盈利筛选，旧 `hideLoss` 字段仍作兼容别名。新复制的地址不带这些参数，保存后跟随 settings 更新；已有 URL 显式提供的同名参数继续优先。筛选变更会重新读取统计并使场景盲盒缓存失效。
+客户端「组件 → 礼物姬 → 盲盒盈亏榜」和画布共用卡片样式（`blindboxStyle`）、标题、榜单人数、盈利筛选、心动盲盒筛选、城堡展示、紧凑布局、自动翻页及字体配色设置。样式目录由 `shared/blindbox-styles.js` 定义，提供 6 套内置风格（`classic` 经典暗夜、`porcelain` 霜瓷双栏、`layers` 无界切片、`prism` 琉璃雅集、`podium` 浅金席卡、`castle` 城堡计数），客户端与画布右侧参数栏均提供可视化按钮切换。`classic` 继续沿用点歌板通用字体与配色；4 套亮色榜单面向亮色系直播间背景专门调校对比度、投影与紧凑结构，并沿用点歌板字体与字号比例。画布只显示一个盈利筛选，旧 `hideLoss` 字段仍作兼容别名。新复制的地址不带这些参数，保存后跟随 settings 更新；已有 URL 显式提供的同名参数继续优先。筛选变更会重新读取统计并使场景盲盒缓存失效。
 
 面板最大高度以 `100vh` 减去上下边距为基线，仅在 `@supports (height: 100dvh)` 内改用 `dvh`，避免旧内核让带 `var()` 的 `calc()` 计算失效而丢失视口限制；超出高度的榜单仍可滚动。
 
@@ -607,11 +608,13 @@ HTTP 初始/重连请求带本页读取代次，较新的完整 WS 状态使旧�
 
 - **数据**：汇总 + 排行榜来自 `GET /api/gifts/blind-box-stats`，携带 `top`/`hideLoss`（心动盒额外带 `boxName`）；服务端按先过滤再截取的规则裁剪 `perUser`，`top=0` 不返回用户榜。快照 reason 以 `bilibili:gift`/`gift:sprint:reset`/`connect` 触发重取统计；最多一个请求在途，其间多次变化合并为后续一次刷新。所有带 state 的快照立即应用主题及标题；统计与设置独立判断新旧，相同统计内容保留榜单节点和翻页进度，汇总模式不序列化用户榜。同源留存历史激活触发 `gift:source` 时，独立盲盒榜重读统计，保留现有榜单直到新结果返回。显式清空礼物或全部数据，或 `giftSourceEpoch` 改变时，立即清榜并重读，丢弃迟到的旧统计。合并通知也按这些条件处理。独立源与场景都只读取公开汇总和排行。礼物首页可见且「今日盲盒盈亏」展开时，按本机午夜换日，作废前一天的在途响应并读取新一天的汇总。
 - **桌面与画布预览读取**：`admin/blindbox-preview-data.js` 按来源与筛选共享读取；网络、408、429、5xx 失败最多按 1 秒、2 秒重试。同来源刷新暂时失败保留最后成功统计并提示刷新失败，成功返回零会替换旧值。首次未取得统计、来源换代或来源失效时清空旧数据，显示等待/不可用提示，桌面指标用「—」占位，不能把读取失败补成真实零值。隐藏、断开或最后一个消费者离开会取消旧读取与重试；旧 revision 回包不应用。
-- **URL 参数**（短别名 + 长键）：`style/s`（卡片样式：`classic`/`porcelain`/`layers`/`prism`/`podium`，优先于 `blindboxStyle`）、`top/t`（榜单位数，0=仅汇总，-1=全部）、`winners/w`（只看盈利）、`heartBox/hb`、`title/tt`（自定义标题，优先于设置 `blindboxOverlayTitle`）、`compact/c`、`hideLoss/hl`、`refresh/r`（轮询秒数）、`noScroll/ns`；这些显式参数兼容旧链接。管理页「组件 → 礼物姬 → 盲盒盈亏榜」保存公共设置并复制不带参数的 `/blindbox` 地址（见 [app.md](app.md) §6）。
+- **URL 参数**（短别名 + 长键）：`style/s`（卡片样式：`classic`/`porcelain`/`layers`/`prism`/`podium`/`castle`，优先于 `blindboxStyle`）、`top/t`（榜单位数，0=仅汇总，-1=全部）、`winners/w`（只看盈利）、`heartBox/hb`、`title/tt`（自定义标题，优先于设置 `blindboxOverlayTitle`）、`compact/c`、`hideLoss/hl`、`refresh/r`（轮询秒数）、`noScroll/ns`；这些显式参数兼容旧链接。管理页「组件 → 礼物姬 → 盲盒盈亏榜」保存公共设置并复制不带参数的 `/blindbox` 地址（见 [app.md](app.md) §6）。
 - **紧凑布局与自动翻页**：紧凑布局默认关闭，自动翻页默认开启，由共享设置 `blindboxCompact` / `blindboxAutoPages` 控制，旧 URL 的显式参数优先。盲盒默认隐藏滚动条；`noScroll=1` / `ns=1` 保持隐藏，显式 `0` 恢复细滚动条和手动浏览。隐藏模式超高内容复用 `auto-pages.js` 每 8 秒翻页，保留 32px 阅读重叠并在尾页停留后回到顶部。该模块也服务画猜积分、正确答案、窄布局和游戏结果卡；不使用连续动画，低功耗或开启「减弱动态效果」时仍可阅读全部已选内容。滚轮、指针、触摸或键盘操作暂停 16 秒，焦点留在区域内时持续暂停；页面隐藏不翻页，卸载时清理。
 - **尺寸与字号**。`/blindbox` 与客户端预览共用 `public/css/shared/blindbox-card.css`。独立浏览器源中，经典暗夜初始宽 720px，霜瓷双栏初始宽 800px，无界切片、琉璃雅集和浅金席卡的卡片宽度上限为 600px。窄窗口会收窄卡片，客户端预览与画布按各自比例缩放。4 套亮色样式在标准字号下，昵称为 20–24px，盒数为 17.5–19px。长昵称在可用宽度内单行省略。画布中新建组件默认 720×640px，内容按实际高度收拢，超出 `maxHeight` 时翻页。组件尺寸由 `shared/scene-extra-components.js` 定义。
 - **呈现**。`classic`（经典暗夜）使用 30–38px 基准字号、缎带奖牌与点歌板背景色。仅汇总时净盈亏靠右，与左侧统计末行基线对齐，空间不足时自动换行。`porcelain`（霜瓷双栏）在宽屏采用左总账右榜单。`layers`（无界切片）用独立浅色浮片搭配翠绿或绯红盈亏色块。`prism`（琉璃雅集）采用灰蓝磨砂单板与圆环序标。`podium`（浅金席卡）在 1–3 人时横排席位，4 人及以上切换双列网格，窄容器下折为单列。
-- 没有开盒记录时省略汇总，只显示「等待开盒」。已有开盒但盈利筛选结果为空时显示「暂无盈利观众」。仅汇总模式隐藏标题和榜单，保留顶栏统计及零值。`compact/winners-only/summary-only/no-scroll` 类与 `data-blindbox-style` / `data-profit-tone` / `data-user-count` / `data-has-heart` 属性切换形态。
+- **城堡计数（仅限心动盲盒）**。`castle` 独立源宽 560px。标题栏依次显示倍率、今日总抽数、剩余堡数。倍率和剩余数由主播设置，总抽数取 `heartBoxProgress.totalDraws`，包含今天已移出画面的轮次。总数为 0 时显示，等待数据或旧数据缺少该字段时隐藏这一项。三项提示的文案都可用 `{n}` 填入数值。
+- 卡组默认从左到右显示倒数第二次出堡、最近一次出堡和当前轮的抽数。已获得卡随实际出堡出现，文案末尾的圆圈勾随状态文字的颜色和字号变化。选择「冲刺中在前」会按时间倒序排列。默认字号下三张并排，容器过窄时换行。标题栏可交换标题和提示的位置，卡组与卡内文字可分别对齐。桌面和投屏复用[同一卡片渲染器](../../../public/js/shared/blindbox-castle-card.js)。
+- 排行样式没有开盒记录时省略汇总，只显示「等待开盒」。已有开盒但盈利筛选结果为空时显示「暂无盈利观众」。仅汇总模式隐藏标题和榜单，保留顶栏统计及零值。`compact/winners-only/summary-only/no-scroll` 类与 `data-blindbox-style` / `data-profit-tone` / `data-user-count` / `data-has-heart` 属性切换形态。
 - 勾选**心动盲盒**后，可显示「今天 N 倍堡」「还有 N 个堡」「已开 X 个盲盒」（经典样式保持 30–36px，4 套紧凑样式按各自版式融为柔粉/玫瑰金铭牌条）。倍数留空隐藏，剩余数与开盒数各有独立开关，剩余数为手动值（0 也显示）。关闭心动筛选后整栏隐藏。自动进度沿用[后端统计规则](../backend/bilibili/gift.md#4-盲盒服务器结果与客户端展示)，只计算今日心动盲盒开出浪漫城堡后的数量。设置更新即刻应用，相同榜单复用原有节点。桌面和画布共用「今日数据 / 示例预览」选择。正式浏览器源显示今日统计。字段默认值和范围见[存储设置](../backend/storage.md)。
 - **画布缩放**：组件预览与场景输出使用 720px 设计宽度，按组件实际宽度整体等比缩放文字、序标和间距，并按卡片实际内容高度收拢（受 `maxHeight` 限制用于翻页）；独立 `/blindbox` 浏览器源保留自适应容器重排。
 - **数据刷新**：WS reason `bilibili:gift`/`gift:sprint:reset`/`connect` 重取统计，跨本机午夜时更新当天榜单。`refresh/r` 为正数时另启周期刷新，最短 10 秒，省略或传 `0` 时由事件和跨日刷新驱动。
@@ -1284,7 +1287,7 @@ HTTP 初始/重连请求带本页读取代次，较新的完整 WS 状态使旧�
 
 `scene-renderer.js` 与 `scene-source.js` 协作管理场景渲染与增量同步：
 
-- **沙箱子渲染器与版本切换**：`scene-renderer.js` 为可见实例创建无凭证的沙箱子渲染器。新版本的受控视频可暂停预载并回报 `prepared`。全体实例准备成功后，父页显示新容器、释放旧版，再向内部组件发送 `activate`，视频才按配置音量播放。准备失败时旧版继续显示并接收数据，同版本不重载。首次准备失败显示未就绪图层及超时/素材失败原因（且不存在可回退的上一版本），后续输出读取会自动重试；换版失败只记录提示并保留原画面，避免遮挡已成功显示的直播内容。父页把投影回执与已成功显示版本一起提交，准备失败时继续请求旧版所需类型；回执不传给子页面。每个已发送投影的本机样式引用在内存中保留 60 秒。携带活动回执的输出读取和 SSE 服务端心跳通过身份校验后续期。即使隐藏页面暂停轮询，仍连接的 SSE 也可持续保护旧版素材。两条通道同时中断满 60 秒后，单靠旧页面已无法阻止清理。重启服务会清空租约并使旧回执失效。使用 `item` 的独立网页图层向内绘制 iframe 描边，使描边落在输出尺寸内。整场输出沿用外侧描边。`scene.js` 仅从 URL fragment 读取凭证，子页面仅接收外观和显示数据，真实弹幕模式不会生成示例；授权失效清空画面。
+- **沙箱子渲染器与版本切换**：`scene-renderer.js` 为可见实例创建无凭证的沙箱子渲染器。新版本的受控视频可暂停预载并回报 `prepared`。全体实例准备成功后，父页显示新容器、释放旧版，再向内部组件发送 `activate`，视频才按配置音量播放。准备失败时旧版继续显示并接收数据，同版本不重载。首次准备失败显示未就绪图层及超时/素材失败原因（且不存在可回退的上一版本），后续输出读取会自动重试；换版失败只记录提示并保留原画面，避免遮挡已成功显示的直播内容。父页把投影回执与已成功显示版本一起提交，准备失败时继续请求旧版所需类型；回执不传给子页面。每个已发送投影的本机样式引用在内存中保留 60 秒。携带活动回执的输出读取和 SSE 服务端心跳通过身份校验后续期。即使隐藏页面暂停轮询，仍连接的 SSE 也可持续保护旧版素材。两条通道同时中断满 60 秒后，单靠旧页面已无法阻止清理。重启服务会清空租约并使旧回执失效。使用 `item` 的独立网页图层向内绘制 iframe 描边，使描边落在输出尺寸内。整场输出沿用外侧描边。`scene.js` 仅从 URL fragment 读取凭证，子页面仅接收外观和显示数据，真实弹幕模式不会生成示例。组合场景和独立 `item` 来源仅在本页首次成功显示前展示加载错误。播出后若授权失效，画面清空并在重试期间保持透明，授权恢复后原地址自动恢复显示。
 - **事件缓冲与游标边界**：首次尚无弹幕订阅方时保留最多 200 条待投递事件，空批次不覆盖增量，队列溢出时标记缺口（`gap`）并保留最新事件；展示纪元（`epoch`）、直播场次或重置（`reset`）变化清除旧批次。游标推进表示事件已交付当前活动页或进入有界待投递缓冲；已交给旧版的事件不在新版重复播放。短暂读取失败保留活动帧已显示的弹幕，离线数据延续同一展示纪元并清除待投递事件；恢复后不重复开播确认。撤销清空全部版本及回执。主进程接收现有 public overlay SSE 并按账号/连接代次隔离，断线报告缺口、不向本地结算管线补消息；同场重连保留已显示内容，展示纪元与游标重置边界见[API 注册表](../backend/api.md#本地场景)。切回原账号或重启后沿用该账号固定的来源地址。若提示端口占用，请先释放该账号端口后重试。
 - **同版本外观更新与配置回执**：同版本共享外观更新以子组件的 `prepared` 回执确认应用，`init`/`config` 与回执携带同一 `configuration` 代次，旧回执不覆盖较新配置。活动帧失败或 12 秒未确认时，父页记录「已保存但应用失败」，后续输出读取对同配置最多尝试三次，仍失败则记录检查素材并刷新来源的提示（不遮挡已有画面）。资源加载失败不缓存 rejected Promise；资源身份变化继续走整版准备。航海旗帜的字号、昵称与头像显隐更新复用已准备的素材与事件队列，原位修改当前文字/显隐，不重复读取三张旗帜或重播已收感谢。
 - **通知流与按需云连接**：`scene-source.js` 为共用 `display-source.js` 提供场景查询和游标适配，管理输出读取及 `/api/scene/events` 的 fetch SSE 订阅；`scene.js` 仅负责页面组合。通知只传 `ready`/`change`/`revoked`，数据仍经受限 output 接口读取（沿用场景 Bearer、可选 item 与已提交 version/projection，不向子页面传递）。请求串行且开始至少间隔 100ms，读取期间的新通知合并为一次后续读取；流正常时每 5 秒健康检查，流断开、饱和或接口缺失时回退 750ms 轮询并按 750ms 至 15s 退避重连。初次通知 HTTP 失败不撤销有效输出；收到明确的撤销信号（`revoked`）会中断未完成读取并丢弃迟到响应，输出 401/403/404/423 清空已显示版本与回执。成功提交渲染器后才按新版本/回执重开订阅，`pagehide` 释放全部资源。本机场景或独立组件读取云弹幕投影/默认外观、或有效本机通知流发送 `ready`/`change`/心跳时，由 `display-demand.js` 续期共享云 SSE 需求，最后一次活动后 15 秒释放，再次使用自动恢复；后台 token 续期不撤销来源或重新开播。公共消息 DOM 由 `danmaku-renderer-core.js` 固定源码快照构建，分发规则见 [ADR-0020](../../architecture/adr/0020-shared-danmaku-source.md)。

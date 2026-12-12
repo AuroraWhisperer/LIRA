@@ -270,7 +270,8 @@ export const giftAnalysis = (() => {
   function renderFilters(filters) {
     const viewers = [...(filters.viewers || [])];
     if (state.viewer && !viewers.some((item) => item.value === state.viewer)) {
-      viewers.push({ value: state.viewer, label: state.viewerLabel || state.viewer.replace(/^(uid|name):/, '') });
+      const fallback = state.viewer.startsWith('viewer:') ? '已选观众' : state.viewer.replace(/^(uid|name):/, '');
+      viewers.push({ value: state.viewer, label: state.viewerLabel || fallback });
     }
     state.viewerLabel = viewers.find((item) => item.value === state.viewer)?.label || '';
     const boxes = [...(filters.boxes || [])];

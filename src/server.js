@@ -273,6 +273,7 @@ function createServerRuntime(runtimeOptions = {}) {
       sceneRuntime = createSceneRuntime({ songDb: db.songDb, runtimeOptions, displayPorts });
       giftSyncRuntime.initialize({
         giftDb: db.giftDb,
+        onBlindBoxViewersChanged: () => broadcastSnapshot('gift:blind-box-viewers'),
         getActiveSource: () => domainServices.gifts.getActiveSource(),
         automaticEnabled: () => !isShuttingDown && isLicenseAuthorized() && getSetting('autoRetentionOnStartup') === 'true',
         importHistoryRecord: (record, sourceId) => domainServices.gifts.importProcessedHistoryRecord(record, sourceId),

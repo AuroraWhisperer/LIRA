@@ -3,7 +3,7 @@
 .shutdown-screen {
   display: grid;
   place-items: center;
-  min-height: calc(100vh - 120px);
+  min-height: calc(100% - 120px);
   padding: 40px 20px;
 }
 
@@ -208,7 +208,24 @@ body.desktop-shell .win-btn.close-win:active {
 /* ---- full-screen workspace polish ---- */
 
 body.desktop-shell {
+  height: 100%;
   overflow: hidden;
+}
+
+body.desktop-shell .app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+body.desktop-shell .topbar {
+  flex: 0 0 auto;
+}
+
+body.desktop-shell .main-page.active {
+  flex: 1 1 0;
+  min-height: 0;
 }
 
 body.desktop-shell .primary-nav-slot {
@@ -281,7 +298,7 @@ body.desktop-shell :is(.song-workspace, .gift-workspace, .playback-page.active) 
   body.desktop-shell .app-shell {
     display: flex;
     flex-direction: column;
-    height: 100dvh;
+    height: 100%;
     min-height: 0;
     padding-bottom: var(--player-dock-reserve, 102px);
   }
@@ -308,6 +325,7 @@ body.desktop-shell :is(.song-workspace, .gift-workspace, .playback-page.active) 
   }
 
   body.desktop-shell .playback-page.active {
+    margin-bottom: 0;
     overflow: auto;
   }
 

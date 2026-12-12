@@ -11,7 +11,7 @@
 .gift-catalog-update-toast:has(progress),
 .font-library-update-toast:has(progress),
 .audio-component-toast:has(progress) {
-  width: min(352px, calc(100vw - 48px));
+  width: min(352px, 100%);
 }
 
 .gift-catalog-update-toast .toast-content > span,
@@ -50,7 +50,7 @@
 .gift-notify-toast {
   width: fit-content;
   min-width: 236px;
-  max-width: min(360px, calc(100vw - 48px));
+  max-width: min(360px, 100%);
 }
 .gift-notify-toast > .toast-content {
   padding: 11px 15px 11px 60px;

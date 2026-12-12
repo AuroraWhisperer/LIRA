@@ -13,6 +13,7 @@ const { CLOUD_BILIBILI_LOGOUT_PENDING_PREFIX } = require('./cloud-bilibili-sync-
 const { migrateFanSongRetention } = require('./fan-song-migration');
 const { migrateFanRosterObservations } = require('./fan-roster-observation-migration');
 const { correctSongInitials, correctHInitials } = require('./song-initial-migration');
+const { backfillSongRequestStatistics } = require('./song-request-statistics');
 const { DB_FILE_NAMES } = require('./database');
 const { getMigrationPlan } = require('./database-migrations');
 const { assertSchemaCompatible } = require('./schema');
@@ -154,6 +155,16 @@ function importSongDatabase(store, account, accounts, rows) {
   if (tables.has('fan_profiles') && store.sourceVersion >= 6) {
     if (store.sourceVersion < 13) migrateFanSongRetention(db);
     if (store.sourceVersion < 14) migrateFanRosterObservations(db);
+  }
+  if (store.sourceVersion >= 25) {
+    copy('song_request_statistics', 's.owner_scope=?', [scope]);
+    if (store.sourceVersion >= 26) copy('song_request_statistics_deletions', 's.owner_scope=?', [scope]);
+    db.exec(`UPDATE main.song_request_statistics_meta SET complete_since =
+      (SELECT complete_since FROM legacy.song_request_statistics_meta WHERE id = 1) WHERE id = 1`);
+  } else if (rows.requests) {
+    // 目标库的 v25 先于旧流水导入执行，此时活动队列及其归属已经核实。
+    const count = backfillSongRequestStatistics(db, { imported: true });
+    if (count) rows.song_request_statistics = count;
   }
 }
 

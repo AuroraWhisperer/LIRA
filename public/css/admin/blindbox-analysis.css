@@ -6,6 +6,7 @@
   position: fixed;
   inset: var(--topbar-height, 58px) 0 0;
   z-index: 80;
+  container: blind-analysis / size;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -213,8 +214,8 @@ body.blind-analysis-open .playback-player-panel {
 .blind-analysis-filter .lira-select-menu {
   right: auto;
   width: max(var(--select-trigger-width), 240px);
-  max-width: min(360px, calc(100vw - 32px));
-  max-height: min(320px, calc(100vh - 250px));
+  max-width: min(360px, calc(100% - 32px));
+  max-height: min(320px, calc(100% - 250px));
 }
 
 .blind-analysis-clear {

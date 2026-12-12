@@ -7,6 +7,7 @@ import { ADVANCED_LYRIC_FIELDS, LYRIC_DISPLAY_FIELDS } from './advanced-lyric-ap
 import { LIVE_RANKING_COMPONENT } from './live-rankings.js';
 import { HEART_COLLECTION_BACKGROUNDS } from './heart-box-collection-appearance.js';
 import { BLINDBOX_STYLE_OPTIONS, DEFAULT_BLINDBOX_STYLE } from './blindbox-styles.js';
+import { CASTLE_FIELDS } from './blindbox-castle-appearance.js';
 
 // Canvas appearance only. Sessions, gift accounting and library edits keep their existing owners.
 const text = (label, value = '', maxLength = 80) => ({ label, type: 'text', default: value, maxLength });
@@ -197,6 +198,7 @@ export const SCENE_EXTRA_COMPONENTS = Object.freeze({
       blindboxShowCastlesRemaining: check('显示剩余城堡', false),
       blindboxCastlesRemaining: number('还有几个堡（手动填写）', '0', 0, 99999),
       blindboxShowOpenedSinceCastle: check('显示上个堡后的开盒数', false),
+      ...CASTLE_FIELDS,
       noScroll: check('自动翻页'), themeBackground: color('背景颜色', '#181823', 'themeOpacity'),
       themeOpacity: number('背景不透明度', '0.48', 0, 1, 0.01), themeText: color('文字颜色', '#fff7fb'),
       themePrimary: color('主色', '#ff6f91'), themeAccent: color('强调色', '#21b6a8'),

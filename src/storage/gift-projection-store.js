@@ -8,6 +8,11 @@ function createGiftProjectionStore(giftDb) {
       'SELECT 1 FROM gift_retention_receipts WHERE source_id=? AND platform_id=?').get(sourceId, platformId)),
     hasSource: (id) => Boolean(giftDb.prepare('SELECT 1 FROM gift_sources WHERE id = ?').get(id)),
     read: (id) => readGift(giftDb, id),
+    saveBlindBoxViewer(id, viewerKey) {
+      giftDb.prepare(`UPDATE gift_events SET blind_box_viewer_key=? WHERE id=? AND is_blind_box=1
+        AND (blind_box_viewer_key IS NULL OR blind_box_viewer_key='') AND blind_box_viewer_key IS NOT ?`)
+        .run(viewerKey ?? '', id, viewerKey ?? '');
+    },
     findEvent(sourceId, platformId, command) {
       const row = giftDb
         .prepare(

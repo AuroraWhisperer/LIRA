@@ -10,6 +10,7 @@ const STYLE_SETTING_KEYS = {
   identity: {
     fontSize: 'identityQueueFontSize',
     fontFamily: 'identityQueueFontFamily',
+    medalStyle: 'identityQueueMedalStyle',
     scrollMode: 'identityQueueScrollMode',
     scrollSpeed: 'identityQueueScrollSpeed',
   },
@@ -32,6 +33,7 @@ const LEGACY_KEYS = {
 const FIELD_DEFAULTS = {
   fontSize: '28',
   fontFamily: 'default',
+  medalStyle: 'level',
   fontWeight: 'default',
   useCustomTextColor: 'false',
   textColor: '#315d7d',

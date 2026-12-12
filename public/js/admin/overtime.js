@@ -87,7 +87,8 @@ export function initOvertime(currentState = {}) {
   initialized = true;
   giftDetection = currentState?.giftDetection || giftDetection;
   catalogLiveStatus = currentState?.liveStatus || catalogLiveStatus;
-  appearance = createOvertimeAppearance({ initial: currentState?.overtime || {}, onSavedState: renderState });
+  appearance = createOvertimeAppearance({ initial: currentState?.overtime || {}, onSavedState: renderState,
+    onTimeConflict: refreshAfterTimeConflict });
   ruleEditor = createOvertimeRuleEditor(byId('overtimeRules'), markRulesDirty, {
     onReselect: (row) => giftPicker.open(row),
   });
@@ -145,6 +146,13 @@ function refresh({ notifyError = true } = {}) {
   return overviewRequest;
 }
 
+async function refreshAfterTimeConflict(expectedRevision) {
+  // An in-flight GET may predate the gift. Re-read only if it and realtime updates missed the new revision.
+  if (overtimeStatusView.getState()?.revision !== expectedRevision) return;
+  if (overviewRequest) await overviewRequest;
+  if (overtimeStatusView.getState()?.revision === expectedRevision) await refresh({ notifyError: false });
+}
+
 async function reconcileOverview(notifyError) {
   try {
     while (!overviewConnection.signal.aborted) {
@@ -166,7 +174,7 @@ async function reconcileOverview(notifyError) {
             data = { ...data, pendingCount: latestCounts.pendingCount,
               quantityLimitedCount: latestCounts.quantityLimitedCount ?? data.quantityLimitedCount };
           }
-          renderState(data);
+          renderState(data, { fromOverview: true });
           return;
         }
         if (!hasRevision && latestCounts === countsAtRequest && Array.isArray(data.settlements)) {
@@ -216,8 +224,13 @@ async function runAction(action) {
       await startOvertime();
       return;
     }
-    if (action === 'reset' && !(await confirmTimeReset(overtimeStatusView.getState()?.initialSeconds || 0))) return;
-    await requestAction(action);
+    const body = { action };
+    if (action === 'reset') {
+      const state = overtimeStatusView.getState();
+      body.expectedRevision = state.revision;
+      if (!(await confirmTimeReset(state.initialSeconds || 0))) return;
+    }
+    await requestTimeChange('/api/overtime/action', body);
   } catch (error) {
     showError(error);
   } finally {
@@ -225,9 +238,14 @@ async function runAction(action) {
   }
 }
 
-async function requestAction(action) {
-  const result = await api('/api/overtime/action', { action }, { notifyError: false });
-  renderState(result.data);
+async function requestTimeChange(url, body) {
+  try {
+    const result = await api(url, body, { notifyError: false });
+    renderState(result.data);
+  } catch (error) {
+    if (error.status === 409) await refreshAfterTimeConflict(body.expectedRevision);
+    throw error;
+  }
 }
 
 async function startOvertime() {
@@ -255,7 +273,8 @@ async function startOvertime() {
     renderState(result.data);
     if (replaceTime) acceptInitialDuration(overtimeStatusView.getState().initialSeconds);
   } catch (error) {
-    await refresh({ notifyError: false });
+    if (error.status === 409 && replaceTime) await refreshAfterTimeConflict(state.revision);
+    else await refresh({ notifyError: false });
     throw error;
   } finally {
     rulesSaving = false;
@@ -268,22 +287,15 @@ function setTimeChangePending(value) {
   overtimeStatusView.setBusy(value);
 }
 
-async function saveTime(initialSeconds) {
-  const result = await api('/api/overtime/time', {
-    initialSeconds,
-    remainingSeconds: initialSeconds,
-  }, { notifyError: false });
-  renderState(result.data);
-  acceptInitialDuration(overtimeStatusView.getState().initialSeconds);
-}
-
 async function applyTime() {
   if (timeChangePending) return;
   setTimeChangePending(true);
   try {
     const initialSeconds = readInitialDuration();
+    const expectedRevision = overtimeStatusView.getState().revision;
     if (!(await confirmTimeReset(initialSeconds, true))) return;
-    await saveTime(initialSeconds);
+    await requestTimeChange('/api/overtime/time', { initialSeconds, remainingSeconds: initialSeconds, expectedRevision });
+    acceptInitialDuration(overtimeStatusView.getState().initialSeconds);
     toast('初始时长已设置，倒计时已重置并暂停');
   } catch (error) {
     showError(error);

@@ -124,8 +124,9 @@ export function createOvertimePreview({ controller, source = document, startActu
         finally { busy = false; render(); }
       }
       apply.addEventListener('click', () => {
-        if (fields.every(({ input }) => input.reportValidity())) {
-          void perform({ action: 'time', seconds: fields.reduce((total, { input, unit }) => total + Number(input.value) * unit, 0) });
+        if (actual && fields.every(({ input }) => input.reportValidity())) {
+          void perform({ action: 'time', expectedRevision: actual.revision,
+            seconds: fields.reduce((total, { input, unit }) => total + Number(input.value) * unit, 0) });
         }
       });
       enable.addEventListener('click', () => { void perform({ action: actual?.status === 'disabled' ? 'enable' : 'disable' }); });

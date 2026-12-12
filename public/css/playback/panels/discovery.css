@@ -40,7 +40,7 @@
 }
 
 /* Wide layout: 3 recommendation entries, then 4 personal-library entries, with no empty cell. */
-@media (min-width: 1181px) {
+@container playback-music (min-width: 1149px) {
   .playback-home-grid {
     grid-template-columns: repeat(12, minmax(0, 1fr));
   }

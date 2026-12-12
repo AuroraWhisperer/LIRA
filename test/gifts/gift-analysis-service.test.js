@@ -108,21 +108,27 @@ test('heart box progress resets after each romantic castle in event time order a
     blindBoxId: '32251', unitPrice: 10, totalPrice: 10, blindBoxPrice: 15, blindProfit: -5,
     createdAt: new Date(LOCAL_NOON + ms).toISOString(), ...extra,
   });
-  const progress = () => getBlindBoxStats(f.context, { boxName: '心动盲盒' }).heartBoxProgress.openedSinceCastle;
-  assert.equal(progress(), 0);
+  const progress = () => getBlindBoxStats(f.context, { boxName: '心动盲盒' }).heartBoxProgress;
+  assert.deepEqual(progress(), { totalDraws: 0, openedSinceCastle: 0, lastCastleDraws: null, previousCastleDraws: null });
   open('before', 0, { num: 8 });
-  assert.equal(progress(), 8);
+  assert.equal(progress().openedSinceCastle, 8);
   open('castle-1', 100, { giftId: '32132', giftName: '浪漫城堡' });
-  assert.equal(progress(), 0);
+  assert.partialDeepStrictEqual(progress(), { openedSinceCastle: 0, lastCastleDraws: 9, previousCastleDraws: null });
   open('after', 200, { num: 4 });
   open('late-before-castle', 50, { num: 10 });
-  assert.equal(progress(), 4, 'late import before the castle must not change its following count');
+  assert.partialDeepStrictEqual(progress(), { openedSinceCastle: 4, lastCastleDraws: 19, previousCastleDraws: null }, 'late openings count towards their own round');
   open('after', 200, { num: 4 });
-  assert.equal(progress(), 4, 'replaying an event does not double count');
-  open('castle-2', 300, { giftId: '32132', giftName: '浪漫城堡', blindBoxName: '旧盒名', num: 2 });
-  assert.equal(progress(), 0);
+  assert.equal(progress().openedSinceCastle, 4, 'replaying an event does not double count');
+  open('castle-2', 250, { giftId: '32132' });
+  assert.partialDeepStrictEqual(progress(), { openedSinceCastle: 0, lastCastleDraws: 5, previousCastleDraws: 19 });
+  open('before-pair', 275, { num: 2 });
+  open('castle-pair', 300, { giftId: '32132', giftName: '浪漫城堡', blindBoxName: '旧盒名', num: 2 });
+  assert.partialDeepStrictEqual(progress(), { openedSinceCastle: 0, lastCastleDraws: 1, previousCastleDraws: 3 });
   open('after-second', 400, { num: 3 });
-  assert.equal(progress(), 3);
+  assert.equal(progress().openedSinceCastle, 3);
+  open('castle-triple', 500, { giftId: '32132', num: 3 });
+  assert.deepEqual(progress(), { totalDraws: 34, openedSinceCastle: 0, lastCastleDraws: 1, previousCastleDraws: 1 },
+    'the daily total keeps older rounds when only the two latest wins are displayed');
 });
 
 test('heart box progress includes unknown profit but excludes other boxes, direct castles, dates and sources', (t) => {
@@ -146,6 +152,8 @@ test('heart box progress includes unknown profit but excludes other boxes, direc
   f.db.giftDb.prepare('UPDATE gift_events SET source_id = ? WHERE id = ?').run(sourceId, foreign.id);
   const stats = getBlindBoxStats(f.context, { boxName: '心动盲盒' });
   assert.equal(stats.heartBoxProgress.openedSinceCastle, 15);
+  assert.equal(stats.heartBoxProgress.totalDraws, 15, 'all confirmed heart-box draws count regardless of known profit');
+  assert.equal(stats.heartBoxProgress.lastCastleDraws, null);
   assert.equal(stats.summary.boxCount, 5, 'the named profit leaderboard still includes only known-cost rows with that name');
   assert.equal(stats.records.some(row => row.id === foreign.id), false);
   assert.equal(stats.records.some(row => row.profit === null), false);
@@ -260,6 +268,35 @@ test('blind box analysis bounds pagination and ignores unsupported sort fields',
   assert.equal(result.pagination.totalPages, 2);
   assert.equal(result.items.length, 1);
   assert.equal(f.db.giftDb.prepare('SELECT COUNT(*) AS count FROM gift_events').get().count, 3);
+});
+
+test('blind box viewers keep one range label across box filters and retain the names on each opening', (t) => {
+  const f = fixture(t);
+  const viewerKey = 'a'.repeat(64);
+  const open = (eventId, name, key, time, box, num, value = num * 15) => f.importGift(eventId, {
+    userName: name, blindBoxViewerKey: key, blindBoxName: box, num,
+    createdAt: new Date(LOCAL_NOON + time).toISOString(), unitPrice: Math.round(value * 100 / num) / 100, totalPrice: value,
+    blindBoxPrice: 15 * num, blindProfit: value - 15 * num,
+  });
+  open('latest', '新昵称', viewerKey, 900, '乙盒', 450, 7289);
+  open('earlier', '旧昵称', viewerKey, 100, '甲盒', 25, 323);
+  open('namesake', '新昵称', 'b'.repeat(64), 200, '甲盒', 1);
+  open('unknown', '新昵称', null, 300, '甲盒', 1);
+  const users = getBlindBoxAnalysis(f.context);
+  assert.equal(users.filters.viewers.length, 3);
+  assert.equal(users.items[0].boxCount, 475);
+  assert.equal(users.items[0].profit, 487);
+  const { viewer, userName } = users.items[0];
+  assert.equal(userName, '新昵称');
+  assert.equal(users.filters.viewers.find(item => item.value === viewer).label, userName);
+  assert.equal(getBlindBoxStats(f.context).perUser[0].viewer, viewer);
+  const filtered = getBlindBoxAnalysis(f.context, { box: '甲盒', viewer });
+  assert.equal(filtered.items[0].userName, userName);
+  assert.equal(filtered.summary.boxCount, 25);
+  const records = getBlindBoxAnalysis(f.context, { viewer, view: 'records' });
+  assert.deepEqual(records.items.map(item => item.userName), ['新昵称', '旧昵称']);
+  const boxes = getBlindBoxAnalysis(f.context, { view: 'boxes' });
+  assert.equal(boxes.items.find(item => item.boxName === '甲盒').viewerCount, 3);
 });
 
 test('record pages use rounded sort values and cleaned viewer ties before reading prize names', () => {

@@ -18,6 +18,7 @@ const OVERLAY_THEME_KEYS = [
   'queueTitleFontSize',
   'identityQueueFontSize',
   'identityQueueFontFamily',
+  'identityQueueMedalStyle',
   'identityQueueScrollMode',
   'identityQueueScrollSpeed',
   'illustratedQueueFontFamily',

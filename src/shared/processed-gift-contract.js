@@ -65,7 +65,19 @@ function canonicalizeProcessedGiftEvent(input) {
   });
 }
 
-function normalizeProcessedGiftPage(input) {
+function normalizeProcessedGiftPage(input, requestedViewerEvents = []) {
+  if (isPlainObject(input) && Object.hasOwn(input, 'blindBoxViewers')) {
+    const { blindBoxViewers, ...page } = input;
+    if (!Array.isArray(blindBoxViewers) || blindBoxViewers.length > 64 ||
+        blindBoxViewers.length !== requestedViewerEvents.length) throw invalidPage();
+    const viewers = blindBoxViewers.map((item, index) => {
+      if (!isPlainObject(item) || !hasExactKeys(item, ['eventId', 'viewerKey']) ||
+          item.eventId !== requestedViewerEvents[index] || !EVENT_ID_PATTERN.test(item.eventId) ||
+          !validBlindBoxViewerKey(item.viewerKey)) throw invalidPage();
+      return Object.freeze({ eventId: item.eventId, viewerKey: item.viewerKey });
+    });
+    return Object.freeze({ ...normalizeProcessedGiftPage(page), blindBoxViewers: Object.freeze(viewers) });
+  }
   if (isPlainObject(input) && Object.hasOwn(input, 'giftRetentionVersion')) {
     const { giftRetentionVersion, prunedThroughCursor, ...legacy } = input;
     if (!hasExactKeys(input, [...EVENT_PAGE_KEYS, 'giftRetentionVersion', 'prunedThroughCursor']) ||
@@ -224,15 +236,12 @@ function validateProcessedGiftHistoryRecordWire(input, errorFactory) {
 }
 
 function validateGiftDisplayWire(source, errorFactory) {
-  if (
-    !isPlainObject(source) ||
-    (!hasExactKeys(source, GIFT_KEYS) &&
-      !hasExactKeys(source, [...GIFT_KEYS, 'giftVariantId', 'blindBoxVariantId']) &&
-      !hasExactKeys(source, [...GIFT_KEYS, 'display']) &&
-      !hasExactKeys(source, [...GIFT_KEYS, 'giftVariantId', 'blindBoxVariantId', 'display']))
-  ) {
-    throw errorFactory();
-  }
+  if (!isPlainObject(source)) throw errorFactory();
+  const keys = [...GIFT_KEYS];
+  if (Object.hasOwn(source, 'giftVariantId')) keys.push('giftVariantId', 'blindBoxVariantId');
+  if (Object.hasOwn(source, 'display')) keys.push('display');
+  if (Object.hasOwn(source, 'blindBoxViewerKey')) keys.push('blindBoxViewerKey');
+  if (!hasExactKeys(source, keys)) throw errorFactory();
   normalizeGiftIdentityFields(source, errorFactory);
   if (Object.hasOwn(source, 'display')) normalizeGiftDisplayProfile(source.display, errorFactory);
   for (const key of ['giftId', 'giftName', 'userName', 'coinType', 'blindBoxName', 'createdAt']) {
@@ -278,6 +287,8 @@ function canonicalizeGiftDisplay(source, errorFactory) {
   }
 
   const isBlindBox = source.isBlindBox === true;
+  const hasViewer = Object.hasOwn(source, 'blindBoxViewerKey');
+  if (hasViewer && (!isBlindBox || !validBlindBoxViewerKey(source.blindBoxViewerKey))) throw errorFactory();
   let blindBoxId = null;
   let blindBoxName = '';
   let blindBoxPriceCents = null;
@@ -317,8 +328,13 @@ function canonicalizeGiftDisplay(source, errorFactory) {
     blindProfitCents,
     createdAt: new Date(createdAtMs).toISOString(),
     ...normalizeGiftIdentityFields(source, errorFactory),
+    ...(hasViewer ? { blindBoxViewerKey: source.blindBoxViewerKey } : {}),
     ...(source.display ? { display: normalizeGiftDisplayProfile(source.display, errorFactory) } : {}),
   });
+}
+
+function validBlindBoxViewerKey(value) {
+  return value === null || (typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value));
 }
 
 function normalizeGiftDisplayProfile(value, errorFactory) {

@@ -1,5 +1,6 @@
 /* 百宝箱：B站礼物全屏特效工具 */
 .gift-effect-tool-panel {
+  container: gift-effect-panel / inline-size;
   width: 100%;
   max-width: none;
   padding: 24px calc(24px - var(--feature-panel-gutter, 0px));
@@ -710,7 +711,7 @@
   display: none;
 }
 
-@media (max-width: 1200px) {
+@container gift-effect-panel (max-width: 870px) {
   .gift-effect-tool-grid {
     grid-template-columns: 1fr;
   }

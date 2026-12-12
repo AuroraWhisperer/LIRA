@@ -84,13 +84,12 @@ function calculateBlindBoxStats(context, boxName, nowDate) {
   }
 
   const userMap = new Map();
+  const viewers = collectBlindBoxViewers(rows);
   let totalCost = 0;
   let totalValue = 0;
   let totalProfit = 0;
   for (const row of rows) {
-    const userName = (row.user_name || '观众').trim();
-    const uid = (row.uid || '').trim();
-    const key = uid || userName;
+    const key = blindBoxViewerKey(row);
     const cost = normalizeMoney(row.blind_box_price);
     const value = normalizeMoney(row.total_price);
     const profit = normalizeSignedMoney(row.blind_profit);
@@ -100,8 +99,9 @@ function calculateBlindBoxStats(context, boxName, nowDate) {
     totalProfit += profit;
 
     const entry = userMap.get(key) || {
-      userName,
-      uid,
+      viewer: key,
+      userName: viewers.get(key).label,
+      uid: cleanText(row.uid),
       boxCount: 0,
       boxTypes: new Set(),
       totalCost: 0,
@@ -122,7 +122,7 @@ function calculateBlindBoxStats(context, boxName, nowDate) {
     .map((entry) => ({
       userName: entry.userName,
       uid: entry.uid,
-      viewer: entry.uid ? `uid:${entry.uid}` : `name:${entry.userName}`,
+      viewer: entry.viewer,
       boxCount: entry.boxCount,
       boxTypeCount: entry.boxTypes.size,
       totalCost: entry.totalCost,
@@ -163,15 +163,32 @@ function isBlindBoxDetail(row) {
 }
 
 function summarizeHeartBoxProgress(rows) {
+  let totalDraws = 0;
   let openedSinceCastle = 0;
+  let lastCastleDraws = null;
+  let previousCastleDraws = null;
   const heartBoxes = rows
     .filter(row => row.blind_box_id ? String(row.blind_box_id) === HEART_BOX_ID : row.blind_box_name === HEART_BOX_NAME)
     .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.id - b.id);
   for (const row of heartBoxes) {
-    if (String(row.gift_id) === '32132') openedSinceCastle = 0;
-    else openedSinceCastle += normalizePositiveInteger(row.num) || 1;
+    const count = normalizePositiveInteger(row.num) || 1;
+    totalDraws += count;
+    if (String(row.gift_id) === '32132') {
+      const firstRoundDraws = openedSinceCastle + 1;
+      if (count === 1) {
+        previousCastleDraws = lastCastleDraws;
+        lastCastleDraws = firstRoundDraws;
+      } else {
+        // Each castle after the first in this batch completes a one-draw round.
+        previousCastleDraws = count === 2 ? firstRoundDraws : 1;
+        lastCastleDraws = 1;
+      }
+      openedSinceCastle = 0;
+    } else {
+      openedSinceCastle += count;
+    }
   }
-  return { openedSinceCastle };
+  return { totalDraws, openedSinceCastle, lastCastleDraws, previousCastleDraws };
 }
 
 function getBlindBoxAnalysis(context, options = {}) {
@@ -181,7 +198,7 @@ function getBlindBoxAnalysis(context, options = {}) {
   const direction = options.direction === 'asc' ? 'asc' : 'desc';
   const limit = Math.min(100, Math.max(1, Number.parseInt(options.limit, 10) || 25));
   const requestedPage = Math.max(1, Number.parseInt(options.page, 10) || 1);
-  const viewer = cleanText(options.viewer);
+  let viewer = cleanText(options.viewer);
   const box = cleanText(options.box);
   const nowDate = new Date();
   const { todayStart, dateRange, query } = prepareBlindBoxQuery(context, options, nowDate);
@@ -192,21 +209,25 @@ function getBlindBoxAnalysis(context, options = {}) {
   if (key !== null && cached?.key === key) return structuredClone(cached.value);
   const rows = context.queryStore.listBlindBoxRows(query);
 
-  const viewerMap = new Map();
+  const viewerMap = collectBlindBoxViewers(rows);
+  // A name filter can be open while reconciliation resolves its last historical row.
+  if (viewer.startsWith('name:') && !viewerMap.has(viewer)) {
+    const name = viewer.slice(5);
+    const matches = new Set(rows.filter(row => cleanText(row.user_name) === name).map(blindBoxViewerKey));
+    if (matches.size === 1) [viewer] = matches;
+  }
   const boxes = new Set();
   for (const row of rows) {
-    const viewerOption = getBlindBoxViewerOption(row);
-    if (!viewerMap.has(viewerOption.value)) viewerMap.set(viewerOption.value, viewerOption);
     if (row.blind_box_name) boxes.add(cleanText(row.blind_box_name));
   }
 
   const filteredRows = rows.filter((row) => {
-    if (viewer && getBlindBoxViewerOption(row).value !== viewer) return false;
+    if (viewer && blindBoxViewerKey(row) !== viewer) return false;
     if (box && cleanText(row.blind_box_name) !== box) return false;
     return true;
   });
   const summary = summarizeBlindBoxRows(filteredRows);
-  const allItems = buildBlindBoxAnalysisItems(filteredRows, view, sort);
+  const allItems = buildBlindBoxAnalysisItems(filteredRows, view, sort, viewerMap);
   sortBlindBoxAnalysisItems(allItems, sort, direction);
   const total = allItems.length;
   const totalPages = Math.max(1, Math.ceil(total / limit));
@@ -219,7 +240,8 @@ function getBlindBoxAnalysis(context, options = {}) {
     dateRange,
     summary,
     filters: {
-      viewers: Array.from(viewerMap.values()).sort((a, b) => a.label.localeCompare(b.label, 'zh-CN')),
+      viewers: Array.from(viewerMap, ([value, { label }]) => ({ value, label }))
+        .sort((a, b) => a.label.localeCompare(b.label, 'zh-CN')),
       boxes: Array.from(boxes).sort((a, b) => a.localeCompare(b, 'zh-CN')),
       selectedViewer: viewer,
       selectedBox: box,
@@ -270,10 +292,24 @@ function prepareBlindBoxQuery(context, { boxName = '', startDate = '', endDate =
   };
 }
 
-function getBlindBoxViewerOption(row) {
+function blindBoxViewerKey(row) {
+  if (row.blind_box_viewer_key) return `viewer:${row.blind_box_viewer_key}`;
   const uid = cleanText(row.uid);
-  const label = cleanText(row.user_name) || '观众';
-  return { value: uid ? `uid:${uid}` : `name:${label}`, label };
+  return /^[1-9]\d{0,24}$/.test(uid) ? `uid:${uid}` : `name:${cleanText(row.user_name) || '观众'}`;
+}
+
+function collectBlindBoxViewers(rows) {
+  const viewers = new Map();
+  for (const row of rows) {
+    const key = blindBoxViewerKey(row);
+    const previous = viewers.get(key);
+    const time = Date.parse(row.created_at);
+    const id = row.id ?? 0;
+    if (!previous || time > previous.time || (time === previous.time && id > previous.id)) {
+      viewers.set(key, { label: cleanText(row.user_name) || '观众', time, id });
+    }
+  }
+  return viewers;
 }
 
 function summarizeBlindBoxRows(rows) {
@@ -305,7 +341,7 @@ function projectBlindBoxRecord({ row, userName }) {
   };
 }
 
-function buildBlindBoxAnalysisItems(rows, view, sort) {
+function buildBlindBoxAnalysisItems(rows, view, sort, viewerMap) {
   if (view === 'records') {
     const sortValue = RECORD_SORT_VALUES[sort];
     return rows.filter(isBlindBoxDetail).map((row) => ({
@@ -317,15 +353,15 @@ function buildBlindBoxAnalysisItems(rows, view, sort) {
 
   const groups = new Map();
   for (const row of rows) {
-    const viewerOption = getBlindBoxViewerOption(row);
+    const viewer = blindBoxViewerKey(row);
     const boxName = cleanText(row.blind_box_name) || '未知盲盒';
-    const key = view === 'users' ? viewerOption.value : boxName;
+    const key = view === 'users' ? viewer : boxName;
     const entry =
       groups.get(key) ||
       (view === 'users'
         ? {
-            viewer: viewerOption.value,
-            userName: viewerOption.label,
+            viewer,
+            userName: viewerMap.get(viewer).label,
             boxCount: 0,
             boxTypeCount: 0,
             totalCost: 0,
@@ -351,7 +387,7 @@ function buildBlindBoxAnalysisItems(rows, view, sort) {
       entry.boxTypes.add(boxName);
       if (String(row.created_at) > String(entry.lastOpenedAt)) entry.lastOpenedAt = row.created_at;
     } else {
-      entry.viewers.add(viewerOption.value);
+      entry.viewers.add(viewer);
     }
     groups.set(key, entry);
   }

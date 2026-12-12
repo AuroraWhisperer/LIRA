@@ -73,9 +73,13 @@ export function initAudioAssistant() {
     }
   }
 
-  function placeFloat(point = resolveAudioAssistantPosition(preferences, area())) {
-    floating.style.left = `${point.x}px`;
-    floating.style.top = `${point.y}px`;
+  function placeFloat(point) {
+    if (!preferences.enabled || preferences.placement !== 'side' || floating.hidden) return;
+    const target = point ?? resolveAudioAssistantPosition(preferences, area());
+    const nextLeft = `${target.x}px`;
+    const nextTop = `${target.y}px`;
+    if (floating.style.left !== nextLeft) floating.style.left = nextLeft;
+    if (floating.style.top !== nextTop) floating.style.top = nextTop;
   }
 
   function placePanel() {
@@ -196,6 +200,7 @@ export function initAudioAssistant() {
   }, { signal });
 
   function resize() {
+    if (!drag && (!preferences.enabled || preferences.placement !== 'side') && !panel.matches(':popover-open')) return;
     cancelDrag();
     placeFloat();
     placePanel();

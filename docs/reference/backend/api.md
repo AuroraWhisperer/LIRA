@@ -92,7 +92,7 @@ API 响应均为 `no-store`：400 为格式/清单/文件错误，401 为管理�
 | `detach` | 当前会话 Bearer；`{id,attachmentId}`（须匹配最后接管页面） | `{}`；释放页面并结束待确认 `focus`，保留会话、草稿与已接受命令；重复释放幂等，迟到旧页面不能释放新页面 |
 | `edit` / `save` / `discard` | 当前会话 Bearer；`{id,attachmentId?,commandId?,change?,baseDocument?,baseItemIds?}`；`clock`/`danmaku` 另允许新增经类型校验的 `styleParameters`（禁原型键）；画布 `edit` 可附编辑前的完整 `baseDocument`（≤ 256 KiB，ID 须与提交文档相同），兼容仅带 `baseItemIds` 的旧命令 | `{sequence}`（仅表示已排队，保存完成以随后 `state` 为准）；桌面按图层 ID 和字段合并基线后的改动，同字段冲突或无法确定叠放顺序时提示重新核对。旧 `baseItemIds` 仅保护额外新增的图层 |
 | `publish` / `source` | 仅当前 canvas 会话 Bearer。`{id,attachmentId?,commandId?}`，`source` 可附 `change: {itemId}` 指定要复制原始地址的共享组件 | 返回 `{sequence}`。经后续 `display` 按 `sequence` 读取结果，`publish` 返回 `{publishedVersion}`，`source` 返回 `{id,token,itemIds,canvas,itemSizes,componentSizes}`，`componentSizes` 仅在选定共享组件时填入该类型 |
-| `control` | 仅当前 overtime 会话 Bearer；`change:{action:'time',seconds}` 或 `{action:'enable'\|'disable'\|'start'\|'pause'\|'reset'}` | `{sequence}`；由客户端依次调用加班机接口，结果经 `display.operation` 按 `sequence` 返回，重试不重复执行 |
+| `control` | 仅当前 overtime 会话 Bearer；`change:{action:'time',seconds,expectedRevision?}` 或 `{action:'enable'\|'disable'\|'start'\|'pause'\|'reset'}`；画布设置实际时间时传点击时的加班机修订号 | `{sequence}`；由客户端依次调用加班机接口，结果经 `display.operation` 按 `sequence` 返回，重试不重复执行 |
 | `preset` | 仅当前 canvas 会话 Bearer；`select`/`create`/`delete`/`refresh` | 操作 `state.presets` 中的预设；`refresh` 仅补入新增预设不覆盖草稿；删除当前输出时切向剩余已保存预设或透明空画面 |
 | `favorite` | 仅当前 canvas 会话 Bearer；`change:{style,favorite:boolean}` | `{sequence}`；写入当前账号本机弹幕样式收藏，经 `display.previewData.danmakuStyleFavorites` 同步（排序见 [弹幕姬参考](../frontend/overlays.md#61-弹幕姬)） |
 | `blindbox-mode` / `now-playing-mode` | 当前 canvas 会话 Bearer 和 `attachmentId`。`change` 为 `live` 或 `sample` | 返回 `{sequence}`。客户端和画布共用对应组件的预览选择。发布场景与独立来源继续读取实际数据 |
@@ -309,6 +309,7 @@ Electron 主进程经 [remote-license-client.js](../../../src/electron/license/r
 | `accountAvatar` | 当前账号的本机头像。接受内置预设 ID 或尺寸、格式与长度均通过校验的 WebP 缩略图 data URL。非法值使整批设置返回 400。[尺寸与存储限制](storage.md#本机账号头像) |
 | `danmakuMonitoringEnabled`、`giftMonitoringEnabled`、`enableBilibili`、`paused`、`scSongRequestEnabled`、`songRequestCancelEnabled`、`songRequestNumberEnabled`、`songRequestRequireSpace`、`onlyFromLibrary`、`allowDuplicate`、`guardPriorityEnabled`、`giftEffectDanmakuEnabled` | 仅 boolean、数字 0/1、精确字符串 `'true'/'false'/'0'/'1'`；存为 `'true'/'false'`，不接受任意 truthy 值 |
 | `songRequestNumberEnabled` | 默认关闭，随账号同步。开启后本机使用可点歌库的连续编号处理「数字点歌 12」，详见[弹幕处理链](bilibili/danmaku.md#53-handledanmakumessage-处理链)。 |
+| `queueLivePinMode`、`queueLivePinModeConfigured` | 点歌队列本机偏好。模式接受字符串 `'pin'`（默认）或 `'keep'`。显式选择标志接受字符串 `'true'` 或 `'false'`（默认）。弹窗和百宝箱在一次保存中写入模式和 `'true'`，模式变更通过 `settings` 广播同步队列顺序。 |
 | `songRequestRequireSpace` | 默认关闭；按账号同步的可选 boolean 字段，旧快照省略保留本地值。开启后普通弹幕和已启用的 SC 点歌仅接受「点歌 歌名」，沿用既有空白归一化；紧连格式按非命令忽略，不记录点歌结果、不入队、不消耗冷却。随机点歌和取消点歌格式不变 |
 | `queueLimit` / `userCooldownSeconds` | number 或十进制数字字符串（可首尾空白）；整数分别 1–300 / 0–3600，存规范十进制字符串；`userCooldownSeconds` 另接受精确空串并保存为 `0`，界面以空白表示不限；不接受指数/小数/符号形式的字符串 |
 | `queueRequestRequesterColor` / `queueRequestSongColor` | 点歌结果提示中的点歌人 / 歌名颜色；仅接受 `#RRGGBB` 字符串，存为小写，不接受透明度或任意 CSS 值；非法批次整体拒绝。仅保存在本机，经 queue 展示白名单和场景共享外观交付；资源样式库不能单独覆盖这两项 |
@@ -591,12 +592,38 @@ CSV/XLSX 端点走 `sendCsv`/`sendBuffer` 下载(带 BOM / `Content-Disposition`
 > 模块文件:[src/server/routes/queue-routes.js](../../../src/server/routes/queue-routes.js)
 > 前缀:`/api/queue/`
 
-`add` 和 `random` 的已知点歌规则拒绝返回 **400**；`action` 的 LIVE 队首冲突返回 **409**。未分类异常沿用顶层 **500** 脱敏处理。请求结果通知使用 snapshot 的 `queue:request-result` reason，成功入队使用 `queue:add`，不能将两者混同。
+`GET /api/queue/song-statistics` 供授权管理页查询本机当前账号的歌曲统计。`range` 接受 `all`（默认）、`today`、`yesterday`、`24h`、`7d`、`14d`、`30d`、`month`、`lastMonth` 和 `custom`。自定义日期 `from`、`to` 取北京时间 `YYYY-MM-DD`，含首尾两天。`q` 搜索歌曲、歌手、点歌人或身份值，`method` 支持 `named`、`number`、`random`、`manual`、`unknown`，`library` 支持 `in`、`out`、`unknown`，`category` 和 `tag` 匹配单项。`group` 可取 `day`、`user`、`artist`、`song`、`initial`。查看组内明细时，保留 `group`，将所选组的 `key` 作为 `groupKey` 传回。`page` 从 1 起，每页 50 条记录或分组。参数无效返回 400，账号未就绪返回 403。
+
+`method` 和 `library` 都接受单值或重复的同名参数。同一参数匹配任一值，两组条件取交集。省略该参数表示全部。例如 `method=number&method=random&library=in` 查询歌库内的数字点歌和随机点歌。
+
+`channel` 单选 `sc`、`nonSc` 或 `unknown`，分别对应 SC、普通和渠道未记录，省略时不限。`facets=1` 额外返回 `facets.categories` 和 `facets.tags`，分别为当前账号全部留存快照拆分去重后的曲风和标签，不随本次筛选缩小；省略或传 `0` 不查询候选。
+
+排行项的 `key` 与对应分组键相同，歌曲项还包含 `songName` 和 `artist`。将 `rank`（`song`、`artist` 或 `user`）与 `rankKey` 成对传入即可查看该项的逐笔明细。不按展示名反查，已有的 `group` 和 `groupKey` 仍限定范围。例如在日期组内点开歌手时，返回该日包含该歌手署名的记录。
+
+响应 `data` 包含 `total`（历史累计，含已手动删除的记录）、`matched`（留存明细中符合筛选的条数）、`songs`（不同歌名和署名组合）、`viewers`（可识别观众）、`trackingSince`（开始连续记录的时间，Unix 毫秒）、`hasLegacy`、`page`、`pageSize`、`totalPages`。逐笔 `rows` 包含 `stableId`、`createdAt`（UTC ISO 时间）、`songName`、`artist`、`categoryName`、`tags`、`requestPrice`、`inLibrary`、`requesterName`、`requestMethod` 和 `isSc`。`requestPrice` 是上板时歌库的点歌价格文本。分组结果在 `groups` 中提供 `key`、`label`、`count`。
+
+分析页使用 `insights=only`，跳过分页，返回上述六项汇总字段和 `insights`，按需附加 `facets`。需要同时取得当页明细或分组和分析时使用 `insights=1`。
+
+传 `insights=1` 时，`data.insights` 提供当前账号全部匹配留存记录的分析。`trend` 含北京时间的 `unit`（`hour`、`day`、`month`、`year`）与按时间升序的 `buckets`（`key`、`count`），最多 60 项。超长区间的 `step` 表示每项合并的年数，`key` 为该项的起始年份。`channels` 含 `sc`、`nonSc`、`unknown` 的上板次数，三者之和为 `matched`。`methods` 提供 `key` 和 `count`。`categories` 与 `prices` 各取次数最高的五项（`label`、`count`），曲风按记录内不同曲风分别计次，歌库标价仅统计歌库内已填标价的原文。省略 `insights` 或传 `0` 时跳过聚合。
+
+趋势时间段在所选范围内早于连续记录起点或跨过起点时带 `partial: true`。`count` 仍为可核实的留存数，此时 `0` 不代表确定没有上板。若无匹配且指定范围开始早于起点，`trend.buckets` 为空且 `trend.incomplete` 为 `true`。
+
+近 7、14、30 个自然日从北京时间首日零点统计至查询时刻。相应的 `trend.comparison` 含 `days` 和 `previousCount`，将起止时刻整体前移对应天数后，用同一账号和筛选条件计算上期留存次数。上期开始早于连续记录起点时 `previousCount` 为 `null`。
+
+`insights.weekdayHours` 的七行对应北京时间周一至周日，每行 24 项对应 0 至 23 时。`insights.hours` 是各列之和，全部格子的次数之和为 `matched`。
+
+`insights.rankings` 的 `songs`、`artists`、`viewers` 分别返回上板次数最高的五首歌、五位歌手和五位可识别点歌人，每项含 `label` 和 `count`。歌曲按歌名和署名组合分组，另含 `viewerCount`。`songsByViewers` 在全部匹配歌曲中取可识别点歌人数最高的五首，人数为零的歌曲只参与次数排行。人数相同时按上板次数、显示名称及歌曲键排序。合唱歌曲在每位有署名的歌手名下各计一次。点歌人按观众身份分组，显示最近一次记录的昵称和账号标识。
+
+`insights.audience.once` 与 `repeat` 分别包含筛选范围内点过一次和点过至少两次的可识别观众。两组各自返回人数 `viewers` 和贡献的上板次数 `requests`，均使用非主播观众的已核实身份类型与身份值。
+
+`POST /api/queue/song-statistics/delete` 接收 `{stableIds: [...]}`，仅授权管理端可删除当前账号的点歌统计明细。每次提交 1 至 50 个非空字符串，列表或标识无效时整批返回 400。响应 `data.deleted` 是实际删除的行数。重复标识、已删除或属于其他账号的标识不会增加该值。提交成功后重新查询，以返回的 `page` 定位有效页。
+
+`add` 和 `random` 的已知点歌规则拒绝返回 **400**。`action` 的 LIVE 目标无效时返回 **409** 并跳过广播。未分类异常沿用顶层 **500** 脱敏处理。请求结果通知使用 snapshot 的 `queue:request-result` reason，成功入队使用 `queue:add`，不能将两者混同。
 
 | 端点                     | 请求                                                                                                                                                                                                                                                                                                                                 | 响应(data)                                          | 错误码                                                                                     |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `POST /api/queue/add`    | `{songName`(必填), `artist?`, `categoryName?`, `requesterName?`(默认 `'主播'`), `requesterUid?`(默认 `'admin'`), `requesterGuardLevel?`, `requesterMedalName?`, `requesterMedalLevel?`, `source?`(默认 `'admin'`), `message?`(默认 `''`), `isPinned?`};命中曲库时自动补全 artist/category 并关联 `song_id`,同时写点歌流水 `requests` | 新队列项;广播 `queue:add` | 400：`SONG_NAME_REQUIRED`（空歌名）、`QUEUE_FULL`（队列上限）、`SONG_ALREADY_QUEUED`（重复歌曲）、`SONG_NOT_IN_LIBRARY`（仅歌库规则）、`SONG_COOLDOWN`（冷却）；响应含 `code` 与原提示；拒绝时记录临时结果并广播 `queue:request-result`，不发 `queue:add` |
-| `POST /api/queue/action` | `{action, id?}`:`next`/`clear` 不需要 id;`pin`/`unpin`/`live`/`unlive`/`delete`/`done`/`skip` 需要 `id`(取第一首当前歌时置 `done`)                                                                                                                                                                                                                   | 队列快照 `{current, waiting}`;广播 `queue:<action>` | 409(`QUEUE_LIVE_NOT_FIRST`，LIVE 目标不是当前队首或 ID 无效)；500(`缺少队列 ID。`/`未知队列操作。`)                                                      |
+| `POST /api/queue/add`    | `{songName`(必填), `songId?`, `artist?`, `categoryName?`, `requesterName?`(默认 `'主播'`), `requesterUid?`(默认 `'admin'`), `requesterGuardLevel?`, `requesterMedalName?`, `requesterMedalLevel?`, `source?`(默认 `'admin'`), `message?`(默认 `''`), `isPinned?`}; `songId` 为歌库行的正安全整数 ID，提供时校验歌名、歌手并使用该行曲风（含停用行）；省略时沿用文本匹配。命中歌库时关联 `song_id`，同时写点歌流水 `requests` | 新队列项;广播 `queue:add` | 400：`SONG_NAME_REQUIRED`（空歌名）、`QUEUE_FULL`（队列上限）、`SONG_ALREADY_QUEUED`（重复歌曲）、`SONG_NOT_IN_LIBRARY`（仅歌库规则或所选行无效、已变更）、`SONG_COOLDOWN`（冷却）；响应含 `code` 与原提示；拒绝时记录临时结果并广播 `queue:request-result`，不发 `queue:add` |
+| `POST /api/queue/action` | `{action, id?}`：`next` 完成显示队首，`clear` 清空队列。`pin`/`unpin`/`live`/`unlive`/`delete`/`done`/`skip` 按 `id` 操作；`live` 可切换到任意活跃项，`unlive` 只取消指定项 | 队列快照 `{current, waiting}`；广播 `queue:<action>` | 409（`QUEUE_LIVE_ITEM_NOT_FOUND`，LIVE 目标已离队或 ID 无效）；500（`缺少队列 ID。`/`未知队列操作。`） |
 | `POST /api/queue/random` | 无；忽略客户端提供的身份或指令，以服务端当前已登录 Bilibili 账号 UID 和用户信息门面中的昵称、可用房间身份调用现有“随机点歌”处理器；昵称不可用时显示 `UID <uid>` | 新队列项；来源为 `random`，广播既有 `queue:add`；不发送直播弹幕 | 401（缺少会话 token）；400（未登录直播账号、在途账号或房间变化、暂停点歌、用户冷却、无可随机歌曲、重复歌曲、队列上限）；其他异常沿用顶层 500 脱敏处理 |
 
 随机点歌还执行新观众规则，业务拒绝返回 400 及 `REQUESTER_IDENTITY_REQUIRED`（缺少所需可验证身份）、`REQUESTER_BLACKLISTED`（有效 UID 名单）、`REQUESTER_GUARD_REQUIRED`（大航海门槛）、`REQUESTER_MEDAL_REQUIRED`（本直播间粉丝牌）、`USER_QUEUE_FULL`（个人活跃配额）、`USER_DAILY_LIMIT`（当天成功点歌额度）。配置短房间号时，使用当前配置对应客户端已解析的标准房间身份；不读取其他配置房间留下的身份。规则同样作用于普通弹幕与 SC；歌库手动 `/api/queue/add` 保留管理员权限，HTTP body 不能传入内部 `viewerRequest` 或核验标志来授予观众资格。
@@ -660,11 +687,13 @@ CSV/XLSX 端点走 `sendCsv`/`sendBuffer` 下载(带 BOM / `Content-Disposition`
 
 `POST /api/gifts/display-settings` 也接受 `{patch:{...}}`。客户端表单用这个格式提交改动。可改字段为 `tailStyle`、`textureStyle`、`sheen`、`visibleRows`、`scrollSpeed` 和金额字段 `minGiftAmountCents`、`threshold1`、`threshold2`、`threshold3`（单位为分）。服务端读完请求体后，将补丁与最新配置合并，再校验三档金额的顺序和其他字段。成功时一次保存并返回完整配置。空补丁、未知字段或无效组合返回 400。
 
-`GET /api/gifts/blind-box-stats?boxName=心动盲盒` 的 `heartBoxProgress` 为 `{openedSinceCastle: 非负整数}`；其他盒型或不筛选时为 `null`。它表示今天最近一次开出浪漫城堡之后的心动盲盒数，未出堡则为今日累计；无记录为 0。身份、未知盈亏和时间顺序规则见[盲盒统计](bilibili/gift.md#4-盲盒服务器结果与客户端展示)。礼物首页取 `top=10&includeRecords=0`。独立盲盒源与场景均按不含明细的模式读取公开汇总、排行和此进度值。
+`GET /api/gifts/blind-box-stats?boxName=心动盲盒` 的 `heartBoxProgress` 包含当前来源今天的总抽数 `totalDraws` 和当前轮抽数 `openedSinceCastle`（均为非负整数）。`lastCastleDraws`、`previousCastleDraws` 分别为最近一次、倒数第二次出堡的抽数（含出堡那一抽，正整数）。当日缺少对应轮次时，该历史字段为 `null`。其他盒型或不筛选时整个 `heartBoxProgress` 为 `null`。身份、未知盈亏和时间顺序规则见[盲盒统计](bilibili/gift.md#4-盲盒服务器结果与客户端展示)。礼物首页取 `top=10&includeRecords=0`。独立盲盒源与场景均按不含明细的模式读取公开汇总、排行和此进度值。
 
 `GET /api/gifts/blind-box-analysis` 在筛选区间包含本地归档时附带 `hasArchivedDetails: true`、`archivePrecision:'day'`、`archiveTimeZones` 及 `hasArchivedTimezoneMismatch`。用户与盒型统计包含同资格日合计，`records` 仅返回实际逐笔记录。归档按记录的民用日期匹配；时区变化时显示精度限制，不能还原跨日逐笔分布。未发布旧归档随一次性基线重置清理，不再产生 `hasLegacyArchivedDates`。
 
 行为文档:[bilibili/gift.md](bilibili/gift.md)(礼物事件、检测账本、冲刺)。礼物分区投影、同步完整性与查询合同见 [gift-ledger-projection-sync_design.md](../../../specs/gift-ledger-projection-sync_design.md) 和 [ADR-0011](../../architecture/adr/0011-source-partitioned-gift-ledger-projection.md)。
+
+盲盒分析的 `viewer` 使用 `filters.viewers[].value` 或今日排行的 `perUser[].viewer`，显示名取自同一时段的最后一次开盒。改名后的归并范围与旧记录补证见[盲盒统计](bilibili/gift.md#4-盲盒服务器结果与客户端展示)。
 
 ### 礼物明细期限
 
@@ -693,8 +722,8 @@ CSV/XLSX 端点走 `sendCsv`/`sendBuffer` 下载(带 BOM / `Content-Disposition`
 | `POST /api/overtime/gifts/refresh` | `{}` | 手动刷新当前配置直播间礼物目录（同房请求合并，切房旧请求失效不覆盖） | 400（未配置有效房号、切房或上游错误） |
 | `POST /api/overtime/gifts/local/search` | `{query}`（trim 后 1–100 字符） | 在本机付费全局目录中按名称/ID 匹配，最多 100 项，不联网 | 400（查询无效或目录不可用） |
 | `POST /api/overtime/gifts/server/search` | `{query}`（同上） | 兼容别名，执行与 `/local/search` 相同的纯本地查询 | 400（同上） |
-| `POST /api/overtime/time` | `{initialSeconds?}` 与 `{remainingSeconds?}` 至少一项（0–`MAX_OVERTIME_SECONDS`）；设 `remainingSeconds` 强制 `paused`（归零 `finished`） | 更新后的快照 | 400 |
-| `POST /api/overtime/action` | `action` 可为 `start`、`pause`、`reset`、`enable`、`disable`。`start` 可在同一事务中提交 `enable`、`rules` 和 `initialSeconds`。覆盖时长须携带非负安全整数 `expectedRevision` | 更新后的快照，`disable` 包含待结算数和最近结算 | 400，旧修订覆盖时长为 409 |
+| `POST /api/overtime/time` | `initialSeconds` 与 `remainingSeconds` 至少一项（0–`MAX_OVERTIME_SECONDS`）；设 `remainingSeconds` 强制 `paused`（归零 `finished`）。可传非负安全整数 `expectedRevision` 校验修订号 | 更新后的快照 | 400，修订冲突为 409，不写入 |
+| `POST /api/overtime/action` | `action` 可为 `start`、`pause`、`reset`、`enable`、`disable`。`start` 可在同一事务中提交 `enable`、`rules` 和 `initialSeconds`。`start` 替换时长时须携带非负安全整数 `expectedRevision`，`reset` 时可选 | 更新后的快照，`disable` 包含待结算数和最近结算 | 400，修订冲突为 409，不写入 |
 | `POST /api/overtime/config` | `{path?, fit?}`（`fit` ∈ `cover`/`contain`/`fill`，`path` 须为内置 `/img/overtime-machine/…`） | 更新后的快照 | 400 |
 | `POST /api/overtime/rules` | `{rules: [...]}`（规则数组，整表替换） | 更新后的快照 | 400 |
 

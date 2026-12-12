@@ -1,0 +1,28 @@
+.song-stats-trend-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; }
+.song-stats-trend-plot:has(> .song-stats-trend-graphic) { grid-template-rows: 128px auto; }
+.song-stats-trend-graphic { cursor: crosshair; }
+.song-stats-trend-graphic:focus-visible { outline: 2px solid var(--color-control-focus); outline-offset: 3px; }
+.song-stats-trend-partial { fill: var(--color-text-muted); fill-opacity: .1; }
+.song-stats-trend-readout { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 8px; }
+.song-stats-partial-key::before {
+  content: '';
+  display: inline-block;
+  width: .8em;
+  height: .8em;
+  margin-inline-end: 4px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--color-text-muted) 10%, transparent);
+}
+.song-stats-trend-retained { fill: var(--song-stats-series); }
+.song-stats-trend-guide { stroke: var(--song-stats-series); stroke-opacity: .55; stroke-dasharray: 3 4; }
+.song-stats-trend-halo { fill: var(--song-stats-series); fill-opacity: .16; }
+.song-stats-trend-dot { fill: var(--song-stats-series); stroke: var(--surface); stroke-width: 1.5px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .song-stats-enter .song-stats-trend-series { animation: song-stats-trend-draw 480ms ease-out; }
+  @keyframes song-stats-trend-draw {
+    from { clip-path: inset(-6px 100% -6px -6px) view-box; }
+    to { clip-path: inset(-6px) view-box; }
+  }
+  .song-stats-trend-cursor, .song-stats-trend-marker { transition: transform 75ms ease-out; }
+}

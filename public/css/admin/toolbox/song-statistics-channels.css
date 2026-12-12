@@ -1,0 +1,88 @@
+.song-stats-chart:has(> .song-stats-channel-body) { container: song-stats-channels / inline-size; }
+.song-stats-chart-head:has(+ .song-stats-channel-body) {
+  min-block-size: 26px;
+  align-items: center;
+}
+.song-stats-channel-body {
+  display: grid;
+  grid-template-columns: clamp(104px, 36%, 128px) minmax(0, 13rem);
+  place-content: center;
+  align-items: center;
+  column-gap: clamp(12px, 4%, 20px);
+  flex: 1;
+}
+.song-stats-channel-body [data-channel='sc'] { --channel-color: var(--song-stats-series); }
+.song-stats-channel-body [data-channel='nonSc'] { --channel-color: var(--song-stats-series-secondary); }
+.song-stats-channel-body [data-channel='unknown'] { --channel-color: var(--song-stats-series-unknown); }
+
+.song-stats-ring {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 1;
+}
+.song-stats-ring > svg { display: block; width: 100%; height: 100%; }
+.song-stats-channel-arc {
+  fill: none;
+  stroke: var(--channel-color);
+  stroke-width: 13;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+.song-stats-channel-arc.is-active { stroke-width: 16; }
+.song-stats-ring-center {
+  position: absolute;
+  display: grid;
+  place-content: center;
+  width: 74%;
+  aspect-ratio: 1;
+  text-align: center;
+  line-height: var(--type-leading-display);
+  pointer-events: none;
+}
+.song-stats-ring-center strong { font-size: var(--type-size-metric-sm); white-space: nowrap; }
+
+.song-stats-channel-legend { display: grid; gap: 4px; list-style: none; padding: 0; }
+.song-stats-channel-legend .song-stats-channel-key {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 32px;
+  padding: 2px 5px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font-size: var(--type-size-control);
+  font-weight: var(--type-weight-regular);
+  text-align: start;
+}
+.song-stats-channel-key i { width: 8px; height: 8px; border-radius: 50%; background: var(--channel-color); }
+.song-stats-channel-key[aria-pressed='true'] i { outline: 1px solid var(--channel-color); outline-offset: 2px; }
+.song-stats-channel-key.is-active { background: color-mix(in srgb, var(--channel-color) 12%, var(--surface)); }
+.song-stats-channel-key:focus-visible { outline: 2px solid var(--color-control-focus); outline-offset: -2px; }
+
+@container song-stats-channels (max-width: 18rem) {
+  .song-stats-channel-legend .song-stats-channel-key {
+    grid-template-columns: 8px minmax(0, 1fr);
+    row-gap: 0;
+  }
+  .song-stats-channel-key .song-stats-count {
+    grid-column: 2;
+    min-inline-size: 0;
+    text-align: start;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .song-stats-channel-arc { transition: stroke-width 160ms ease-out; }
+  .song-stats-channel-key { transition: background-color 160ms ease-out; }
+  .song-stats-enter .song-stats-ring > svg { animation: song-stats-channel-appear 320ms ease-out; }
+  @keyframes song-stats-channel-appear {
+    from { opacity: .72; }
+    to { opacity: 1; }
+  }
+}

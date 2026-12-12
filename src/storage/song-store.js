@@ -263,6 +263,14 @@ function createSongStore(songDb) {
         .all(...args);
     },
 
+    findById(id) {
+      return songDb.prepare(`
+        SELECT s.id, s.name, s.artist, COALESCE(c.name, '默认') AS category_name
+        FROM songs s LEFT JOIN song_categories c ON c.id = s.category_id
+        WHERE s.id = ?
+      `).get(id);
+    },
+
     findByNameArtist(name, artist) {
       const exact = (
         songDb

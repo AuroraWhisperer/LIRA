@@ -1,3 +1,7 @@
+.topbar {
+  container: topbar / inline-size;
+}
+
 .app-shell .status-strip {
   flex-shrink: 0;
 }
@@ -64,8 +68,8 @@ body.desktop-shell .status-strip {
   position: fixed;
   inset: auto;
   width: max-content;
-  max-width: min(280px, calc(100vw - 24px));
-  max-height: calc(100vh - 84px);
+  max-width: min(280px, calc(100% - 24px));
+  max-height: calc(100% - 84px);
   overflow: auto;
   margin: 0;
   padding: 16px;
@@ -122,13 +126,13 @@ body.desktop-shell .status-strip {
   to { transform: rotate(360deg); }
 }
 
-@media (max-width: 1120px) {
+@container topbar (max-width: 1120px) {
   .topbar-live-status .owner-name {
     max-width: 64px;
   }
 }
 
-@media (max-width: 960px) {
+@container topbar (max-width: 960px) {
   .topbar-live-status .owner-name {
     display: none;
   }

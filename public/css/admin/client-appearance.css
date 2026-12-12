@@ -436,7 +436,7 @@
   min-width: 0;
 }
 
-@media (min-height: 680px) and (min-width: 820px) {
+@container client-settings (min-height: 516px) and (min-width: 540px) {
   .client-appearance-scroll {
     flex: 1 1 auto;
     min-height: 0;

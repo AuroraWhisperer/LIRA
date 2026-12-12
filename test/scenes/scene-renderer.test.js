@@ -315,6 +315,7 @@ test('real source prepares complete versions, keeps prior output on failure and 
   assert.deepEqual(frames(), committedFrames);
   revoked = true;
   await page.waitForFunction(() => document.querySelectorAll('iframe').length === 0);
+  assert.equal(await page.locator('#sceneStatus').isVisible(), false, 'Revoked output must not show a status banner.');
   assert.deepEqual(childApi, []);
   assert.deepEqual(errors, []);
 });

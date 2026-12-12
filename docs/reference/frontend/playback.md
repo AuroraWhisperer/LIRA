@@ -63,7 +63,7 @@ playbackControls → audio.load()/play()
 
 关键常量（[config.js](../../../public/js/playback/config.js)）：`STREAM_REFRESH_MARGIN_MS=30s`、`STREAM_MAX_RETRIES=1`、`RADIO_REFILL_THRESHOLD=3`、`RADIO_REFILL_BATCH_SIZE=10`、`HISTORY_MAX_SIZE=50`、`DISPLAY_HISTORY_MAX_SIZE=200`。
 
-**唯一播放实现**：[features/playback-controls.js](../../../public/js/playback/features/playback-controls.js) 处理实际播放命令；全屏歌词组件仅检查歌词时间是否处于可播放区间，并通过初始化器注入的回调提出跳转请求。播放按钮和歌词点击共用控制模块的恢复逻辑，输出设备准备期间切入全民 K 歌或换曲会使旧恢复请求失效；手动恢复仍允许在切音质或下一首解析期间继续播放当前音频。
+**唯一播放实现**：[features/playback-controls.js](../../../public/js/playback/features/playback-controls.js) 处理实际播放命令；全屏歌词组件仅检查歌词时间是否处于可播放区间，并通过初始化器注入的回调提出跳转请求。播放按钮和歌词点击共用控制模块的恢复逻辑，输出设备准备期间切入全民 K 歌或换曲会使旧恢复请求失效；手动恢复仍允许在切音质或下一首解析期间继续播放当前音频。切出全民 K 歌后手动继续原音频时，若当前曲目仍缺歌词，且自暂停以来没有换曲或发起新取词请求，则补取一次。已有歌词（含已确认的空歌词）直接复用。
 
 电音助手处理本实例内置播放时，[换曲监听](../../../public/js/playback/features/audio-assistant-track-guard.js)记录当前曲目标识。曲目变更时请求停止当前歌曲的处理。播放器自身的 `ratechange` 事件继续更新系统媒体状态和歌词时钟。
 
@@ -178,7 +178,7 @@ playbackControls → audio.load()/play()
 
 `state/actions.js` 是当前曲目、历史、播放偏好和待确认请求的写入入口；状态恢复时原地复用原状态对象引用，同步变更完成后通过 `commit()` 依次触发保存与渲染。异步流解析和请求代次仍由 `playback-controls` 管理，只在接受结果后提交状态。`queue/manager.js` 独占队列转换、歌单游标和随机顺序；`core/queue-coordinator.js` 编排音频清理、队列操作和后续播放，不再经过单独的 `queue-operations` 转发层。原先未使用的 `StateManager` 订阅包装已移除，初始状态、规范化及校验仍在 `state/manager.js`。
 
-- **三种队列形态**：`normalQueue`（点歌队列/歌单播放）、`radioQueue`（电台）、`normalQueueTracks`（歌单全量，`playlistIndex` 游标）；`queueType` ∈ `queue`/`playlist`/`radio`。待确认请求由 `pendingRequests` 保存，旧 `requestedQueue` 仅兼容读取。`insertTracksNext` 在 `playlist` 模式从 `playlistIndex+1` 处插入，保留当前曲目、音频和游标；`removeTrack` 同步从全量列表剔除；`clearQueue` 复位全部队列与 shuffle 游标。待确认通知的「下一首播放」使用同一插入操作，空闲时等用户按播放开始。
+- **三种队列形态**：`normalQueue`（点歌队列/歌单播放）、`radioQueue`（电台）、`normalQueueTracks`（歌单全量，`playlistIndex` 游标）；`queueType` ∈ `queue`/`playlist`/`radio`。待确认请求由 `pendingRequests` 保存，旧 `requestedQueue` 仅兼容读取。`insertTracksNext` 在 `playlist` 模式从 `playlistIndex+1` 处插入，保留当前曲目、音频和游标；`removeTrack` 同步从全量列表剔除；`clearQueue` 复位全部队列与 shuffle 游标。确认点歌时使用同一插入操作，空闲时等用户按播放开始。
 - **播放模式**：UI 经 `getNextMode()` 在 `sequence`/`shuffle`/`repeat-one` 间轮换；服务端快照和本地 v2/v1 恢复均接受 `repeat-one`，旧值 `single` 归一化为 `repeat-one`，保留旧值 `loop` 的兼容接纳。shuffle 用 `shuffleOrder` 曲目键数组 + `shuffleCursor` 游标（`rebuildShuffleOrder` Fisher–Yates，游标越界回退顺序取队首）。普通曲目沿用 ID，导入请求使用 `request:<songRequestKey>`，区分同曲的不同请求。歌单游标按实际取出曲目对齐；相邻曲目键相同时保留顺序位置，避免切回顺序播放后仍高亮随机播放时的位置。明确插入下一首时，活动队列条目标记 `playNext`，快照保留该标记；重新打乱队列后仍先取出这批条目，取出时移除标记，歌单全量副本不保留临时优先级。
 - 从搜索结果点「播放」时，接受音源后才把歌曲插入当前歌单并移动游标。若正在听电台，同样等到接受音源后才切换到「历史播放」歌单。
 - **电台补量**：`features/radio-mode.js` 在电台队列不足 3 首时按 10 首一批调用 `POST /api/music/home`（`action=radio`）。响应入队时过滤当前曲目、已出队且仍在取流的电台曲目、最近 30 首历史与队列内重复（请求归 `radio-mode`，去重入队和实际新增数量归 `QueueManager.refillRadioQueue`）。平台由当前电台的 `queueSourceKey` 固定；旧快照缺少来源时优先从当前曲目或电台曲目推断，浏览平台标签不改变补歌平台。每次建立电台的队列数组引用自带独立请求锁和失败通知状态；旧响应在入队前校验引用身份，同平台重开也会使旧请求失效，新电台补量不等待旧请求。
@@ -193,7 +193,7 @@ playbackControls → audio.load()/play()
 
 手动点击歌单中的曲目也由 `playback-controls` 接受有效音源后提交目标游标、后续队列和随机顺序。音源解析失败时保留原歌曲和队列；等待解析期间不提前截断队列，被后一次播放取代的请求不再提交跳转状态。
 
-手动点击待播队列同样先取流，成功后才按所选条目的当前引用位置消费队列并清除 `playNext`。失败保留导入请求、优先级和去重记录，可直接重试。上一首无可回退条目时同时清零音频与 `restoredTime`，刷新进度并保存，冷启动首播也从头开始；按歌单顺序回退或无历史环绕属于新的一次播放，会更新最近播放。
+播放队列弹窗按渲染时的条目引用处理普通队列和电台中的点击，不用旧行号查找已推进的队列，也不按歌曲 ID 合并重复条目。已出队的行不再发起取流；仍在队列中的条目取流成功后，才按其当前位置出队并清除 `playNext`。失败保留导入请求、优先级和去重记录，可直接重试。上一首无可回退条目时同时清零音频与 `restoredTime`，刷新进度并保存，冷启动首播也从头开始；按歌单顺序回退或无历史环绕属于新的一次播放，会更新最近播放。
 
 ## 6. 状态持久化(play_queue_state)
 
@@ -225,7 +225,7 @@ HTTP/IPC 曲目快照对已解析音源同时保存 `playbackTrial` 和 `playbac
 - **全清空撤销**：设置中的「清空歌库及使用记录」成功后清理播放内容缓存及旧 localStorage v1/v2 状态，再重载页面、停止当前音频并领取新的启动 writer。部分提交按 `musicDb` 的结果决定是否清理本机播放数据；若音乐缓存或本机状态清理失败，管理页分别提示数据库结果与本机失败项并留在当前页供核对。服务端全清空保留并推进 writer 撤销元数据，清空前晚到的 HTTP、IPC 和卸载保存均不能复活旧队列。
 - **电台与音源字段**：电台读取位置 `radioOffset` 随快照及 localStorage 保存，重启后继续读取后续窗口（旧快照缺失时归零）；开始新电台、清空队列或开始其他集合时归零。QQ 曲目持久化保留 `sourceMediaId`、`sourceSongId`、`sourceSongType`（最后一项必须跨重启送回 Provider，否则 HAR 中 `songtype: 1` 的付费歌曲会被错误降为类型 `0`）。快照保存 `importPlatform`（`auto/qq/netease/kugou`）与 `lastOnlineSource`。旧快照或无效偏好回到自动，最近在线平台从已选在线页恢复，全民 K 歌缺少记录时用 QQ。设置页和播放栏共用 `qualityPreferences` 及换流逻辑。调整当前内部曲目的音质会保留进度，调整其他平台或在全民 K 歌中设置时仅更新该平台偏好。`qualityPreferences` 按 Provider 保存：QQ 为 `standard/high/lossless/premium/immersive`，网易云为 `standard/higher/exhigh/lossless/hires`，酷狗为 `standard`（QQ 臻品/全景声代理边界见 [qq-provider.md](../backend/music/qq-provider.md) §7.2）。
 - **点歌导入状态与超时**：点歌导入记录 `importedSongRequestKeys`，曲目与待确认条目均保留 `songRequestKey` 与点歌人；请求键由现有点歌项 `id` 与 `created_at` 组成，避免清理数据后数字 ID 复用误判。实际播放历史以 `getQueueTrackKey()` 区分同曲不同请求，重试同一请求不重复入历史，最近播放展示仍按歌曲去重。记录随现有快照和 localStorage v1/v2 恢复（旧快照缺省为空，不按歌名推测归属）；成功读取点歌队列后只保留仍活跃请求的记录，已播放、忽略或移除的请求在点歌队列仍活跃期间不再重复导入；匹配失败不写处理记录，可重试；仅产生待确认项的导入也会保存快照。
-- **导入并发与按钮控制**：`import-handler` 维护导入代次，清空播放队列或开始新歌单/电台集合时使在途导入失效；`import-service` 在读取快照后、每项匹配后及写入待确认前复核，`import-handler` 在最终插队、提交处理键和通知前复核，被取消的未完成导入不重新填回队列。待确认项发布时由 `state/actions.addPending` 同步记录请求键，即使整批未完成就清空，已发布待确认项的处理键仍随快照保留。点歌队列旁「导入播放器」与播放弹窗「导入点歌」共用同一入口，导入期间同步禁用并显示「导入中…」与 `aria-busy`。全民 K 歌可打开内置播放队列、导入和确认点歌，曲目播放仍交给全民 K 歌客户端；读取点歌队列超时 10 秒，各平台搜索与匹配共用 30 秒超时（含响应体读取），切换在线平台不解除在途锁，空队列只提示一次。播放弹窗在仅有 `pendingRequests` 时仍显示待确认区，两处待确认操作统一为「下一首播放 / 跳过」，播放器不自动完成点歌队列。有可清理内容时清空队列需先确认，确认后立即解除导入按钮的占用。清空保留最近播放抽屉（`displayHistory`）、点歌队列及请求处理键；内容抽屉从选中歌曲开始播放整个列表时会提示替换当前播放队列。
+- **导入并发与按钮控制**：`import-handler` 维护导入代次，清空播放队列或开始新歌单/电台集合时使在途导入失效；`import-service` 在读取快照后、每项匹配后及写入待确认前复核，`import-handler` 在最终插队、提交处理键和通知前复核，被取消的未完成导入不重新填回队列。待确认项发布时由 `state/actions.addPending` 同步记录请求键，即使整批未完成就清空，已发布待确认项的处理键仍随快照保留。点歌队列旁「导入播放器」与播放弹窗「导入点歌」共用同一入口，导入期间同步禁用并显示「导入中…」与 `aria-busy`。全民 K 歌可打开内置播放队列、导入和确认点歌，曲目播放仍交给全民 K 歌客户端；读取点歌队列超时 10 秒，各平台搜索与匹配共用 30 秒超时（含响应体读取），切换在线平台不解除在途锁，空队列只提示一次。播放弹窗在仅有 `pendingRequests` 时仍显示待确认区，两处待确认操作统一为「设为下一首 / 跳过」，播放器不自动完成点歌队列。有可清理内容时清空队列需先确认，确认后立即解除导入按钮的占用。清空保留最近播放抽屉（`displayHistory`）、点歌队列及请求处理键；内容抽屉从选中歌曲开始播放整个列表时会提示替换当前播放队列。
 
 ## 7. 本地文件与桌面集成
 
@@ -252,7 +252,7 @@ HTTP/IPC 曲目快照对已解析音源同时保存 `playbackTrial` 和 `playbac
 - `ui/index.js` `UIRenderer` 渲染整页；`ui/playback-bar.js` 负责底部控制栏（进度、播放暂停、上下首、音量、模式、队列弹出、歌词）；[ui/fullscreen.js](../../../public/js/playback/ui/fullscreen.js) 负责全屏播放器内容渲染（歌曲、封面、歌词跟随与唱片动画，封面背景按 `pickBackgroundTheme` 30 套轮换）；`ui/drawer.js` 负责首页抽屉（歌单内页与返回栈）；`ui/queue-popup.js` 负责队列弹出窗（收起播放器时联动关闭）。
 - **音质菜单**：`ui/playback-bar.js` 对 QQ 显示标准（128kbps）/ HQ（最高 320kbps）/ SQ（FLAC）/ 臻品（Q0 本地解密）/ 全景声（O8 本地解密），对网易云显示五档；选项沿用共享单选样式（`.lira-select-panel` + `.lira-select-option`），当前档位以选中竖条与底色表示，不显示对勾。切换校验、降级回退与代次保护见 §2 `changePlaybackQuality`；QQ 臻品/全景声的代理边界见 [qq-provider.md](../backend/music/qq-provider.md) §7.2。
 - **工作区集成**：dock 默认收起、全屏开关、ESC/空格快捷键与联动关闭弹窗由 [admin/player-workspace.js](../../../public/js/admin/player-workspace.js) 的 `PlayerWorkspace` 统一管理（见 [app.md](app.md#2-公共框架shared)）。全屏从关闭切到打开时，播放器立即按当前曲目和音频位置重绘一次。暂停期间换曲后，重开即可看到新曲的高亮行，点击歌词也使用新行的时间。
-- `core/event-handlers.js` 绑定播放页 DOM 事件（搜索框、队列操作、抽屉、全屏按钮、媒体会话按键），控制器显式注入其所需回调；`core/renderer.js` 输出渲染函数（进度/全屏/待确认弹窗/搜索结果/首页结果/匹配结果）供控制器组合。
+- `core/event-handlers.js` 绑定播放页 DOM 事件（搜索框、队列操作、抽屉、全屏按钮、媒体会话按键），控制器显式注入其所需回调；`core/renderer.js` 输出渲染函数（进度/全屏/点歌队列内待确认区/搜索结果/首页结果/匹配结果）供控制器组合。播放队列弹窗也保留待确认点歌入口。
 - 播放器状态变化统一走 `onStateChange → renderPlayback() + savePlaybackState()`；系统媒体传输控件（MediaSession）由 `updatePlaybackMediaSession(togglePlayback, playbackPrevious, playbackNext)` 更新（[controller.js](../../../public/js/playback/controller.js) 的 `updatePlaybackMediaSession`）。
 - `loadedmetadata` 回写 `durationMs`，`timeupdate` 推进进度条并调度保存。`play`/`pause` 同步 MediaSession 与歌词窗口。`seeking`/`seeked` 按 §3 协调跳转目标。`ended` 触发 `playbackNext(true)`，`error` 走流刷新重试。`pagehide` 时执行 `flushPlaybackStateOnUnload`（sendBeacon/IPC 双通道，见 §6）。[音频事件入口](../../../public/js/playback/core/initializer.js)
 

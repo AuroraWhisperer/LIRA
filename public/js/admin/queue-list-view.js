@@ -50,7 +50,7 @@ export function bindQueueWheel(list) {
 
 const listViews = new WeakMap();
 
-export function renderQueueRows(list, items, createRow, emptyHtml) {
+export function renderQueueRows(list, items, createRow, emptyHtml, rowContext) {
   const previous = listViews.get(list);
   if (!items.length) {
     if (previous?.emptyHtml !== emptyHtml) list.innerHTML = emptyHtml;
@@ -59,6 +59,7 @@ export function renderQueueRows(list, items, createRow, emptyHtml) {
   }
   if (!previous?.rows) list.replaceChildren();
   const rows = previous?.rows ?? new Map();
+  const contextKey = JSON.stringify(rowContext);
   let orderChanged = rows.size !== items.length;
   items.forEach((item, index) => {
     let row = rows.get(item.id);
@@ -69,10 +70,11 @@ export function renderQueueRows(list, items, createRow, emptyHtml) {
     const moved = row.index !== index;
     if (moved) orderChanged = true;
     const signature = JSON.stringify(item);
-    if (moved || row.signature !== signature) {
-      row.update(item, index);
+    if (moved || row.signature !== signature || row.contextKey !== contextKey) {
+      row.update(item, index, rowContext);
       row.signature = signature;
       row.index = index;
+      row.contextKey = contextKey;
     }
   });
   if (!orderChanged) return;

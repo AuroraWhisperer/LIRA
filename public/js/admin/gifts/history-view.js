@@ -66,21 +66,25 @@ export function renderHistoryWaitingView(view) {
 }
 
 export function renderGiftHistoryView(view) {
-  const items = view.ledger.items;
+  const { items, filters } = view.ledger;
   const detailStart = view.ledger.retention?.detailStart;
   const availability = detailStart ? view.ledger.retention.availability : null;
+  const noteOnTotal = availability === 'partial' && !filters.startDate && !filters.endDate;
   let retentionText = '';
   if (availability === 'expired') {
     retentionText = '所选日期已过本机明细保留期。';
   } else if (availability === 'partial') {
-    retentionText = '当前范围内的礼物明细可能不全，列表和导出仅包含本机已有记录。';
+    retentionText = '列表和导出以本机记录为准，当前范围内的明细可能不全。';
   }
   const formattedTotal = Number(view.ledger.total || 0).toLocaleString('zh-CN');
-  setText('giftHistoryTotal', `${formattedTotal} 条`);
   const total = get('giftHistoryTotal');
-  if (total) total.hidden = false;
+  if (total) {
+    total.textContent = noteOnTotal ? `本机 ${formattedTotal} 条` : `${formattedTotal} 条`;
+    total.title = noteOnTotal ? retentionText : '';
+    total.hidden = false;
+  }
   setText('giftHistoryState', retentionText || (items.length === 0 ? '暂无礼物记录' : '已加载'));
-  get('giftHistoryState')?.classList.toggle('sr-only', !retentionText);
+  get('giftHistoryState')?.classList.toggle('sr-only', !retentionText || noteOnTotal);
   if (!items.length) {
     setHistoryBody(`<tr><td colspan="7" class="empty"><strong>${detailStart ? '当前范围没有可用明细' : '暂无礼物记录'}</strong>${detailStart ? '' : '<span>收到礼物后，记录会显示在这里。</span>'}</td></tr>`);
   } else {

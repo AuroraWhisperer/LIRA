@@ -1,0 +1,47 @@
+.song-stats-time > .song-stats-chart-head {
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+}
+.song-stats-time .fan-filters { margin-inline-start: auto; flex-wrap: nowrap; }
+
+.song-stats-week-grid {
+  display: grid;
+  grid-template-columns: max-content repeat(24, minmax(0, 1fr));
+  gap: 3px 2px;
+  color: var(--muted);
+  font-size: var(--type-size-caption);
+}
+.song-stats-week-grid > .song-stats-hour-ticks { grid-column: 2 / -1; grid-template-columns: subgrid; }
+.song-stats-week-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  min-height: 1.6em;
+}
+.song-stats-week-row > [role='rowheader'] { align-self: center; padding-inline-end: 4px; white-space: nowrap; }
+.song-stats-week-grid [role='gridcell'] { cursor: pointer; }
+
+.song-stats-heat-tile {
+  border-radius: 2px;
+  background: color-mix(in oklab, var(--song-stats-series) var(--song-stats-heat, 100%), var(--surface));
+}
+.song-stats-heat-tile[data-level='0'] { background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); }
+.song-stats-heat-tile[data-level='1'] { --song-stats-heat: 40%; }
+.song-stats-heat-tile[data-level='2'] { --song-stats-heat: 60%; }
+.song-stats-heat-tile[data-level='3'] { --song-stats-heat: 80%; }
+.song-stats-heat-tile.is-active { z-index: 1; outline: 1px solid var(--text); outline-offset: 1px; }
+.song-stats-week-grid:focus-visible { outline: none; }
+.song-stats-week-grid:focus-visible .is-active { outline: 2px solid var(--color-control-focus); }
+
+.song-stats-week-legend {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: var(--type-size-caption);
+}
+.song-stats-week-legend .song-stats-heat-tile { width: 10px; height: 10px; }
+.song-stats-week-low { margin-inline-start: 6px; }

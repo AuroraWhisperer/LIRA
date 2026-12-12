@@ -55,6 +55,7 @@ function createGiftSyncRuntime() {
     operations: {
       resolveGiftSource: (sourceKey) => requireSyncStore().resolveSource(sourceKey),
       getGiftSyncState: (sourceId) => requireSyncStore().getState(sourceId),
+      listMissingBlindBoxViewers: (sourceId) => requireSyncStore().listMissingBlindBoxViewers(sourceId),
       commitGiftHistoryPage: (page) => requireSyncStore().commitHistoryPage(page),
       restartGiftHistoryBootstrap: (sourceId, projectionGeneration) =>
         requireSyncStore().restartHistoryBootstrap(sourceId, projectionGeneration),

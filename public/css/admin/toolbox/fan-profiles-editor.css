@@ -7,11 +7,11 @@
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-dialog);
   padding: 24px;
-  max-height: 88vh;
+  max-height: 88%;
   overflow: auto;
 }
 .fan-editor {
-  width: min(720px, calc(100vw - 48px));
+  width: min(720px, calc(100% - 48px));
 }
 .fan-editor-heading {
   margin-bottom: 24px;
@@ -20,7 +20,7 @@
   display: none;
 }
 .fan-settings-editor {
-  width: min(520px, calc(100vw - 48px));
+  width: min(520px, calc(100% - 48px));
   padding: 26px 28px;
   border-radius: 20px;
 }
@@ -346,8 +346,8 @@ label.fan-settings-row,
   font-size: var(--type-size-control);
 }
 .fan-profile-editor {
-  width: min(680px, calc(100vw - 48px));
-  height: min(536px, calc(100dvh - 48px));
+  width: min(680px, calc(100% - 48px));
+  height: min(536px, calc(100% - 48px));
   padding: 16px 20px;
   max-height: none;
   overflow: hidden;

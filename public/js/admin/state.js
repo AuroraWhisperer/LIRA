@@ -6,6 +6,8 @@ import { showError } from '../shared/utils.js';
 import { eventBus, Events } from '../shared/event-bus.js';
 import { applyRoomGuardState } from '../shared/bilibili-guard-icons.js';
 
+const SONG_HISTORY_REASONS = new Set(['queue:add', 'database:clear', 'database:clear-all']);
+
 /**
  * 状态管理服务
  * 负责管理应用状态、歌曲数据和WebSocket连接
@@ -47,6 +49,7 @@ export class StateService {
     const wsUrl = `${protocol}//${location.host}/ws?snapshot=music-events-v1${token ? '&token=' + encodeURIComponent(token) : ''}`;
     this.ws = new WebSocket(wsUrl);
     const connection = this.ws;
+    let lastAcceptedRequestId;
 
     this.ws.addEventListener('open', () => {
       if (this.ws !== connection || this.shuttingDown) return;
@@ -81,6 +84,14 @@ export class StateService {
         this.applySnapshot(payload.type === 'snapshot:patch' ? { ...this.appState, ...payload.state } : payload.state,
           Infinity, connectionSnapshot);
         const reasons = Array.isArray(payload.reasons) ? payload.reasons : [payload.reason];
+        // SC 新增与撤回共用广播原因；按入板回执识别点歌，离板也不会漏掉这次成功。
+        const results = payload.state.queue?.requestResults;
+        const acceptedId = Array.isArray(results) ? results.findLast(result => result?.accepted === true)?.id : null;
+        const newlyAccepted = acceptedId && acceptedId !== lastAcceptedRequestId;
+        if (acceptedId) lastAcceptedRequestId = acceptedId;
+        if (connectionSnapshot || newlyAccepted || reasons.some(reason => SONG_HISTORY_REASONS.has(reason))) {
+          eventBus.emit('queue:song-statistics-changed');
+        }
         const giftReason = reasons.findLast(isGiftSnapshotReason);
         if (giftReason) {
           eventBus.emit(Events.GIFT_RECEIVED, { reason: giftReason });
@@ -459,6 +470,7 @@ function dispatchRealtimeState(eventName, state, allowEmpty = false) {
 function isGiftSnapshotReason(reason) {
   return (
     reason === 'bilibili:gift' ||
+    reason === 'gift:blind-box-viewers' ||
     reason === 'gift:source' ||
     reason === 'connect' ||
     reason === 'gift:clear-recent' ||

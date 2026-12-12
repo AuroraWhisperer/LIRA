@@ -11,6 +11,7 @@
 
 /* Rule cards sit on a tinted backdrop so each group reads as its own surface. */
 #songRequestPage > .panel-body {
+  container: song-request-panel / inline-size;
   padding: var(--spacing-md);
   border-radius: 0 0 var(--radius-lg) var(--radius-lg);
   background: var(--surface-2);
@@ -227,7 +228,7 @@ span.song-request-tier-mark::before {
 }
 
 .song-user-blacklist-table {
-  max-height: min(380px, 45vh);
+  max-height: 360px;
   overflow: auto;
   scrollbar-gutter: stable;
   margin-top: var(--spacing-sm);
@@ -343,7 +344,7 @@ span.song-request-tier-mark::before {
   padding: 0 var(--spacing-xs);
 }
 
-@media (max-width: 1000px) {
+@container song-request-panel (max-width: 934px) {
   .song-request-board {
     grid-template-columns: minmax(0, 1fr);
   }

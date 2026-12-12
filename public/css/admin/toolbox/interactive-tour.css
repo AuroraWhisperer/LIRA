@@ -53,7 +53,7 @@ html.lira-tour-active .other-feature-panel {
 /* 浮动提示框 */
 .lira-tour-tooltip {
   position: absolute;
-  width: min(380px, calc(100vw - 32px));
+  width: min(380px, calc(100% - 32px));
   background: var(--color-floating-surface);
   color: var(--text);
   border: 1px solid var(--border);
@@ -326,7 +326,7 @@ html.lira-tour-active .other-feature-panel {
 }
 
 .lira-tour-exit-dialog {
-  width: min(360px, calc(100vw - 32px));
+  width: min(360px, 100%);
   padding: 20px;
   background: var(--color-floating-surface);
   color: var(--text);
@@ -425,7 +425,7 @@ html.lira-tour-active .other-feature-panel {
 /* 响应式 */
 @media (max-width: 560px) {
   .lira-tour-tooltip {
-    width: calc(100vw - 24px);
+    width: calc(100% - 24px);
     padding: 16px;
   }
 

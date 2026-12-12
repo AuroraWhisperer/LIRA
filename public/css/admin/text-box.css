@@ -390,7 +390,7 @@
 
 #textBoxPage .text-box-editor {
   flex: 1 1 auto;
-  height: clamp(248px, 42vh, 348px);
+  height: 320px;
   min-height: 248px;
   max-height: 360px;
 }
@@ -491,7 +491,7 @@
 
 .text-box-live .component-preview-stage {
   flex: 1 1 auto;
-  height: clamp(248px, 42vh, 348px);
+  height: 320px;
   min-height: 248px;
   max-height: 360px;
   border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);

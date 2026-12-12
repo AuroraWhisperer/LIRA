@@ -68,6 +68,60 @@ test('a transient lyric failure finishes publication and the same track can retr
   assert.equal(publications.at(-1)[1], 'empty');
 });
 
+test('resuming audio after WeSing recovers interrupted lyrics once and publishes the current line', async () => {
+  const { createPlaybackControls } = await loadModuleExports(entry('features/playback-controls.js'));
+  const requests = [];
+  let lastPublication;
+  const { LyricService } = await loadModuleExports(entry('services/lyric-service.js'), {
+    fetch: async (url, options) => {
+      const body = JSON.parse(options.body);
+      if (url === '/api/music/lyrics') {
+        const response = Promise.withResolvers();
+        requests.push(response);
+        return response.promise;
+      }
+      if (url === '/api/playback/lyric-state') lastPublication = body;
+      return Response.json({ ok: true, data: body });
+    },
+  });
+  const service = new LyricService();
+  const state = { selectedSource: 'qq', current: { id: 'a', source: 'qq' } };
+  const audio = { src: 'blob:a', dataset: { trackId: 'a' }, currentTime: 12, paused: false,
+    pause() { this.paused = true; }, play() { this.paused = false; } };
+  const controls = createPlaybackControls({
+    playbackState: state, getPlaybackAudio: () => audio, lyricService: service,
+    savePlaybackState() {}, renderPlayback() {}, showError: assert.fail,
+    syncPlaybackLyricWindow: () => service.syncWindow(state.current, audio, true),
+  });
+  const suspend = () => {
+    state.selectedSource = 'wesing';
+    controls.suspendPlaybackForExternalSource();
+  };
+  const resume = async () => {
+    state.selectedSource = 'qq';
+    await controls.togglePlayback();
+    assert.equal(audio.paused, false);
+  };
+  const lyrics = text => Response.json({ ok: true, data: { lines: [{ startMs: 10000, text }] } });
+  const original = controls.loadPlaybackLyrics(state.current);
+  suspend();
+  requests[0].resolve(lyrics('Interrupted'));
+  await original;
+  assert.equal(state.current.lyrics, undefined);
+  await resume();
+  await controls.togglePlayback();
+  await resume();
+  assert.equal(requests.length, 2, 'resume shares the in-flight replacement');
+  requests[1].resolve(lyrics('Recovered'));
+  await new Promise(setImmediate);
+  assert.equal(lastPublication.status, 'ready');
+  assert.equal(lastPublication.lineText, 'Recovered');
+  assert.equal(lastPublication.playing, true);
+  suspend();
+  await resume();
+  assert.equal(requests.length, 2, 'ready lyrics survive the next round trip');
+});
+
 test('retrying available lyrics keeps them on failure and replaces them after recovery', async () => {
   let failed = true;
   const { LyricService } = await loadModuleExports(entry('services/lyric-service.js'), {

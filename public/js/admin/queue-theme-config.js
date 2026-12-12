@@ -12,6 +12,7 @@ export const QUEUE_IDENTITY_FIELDS = ['overlayTitle', 'queueTitleFontSize', 'ove
   ...Array.from({ length: 6 }, (_, index) => `overlayRuleColor${index + 1}`)];
 export const QUEUE_STYLE_CONTROLS = {
   fontSize: 'identityQueueFontSize', fontFamily: 'illustratedQueueFontFamily', fontWeight: 'illustratedQueueFontWeight',
+  medalStyle: 'identityQueueMedalStyle',
   useCustomTextColor: 'illustratedQueueUseCustomTextColor', textColor: 'illustratedQueueTextColor',
   scrollMode: 'identityQueueScrollMode', scrollSpeed: 'identityQueueScrollSpeed',
 };

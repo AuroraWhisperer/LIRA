@@ -22,64 +22,24 @@ import { mountAdvancedLyricCanvasSettings } from './advanced-lyric-canvas-settin
 import { NOW_PLAYING_PART_FIELDS, nowPlayingSize } from '../shared/now-playing-appearance.js';
 import { createNowPlayingPreviewControl } from './now-playing-preview-control.js';
 import { hasInstalledAppearance } from '../shared/scene-shared-appearance.js';
-import { BLINDBOX_STYLES, normalizeBlindboxStyle } from '../shared/blindbox-styles.js';
+import { buildBlindboxStyleOptionContent } from './blindbox-style-thumb.js';
+import { usesHeartBoxStats, BLINDBOX_STYLES, normalizeBlindboxStyle } from '../shared/blindbox-styles.js';
+import { CASTLE_FIELDS } from '../shared/blindbox-castle-appearance.js';
 import { createSongBoardCanvasData } from './song-board-canvas-data.js';
 import { createBlindboxCanvasData } from './blindbox-preview-data.js';
 
 const BLINDBOX_CLASSIC_THEME_FIELDS = ['themeBackground', 'themeOpacity', 'themeText', 'themePrimary', 'themeAccent',
   'themeRadius', 'backdropBlur', 'glowIntensity', 'enableGradient', 'gradientEnd'];
 
-function buildBlindboxCanvasThumb(styleId) {
-  const thumb = previewElement('span', 'blindbox-style-thumb');
-  thumb.dataset.thumb = styleId;
-  thumb.setAttribute('aria-hidden', 'true');
-  if (styleId === 'porcelain') {
-    const split = previewElement('span', 'bb-th-split');
-    const left = previewElement('span', 'bb-th-left');
-    left.append(previewElement('span', 'bb-th-line'), previewElement('span', 'bb-th-kpi'), previewElement('span', 'bb-th-sub'));
-    const right = previewElement('span', 'bb-th-right');
-    for (let i = 0; i < 3; i += 1) {
-      const row = previewElement('span', 'bb-th-row');
-      row.append(previewElement('span', 'bb-th-dot'), previewElement('span', 'bb-th-bar'));
-      right.append(row);
-    }
-    split.append(left, right);
-    thumb.append(split);
-    return thumb;
-  }
-  if (styleId === 'layers') {
-    const top = previewElement('span', 'bb-th-top');
-    top.append(previewElement('span', 'bb-th-slab-title'), previewElement('span', 'bb-th-slab-kpi'));
-    const slabs = previewElement('span', 'bb-th-slabs');
-    for (let i = 0; i < 3; i += 1) {
-      const slab = previewElement('span', 'bb-th-slab');
-      slab.append(previewElement('span', 'bb-th-dot'), previewElement('span', 'bb-th-bar'));
-      slabs.append(slab);
-    }
-    thumb.append(top, slabs);
-    return thumb;
-  }
-  const head = previewElement('span', 'bb-th-head');
-  head.append(previewElement('span', 'bb-th-line'), previewElement('span', 'bb-th-kpi'));
-  if (styleId === 'podium') {
-    const seats = previewElement('span', 'bb-th-seats');
-    for (let i = 0; i < 3; i += 1) {
-      const seat = previewElement('span', 'bb-th-seat');
-      seat.append(previewElement('span', 'bb-th-seat-rank'), previewElement('span', 'bb-th-bar'));
-      seats.append(seat);
-    }
-    thumb.append(head, seats);
-    return thumb;
-  }
-  const rows = previewElement('span', 'bb-th-rows');
-  const badgeClass = styleId === 'prism' ? 'bb-th-ring' : 'bb-th-dot';
-  for (let i = 0; i < 3; i += 1) {
-    const row = previewElement('span', 'bb-th-row');
-    row.append(previewElement('span', badgeClass), previewElement('span', 'bb-th-bar'));
-    rows.append(row);
-  }
-  thumb.append(head, rows);
-  return thumb;
+function hideBlindboxField(key, draft, style) {
+  const castle = style === 'castle';
+  if (Object.hasOwn(CASTLE_FIELDS, key)) return !castle;
+  if (['blindboxOverlayTitle', 'top', 'winnersOnly', 'heartBoxOnly', 'compact', 'noScroll'].includes(key)) return castle;
+  if (BLINDBOX_CLASSIC_THEME_FIELDS.includes(key)) return style !== 'classic';
+  const heartOnly = usesHeartBoxStats(style, draft.heartBoxOnly);
+  if (key === 'blindboxShowOpenedSinceCastle') return castle || !heartOnly;
+  if (key === 'blindboxCastlesRemaining') return !heartOnly || ![true, 'true'].includes(draft.blindboxShowCastlesRemaining);
+  return ['blindboxCastleMultiplier', 'blindboxShowCastlesRemaining'].includes(key) && !heartOnly;
 }
 
 export function createSceneExtraPreview(type, { controller, startPreviewData, readSongLibrary, readBlindboxStats, setBlindboxMode, setNowPlayingMode, openingSettings, embedded = false, hideStyleControl = false, fieldKeys, fieldDefaults, previewHint, restrictResourceStyle = false } = {}) {
@@ -277,10 +237,7 @@ export function createSceneExtraPreview(type, { controller, startPreviewData, re
             button.dataset.blindboxStyleOption = style.id;
             button.setAttribute('aria-pressed', 'false');
             button.title = style.description;
-            button.append(
-              buildBlindboxCanvasThumb(style.id),
-              previewElement('span', 'blindbox-canvas-style-label', style.label),
-            );
+            button.append(...buildBlindboxStyleOptionContent(previewElement, style, 'blindbox-canvas-style-label'));
             button.addEventListener('click', () => {
               if (button.disabled) return;
               target.edit({ blindboxStyle: style.id });
@@ -356,9 +313,7 @@ export function createSceneExtraPreview(type, { controller, startPreviewData, re
             || type === 'interactions' && key === 'interactionRatingRules' && draft.kind !== 'rating'
             || type === 'gift-wishes' && key.startsWith('ribbon') && !['ribbon', 'original'].includes(draft.displayStyle)
             || type === 'heart-box-collection' && key === 'backgroundStyle' && draft.displayStyle === 'compact'
-            || type === 'blindbox' && key.startsWith('blindbox') && !['blindboxOverlayTitle', 'blindboxStyle'].includes(key) && (!draft.heartBoxOnly
-              || key === 'blindboxCastlesRemaining' && ![true, 'true'].includes(draft.blindboxShowCastlesRemaining))
-            || type === 'blindbox' && activeBlindboxStyle !== 'classic' && BLINDBOX_CLASSIC_THEME_FIELDS.includes(key)
+            || type === 'blindbox' && hideBlindboxField(key, draft, activeBlindboxStyle)
             || type === 'guard-thanks' && (nautical ? ['style', 'textMode', 'months'].includes(key)
               : ['showAvatar', 'showUserName', 'nameFontSize'].includes(key) || nativeSettings && draft.style === 'aurora' && key === 'userName')
             || Boolean(NOW_PLAYING_PART_FIELDS[playingPart]) && (['nowPlayingLayout', 'nowPlayingGap'].includes(key)

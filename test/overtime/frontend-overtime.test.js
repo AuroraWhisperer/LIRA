@@ -35,6 +35,28 @@ test('a failed overview leaves the last successfully read settlement list visibl
   assert.deepEqual(state.settlements, ['丙', '乙', '甲']);
 });
 
+test('first overview corrects a delayed panel clock without rewinding on a late same-revision summary', async () => {
+  const cached = { revision: 1, status: 'running', effectiveRemainingMs: 6_600_000, serverNowMs: 1000 };
+  const overview = { ...cached, effectiveRemainingMs: 1_200_000, serverNowMs: 5_401_000 };
+  const late = deferred();
+  let reads = 0;
+  const { clock, document, namespace: { eventBus, Events }, state } = await createFixture({
+    initialState: { overtime: cached },
+    readOverview: async () => ++reads === 1 ? { payload: { ok: true, data: overview } } : late.promise,
+  });
+  const value = () => document.getElementById('overtimeClockValue').textContent;
+  assert.equal(value(), '00:20:00');
+  eventBus.emit(Events.OVERTIME_UPDATED, { state: { revision: 1 }, adjustment: {} });
+  state.setPanelVisible(false);
+  clock.tick(5000);
+  late.resolve({ payload: { ok: true, data: { ...overview, settlements: ['gift'] } } });
+  await flush();
+  state.setPanelVisible(true);
+  assert.equal(value(), '00:19:55');
+  assert.deepEqual(state.settlements, ['gift']);
+  assert.equal(reads, 2);
+});
+
 test('unrelated snapshots keep the running clock anchored until an overtime update or connection baseline', async () => {
   const { clock, document, namespace: { eventBus, Events }, state } = await createFixture();
   const overtime = { revision: 8, status: 'running', effectiveRemainingMs: 10000, rules: [] };
@@ -77,7 +99,7 @@ test('cancelling reset or applying a new duration leaves the overtime countdown 
 test('pending time confirmation blocks duplicate resets and applies only the accepted action', async () => {
   const confirmation = deferred();
   const fixture = await createFixture({
-    initialState: { overtime: { initialSeconds: 3600 } },
+    initialState: { overtime: { initialSeconds: 3600, revision: 2 } },
     parsedDuration: 7200,
     confirmImpl: () => confirmation.promise,
   });
@@ -88,17 +110,23 @@ test('pending time confirmation blocks duplicate resets and applies only the acc
   await apply.dispatchEvent('click');
   assert.equal(fixture.state.confirmationCalls.length, 1);
   assert.equal(fixture.state.apiCalls.length, 0);
+  const { eventBus, Events } = fixture.namespace;
+  eventBus.emit(Events.OVERTIME_UPDATED, { state: { revision: 3, effectiveRemainingMs: 60000 } });
   confirmation.resolve(true);
   await pendingReset;
   assert.equal(fixture.state.apiCalls.length, 1);
   assert.equal(fixture.state.apiCalls[0].url, '/api/overtime/action');
   assert.equal(fixture.state.apiCalls[0].body.action, 'reset');
+  assert.equal(fixture.state.apiCalls[0].body.expectedRevision, 2);
 
-  await apply.dispatchEvent('click');
+  const pendingApply = apply.dispatchEvent('click');
+  eventBus.emit(Events.OVERTIME_UPDATED, { state: { revision: 4, effectiveRemainingMs: 120000 } });
+  await pendingApply;
   assert.equal(fixture.state.apiCalls.length, 2);
   assert.equal(fixture.state.apiCalls[1].url, '/api/overtime/time');
   assert.equal(fixture.state.apiCalls[1].body.initialSeconds, 7200);
   assert.equal(fixture.state.apiCalls[1].body.remainingSeconds, 7200);
+  assert.equal(fixture.state.apiCalls[1].body.expectedRevision, 3);
 });
 
 test('one start saves the duration and rules once, then pause and resume preserve accumulated time', async (t) => {
@@ -187,6 +215,26 @@ test('a gift settling while start is in flight is preserved and retry resumes th
   assert.equal(service.getSnapshot().effectiveRemainingMs, 300_000);
   service.finalizeGift(backend.insertFinalGift({ overtimeEpoch: 1 }));
   assert.equal(service.getSnapshot().effectiveRemainingMs, 600_000, 'a gift after start settles normally');
+});
+
+test('a rejected start refreshes a pre-gift overview still in flight without replaying the write', async () => {
+  const initial = { revision: 2, enabled: true, status: 'paused', initialSeconds: 0, effectiveRemainingMs: 0 };
+  const stale = deferred();
+  let reads = 0;
+  const { document, state } = await createFixture({
+    initialState: { overtime: initial }, parsedDuration: 60,
+    readOverview: () => ++reads === 1 ? stale.promise : Promise.resolve({ payload: {
+      ok: true, data: { ...initial, revision: 3, effectiveRemainingMs: 3_600_000 },
+    } }),
+    async apiImpl() { throw Object.assign(new Error('conflict'), { status: 409 }); },
+  });
+  const start = document.getElementById('overtimeStartBtn').dispatchEvent('click');
+  await flush();
+  stale.resolve({ payload: { ok: true, data: initial } });
+  await start;
+  assert.equal(document.getElementById('overtimeClockValue').textContent, '01:00:00');
+  assert.equal(reads, 2);
+  assert.equal(state.apiCalls.length, 1);
 });
 
 test('disabling and reconnecting reconcile pending counts and terminal settlements', async (t) => {

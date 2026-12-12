@@ -48,6 +48,7 @@ export class QueuePopup {
     this.queueBtn = null;
     this.listContainer = null;
     this.renderedValues = null;
+    this.renderedQueue = [];
     this.renderedPlaylistIndex = -1;
     this.failedCovers = new Map();
   }
@@ -84,6 +85,7 @@ export class QueuePopup {
   close() {
     const restoreFocus = this.popup?.contains(document.activeElement);
     this.isOpen = false;
+    this.renderedQueue = [];
     this.popup?.classList.remove('open');
     this.backdrop?.classList.remove('open');
     this.queueBtn?.classList.remove('active');
@@ -110,6 +112,8 @@ export class QueuePopup {
     if (!this.listContainer || !this.isOpen) return;
     const fullPlaylist = state.queueType === 'playlist' && state.normalQueueTracks.length > 0;
     const tracks = fullPlaylist ? state.normalQueueTracks : this.getActiveQueue(state);
+    // The live queue can advance before the next render. Bind each visible row to its entry, even for duplicate songs.
+    this.renderedQueue = fullPlaylist ? [] : tracks.slice();
     const currentIndex = fullPlaylist ? currentPlaylistIndex(state) : -1;
     const previousIndex = this.renderedPlaylistIndex;
     this.renderedPlaylistIndex = currentIndex;

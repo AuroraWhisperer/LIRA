@@ -17,6 +17,11 @@
 @import url('./toolbox/weekly-schedule.css');
 @import url('./toolbox/fan-profiles.css');
 @import url('./toolbox/fan-profiles-editor.css');
+@import url('./toolbox/song-statistics.css');
+@import url('./toolbox/song-statistics-insights.css');
+@import url('./toolbox/song-statistics-time.css');
+@import url('./toolbox/song-statistics-trend.css');
+@import url('./toolbox/song-statistics-channels.css');
 @import url('./toolbox/games.css');
 @import url('./toolbox/dynamic-lottery.css');
 @import url('./toolbox/games-wheel.css');

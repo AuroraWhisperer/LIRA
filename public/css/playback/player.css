@@ -21,6 +21,7 @@ body.player-dock-collapsed {
   position: fixed;
   inset: auto 0 0;
   z-index: 35;
+  container: playback-dock / inline-size;
   height: var(--player-dock-height);
   overflow: visible;
   border: 0;
@@ -39,7 +40,7 @@ body.player-dock-collapsed {
 
 .player-dock-toggle {
   position: absolute;
-  left: clamp(20px, 2.4vw, 46px);
+  left: clamp(20px, 2.4%, 46px);
   bottom: 100%;
   z-index: 4;
   width: 44px;

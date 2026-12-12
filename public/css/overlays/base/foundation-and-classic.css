@@ -139,6 +139,7 @@
 
 .queue-live-badge {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 0.3em;
   padding: 0.18em 0.4em;

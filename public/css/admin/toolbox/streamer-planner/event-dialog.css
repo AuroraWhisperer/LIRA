@@ -1,7 +1,7 @@
 .planner-event-dialog {
   width: min(500px, calc(100% - 32px));
   max-height: calc(100% - 40px);
-  padding: 24px;
+  padding: 24px calc(24px - var(--desktop-scrollbar-space, 0px));
   overflow-y: auto;
   scrollbar-gutter: stable both-edges;
   overscroll-behavior: contain;

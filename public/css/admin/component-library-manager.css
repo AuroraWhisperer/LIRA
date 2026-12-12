@@ -1,9 +1,9 @@
 /* Shared Asset Manager dialog (Client sidebar & Canvas toolbar). */
 .component-library-manager {
   box-sizing: border-box;
-  width: min(640px, calc(100vw - 32px));
+  width: min(640px, calc(100% - 32px));
   max-width: none;
-  max-height: calc(100vh - 48px);
+  max-height: calc(100% - 48px);
   padding: 0;
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-lg);
@@ -242,7 +242,7 @@
 
 .component-library-packages.has-packages,
 body.desktop-shell .component-library-packages.has-packages {
-  max-height: min(284px, 42vh);
+  max-height: 284px;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: none;
@@ -671,8 +671,8 @@ body.desktop-shell .component-library-packages.has-packages::-webkit-scrollbar {
 
 @media (max-width: 600px) {
   .component-library-manager {
-    width: calc(100vw - 20px);
-    max-height: calc(100vh - 20px);
+    width: calc(100% - 20px);
+    max-height: calc(100% - 20px);
   }
   .component-library-confirmation {
     flex-wrap: wrap;

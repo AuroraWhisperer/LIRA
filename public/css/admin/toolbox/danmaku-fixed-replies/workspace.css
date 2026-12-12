@@ -224,9 +224,9 @@
 .danmaku-fixed-editor-dialog {
   position: fixed;
   inset: 0 0 0 auto;
-  width: min(var(--fixed-editor-width, 800px), calc(100vw - 64px));
+  width: min(var(--fixed-editor-width, 800px), calc(100% - 64px));
   max-width: none;
-  height: 100dvh;
+  height: 100%;
   max-height: none;
   margin: 0;
   padding: 0;

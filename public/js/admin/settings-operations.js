@@ -123,7 +123,7 @@ export function createSettingsOperations({
     const confirmed = await dangerConfirm({
       title: '清空歌库及使用记录',
       message: '清空成功后，当前播放会停止，页面会重新加载。加班机会关闭，初始时长和剩余时间都会归零，礼物加减时规则会保留。LIRA 会尝试同步清空后的歌库。请先核对下方清单。',
-      deletes: ['歌曲与点歌数据', 'SC、礼物与加班机记录', '播放、签到与 AI 运行数据', 'QQ 音乐、网易云音乐缓存'],
+      deletes: ['歌库、点歌队列与歌曲统计', 'SC、礼物与加班机记录', '播放、签到与 AI 运行数据', 'QQ 音乐、网易云音乐缓存'],
       keeps: [
         '直播间号、主题与其他设置',
         'AI 配置、主题预设',

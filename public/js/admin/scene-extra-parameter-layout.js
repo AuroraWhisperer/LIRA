@@ -1,3 +1,4 @@
+import { CASTLE_GROUPS } from '../shared/blindbox-castle-appearance.js';
 import { previewElement } from './component-preview-elements.js';
 import { groupDesktopLyricParameters } from './desktop-lyric-parameter-layout.js';
 
@@ -29,6 +30,7 @@ const PARAMETER_GROUPS = {
     ['style', '卡片样式', ['blindboxStyle']],
     ['content', '榜单与筛选', ['blindboxOverlayTitle', 'top', 'winnersOnly', 'heartBoxOnly',
       'blindboxCastleMultiplier', 'blindboxShowCastlesRemaining', 'blindboxCastlesRemaining', 'blindboxShowOpenedSinceCastle']],
+    ...CASTLE_GROUPS.map(([id, title, fields]) => [id, title, Object.keys(fields), false]),
     ['appearance', '外观设置', ['compact', 'noScroll', 'overlayFontFamily', 'overlayFontWeight', 'themeFontScale',
       'themeBackground', 'themeOpacity', 'themeText', 'themePrimary', 'themeAccent', 'themeRadius', 'backdropBlur',
       'glowIntensity', 'enableGradient', 'gradientEnd']],

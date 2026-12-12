@@ -11,27 +11,29 @@ function scheduleLayout(callback) {
   }
 }
 
-export function captureScrollAnimation() {
+let pendingScrollState = null;
+
+function verticalScrollAnimation() {
   const list = document.querySelector(
     '.classic-list.scrolling, .classic-list.scrolling-bounce, .identity-list.scrolling, .identity-list.scrolling-bounce',
   );
-  if (!list || typeof list.getAnimations !== 'function') return null;
-  const animation = list.getAnimations().find((item) => item.effect);
+  return list?.getAnimations?.().find(item => item.effect);
+}
+
+export function captureScrollAnimation() {
+  if (pendingScrollState) return pendingScrollState;
+  const animation = verticalScrollAnimation();
   if (!animation || animation.currentTime === null) return null;
   return {
-    className: list.className,
+    animationName: animation.animationName,
     currentTime: Number(animation.currentTime) || 0,
   };
 }
 
 export function restoreScrollAnimation(scrollState) {
   if (!scrollState) return;
-  const list = document.querySelector(
-    '.classic-list.scrolling, .classic-list.scrolling-bounce, .identity-list.scrolling, .identity-list.scrolling-bounce',
-  );
-  if (!list || list.className !== scrollState.className || typeof list.getAnimations !== 'function') return;
-  const animation = list.getAnimations().find((item) => item.effect);
-  if (!animation) return;
+  const animation = verticalScrollAnimation();
+  if (!animation || animation.animationName !== scrollState.animationName) return;
   const timing = animation.effect.getTiming();
   const duration = Number(timing.duration);
   animation.currentTime =
@@ -39,8 +41,14 @@ export function restoreScrollAnimation(scrollState) {
 }
 
 export function scheduleScrollAnimationRestore(scrollState) {
-  if (!scrollState) return;
-  scheduleLayout(() => restoreScrollAnimation(scrollState));
+  // Several snapshots or a resize can rebuild the list before its next animation frame.
+  const pending = scrollState && { ...scrollState };
+  pendingScrollState = pending;
+  if (pending) scheduleLayout(() => {
+    if (pendingScrollState !== pending) return;
+    pendingScrollState = null;
+    restoreScrollAnimation(pending);
+  });
 }
 
 export function removeQueueLoopClones(list) {

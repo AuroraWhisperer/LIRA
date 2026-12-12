@@ -329,7 +329,7 @@
 
 .blindbox-style-picker {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 8px;
   min-width: 0;
 }
@@ -425,7 +425,7 @@
   place-items: center;
 }
 
-/* 忠实呈现 /blindbox 浏览器源的 5 套真实样式微缩预览 */
+/* 共用 /blindbox 浏览器源的卡片样式。 */
 .blindbox-preview-canvas .blindbox-panel.is-admin-preview {
   --blindbox-scale: 0.88;
   --overlay-font-scale: 1;
@@ -881,6 +881,27 @@
 
 .blindbox-appearance-fields {
   display: grid;
+  gap: 8px;
+}
+
+#giftBlindboxFeature:not([data-blindbox-style='castle']) [data-blindbox-castle-control],
+#giftBlindboxFeature[data-blindbox-style='castle'] [data-blindbox-ranking-control] {
+  display: none;
+}
+
+.blindbox-castle-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
+  align-items: end;
+  gap: 10px 14px;
+  padding: 12px 16px;
+}
+
+.blindbox-castle-fields label {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+  font-size: var(--type-size-caption);
 }
 
 .blindbox-appearance-row {

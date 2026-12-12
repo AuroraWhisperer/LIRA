@@ -1,5 +1,6 @@
 .other-feature-panel-body.audio-assistant-settings {
   --feature-panel-gutter: 0px;
+  container: audio-assistant / inline-size;
   width: 100%;
   max-width: none;
   padding-top: 10px;
@@ -427,8 +428,8 @@
   --primary: var(--color-primary-text);
   position: fixed;
   inset: auto;
-  width: min(340px, calc(100vw - 24px));
-  max-height: calc(100vh - 84px);
+  width: min(340px, calc(100% - 24px));
+  max-height: calc(100% - 84px);
   margin: 0;
   padding: 0;
   overflow: auto;
@@ -482,7 +483,7 @@
   outline-offset: 2px;
 }
 
-@media (max-width: 1120px) {
+@container audio-assistant (max-width: 806px) {
   .audio-assistant-workspace {
     grid-template-columns: 1fr;
     gap: 24px;
@@ -493,5 +494,4 @@
     border-left: 0;
     border-top: 1px solid var(--border);
   }
-
 }

@@ -10,7 +10,8 @@ import { startOverlayPages } from './auto-pages.js';
 import { isComponentPreview } from './component-preview-client.js';
 import { mountSceneExtraClient } from './scene-extra-client.js';
 import { SCENE_EXTRA_COMPONENTS } from '../shared/scene-extra-components.js';
-import { normalizeBlindboxStyle } from '../shared/blindbox-styles.js';
+import { normalizeBlindboxStyle, usesHeartBoxStats } from '../shared/blindbox-styles.js';
+import { renderCastleCard } from '../shared/blindbox-castle-card.js';
 
 let state = null;
 let stateRevision = 0;
@@ -145,11 +146,15 @@ function loadStats() {
       const revision = statsRevision;
       try {
         const query = new URLSearchParams({ top: String(TOP_N), hideLoss: HIDE_LOSS ? '1' : '0' });
-        if (HEART_BOX_ONLY) query.set('boxName', '心动盲盒');
+        if (usesHeartBoxStats(STYLE, HEART_BOX_ONLY)) query.set('boxName', '心动盲盒');
         const response = await fetch('/api/gifts/blind-box-stats?' + query);
         const payload = await response.json();
-        if (payload.ok && revision === statsRevision) render(payload.data);
+        if (revision === statsRevision) {
+          if (payload.ok) render(payload.data);
+          else if (STYLE === 'castle') render(lastStats, true);
+        }
       } catch (error) {
+        if (revision === statsRevision && STYLE === 'castle') render(lastStats, true);
         console.warn('[overlay-blindbox] loadStats failed:', error.message || error);
       }
     }
@@ -175,7 +180,7 @@ function connectSocket() {
       if (payload.state || reset) render(lastStats);
       // 礼物相关更新时刷新统计数据
       if (reset || filtersChanged || reasons.some(reason =>
-        reason?.startsWith('bilibili:gift') || ['gift:source', 'gift:sprint:reset', 'connect', 'settings'].includes(reason))) {
+        reason?.startsWith('bilibili:gift') || ['gift:source', 'gift:sprint:reset', 'gift:blind-box-viewers', 'connect', 'settings'].includes(reason))) {
         loadStats();
       }
     },
@@ -197,7 +202,7 @@ function disposeSocket() {
 }
 
 function receiveAppearance() {
-  const previousTop = TOP_N, previousHideLoss = HIDE_LOSS, previousHeartBox = HEART_BOX_ONLY;
+  const previousTop = TOP_N, previousHideLoss = HIDE_LOSS, previousHeartBox = usesHeartBoxStats(STYLE, HEART_BOX_ONLY);
   const settings = state?.settings || {};
   if (param('top', 't') === null && settings.blindboxOverlayTop !== undefined) {
     TOP_N = Math.max(-1, Math.min(10, Number(settings.blindboxOverlayTop)));
@@ -222,14 +227,21 @@ function receiveAppearance() {
   panel?.classList.toggle('winners-only', WINNERS_ONLY);
   panel?.classList.toggle('summary-only', SUMMARY_ONLY);
   if (panel?.dataset) panel.dataset.blindboxStyle = STYLE;
-  return previousTop !== TOP_N || previousHideLoss !== HIDE_LOSS || previousHeartBox !== HEART_BOX_ONLY;
+  return previousTop !== TOP_N || previousHideLoss !== HIDE_LOSS || previousHeartBox !== usesHeartBoxStats(STYLE, HEART_BOX_ONLY);
 }
 
-function render(stats) {
+function render(stats, failedRead = false) {
   const settings = (state && state.settings) || {};
 
   // 应用主题
   applyTheme(settings);
+  if (STYLE === 'castle') {
+    lastStats = stats;
+    lastContentKey = null;
+    renderCastleCard(document.getElementById('blindboxHeartProgress'), CUSTOM_TITLE ? { ...settings, blindboxCastleTitle: CUSTOM_TITLE } : settings,
+      stats?.heartBoxProgress, failedRead || stats?.previewError);
+    return;
+  }
   renderHeartBoxProgress(settings, stats);
 
   // 自定义标题（URL 参数优先，其次 settings）

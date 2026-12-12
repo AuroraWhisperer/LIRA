@@ -393,7 +393,9 @@ function createComponentPreviewSessions({ now = Date.now, getOwner = () => null 
     }
     if (action === 'control' && (!record(change)
       || (change.action === 'time'
-        ? Object.keys(change).some(key => !['action', 'seconds'].includes(key)) || !Number.isSafeInteger(change.seconds)
+        ? Object.keys(change).some(key => !['action', 'seconds', 'expectedRevision'].includes(key))
+          || !Number.isSafeInteger(change.seconds)
+          || (change.expectedRevision !== undefined && (!Number.isSafeInteger(change.expectedRevision) || change.expectedRevision < 0))
         : !['enable', 'disable', 'start', 'pause', 'reset'].includes(change.action) || Object.keys(change).length !== 1))) {
       fail(400, '加班机操作无效。');
     }

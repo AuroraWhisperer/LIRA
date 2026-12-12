@@ -56,6 +56,7 @@ const ADMIN_FRAGMENT_PATHS = Object.freeze([
   'pages/admin/toolbox/weekly-schedule.html',
   'pages/admin/toolbox/world-clock.html',
   'pages/admin/toolbox/fan-profiles.html',
+  'pages/admin/toolbox/song-statistics.html',
   'pages/admin/toolbox/settings.html',
   'pages/admin/toolbox/performance.html',
   'pages/admin/toolbox/usage-guide.html',
@@ -69,7 +70,6 @@ const ADMIN_FRAGMENT_PATHS = Object.freeze([
   'pages/admin/main-end.html',
   'pages/admin/shared/audio-assistant.html',
   'pages/admin/shared/topbar-status.html',
-  'pages/admin/shared/song-confirmation.html',
   'pages/admin/document-end.html',
 ]);
 

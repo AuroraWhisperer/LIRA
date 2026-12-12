@@ -38,7 +38,7 @@ export function setOverlayStyle(style, root = document, resourcePreset, cssStyle
     if (classicArea) classicArea.hidden = true;
     if (identityArea) identityArea.hidden = false;
     identityArea?.querySelectorAll('[data-identity-only]').forEach((section) => {
-      section.hidden = nextStyle !== 'identity' || (moonlit && section.hasAttribute('data-identity-rules'));
+      section.hidden = nextStyle !== 'identity' || (moonlit && section.dataset.identityOnly === 'builtin');
     });
     identityArea?.querySelectorAll('[data-illustrated-only]').forEach((section) => {
       section.hidden = !ILLUSTRATED_QUEUE_STYLES.has(nextStyle);

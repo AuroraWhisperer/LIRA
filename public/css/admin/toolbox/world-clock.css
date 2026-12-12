@@ -2,6 +2,12 @@
   container-type: inline-size;
 }
 
+@media (min-width: 901px) {
+  .world-clock-panel {
+    container-type: size;
+  }
+}
+
 .world-clock-panel svg {
   width: 18px;
   height: 18px;
@@ -311,7 +317,7 @@
   position: fixed;
   inset: auto;
   width: 136px;
-  max-width: calc(100vw - 16px);
+  max-width: calc(100% - 16px);
   margin: 0;
   padding: 4px;
   border: 1px solid var(--border);
@@ -432,7 +438,7 @@
   position-try-fallbacks: flip-inline, bottom, top;
   position-visibility: anchors-visible;
   z-index: 1;
-  width: min(260px, calc(100cqw - 24px));
+  width: 260px;
   max-height: calc(100% - 24px);
   margin: 12px;
   overflow-y: auto;
@@ -441,6 +447,12 @@
   border-radius: var(--radius-lg);
   background: var(--surface);
   box-shadow: var(--shadow-floating);
+}
+
+@container (max-width: 284px) {
+  .world-clock-details {
+    width: calc(100% - 24px);
+  }
 }
 
 .world-clock-world:has(.world-clock-marker.is-selected[hidden]) .world-clock-details {
@@ -633,13 +645,22 @@
 }
 
 .world-clock-dialog {
-  width: min(470px, calc(100vw - 40px));
-  max-height: min(480px, calc(100vh - 64px));
+  width: min(470px, calc(100% - 40px));
+  max-height: min(480px, calc(100% - 64px));
   padding: 16px 22px 22px;
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);
   background: var(--surface);
   color: var(--text);
+}
+
+.world-clock-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.world-clock-dialog > :not(.world-clock-results) {
+  flex-shrink: 0;
 }
 
 
@@ -660,7 +681,9 @@
 }
 
 .world-clock-results {
-  max-height: min(280px, calc(100vh - 260px));
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 280px;
   overflow: auto;
   scrollbar-gutter: stable both-edges;
   margin-top: 12px;
@@ -734,7 +757,7 @@
   margin: 12px auto 0;
 }
 
-@media (max-height: 850px) {
+@container (max-height: 690px) {
   .world-clock-city { margin-bottom: 4px; }
   .world-clock-city + .world-clock-city::before { top: -3px; }
   .world-clock-city-select { padding-block: 9px; }

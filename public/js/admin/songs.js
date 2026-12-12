@@ -20,6 +20,7 @@ export function createSongs({ state = stateService, utils = songUtils } = {}) {
   let renderedRows = [];
   // 行内操作按最近一次渲染的歌库快照解析目标，与逐行绑定时的闭包一致。
   let renderedSongs = [];
+  const openSongActionsMenus = new Set();
 
   function initSongForm() {
     if (initialized) return;
@@ -36,6 +37,7 @@ export function createSongs({ state = stateService, utils = songUtils } = {}) {
       document.removeEventListener('visibilitychange', renderPendingSongs);
     }, { once: true });
     document.addEventListener('click', (event) => {
+      if (openSongActionsMenus.size === 0) return;
       if (!event.target.closest('.song-actions-menu')) closeSongActionsMenus();
     });
     document.addEventListener('scroll', closeSongActionsMenus, true);
@@ -65,6 +67,7 @@ export function createSongs({ state = stateService, utils = songUtils } = {}) {
 
   function closeSongActionsMenu(menu, restoreFocus = false) {
     if (!menu) return;
+    openSongActionsMenus.delete(menu);
     if (typeof menu.hidePopover === 'function' && menu.matches(':popover-open')) {
       menu.hidePopover();
     }
@@ -78,9 +81,10 @@ export function createSongs({ state = stateService, utils = songUtils } = {}) {
   }
 
   function closeSongActionsMenus(except = null) {
-    document.querySelectorAll('.song-actions-list:not([hidden])').forEach((menu) => {
+    if (openSongActionsMenus.size === 0) return;
+    for (const menu of [...openSongActionsMenus]) {
       if (menu !== except) closeSongActionsMenu(menu);
-    });
+    }
   }
 
   function closeSongActionsFor(button) {
@@ -99,6 +103,7 @@ export function createSongs({ state = stateService, utils = songUtils } = {}) {
     }
 
     menu.hidden = false;
+    openSongActionsMenus.add(menu);
     button.setAttribute('aria-expanded', 'true');
     const wrapperRect = button.closest('.song-actions-menu').getBoundingClientRect();
     if (typeof menu.showPopover === 'function') {
@@ -262,9 +267,9 @@ export function createSongs({ state = stateService, utils = songUtils } = {}) {
     const song = renderedSongs.find((item) => String(item.id) === button.dataset.addSong);
     if (!song) return;
     await api('/api/queue/add', {
+      songId: song.id,
       songName: song.name,
       artist: song.artist,
-      categoryName: song.category_name,
       requesterName: '主播',
       source: 'admin',
     });

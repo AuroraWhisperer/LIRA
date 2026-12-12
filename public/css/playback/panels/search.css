@@ -141,7 +141,7 @@
 }
 
 /* 宽屏上搜索结果显示 3 列 */
-@media (min-width: 1400px) {
+@container playback-music (min-width: 1368px) {
   .playback-search-results {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }

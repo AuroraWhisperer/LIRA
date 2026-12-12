@@ -26,6 +26,10 @@ function splitSongTags(value) {
     .filter(Boolean);
 }
 
+function splitSongCategories(value) {
+  return String(value || '').split(/[\/／;；,，、]+/).map(cleanText).filter(Boolean);
+}
+
 function normalizeRandomScopeText(value) {
   let text = cleanText(value);
   while (text && '+＋:：-—'.includes(text[0])) {
@@ -43,6 +47,7 @@ module.exports = {
   splitSongLanguages,
   splitSongArtists,
   splitSongTags,
+  splitSongCategories,
   normalizeRandomScopeText,
   randomSourceValue,
 };

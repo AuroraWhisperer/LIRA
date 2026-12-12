@@ -6,8 +6,8 @@
 .playback-drawer {
   z-index: 31;
   -webkit-app-region: no-drag;
-  width: min(520px, 92vw);
-  height: calc(100vh - var(--player-dock-height, 0px));
+  width: min(520px, 92%);
+  height: calc(100% - var(--player-dock-height, 0px));
 }
 
 .playback-drawer-head {

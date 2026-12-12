@@ -273,6 +273,62 @@ test('overtime descriptions isolate read-only sample modes, share appearance dra
   secondView.dispose();
 });
 
+test('canvas time replacement preserves gifts settled in flight and during confirmation until a fresh decision', async t => {
+  const { createFixture, fixedRule } = require('../helpers/overtime-service-fixture');
+  const backend = createFixture();
+  let service = backend.createService();
+  t.after(() => { service.dispose(); backend.close(); });
+  service.replaceRules([fixedRule('gift-a', 3600)]);
+  const initial = service.act('enable');
+  const gift = () => backend.insertFinalGift({ overtimeEpoch: initial.enableEpoch });
+  const first = gift();
+  let writes = 0;
+  let confirmations = 0;
+  const fixture = await loadOwner('overtime-preview.js', {
+    '../shared/utils.js': {
+      localOverlayOrigin: () => 'http://fixture.test',
+      async api(url, body) {
+        if (++writes === 1) service.finalizeGift(first); // No broadcast before the response.
+        try { return { data: service.setTime(body) }; }
+        catch (error) { throw Object.assign(error, { status: error.statusCode }); }
+      },
+      async showConfirmationDialog() {
+        if (++confirmations === 1) {
+          service.finalizeGift(gift());
+          appearance.receive(service.getSnapshot());
+        }
+        return true;
+      },
+    },
+  });
+  const appearance = fixture.owner.createOvertimeAppearance({ initial,
+    onSavedState: state => appearance.receive(state),
+    onTimeConflict: () => appearance.receive(service.getOverview()),
+  });
+  const [preview] = fixture.registry.getComponentPreviews();
+  const host = createNode();
+  const panel = preview.createPanel(host);
+  t.after(() => panel.dispose());
+  const [hours, minutes, seconds, apply] = host.children[2].children;
+  for (const field of [hours, minutes, seconds]) field.children[0].reportValidity = () => true;
+  minutes.children[0].value = '1';
+  await minutes.children[0].fire('input');
+  const submit = async () => { await apply.fire('click'); await new Promise(setImmediate); };
+
+  await submit();
+  assert.equal(confirmations, 0);
+  assert.equal(writes, 1);
+  service.dispose();
+  service = backend.createService();
+  assert.equal(service.getSnapshot().effectiveRemainingMs, 3_600_000);
+  await submit();
+  assert.equal(confirmations, 1, 'the conflict must surface the new balance even without a push');
+  assert.equal(service.getSnapshot().effectiveRemainingMs, 7_200_000);
+  await submit();
+  assert.equal(confirmations, 2);
+  assert.equal(service.getSnapshot().effectiveRemainingMs, 60_000);
+});
+
 test('danmaku registers its shared controller and keeps account reset and single-dialog close behavior', async () => {
   let accountChanged;
   const fixture = await loadOwner('danmaku-overlay-settings.js', {

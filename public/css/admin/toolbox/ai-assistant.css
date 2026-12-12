@@ -219,7 +219,7 @@
 }
 /* Panel and option looks come from the shared select menu. */
 .xiaomi-ai-model-menu {
-  max-height: min(220px, 50vh);
+  max-height: min(220px, 50%);
   scrollbar-gutter: stable;
 }
 .xiaomi-ai-field-grid small {
@@ -500,8 +500,8 @@
   padding: 5px 9px;
 }
 .xiaomi-ai-persona-dialog {
-  width: min(860px, calc(100vw - 48px));
-  max-height: calc(100dvh - 48px);
+  width: min(860px, calc(100% - 48px));
+  max-height: calc(100% - 48px);
   padding: var(--spacing-md);
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -542,7 +542,7 @@
   width: 100%;
   height: auto;
   min-height: 96px;
-  max-height: clamp(160px, 36dvh, 280px);
+  max-height: 280px;
   field-sizing: content;
   resize: vertical;
   line-height: 1.6;

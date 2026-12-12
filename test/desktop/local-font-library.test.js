@@ -34,7 +34,7 @@ function createNode(tagName) {
 }
 
 function createSelect(value, builtIns) {
-  const select = createNode('select');
+  const select = Object.assign(new EventTarget(), createNode('select'));
   builtIns.forEach(({ value: optionValue, label }) => {
     const option = createNode('option');
     option.value = optionValue;
@@ -67,6 +67,7 @@ test('shared local font library queries once for queue, desktop lyric and large 
     },
   ]);
   const lyricSelect = createSelect('Microsoft YaHei', [{ value: 'Microsoft YaHei', label: '微软雅黑（默认）' }]);
+  lyricSelect.closest = () => ({ classList: { contains: () => false } });
   const playerSelect = createSelect('maiyuan', [{ value: 'maiyuan', label: '荆南麦圆' }]);
   const sandbox = {
     console,
@@ -96,6 +97,9 @@ test('shared local font library queries once for queue, desktop lyric and large 
   await new Promise((resolve) => setImmediate(resolve));
 
   assert.equal(queryCount, 1);
+  assert.equal(lyricSelect.querySelector('optgroup[data-local-fonts="true"]'), null);
+  assert.equal(lyricSelect.value, 'Microsoft YaHei');
+  lyricSelect.dispatchEvent(new Event('lira-select-open'));
   for (const select of [illustratedSelect, lyricSelect]) {
     const group = select.querySelector('optgroup[data-local-fonts="true"]');
     assert.deepEqual(

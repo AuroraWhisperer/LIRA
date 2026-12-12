@@ -1,6 +1,6 @@
 .component-preview-dialog {
-  width: calc(100vw - 40px);
-  height: calc(100vh - 40px);
+  width: calc(100% - 40px);
+  height: calc(100% - 40px);
   max-width: 1800px;
   max-height: none;
   padding: 0;
@@ -67,7 +67,7 @@
 .component-preview-panel .overtime-appearance-fields label { display: grid; gap: 6px; }
 .component-preview-panel .style-picker { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .component-preview-panel .song-board-section-body { padding: 0; }
-.component-preview-panel .theme-section .grid-2 { grid-template-columns: minmax(0, 1fr); }
+.component-preview-panel .theme-section :is(.grid-2, .grid-3) { grid-template-columns: minmax(0, 1fr); }
 .component-preview-panel [hidden] { display: none; }
 .scene-extra-parameters { display: grid; gap: 8px; margin: 12px 0; min-width: 0; }
 .scene-extra-parameters:empty { display: none; }
@@ -100,7 +100,7 @@
 .scene-editor-layout > .component-preview-fields { gap: 8px 12px; margin: 0; padding: 0 12px 12px; }
 .scene-editor-layout input, .scene-editor-geometry > label input { min-height: 32px; height: 32px; padding: 4px 8px; font-variant-numeric: tabular-nums; }
 
-/* ---- Blindbox 5-style visual thumbnails (shared by Admin & Canvas) ---- */
+/* ---- Blindbox style thumbnails (shared by Admin & Canvas) ---- */
 .blindbox-style-thumb {
   position: relative;
   display: flex;
@@ -166,6 +166,23 @@
   flex: 1;
   border-radius: 99px;
 }
+
+.blindbox-style-thumb[data-thumb='castle'] { background: #1d2839; }
+.blindbox-style-thumb[data-thumb='castle'] .bb-th-head { border-bottom: 1px solid #526078; }
+.blindbox-style-thumb[data-thumb='castle'] .bb-th-line { background: #f1f5fc; }
+.blindbox-style-thumb[data-thumb='castle'] .bb-th-kpi { background: #889bb5; }
+.blindbox-style-thumb .bb-th-counters { display: flex; gap: 4%; flex: 1; }
+.bb-th-counters > span {
+  flex: 1;
+  align-self: center;
+  padding: 2px;
+  border-radius: 3px;
+  background: #2b384a;
+  color: #bbcee7;
+  font: bold 9px / 1.3 sans-serif;
+  text-align: center;
+}
+.bb-th-counters > :last-child { background: #354358; color: #f1f5fc; }
 
 /* 1. Classic: dark slate card with stacked bars + medal dots */
 .blindbox-style-thumb[data-thumb='classic'] {
@@ -405,6 +422,21 @@
   font-size: var(--type-size-caption, 12px);
   font-weight: var(--type-weight-medium, 500);
   line-height: 16px;
+}
+
+.blindbox-style-label:has(> .blindbox-style-qualifier),
+.blindbox-canvas-style-label:has(> .blindbox-style-qualifier) {
+  margin-inline: -5px;
+}
+
+.blindbox-style-qualifier {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.3;
+  white-space: normal;
+  word-break: keep-all;
 }
 
 .blindbox-canvas-style-option[aria-pressed='true'] .blindbox-canvas-style-label {

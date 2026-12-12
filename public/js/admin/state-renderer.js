@@ -36,7 +36,9 @@ export function createAdminStateRenderer({
     }
     if (changed.has('queue') || changed.has('settings')) {
       const settings = state.settings || {};
-      const signature = JSON.stringify([settings.paused, settings.danmakuMonitoringEnabled]);
+      const signature = JSON.stringify([
+        settings.paused, settings.danmakuMonitoringEnabled, settings.queueLivePinMode, settings.queueLivePinModeConfigured,
+      ]);
       if (changed.has('queue') || signature !== queueSettingsSignature) {
         renderQueue(state.queue, settings);
         queueSettingsSignature = signature;

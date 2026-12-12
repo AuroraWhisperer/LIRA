@@ -3,6 +3,8 @@
 const { cleanText } = require('../shared/utils');
 const { isAccountAvatar } = require('../shared/account-avatar');
 const { normalizeRoomInput } = require('../bilibili/room-input');
+const { BLINDBOX_STYLE_IDS } = require('../../public/js/shared/blindbox-styles.js');
+const { CASTLE_FIELDS } = require('../../public/js/shared/blindbox-castle-appearance.js');
 const {
   INTERACTION_APPEARANCE_DEFAULTS,
   normalizeInteractionAppearanceValue,
@@ -70,12 +72,19 @@ function normalizeSettingValue(key, rawValue, defaultValue) {
   if (Object.hasOwn(GIFT_MOTION_DEFAULTS, key)) return normalizeGiftMotionSetting(key, rawValue);
   if (key === NOW_PLAYING_SETTING) return normalizeNowPlayingSetting(rawValue);
   if (SONG_REQUEST_CONTROL_KEYS.includes(key)) return normalizeSongRequestSettingValue(key, rawValue);
+  if (key === 'identityQueueMedalStyle') return ['level', 'level-name'].includes(rawValue) ? rawValue : null;
+  if (key === 'queueLivePinMode') return ['pin', 'keep'].includes(rawValue) ? rawValue : null;
+  if (key === 'queueLivePinModeConfigured') return ['false', 'true'].includes(rawValue) ? rawValue : null;
   if (key === 'queueRequestRequesterColor' || key === 'queueRequestSongColor') {
     return typeof rawValue === 'string' && /^#[0-9a-f]{6}$/i.test(rawValue) ? rawValue.toLowerCase() : null;
   }
   if (key === 'blindboxStyle') {
-    return typeof rawValue === 'string' && ['classic', 'porcelain', 'layers', 'prism', 'podium'].includes(rawValue.trim())
+    return typeof rawValue === 'string' && BLINDBOX_STYLE_IDS.includes(rawValue.trim())
       ? rawValue.trim() : null;
+  }
+  if (Object.hasOwn(CASTLE_FIELDS, key)) {
+    try { return String(normalizeSceneExtraConfig('blindbox', { [key]: rawValue })[key]); }
+    catch { return null; }
   }
   if (['blindboxWinnersOnly', 'blindboxHeartBoxOnly', 'blindboxCompact', 'blindboxAutoPages', 'blindboxShowCastlesRemaining', 'blindboxShowOpenedSinceCastle'].includes(key)) {
     return [true, false, 'true', 'false'].includes(rawValue) ? String(rawValue) : null;

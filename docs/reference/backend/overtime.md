@@ -120,8 +120,8 @@ schema 3 的 `metadata` 及其 `countMap` 条目允许服务器追加说明字�
 | `disable` | 折算剩余时间后置 `disabled`、`status='paused'`，`saveStateAndIgnorePending` 将全部 `pending` 置为 `ignored` | [95-102](../../../src/overtime/overtime-service.js#L95-L102)、[overtime-store.js](../../../src/storage/overtime-store.js) |
 | `start` | 旧的无参数动作仍要求先启用；可同时提交 `enable: true`、`rules` 和替换初始时长，整体成功后开始倒计时（§6.1） | [overtime-service.js](../../../src/overtime/overtime-service.js) |
 | `pause` | `remainingMs <= 0` 时归 `finished`，否则 `paused`（时间冻结） | [113-119](../../../src/overtime/overtime-service.js#L113-L119) |
-| `reset` | `remainingMs = initialSeconds * 1000`，归零时 `finished`，否则 `paused` | [121-127](../../../src/overtime/overtime-service.js#L121-L127) |
-| `setTime` | 写入 `remainingSeconds` 后强制 `paused`（归零时 `finished`）；`initialSeconds` 仅改重置基准 | [64-74](../../../src/overtime/overtime-service.js#L64-L74) |
+| `reset` | 按已保存的初始时长重置，归零时 `finished`，否则 `paused`；可校验修订号（§6.1） | [overtime-service.js](../../../src/overtime/overtime-service.js) |
+| `setTime` | 写入 `remainingSeconds` 后强制 `paused`（归零时 `finished`）；`initialSeconds` 仅改重置基准；可校验修订号（§6.1） | [overtime-service.js](../../../src/overtime/overtime-service.js) |
 | 礼物结算联动 | 从正时长扣至零 → `finished`，已暂停在零秒时，纯展示礼物保持暂停；剩余时间实际增加且原为 `finished` → 自动恢复 `running`（§3.3） | [overtime-settlement.js](../../../src/overtime/overtime-settlement.js) |
 
 **清空全部后的状态重载**：运行期执行“清空全部数据”成功后，`domain-services.data.clearAll()` 调用内部 `overtime.reloadState()` 重新读取已提交状态，并同步单调时钟锚点、归零与补偿定时器，防止后续暂停或礼物操作写回清空前的时间（存储失败或部分提交失败时不执行重载）。禁用默认行随 `giftDb` 事务提交，保留已有 `enable_epoch` 供下次启用递增；同一事务将保留来源的 `pending` 置为 `ignored`，保留其礼物历史与 `applied` / `ignored` 终态，防止清空前的 `final` 进入新一轮。已有单例的 `revision` 在同一事务内递增而不归零，确保现有浏览器源连接能正常接受清空后的快照及后续更新，同时继续拒绝清空前迟到的 HTTP 响应；仅当单例行缺失时才从 `epoch=0`、`revision=0` 新建。清库期间的静默与部分失败策略见 [storage.md §6.3](storage.md#63-并发写入静默quiesce)；该操作不新增 HTTP/IPC 接口。
@@ -260,12 +260,16 @@ schema 3 的 `metadata` 及其 `countMap` 条目允许服务器追加说明字�
 | 操作 | 语义 | 出处 |
 | --- | --- | --- |
 | `getOverview()` | 快照 + `pendingCount` / `quantityLimitedCount` + 按终结顺序倒序的最近 20 条 `applied` / `ignored` 结算（`limit` 钳制 1–100） | [overtime-service.js](../../../src/overtime/overtime-service.js)、[overtime-store.js](../../../src/storage/overtime-store.js) |
-| `setTime({initialSeconds?, remainingSeconds?})` | 改重置基准或当前时间；后者强制 `paused` | [overtime-service.js:64-74](../../../src/overtime/overtime-service.js#L64-L74) |
+| `setTime({initialSeconds?, remainingSeconds?, expectedRevision?})` | 至少传一种时长；可同时校验机器修订号 | [overtime-service.js](../../../src/overtime/overtime-service.js) |
 | `act(action, options?)` | `start` / `pause` / `reset` / `enable` / `disable`（§2.2）；路由将请求体作为第二参数传入 | [overtime-service.js](../../../src/overtime/overtime-service.js) |
 | `setBackground({path?, fit?})` | 背景配置，`commit('config')` | [129-136](../../../src/overtime/overtime-service.js#L129-L136) |
 | `replaceRules({rules})` | 规则整表替换，`commit('rules')` | [138-144](../../../src/overtime/overtime-service.js#L138-L144) |
 
-管理页开始操作以一次 `POST /api/overtime/action` 提交 `action: 'start'`、`enable: true` 和尚未保存的 `rules`。需要替换剩余时长时同时提交 `initialSeconds` 与决定替换时的 `expectedRevision`（非负安全整数）。服务在写入前检查修订号；期间若礼物或其他操作已改变状态，返回 HTTP 409，时间、规则与启用状态均不改变，管理页刷新后由用户重试。正常提交复用 `replaceRulesAndState` 事务，保存规则、替换时长、启用并开始一次提交；事务后收到的礼物按新规则结算。旧 `/time`、单独规则保存和无附加参数的动作仍保留原语义。
+管理页开始操作以一次 `POST /api/overtime/action` 提交 `action: 'start'`、`enable: true` 和尚未保存的 `rules`。替换剩余时长时必须同时提交 `initialSeconds` 与 `expectedRevision`。正常提交复用 `replaceRulesAndState` 事务，保存规则、替换时长、启用并开始一次提交；事务后收到的礼物按新规则结算。
+
+`POST /api/overtime/time` 和 `POST /api/overtime/action` 的 `reset` 也接受 `expectedRevision`，旧请求省略时仍按原语义执行。修订号必须是非负安全整数，格式错误返回 HTTP 400。服务在写入前与机器当前 `revision` 比较，不匹配返回 HTTP 409，不改时间、规则或启用状态，也不递增修订号。
+
+管理页应用时长、重置、替换并开始，以及画布设置实际倒计时，都在点击时取修订号，包含余额为零的情况。确认期间收到更新也不换用新修订号。画布通过预览 `control` 的 `change: { action: 'time', seconds, expectedRevision }` 转发。冲突后显示最新余额，必要时补读概览，由用户决定是否重新提交，不自动重试写入。
 
 最近结算使用 `settled_order`，存储触发器在 `pending` 转终态的同一事务内取当前最大值加一，覆盖结算、禁用及维护清理入口。重放终态不重新排序，时钟回拨、冻结或重启不改变已保存顺序。[giftDb v27 迁移](../../../src/storage/overtime-settlement-migration.js) 为旧终态按 `updated_at, id` 回填，旧 pending 保持 0；历史记录原本未保存精确终结顺序，迁移只能采用这一确定性回填。
 
@@ -298,7 +302,9 @@ schema 3 的 `metadata` 及其 `countMap` 条目允许服务器追加说明字�
 }
 ```
 
-计时本身不每秒广播，仅在人工操作、礼物结算、配置变化、自然归零与连接建立时同步。管理页以收到的 `effectiveRemainingMs` 建立单调时钟锚点，叠加层还用 `serverNowMs` 估算传输时延。同一连接中，只有更高 `revision` 的机器状态才能重设锚点。重连快照建立新基线。
+计时本身不每秒广播，仅在人工操作、礼物结算、配置变化、自然归零与连接建立时同步。管理页以收到的 `effectiveRemainingMs` 建立单调时钟锚点，叠加层还用 `serverNowMs` 估算传输时延。更高 `revision` 的机器状态重设锚点，重连快照建立新基线。
+
+管理页首次进入可能先显示启动时缓存的快照。同修订下，仅当 `GET /api/overtime` 返回的运行中余额小于本地按单调时钟推算的当前余额时，才用它校准锚点。切页期间继续计算流逝时间；迟到的概览可补齐结算记录，但不能把时钟拨回去。
 
 管理页同修订的回执可补充概览。超限礼物写入后，同修订的 `quantity-limit` 广播只更新待结算和超限两项计数，面板沿用原倒计时、规则及最近结算记录。关闭加班机成功后的广播及动作响应携带完整概览，立即移除已终结的待结算数并显示忽略记录。重连时管理页重读概览，早于已显示修订的读取不会覆盖当前记录。
 

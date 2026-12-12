@@ -1,55 +1,42 @@
-/* ───── 点歌确认悬浮通知 ───── */
+/* 点歌队列底部的待确认区不参与列表滚动。 */
 .pending-confirm-popup {
-  position: fixed;
-  top: 16px;
-  left: 50%;
-  transform: translateX(-50%) translateY(-12px);
-  z-index: 8999;
-  min-width: 320px;
-  max-width: 480px;
-  width: max-content;
-  opacity: 0;
-  pointer-events: none;
-  visibility: hidden;
-  transition:
-    opacity 240ms ease,
-    transform 240ms ease-out;
+  display: none;
 }
 
 .pending-confirm-popup.visible {
-  opacity: 1;
-  pointer-events: auto;
-  visibility: visible;
-  transform: translateX(-50%) translateY(0);
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
 }
 
-.pending-confirm-inner {
-  background: var(--color-floating-surface, var(--surface));
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-floating);
-  padding: 16px 20px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+.pending-confirm-body {
+  flex: 1;
+  min-width: 0;
+  max-height: 8em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: var(--type-size-caption);
+  line-height: var(--type-leading-caption);
+  color: var(--muted);
 }
 
 .pending-confirm-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-}
-
-.pending-confirm-icon {
-  line-height: 1;
-}
-
-.pending-confirm-title {
-  font-weight: var(--type-weight-bold);
+  gap: 2px 8px;
+  margin-bottom: 3px;
   font-size: var(--type-size-body);
   line-height: var(--type-leading-body);
   color: var(--text);
-  flex: 1;
+}
+
+.pending-confirm-count:empty {
+  display: none;
 }
 
 .pending-confirm-count {
@@ -61,33 +48,13 @@
   padding: 2px 8px;
 }
 
-.pending-confirm-song {
-  font-size: var(--type-size-card-title);
-  font-weight: var(--type-weight-semibold);
-  color: var(--text);
-  line-height: var(--type-leading-card-title);
-}
-
-.pending-confirm-match {
-  font-size: var(--type-size-caption);
-  color: var(--muted);
-  line-height: var(--type-leading-caption);
-}
-
-.pending-confirm-requester {
-  font-size: var(--type-size-caption);
-  line-height: var(--type-leading-caption);
-  color: var(--muted);
-}
-
 .pending-confirm-actions {
   display: flex;
   gap: 8px;
-  margin-top: 2px;
 }
 
 .pending-confirm-actions button {
-  flex: 1;
+  white-space: nowrap;
   min-height: 34px;
   font-size: var(--type-size-control);
   font-weight: var(--type-weight-semibold);

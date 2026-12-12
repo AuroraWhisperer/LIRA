@@ -33,6 +33,8 @@ async function createStartupFixture({ confirm = async () => false, hash } = {}) 
   let desktopOptions;
   let playbackOptions;
   let aboutOpened = 0;
+  const queueSettingsButton = new EventTarget();
+  const queueSettingsDestination = [];
   let fullscreenClosed = 0;
   const pageState = {};
   const location = { hash: hash || '', pathname: '/admin', search: '' };
@@ -54,7 +56,12 @@ async function createStartupFixture({ confirm = async () => false, hash } = {}) 
       querySelectorAll: selector => selector === '.main-page-tab' ? navigationButtons : selector === '.main-page' ? pages : [],
       querySelector: selector => selector === '#otherUsageGuideFeature a[href="#ug-scene-guide"]'
         ? { click: () => { sceneGuideClicks++; } } : null,
-      getElementById: (id) => id === 'settingsAboutTab' ? { click: () => { aboutOpened++; } } : null,
+      getElementById: (id) => ({
+        settingsAboutTab: { click: () => { aboutOpened++; } },
+        queueSettingsBtn: queueSettingsButton,
+        settingsMusicTab: { click: () => queueSettingsDestination.push('music') },
+        queueLiveMode: { focus: () => queueSettingsDestination.push('live-mode') },
+      })[id] ?? null,
       addEventListener: (name, listener) => {
         if (name === 'DOMContentLoaded') start = listener;
       },
@@ -187,7 +194,8 @@ async function createStartupFixture({ confirm = async () => false, hash } = {}) 
   await entry.evaluate();
   return { start, theme, data, dataRequested, classes, calls, errors, connectionStates, toolboxOptions, windowEvents, disposed,
     featureInitializations, toolboxBindings, preferenceWrites, selectedFeatures, pageState,
-    selectedToolboxFeatures, desktopOptions, get playbackOptions() { return playbackOptions; },
+    selectedToolboxFeatures, desktopOptions, queueSettingsButton, queueSettingsDestination,
+    get playbackOptions() { return playbackOptions; },
     get liveComponentsOptions() { return liveComponentsOptions; }, get guideOptions() { return guideOptions; },
     get sceneGuideClicks() { return sceneGuideClicks; },
     get aboutOpened() { return aboutOpened; }, get fullscreenClosed() { return fullscreenClosed; } };
@@ -285,6 +293,10 @@ test('desktop startup waits for theme and initial data while initializing window
   assert.equal(fixture.pageState.mainPage, 'other');
   assert.deepEqual(fixture.selectedToolboxFeatures, ['otherSettingsFeature']);
   assert.equal(fixture.aboutOpened, 1);
+  const beforeQueueSettings = fixture.selectedToolboxFeatures.length;
+  fixture.queueSettingsButton.dispatchEvent(new Event('click'));
+  assert.deepEqual(fixture.selectedToolboxFeatures.slice(beforeQueueSettings), ['otherSettingsFeature']);
+  assert.deepEqual(fixture.queueSettingsDestination, ['music', 'live-mode']);
   fixture.playbackOptions.closeFullscreenPlayer();
   assert.equal(fixture.fullscreenClosed, 1);
 });

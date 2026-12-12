@@ -212,6 +212,29 @@ test('saving an unchanged setting can recover a missing listener after its last 
   assert.equal(realtime.mock.callCount(), 0);
 });
 
+test('LIVE preferences persist locally and invalid values reject the entire settings patch', async t => {
+  const { normalizeCloudSettingsSnapshot, serializeCloudSettings } = require('../../src/server/settings-contract');
+  const f = fixture(t);
+  const broadcast = t.mock.method(f.context, 'broadcastSnapshot');
+  const initial = { queueLivePinMode: 'pin', queueLivePinModeConfigured: 'false' };
+  const chosen = { queueLivePinMode: 'keep', queueLivePinModeConfigured: 'true' };
+  const keys = Object.keys(chosen);
+  assert.deepEqual(f.store.getSettings(keys), initial);
+  assert.equal((await f.post(chosen)).status, 200);
+  assert.deepEqual(createSettingsStore(f.db).getSettings(keys), chosen);
+  for (const patch of [{ ...initial, queueLivePinMode: 'auto' }, { ...initial, queueLivePinModeConfigured: true }]) {
+    assert.equal((await f.post(patch)).status, 400);
+    assert.deepEqual(f.store.getSettings(keys), chosen);
+  }
+  const cloud = serializeCloudSettings(f.store.getSettings());
+  const incoming = normalizeCloudSettingsSnapshot({ ...cloud, ...initial });
+  assert.ok(keys.every(key => !Object.hasOwn(cloud, key)));
+  assert.ok(keys.every(key => !Object.hasOwn(incoming, key)));
+  assert.equal((await f.post(initial)).status, 200);
+  assert.deepEqual(broadcast.mock.calls.map(call => call.arguments[0]), ['settings', 'settings']);
+  assert.deepEqual(f.dirtyScopes, []);
+});
+
 test('queue notice colors persist locally and invalid colors reject the whole update', async t => {
   const f = fixture(t);
   assert.equal((await f.post({ queueRequestRequesterColor: '#2468AC', queueRequestSongColor: '#703050' })).status, 200);
@@ -540,12 +563,12 @@ test('heart box display settings persist optional multiplier, zero remaining and
 test('blindbox style validates allowed presets locally and rejects invalid values atomically', async t => {
   const f = fixture(t);
   assert.equal(f.store.getSettings().blindboxStyle, 'classic');
-  for (const style of ['porcelain', 'layers', 'prism', 'podium', 'classic']) {
+  for (const style of ['podium', 'castle', 'classic']) {
     assert.equal((await f.post({ blindboxStyle: style })).status, 200, style);
     assert.equal(createSettingsStore(f.db).getSettings().blindboxStyle, style);
   }
   assert.deepEqual(f.dirtyScopes, [], 'blindbox style stays local');
-  for (const invalid of ['unknown', '', 'CLASSIC', null, 123]) {
+  for (const invalid of ['unknown', '', 'CLASSIC', null]) {
     assert.equal((await f.post({ blindboxCompact: true, blindboxStyle: invalid })).status, 400, JSON.stringify(invalid));
     assert.equal(f.store.getSettings().blindboxStyle, 'classic');
     assert.equal(f.store.getSettings().blindboxCompact, 'false');

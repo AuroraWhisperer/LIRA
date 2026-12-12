@@ -2,10 +2,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
 const { runMigrations } = require('../../src/storage/schema');
 const { migrateFanSongRetention } = require('../../src/storage/fan-song-migration');
-const { createQueueStore } = require('../../src/storage/queue-store');
-const { addQueueItem } = require('../../src/music/queue-service');
 const { applyRetentionPolicies } = require('../../src/storage/retention');
 const { fanFixture, SCOPE, IDENTITY, NOW } = require('../helpers/fan-profile-fixture');
 
@@ -25,13 +24,13 @@ function rawSong(f, profileId, id, occurredAt, data = {}, sourceKey = null) {
 }
 
 function oldQueue(f) {
-  const defaults = { queueLimit: '50', allowDuplicate: 'true', onlyFromLibrary: 'false' };
-  const store = createQueueStore(f.db.songDb, { getFanScope: () => SCOPE });
-  const item = addQueueItem({ store, settings: () => defaults, defaults: () => defaults }, {
-    songName: '旧歌曲', artist: '歌手', categoryName: '国语', requesterName: '小海',
-    requesterUid: IDENTITY.value, requesterIdentityType: 'uid', createdAt: NOW,
-  });
-  return f.db.songDb.prepare('SELECT * FROM requests WHERE queue_id = ?').get(item.id);
+  const db = f.db.songDb;
+  const item = db.prepare(`INSERT INTO queue (song_name, artist, category_name, requester_uid, requester_name, created_at, updated_at)
+    VALUES ('旧歌曲', '歌手', '国语', ?, '小海', ?, ?)`).run(IDENTITY.value, NOW, NOW);
+  return db.prepare(`INSERT INTO requests (queue_id, song_name, artist, category_name, requester_uid, requester_name,
+      created_at, stable_id, owner_scope, identity_type)
+    SELECT id, song_name, artist, category_name, requester_uid, requester_name, created_at, ?, ?, 'uid'
+    FROM queue WHERE id = ? RETURNING *`).get(randomUUID(), SCOPE, item.lastInsertRowid);
 }
 
 function upgrade(f) {

@@ -185,6 +185,11 @@ test('incremental wire contract is exact for v1 pages, events, and gifts', () =>
   fixturePage.nextCursor = 42;
   fixturePage.latestCursor = 42;
   assert.equal(normalizeProcessedGiftPage(fixturePage).events.length, 1);
+  const evidence = { eventId: 'opening', viewerKey: 'a'.repeat(64) };
+  assert.throws(() => normalizeProcessedGiftPage({ ...fixturePage, blindBoxViewers: [evidence] }, ['other']));
+  assert.throws(() => normalizeProcessedGiftPage({
+    ...fixturePage, blindBoxViewers: [{ ...evidence, viewerKey: '12345' }],
+  }, ['opening']));
 
   const invalidMutations = [
     (page) => delete page.ok,

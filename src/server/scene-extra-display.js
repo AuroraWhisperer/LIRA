@@ -4,6 +4,7 @@ const { randomUUID } = require('node:crypto');
 const { projectOverlayState, projectOverlayResponse } = require('./overlay-projection');
 const { scanTodayGifts, shanghaiToday } = require('../../public/js/shared/gift-feed-state.js');
 const { buildGiftCards } = require('../../public/js/shared/gift-card-model.js');
+const { usesHeartBoxStats } = require('../../public/js/shared/blindbox-styles.js');
 const { getOpeningConfig } = require('./opening-service');
 
 function createSceneExtraDisplay({ displayPorts, getOwner, now = Date.now }) {
@@ -104,7 +105,8 @@ function createSceneExtraDisplay({ displayPorts, getOwner, now = Date.now }) {
         try {
           const owner = getOwner?.();
           const revision = displayPorts.gifts.getBlindBoxChangeToken?.();
-          const boxName = displayPorts.settings.get(['blindboxHeartBoxOnly']).blindboxHeartBoxOnly === 'true' ? '心动盲盒' : '';
+          const { blindboxStyle, blindboxHeartBoxOnly } = displayPorts.settings.get(['blindboxStyle', 'blindboxHeartBoxOnly']);
+          const boxName = usesHeartBoxStats(blindboxStyle, blindboxHeartBoxOnly) ? '心动盲盒' : '';
           const key = JSON.stringify([owner?.scope, owner?.epoch, revision, boxName]);
           let entry = cache.get(type);
           if (revision == null || entry?.key !== key) {

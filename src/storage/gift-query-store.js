@@ -405,7 +405,7 @@ function createGiftQueryStore(giftDb) {
       filter.sql += ' AND (g.blind_box_name = ? OR g.blind_box_id = ?)';
       filter.params.push(boxName, includeBoxId);
     }
-    const sql = `SELECT g.id, g.gift_id, g.gift_name, g.user_name, g.uid,
+    const sql = `SELECT g.id, g.gift_id, g.gift_name, g.user_name, g.uid, g.blind_box_viewer_key,
       g.blind_box_id, g.blind_box_name, g.blind_box_price,
       g.total_price, g.blind_profit, g.num, g.created_at, g.created_at < ? AS detail_expired
       FROM gift_events g WHERE ${filter.sql}

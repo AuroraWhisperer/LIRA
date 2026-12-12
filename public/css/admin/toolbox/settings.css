@@ -15,6 +15,12 @@
   container: client-settings / inline-size;
 }
 
+@media (min-width: 901px) {
+  .client-settings {
+    container: client-settings / size;
+  }
+}
+
 /* Sticky single-row centered navigation bar */
 .client-settings-header {
   display: flex;
@@ -107,7 +113,7 @@
   scrollbar-gutter: stable both-edges;
 }
 
-@media (min-height: 680px) and (min-width: 820px) {
+@container client-settings (min-height: 516px) and (min-width: 540px) {
   .client-settings-content:has(> #settingsAppearancePanel:not([hidden])) {
     display: flex;
     flex-direction: column;
@@ -690,8 +696,9 @@
 
 /* Legal Document Modal */
 .license-agreement-dialog {
-  width: min(680px, calc(100vw - 48px));
-  max-height: calc(100vh - 64px);
+  width: min(680px, calc(100% - 48px));
+  height: min(610px, calc(100% - 64px));
+  max-height: calc(100% - 64px);
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--border);
@@ -701,9 +708,14 @@
   box-shadow: var(--shadow-floating);
 }
 
+.license-agreement-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
 
 .license-agreement-header {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
@@ -724,7 +736,8 @@
 }
 
 .license-agreement-content {
-  height: min(540px, calc(100vh - 150px));
+  flex: 1 1 auto;
+  min-height: 0;
   padding: 18px 22px 24px;
   overflow-y: auto;
   scrollbar-gutter: stable both-edges;

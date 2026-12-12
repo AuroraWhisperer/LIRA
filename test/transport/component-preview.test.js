@@ -818,6 +818,12 @@ test('only the attached overtime editor can queue time operations and retries ru
   sessions.exchange({ id: overtime.id, ack: accepted.sequence, incremental: true });
   sessions.browser(command, overtime.token);
   assert.equal(sessions.exchange({ id: overtime.id, ack: accepted.sequence, incremental: true }).commands.length, 0);
+  const guarded = { ...command, commandId: 2, change: { ...command.change, expectedRevision: 0 } };
+  assert.throws(() => sessions.browser({ ...guarded, change: { ...guarded.change, expectedRevision: -1 } }, overtime.token),
+    { statusCode: 400 });
+  sessions.browser(guarded, overtime.token);
+  const [replacement] = sessions.exchange({ id: overtime.id, ack: accepted.sequence, incremental: true }).commands;
+  assert.equal(replacement.change.expectedRevision, 0);
   sessions.revoke(overtime.id);
   assert.throws(() => sessions.browser(command, overtime.token), { statusCode: 410 });
 });

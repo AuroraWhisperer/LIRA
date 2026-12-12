@@ -288,10 +288,15 @@ test('heart box display parameters share desktop values and canvas edits without
   assert.equal(ctx.values.blindboxCastleMultiplier, '');
   assert.throws(() => owner.patch('blindbox', config, { blindboxCastleMultiplier: '-1' }));
   owner.patch('blindbox', config, { blindboxStyle: 'podium' });
-  assert.equal(ctx.values.blindboxStyle, 'podium');
   assert.equal(createSceneSharedAppearance(ctx).read('blindbox', config).blindboxStyle, 'podium');
   assert.throws(() => owner.patch('blindbox', config, { blindboxStyle: 'invalid-style' }));
   assert.equal(ctx.values.blindboxStyle, 'podium');
+  owner.patch('blindbox', config, { blindboxStyle: 'castle', blindboxCastleTitle: '今日出堡', blindboxCastleOrder: 'active-first' });
+  owner.patch('blindbox', config, { blindboxCastleActiveBackground: '#441133bf' });
+  const castle = createSceneSharedAppearance(ctx).read('blindbox', config);
+  assert.equal(castle.blindboxCastleActiveBackground, '#441133bf');
+  assert.equal(castle.blindboxCastleTitle, '今日出堡');
+  assert.equal(castle.blindboxCastleOrder, 'active-first');
   assert.equal(config.blindboxStyle, 'classic');
   assert.equal(config.heartBoxOnly, false);
 });

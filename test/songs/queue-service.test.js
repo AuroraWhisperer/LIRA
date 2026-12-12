@@ -13,6 +13,8 @@ const { createRequesterTargetStore } = require('../../src/storage/requester-targ
 const { migrateQueueHistory } = require('../../src/storage/queue-history-store');
 const { runMigrations } = require('../../src/storage/schema');
 const { createUserRequestCooldown } = require('../../src/music/user-request-cooldown');
+const { routes } = require('../../src/server/routes/queue-routes');
+const { invokeBodyRoute } = require('../helpers/route-invoke');
 
 test('request feedback retains a bounded delivery window without changing the queue or legacy result lifetime', (t) => {
   let timestamp = 1000;
@@ -61,8 +63,67 @@ test('queue owner classifies expected request rejections without writing a reque
   }
 });
 
+test('successful Bilibili commands carry their method and channel to storage', () => {
+  const { handleDanmakuMessage } = require('../../src/bilibili/bilibili-message-handler');
+  const song = { id: 7, name: '2002', artist: '歌手' };
+  const settings = () => ({ allowDuplicate: 'true', songRequestNumberEnabled: 'true' });
+  const queue = { settings, defaults: settings, findSong: () => song, store: { insertRequest: input => input } };
+  const messages = {
+    settings, settingsStore: { getDefaultSettings: settings },
+    lookupSongNumber: () => ({ song, count: 1 }), pickRandomSong: () => song,
+    addQueueItem: (input, resolvedSong) => addQueueItem(queue, input, resolvedSong),
+  };
+  for (const [message, source, requestMethod, isSc, storedSource] of [
+    ['点歌 2002', 'danmaku', 'named', false, 'danmaku'],
+    ['数字点歌 1', 'superchat', 'number', true, 'superchat'],
+    ['随机点歌 国语', 'danmaku', 'random', false, 'random:国语'],
+    ['随机点歌 国语', 'superchat', 'random', true, 'random:国语'],
+  ]) {
+    const result = handleDanmakuMessage(messages, { message, source, uid: '42', userName: '主播' });
+    assert.partialDeepStrictEqual(result.queueItem, { requestMethod, isSc, isHost: false, source: storedSource });
+  }
+  const unclassified = addQueueItem(queue, { songName: song.name, source: 'superchat' });
+  assert.partialDeepStrictEqual(unclassified, { requestMethod: 'unknown', isSc: false, isHost: false });
+});
+
+test('manual HTTP admission preserves queue source and sets its own statistics fields', async () => {
+  const settings = () => ({ allowDuplicate: 'true' });
+  const context = { settings, defaults: settings, store: { insertRequest: input => input } };
+  const queue = { add: input => addQueueItem(context, input), recordRequestResult() {} };
+  const { status, body } = await invokeBodyRoute(routes['POST /api/queue/add'], { queue, broadcastSnapshot() {} }, {
+    songName: '歌曲', requesterName: '观众', source: 'random:国语', requestMethod: 'number', isSc: true, isHost: false,
+  });
+  assert.equal(status, 200);
+  assert.partialDeepStrictEqual(body.data, {
+    source: 'random:国语', requestMethod: 'manual', isSc: false, isHost: true,
+  });
+});
+
+test('歌库手动入队按所选行保存曲风和标价，不替换成简繁同名的可点版本', async t => {
+  const { createDomainServices } = require('../../src/server/domain-services');
+  const { createSettingsStore } = require('../../src/storage/settings-store');
+  const { db } = historyFixture(t);
+  const services = createDomainServices({ db, settingsStore: createSettingsStore(db.songDb), getFanScope: () => 'host' });
+  t.after(() => { services.gifts.dispose(); services.overtime.dispose(); services.superChats.dispose(); });
+  const { songs, queue } = services;
+  songs.save({ name: '南風', artist: '甲', categoryName: '民谣', tags: '旧版', requestPrice: '30元SC', isEnabled: false });
+  const [target] = songs.list();
+  songs.save({ name: '南风', artist: '甲', categoryName: '摇滚', tags: '新版', requestPrice: '免费' });
+  const add = () => invokeBodyRoute(routes['POST /api/queue/add'], { queue, broadcastSnapshot() {} }, {
+    songId: target.id, songName: target.name, artist: target.artist,
+  });
+  const result = await add();
+  assert.equal(result.status, 200);
+  assert.partialDeepStrictEqual(result.body.data, { song_id: target.id, song_name: '南風', category_name: '民谣' });
+  assert.partialDeepStrictEqual(queue.getSongStatistics({}).rows[0], {
+    songName: '南風', categoryName: '民谣', tags: '旧版', requestPrice: '30元SC', inLibrary: true,
+  });
+  songs.delete(target.id);
+  assert.equal((await add()).status, 400);
+  assert.equal(queue.getSongStatistics({}).rows.length, 1);
+});
+
 test('queue rejection codes reach HTTP and the existing optional danmaku reply', async () => {
-  const { routes } = require('../../src/server/routes/queue-routes');
   const { handleDanmakuMessage } = require('../../src/bilibili/bilibili-message-handler');
   const code = 'QUEUE_FULL';
   const reject = () => { throw Object.assign(new Error('预期拒绝'), { code }); };
@@ -71,8 +132,7 @@ test('queue rejection codes reach HTTP and the existing optional danmaku reply',
   const context = { queue: { add: reject, requestRandom: reject, recordRequestResult: (result) => notices.push(result) },
     broadcastSnapshot: (reason) => broadcasts.push(reason) };
   for (const route of ['POST /api/queue/add', 'POST /api/queue/random']) {
-    const response = { writeHead(status) { this.status = status; }, end(body) { this.body = JSON.parse(body); } };
-    await routes[route](context, { body: async () => ({ songName: '歌曲' }) }, response);
+    const response = await invokeBodyRoute(routes[route], context, { songName: '歌曲' });
     assert.equal(response.status, 400);
     assert.equal(response.body.code, code);
   }
@@ -165,6 +225,39 @@ function historyFixture(t) {
     count: (table) => db.songDb.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count,
   };
 }
+
+test('删除歌曲统计时只接受当前授权账号明确选中的记录', async t => {
+  const { createDomainServices } = require('../../src/server/domain-services');
+  const { createSettingsStore } = require('../../src/storage/settings-store');
+  const { createOverlayToken } = require('../../src/server/access-policy');
+  const { listenHttpServer } = require('../helpers/transport-fixtures');
+  const { postJson } = require('../helpers/local-api-client');
+  const f = historyFixture(t);
+  let account = 'account-a';
+  const services = createDomainServices({
+    db: f.db, settingsStore: createSettingsStore(f.db.songDb), getFanScope: () => account,
+  });
+  t.after(() => { services.gifts.dispose(); services.overtime.dispose(); services.superChats.dispose(); });
+  services.queue.add({ songName: '选中的曲目' });
+  const { stableId } = services.queue.getSongStatistics({}).rows[0];
+  const sessionToken = 'synthetic-statistics-admin';
+  const { origin } = await listenHttpServer(t, {
+    createApiContext: () => ({ sessionToken, queue: services.queue }),
+    inflightTracker: { run: run => run() },
+  });
+  const remove = (body, token = sessionToken) => postJson(origin, token, '/api/queue/song-statistics/delete', body);
+  assert.equal((await fetch(`${origin}/api/queue/song-statistics/delete`, { method: 'POST' })).status, 401);
+  assert.equal((await remove({ stableIds: [stableId] }, createOverlayToken(sessionToken, 'queue'))).response.status, 403);
+  for (const stableIds of [[], [stableId, null]]) {
+    assert.equal((await remove({ stableIds })).response.status, 400);
+  }
+  account = null;
+  assert.equal((await remove({ stableIds: [stableId] })).response.status, 403);
+  account = 'account-b';
+  assert.equal((await remove({ owner_scope: 'account-a', stableIds: [stableId] })).payload.data.deleted, 0);
+  account = 'account-a';
+  assert.equal((await remove({ stableIds: [stableId] })).payload.data.deleted, 1);
+});
 
 function requestCooldownKey(uid, identityType = 'uid', fanScope = null) {
   return `v2:${JSON.stringify([fanScope, identityType, uid])}`;
@@ -736,6 +829,17 @@ test('UID blacklist applies to ordinary, random and pinned SC requests and expir
   assert.equal(f.request({ uid: 'opaque', identityType: 'open_id' }).accepted, true, 'an expired-only list no longer requires a numeric UID');
 });
 
+test('viewer requests keep only verified room medals in the queue even without a medal requirement', (t) => {
+  const f = requestFixture(t);
+  const medal = { requesterMedalName: '星灯团', requesterMedalLevel: 27 };
+  const verified = f.request({ ...medal, requesterMedalVerified: true }).queueItem;
+  assert.equal(verified.requester_medal_name, '星灯团');
+  assert.equal(verified.requester_medal_level, 27);
+  const fallback = f.request({ ...medal, source: 'history', currentRoomVerified: true, requesterMedalVerified: false }).queueItem;
+  assert.equal(fallback.requester_medal_name, '');
+  assert.equal(fallback.requester_medal_level, 0);
+});
+
 test('membership gates use verified current-room evidence, combine requirements and preserve failed cooldowns', (t) => {
   const f = requestFixture(t, { songRequestMinMedalLevel: '10', userCooldownSeconds: '60' });
   for (const input of [{}, { requesterMedalLevel: 30 }, { requesterMedalVerified: true, requesterMedalLevel: 9 },
@@ -916,51 +1020,81 @@ test('guard priority orders all four identities stably and can be disabled for t
   assert.deepEqual(ids(), items.filter((_, i) => i !== 3).map((item) => item.id));
 });
 
-test('LIVE protects the first song from identity priority and every manual pin', (t) => {
+test('switching LIVE restores the previous song and preserves manual pins and guard priority', (t) => {
   const f = historyFixture(t);
   f.settings.guardPriorityEnabled = 'true';
   const live = f.add();
   handleQueueAction(f.context, 'live', live.id);
   const governor = f.add({ requesterGuardLevel: 1 });
-  const manual = f.add();
+  const manual = f.add({ createdAt: '2026-10-12T00:00:00Z' });
   const newest = f.add();
   const ids = () => getQueueSnapshot(f.context).waiting.map((item) => item.id);
   handleQueueAction(f.context, 'pin', manual.id);
   handleQueueAction(f.context, 'pin', newest.id);
   assert.deepEqual(ids(), [live.id, newest.id, manual.id, governor.id]);
-  assert.equal(getQueueSnapshot(f.context).waiting[0].is_live, true);
-  const released = handleQueueAction(f.context, 'unlive', live.id).waiting;
+  const pinnedAt = getQueueSnapshot(f.context).waiting[2].pinned_at;
+  const switched = handleQueueAction(f.context, 'live', String(manual.id)).waiting;
+  assert.deepEqual(switched.map(item => item.id), [manual.id, newest.id, governor.id, live.id]);
+  assert.deepEqual(switched.filter(item => item.is_live).map(item => item.id), [manual.id]);
+  const released = handleQueueAction(f.context, 'unlive', manual.id).waiting;
   assert.deepEqual(released.map(item => item.id), [newest.id, manual.id, governor.id, live.id]);
-  assert.equal(released.some((item) => item.is_live), false);
+  assert.equal(released.some(item => item.is_live), false);
+  assert.equal(released[1].is_pinned, true);
+  assert.equal(released[1].pinned_at, pinnedAt);
+  assert.equal(released[1].created_at, manual.created_at);
   handleQueueAction(f.context, 'unpin', newest.id);
   assert.deepEqual(ids(), [manual.id, governor.id, live.id, newest.id]);
 });
 
-test('LIVE rejects a stale or invalid selection without changing the actual head', (t) => {
+test('keep marks LIVE in place and next completes the displayed head in each mode', (t) => {
   const f = historyFixture(t);
-  const second = f.add();
-  const first = f.add({ requesterGuardLevel: 1 });
+  const last = f.add();
+  const first = f.add({ isPinned: true });
+  const second = f.add({ requesterGuardLevel: 1 });
   f.settings.guardPriorityEnabled = 'true';
-  const before = getQueueSnapshot(f.context);
-  for (const id of [second.id, 999, null]) {
-    assert.throws(() => handleQueueAction(f.context, 'live', id), { code: 'QUEUE_LIVE_NOT_FIRST' });
-    assert.deepEqual(getQueueSnapshot(f.context), before);
-  }
-  handleQueueAction(f.context, 'live', first.id);
-  handleQueueAction(f.context, 'live', first.id);
-  assert.equal(getQueueSnapshot(f.context).waiting.filter((item) => item.is_live).length, 1);
+  f.settings.queueLivePinMode = 'keep';
+  handleQueueAction(f.context, 'live', second.id);
+  handleQueueAction(f.context, 'live', last.id);
+  handleQueueAction(f.context, 'live', last.id);
+  const waiting = handleQueueAction(f.context, 'unlive', second.id).waiting;
+  assert.deepEqual(waiting.map(item => item.id), [first.id, second.id, last.id]);
+  assert.deepEqual(waiting.filter(item => item.is_live).map(item => item.id), [last.id]);
+  assert.deepEqual(handleQueueAction(f.context, 'next').waiting.map(item => item.id), [second.id, last.id]);
+  f.settings.queueLivePinMode = 'pin';
+  assert.deepEqual(getQueueSnapshot(f.context).waiting.map(item => item.id), [last.id, second.id]);
+  assert.deepEqual(handleQueueAction(f.context, 'next').waiting.map(item => item.id), [second.id]);
 });
 
-test('a stale LIVE HTTP action returns a conflict without broadcasting a mutation', async () => {
-  const { routes } = require('../../src/server/routes/queue-routes');
+test('a failed LIVE transfer rolls back the release of the previous song', t => {
+  const f = historyFixture(t);
+  const first = f.add();
+  const second = f.add();
+  handleQueueAction(f.context, 'live', first.id);
+  f.db.songDb.exec(`CREATE TRIGGER reject_live BEFORE UPDATE OF is_live ON queue WHEN NEW.is_live = 1
+    BEGIN SELECT RAISE(ABORT, 'forced LIVE failure'); END`);
+  assert.throws(() => handleQueueAction(f.context, 'live', second.id), /forced LIVE failure/);
+  assert.deepEqual(getQueueSnapshot(f.context).waiting.filter(item => item.is_live).map(item => item.id), [first.id]);
+});
+
+test('stale and malformed LIVE HTTP actions preserve the current LIVE and do not broadcast', async t => {
+  const f = historyFixture(t);
+  const live = f.add();
+  const removed = f.add();
+  const inactive = f.add();
+  handleQueueAction(f.context, 'live', live.id);
+  handleQueueAction(f.context, 'delete', removed.id);
+  f.db.songDb.prepare("UPDATE queue SET status = 'done' WHERE id = ?").run(inactive.id);
   const context = {
-    queue: { handleAction() { throw Object.assign(new Error('队首已变化'), { code: 'QUEUE_LIVE_NOT_FIRST' }); } },
+    queue: { handleAction: (action, id) => handleQueueAction(f.context, action, id) },
     broadcastSnapshot() { assert.fail('a rejected action must not broadcast'); },
   };
-  const res = { writeHead(status) { this.status = status; }, end(body) { this.body = JSON.parse(body); } };
-  await routes['POST /api/queue/action'](context, { body: async () => ({ action: 'live', id: 99 }) }, res);
-  assert.equal(res.status, 409);
-  assert.equal(res.body.code, 'QUEUE_LIVE_NOT_FIRST');
+  for (const [action, id] of [['live', removed.id], ['unlive', inactive.id],
+    ['live', [live.id]], ['live', { toString: null }], ['unlive', `${live.id}e0`], ['live', Number.MAX_SAFE_INTEGER + 1]]) {
+    const res = await invokeBodyRoute(routes['POST /api/queue/action'], context, { action, id });
+    assert.equal(res.status, 409);
+    assert.equal(res.body.code, 'QUEUE_LIVE_ITEM_NOT_FOUND');
+  }
+  assert.deepEqual(getQueueSnapshot(f.context).waiting.filter(item => item.is_live).map(item => item.id), [live.id]);
 });
 
 test('LIVE survives reopening and terminal actions never transfer it to the next song', (t) => {

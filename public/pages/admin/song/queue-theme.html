@@ -85,7 +85,7 @@
 
         <fieldset id="queueIndexArea" class="theme-section">
           <legend>序号显示</legend>
-          <div class="grid-2">
+          <div class="grid-3">
             <label>
               显示歌曲序号
               <select id="overlayShowIndex" data-dropdown-variant="settings">
@@ -97,7 +97,7 @@
               <span>序号颜色 <lira-help>未单独设置时默认使用辅助色。</lira-help></span>
               <input id="overlayIndexColor" type="color" value="" />
             </label>
-            <label style="grid-column: 1 / -1">
+            <label>
               <span>仅在歌曲超过此数量时显示</span>
               <select id="overlayIndexThreshold" data-dropdown-variant="settings">
                 <option value="0">始终显示</option>
@@ -332,6 +332,13 @@
                 </span>
               </span>
             </label>
+            <label data-identity-only="builtin">
+              灯牌样式
+              <select id="identityQueueMedalStyle" data-dropdown-variant="settings">
+                <option value="level">等级色块（默认）</option>
+                <option value="level-name">等级＋本房灯牌名</option>
+              </select>
+            </label>
           </fieldset>
 
           <fieldset class="theme-section" data-illustrated-only>
@@ -427,7 +434,7 @@
             </div>
           </fieldset>
 
-          <fieldset class="theme-section" data-identity-only data-identity-rules>
+          <fieldset class="theme-section" data-identity-only="builtin">
             <legend>规则展示</legend>
             <div class="identity-rule-panel">
               <label class="identity-rule-font">
@@ -467,7 +474,7 @@
                 </label>
                 <label class="identity-rule-setting">
                   <span>规则 3</span>
-                  <input id="overlayRule3" placeholder="例如：SC ≥ 2" />
+                  <input id="overlayRule3" placeholder="例如：SC ≥ ¥2" />
                   <input id="overlayRuleColor3" type="color" />
                 </label>
                 <label class="identity-rule-setting">

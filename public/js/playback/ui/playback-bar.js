@@ -26,7 +26,10 @@ export class PlaybackBar {
     this.qualityPanel = null;
     this.renderedQualityKey = null;
     this.marqueeAnimations = new WeakMap();
+    this.marqueeDistances = new WeakMap();
     this.marqueeResizeObserver = null;
+    this.pendingMarqueeElements = new Set();
+    this.marqueeRafId = null;
   }
 
   /**
@@ -46,13 +49,43 @@ export class PlaybackBar {
     this.renderedQualityKey = null;
 
     const marqueeElements = [this.titleEl, this.artistEl].filter(Boolean);
+    if (this.marqueeResizeObserver) {
+      this.marqueeResizeObserver.disconnect();
+      this.marqueeResizeObserver = null;
+    }
+    this.cancelPendingMarqueeFrame();
     if (typeof ResizeObserver === 'function') {
       this.marqueeResizeObserver = new ResizeObserver((entries) => {
-        entries.forEach((entry) => this.updateMarquee(entry.target));
+        this.scheduleMarqueeUpdates(entries);
       });
       marqueeElements.forEach((element) => this.marqueeResizeObserver.observe(element));
     }
     marqueeElements.forEach((element) => this.updateMarquee(element));
+  }
+
+  cancelPendingMarqueeFrame() {
+    if (this.marqueeRafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.marqueeRafId);
+    }
+    this.marqueeRafId = null;
+    this.pendingMarqueeElements.clear();
+  }
+
+  scheduleMarqueeUpdates(entries) {
+    if (typeof requestAnimationFrame !== 'function') {
+      entries.forEach((entry) => this.updateMarquee(entry.target));
+      return;
+    }
+    for (const entry of entries) {
+      if (entry?.target) this.pendingMarqueeElements.add(entry.target);
+    }
+    if (this.marqueeRafId !== null || this.pendingMarqueeElements.size === 0) return;
+    this.marqueeRafId = requestAnimationFrame(() => {
+      this.marqueeRafId = null;
+      const targets = [...this.pendingMarqueeElements];
+      this.pendingMarqueeElements.clear();
+      targets.forEach((element) => this.updateMarquee(element));
+    });
   }
 
   /**
@@ -121,28 +154,48 @@ export class PlaybackBar {
     const textElement = element.querySelector('.playback-marquee-text');
     if (!textElement || textElement.textContent === text) return;
     textElement.textContent = text;
+    this.marqueeDistances.delete(element);
     this.updateMarquee(element);
   }
 
   updateMarquee(element) {
+    this.pendingMarqueeElements.delete(element);
     if (typeof element.querySelector !== 'function') return;
     const textElement = element.querySelector('.playback-marquee-text');
     if (!textElement) return;
 
+    const clientWidth = element.clientWidth;
+    const distance = Math.ceil(textElement.scrollWidth - clientWidth);
+    const shouldScroll =
+      clientWidth > 0 &&
+      distance > 1 &&
+      typeof textElement.animate === 'function' &&
+      !(
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      );
+
     const currentAnimation = this.marqueeAnimations.get(element);
+    if (!shouldScroll) {
+      if (currentAnimation) {
+        currentAnimation.cancel();
+        this.marqueeAnimations.delete(element);
+      }
+      this.marqueeDistances.delete(element);
+      if (element.classList.contains('is-scrolling')) {
+        element.classList.remove('is-scrolling');
+      }
+      return;
+    }
+
+    if (currentAnimation && this.marqueeDistances.get(element) === distance) {
+      return;
+    }
+
     if (currentAnimation) {
       currentAnimation.cancel();
       this.marqueeAnimations.delete(element);
-    }
-    element.classList.remove('is-scrolling');
-
-    const reduceMotion =
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const distance = Math.ceil(textElement.scrollWidth - element.clientWidth);
-    if (reduceMotion || element.clientWidth <= 0 || distance <= 1 || typeof textElement.animate !== 'function') {
-      return;
     }
 
     const travelDuration = Math.max(MARQUEE_MIN_TRAVEL_MS, (distance / MARQUEE_SPEED_PX_PER_SECOND) * 1000);
@@ -172,8 +225,11 @@ export class PlaybackBar {
       },
     );
 
-    element.classList.add('is-scrolling');
+    if (!element.classList.contains('is-scrolling')) {
+      element.classList.add('is-scrolling');
+    }
     this.marqueeAnimations.set(element, animation);
+    this.marqueeDistances.set(element, distance);
   }
 
   /**

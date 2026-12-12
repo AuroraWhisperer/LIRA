@@ -7,6 +7,7 @@ const path = require('node:path');
 const { createFixture } = require('../helpers/gift-query-fixture');
 const { createGiftProjectionService } = require('../../src/bilibili/gift/projection-service');
 const { createGiftRetentionStore } = require('../../src/storage/gift-retention-store');
+const { createGiftSyncStore } = require('../../src/storage/gift-sync-store');
 const { pruneLocalGiftBatch } = require('../../src/storage/gift-local-retention');
 const { groupKey, METRIC_KEYS, normalizeGiftSummaryPage } = require('../../src/shared/gift-summary-contract');
 const { normalizeProcessedGiftPage, normalizeProcessedGiftHistoryPage } = require('../../src/shared/processed-gift-contract');
@@ -69,6 +70,11 @@ function record(id, cursor, date = RECENT) {
   return { eventId: id, finalCursor: cursor, gift: { giftId: 'gift-1', giftName: '礼物', userName: '观众',
     num: 1, unitPrice: 1, totalPrice: 1, coinType: 'gold', isBlindBox: false,
     blindBoxId: null, blindBoxName: '', blindBoxPrice: null, blindProfit: null, createdAt: date } };
+}
+function blindRecord(id, cursor, date) {
+  const event = record(id, cursor, date);
+  Object.assign(event.gift, { isBlindBox: true, blindBoxName: '测试盒', blindBoxPrice: 0.5, blindProfit: 0.5 });
+  return event;
 }
 function history(records = [record('recent',3)], overrides = {}) {
   return { ok: true, historyBootstrapVersion: 1, giftRetentionVersion: 1, syncEpoch: 'epoch-1',
@@ -239,11 +245,7 @@ test('blind-box record pages follow the active detail cutoff before compaction a
   const beforeCutoff = new Date(Date.parse(cutoff) - 1).toISOString();
   const oldBefore = new Date(dayStart(beforeCutoff)).toISOString();
   const detailStart = new Date(Date.parse(oldBefore) - 90 * DAY_MS).toISOString();
-  const events = [beforeCutoff, beforeCutoff, cutoff].map((date, index) => {
-    const event = record(`box-${index}`, index + 1, date);
-    Object.assign(event.gift, { isBlindBox: true, blindBoxName: '测试盒', blindBoxPrice: 0.5, blindProfit: 0.5 });
-    return event;
-  });
+  const events = [beforeCutoff, beforeCutoff, cutoff].map((date, index) => blindRecord(`box-${index}`, index + 1, date));
   const live = f.projection.importProcessedEvent({ ...events[0], phase: 'final', cursor: 1 }, f.source.id);
   f.context.statisticsStore.deliverOnce(live.id);
   f.retention.summaryPage({ ...f.scope(), full: true, page: summary({
@@ -672,6 +674,117 @@ test('an existing progress group finishes only after activation, with its origin
   assert.equal(delivered.length,2);
 });
 
+test('a progress group finalized after first retention activation joins the live ledger atomically', (t) => {
+  const delivered = [];
+  const f = fixture(t, { onGiftFinalized: gift => delivered.push(gift.id) });
+  const sync = createGiftSyncStore({ giftDb: f.giftDb, importLiveEvent: f.projection.importProcessedEvent,
+    importHistoryRecord: f.projection.importProcessedHistoryRecord });
+  sync.commitHistoryPage({ ...f.scope(), syncEpoch: 'epoch-1', records: [], hasMore: false, recoveryCursor: 3 });
+  const { eventId, gift } = record('crossing', 4);
+  const pending = f.projection.importProcessedEvent({ eventId, gift, phase: 'progress', cursor: null }, f.source.id);
+  stage(f, summary(), []);
+  f.retention.activate(f.scope());
+  const final = { eventId, gift, phase: 'final', cursor: 4 };
+  const page = { ...f.scope(), syncEpoch: 'epoch-1', events: [final], nextCursor: 4 };
+  const members = () => f.giftDb.prepare('SELECT COUNT(*) n FROM gift_retention_members WHERE event_id=?').get(pending.id).n;
+  assert.throws(() => sync.commitCatchUpPage({ ...page, nextCursor: 5,
+    events: [final, { ...final, cursor: 5, gift: { ...gift, userName: 'conflict' } }] }), /CONFLICT/);
+  assert.equal(members(), 0);
+  assert.equal(sync.getState(f.source.id).finalCursor, 3);
+  assert.equal(delivered.length, 0);
+  sync.commitCatchUpPage(page);
+  f.projection.importProcessedEvent(final, f.source.id);
+  assert.equal(members(), 1);
+  assert.equal(f.context.queryStore.countHistory({ sourceId: f.source.id, asOf: NOW }), 1);
+  assert.equal(f.statistics().summaryRow.totalPriceCents, 300);
+  assert.deepEqual(delivered, [pending.id]);
+});
+
+test('old unregistered live finals need a committed cursor after the published full snapshot', (t) => {
+  const f = fixture(t);
+  f.context.now = () => NOW;
+  f.setActiveSource(f.source.id);
+  const setCursor = f.giftDb.prepare('UPDATE gift_events SET remote_final_cursor=? WHERE id=?');
+  for (const [name, cursor] of [['before', 3], ['crossing', 4], ['ahead', 5], ['unknown', null]]) {
+    const result = f.insertGift(f.source.id, name, { createdAt: RECENT });
+    setCursor.run(cursor, result.lastInsertRowid);
+  }
+  stage(f, summary(), []);
+  f.retention.activate(f.scope());
+  const historyIds = () => getGiftHistory(f.context, { range: 'all' }).items.map(item => item.eventId);
+  assert.deepEqual(historyIds(), []);
+  f.giftDb.prepare('UPDATE gift_sync_state SET final_cursor=4 WHERE source_id=?').run(f.source.id);
+  f.retention.summaryPage({ ...f.scope(), page: summary({ revision: 2, baseRevision: 1, coveredThroughCursor: 4, rows: [] }) });
+  f.retention.activate(f.scope());
+  assert.deepEqual(historyIds(), ['crossing']);
+  assert.equal(f.statistics().summaryRow.totalPriceCents, 300);
+  f.giftDb.prepare("UPDATE gift_sync_state SET sync_epoch='different' WHERE source_id=?").run(f.source.id);
+  assert.deepEqual(historyIds(), []);
+});
+
+test('viewer reconciliation includes published history only and rechecks visibility on commit', (t) => {
+  const f = fixture(t);
+  f.context.now = () => NOW;
+  f.setActiveSource(f.source.id);
+  let changes = 0;
+  const sync = createGiftSyncStore({ giftDb: f.giftDb, importLiveEvent: f.projection.importProcessedEvent,
+    onBlindBoxViewersChanged: () => changes++ });
+  const before = blindRecord('before', 3);
+  const missing = () => sync.listMissingBlindBoxViewers(f.source.id);
+  stage(f, summary(), [before]);
+  assert.deepEqual(missing(), []);
+  f.retention.activate(f.scope());
+  const after = { eventId: 'after', phase: 'final', cursor: 4, gift: { ...before.gift, userName: '新昵称', createdAt: NOW } };
+  sync.commitCatchUpPage({ ...f.scope(), syncEpoch: 'epoch-1', events: [after], nextCursor: 4 });
+  stage(f, summary(), [{ ...before, eventId: 'unpublished' }]);
+  f.insertGift(f.source.id, 'expired', { isBlindBox: true, createdAt: OLD });
+  const removed = f.insertGift(f.source.id, 'removed', { isBlindBox: true, createdAt: RECENT });
+  f.insertGift(f.other.id, 'before', { isBlindBox: true, createdAt: RECENT });
+  assert.deepEqual(missing(), ['after', 'removed', 'before']);
+  f.giftDb.prepare("UPDATE gift_events SET status='deleted' WHERE id=?").run(removed.lastInsertRowid);
+  f.giftDb.prepare("INSERT INTO gift_retention_receipts VALUES (?,'lira-server:removed')").run(f.source.id);
+  const viewerKey = 'a'.repeat(64);
+  const page = { ...f.scope(), syncEpoch: 'epoch-1', events: [], nextCursor: 4,
+    blindBoxViewers: ['before', 'after', 'removed', 'expired', 'unpublished'].map(eventId => ({ eventId, viewerKey })) };
+  sync.commitCatchUpPage(page);
+  sync.commitCatchUpPage(page);
+  assert.equal(changes, 1);
+  assert.deepEqual(missing(), []);
+  assert.equal(f.giftDb.prepare('SELECT COUNT(*) n FROM gift_events WHERE blind_box_viewer_key IS NOT NULL').get().n, 2);
+  const analysis = options => getBlindBoxAnalysis(f.context, { startDate: '2026-10-12', ...options });
+  const boxes = analysis({ view: 'boxes' });
+  assert.equal(boxes.items[0].viewerCount, 1);
+  assert.equal(boxes.summary.boxCount, 2);
+  assert.equal(analysis({ viewer: `viewer:${viewerKey}` }).summary.totalProfit, 1);
+});
+
+test('viewer checks advance past empty history windows and retry unanswered batches without skipping ties', (t) => {
+  const f = fixture(t);
+  const sync = createGiftSyncStore({ giftDb: f.giftDb, importLiveEvent: f.projection.importProcessedEvent });
+  const boxes = Array.from({ length: 65 }, (_, i) => blindRecord(`box-${i}`, i + 1));
+  const ordinary = Array.from({ length: 200 }, (_, i) => record(`ordinary-${i}`, i + 66));
+  f.retention.summaryPage({ ...f.scope(), full: true, page: summary() });
+  f.retention.historyPage({ ...f.scope(), pageToken: 'history-1',
+    page: history(boxes, { recoveryCursor: 265, hasMore: true, nextPageToken: 'next' }) });
+  f.retention.historyPage({ ...f.scope(), pageToken: 'next', page: history(ordinary, { recoveryCursor: 265 }) });
+  f.retention.activate(f.scope());
+  const missing = () => sync.listMissingBlindBoxViewers(f.source.id);
+  assert.deepEqual(missing(), []);
+  const batch = missing();
+  assert.equal(batch.length, 64);
+  assert.deepEqual(missing(), batch);
+  sync.commitCatchUpPage({ ...f.scope(), syncEpoch: 'epoch-1', events: [], nextCursor: 265,
+    blindBoxViewers: batch.map(eventId => ({ eventId, viewerKey: null })) });
+  assert.deepEqual(missing(), ['box-0']);
+  f.retention.summaryPage({ ...f.scope(), full: true, page: summary({ syncEpoch: 'new' }) });
+  f.retention.historyPage({ ...f.scope(), pageToken: 'history-1', page: history([], { syncEpoch: 'new' }) });
+  f.retention.activate(f.scope());
+  assert.deepEqual(missing(), []);
+  sync.commitCatchUpPage({ ...f.scope(), syncEpoch: 'new', events: [], nextCursor: 3,
+    blindBoxViewers: [{ eventId: 'box-0', viewerKey: 'a'.repeat(64) }] });
+  assert.equal(f.giftDb.prepare("SELECT blind_box_viewer_key FROM gift_events WHERE platform_id='lira-server:box-0'").get().blind_box_viewer_key, null);
+});
+
 test('persisted staging resumes after database reopen and obsolete snapshots are collected in bounded batches', (t) => {
   const f = fixture(t);
   f.retention.summaryPage({ ...f.scope(), full: true, page: summary() });
@@ -743,7 +856,6 @@ for (const previousEpoch of [null, 'old-epoch']) test(`retention controller acti
   const { createFixture: controllerFixture, capabilityPage } = require('../helpers/remote-gift-controller-fixture');
   const { createRemoteGiftController } = require('../../src/electron/remote-gift-controller');
   const { createGiftOperations } = require('../../src/electron/license/gift-protocol');
-  const { createGiftSyncStore } = require('../../src/storage/gift-sync-store');
   const delivered = [];
   const f = fixture(t, { consumerRegistry: { dispatch: (event) => {
     delivered.push(event); return { delivered: [], failed: [] };

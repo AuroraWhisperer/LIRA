@@ -13,6 +13,7 @@ function createGiftEndpoints({ request, readEventStream }) {
   const read = (path, token, signal, headers) =>
     request('GET', path, undefined, token, { maxResponseBytes: 512 * 1024, signal, ...(headers ? { headers } : {}) });
   const headers = { 'X-Lira-Gift-Identity': '1', 'X-Lira-Gift-Display': '1', 'X-Lira-Gift-Retention': '1' };
+  const viewerHeaders = { ...headers, 'X-Lira-Blind-Box-Viewers': '1' };
   async function requestGiftCatalog(etag) {
     const normalizedEtag = safeHeaderValue(etag);
     return request(
@@ -52,7 +53,7 @@ function createGiftEndpoints({ request, readEventStream }) {
         options.onOpen?.({ syncEpoch });
       },
       (block) => handleGiftEventBlock(block, options.onEvent, options.onEffect),
-      { 'X-Lira-Gift-Identity': '1', 'X-Lira-Gift-Display': '1', 'X-Lira-Gift-Effects': '1', 'X-Lira-Gift-Retention': '1' },
+      { ...viewerHeaders, 'X-Lira-Gift-Effects': '1' },
     );
   }
 
@@ -68,12 +69,14 @@ function createGiftEndpoints({ request, readEventStream }) {
       if (after !== null && after !== undefined) query.set('after', String(after));
       query.set('limit', String(limit));
       if (options.syncEpoch) query.set('syncEpoch', String(options.syncEpoch));
-      return read(`/api/device/gift-events?${query}`, token, options.signal, headers);
+      const ids = options.blindBoxEvents;
+      return read(`/api/device/gift-events?${query}`, token, options.signal,
+        ids?.length ? { ...viewerHeaders, 'X-Lira-Blind-Box-Events': ids.join(',') } : viewerHeaders);
     },
     getGiftHistory(pageToken, token, options = {}) {
       const query = new URLSearchParams();
       if (pageToken !== null && pageToken !== undefined) query.set('pageToken', String(pageToken));
-      return read(`/api/device/gift-history${query.size ? `?${query}` : ''}`, token, options.signal, headers);
+      return read(`/api/device/gift-history${query.size ? `?${query}` : ''}`, token, options.signal, viewerHeaders);
     },
     getGiftCardProfiles(cursor, token, options = {}) {
       const query = new URLSearchParams();
@@ -147,9 +150,10 @@ function createGiftOperations({ remote, withAuthorizedToken }) {
         const result = await remote.getGiftEvents(after === null || after === undefined ? null : after, limit, token, {
           syncEpoch,
           signal: input.signal,
+          ...(input.blindBoxEvents?.length ? { blindBoxEvents: input.blindBoxEvents } : {}),
         });
         try {
-          return normalizeProcessedGiftPage(result);
+          return normalizeProcessedGiftPage(result, input.blindBoxEvents);
         } catch {
           throw new RemoteLicenseError('INVALID_RESPONSE', undefined, { retryable: true });
         }

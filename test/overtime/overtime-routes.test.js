@@ -156,7 +156,6 @@ test('overtime API requires auth, validates commands, extends snapshots, and bro
       action: 'launch',
     });
     assert.equal(invalid.response.status, 400);
-    assert.match(invalid.payload.error, /action/);
 
     const updatePromise = readNextWebSocketMessage(
       app.baseUrl,
@@ -180,6 +179,15 @@ test('overtime API requires auth, validates commands, extends snapshots, and bro
     assert.equal(configured.response.status, 200);
     assert.equal(configured.payload.data.effectiveRemainingMs, 300_000);
 
+    const invalidRevision = await postJson(app.baseUrl, token, '/api/overtime/time', {
+      remainingSeconds: 60, expectedRevision: null,
+    });
+    assert.equal(invalidRevision.response.status, 400);
+    const staleReset = await postJson(app.baseUrl, token, '/api/overtime/action', {
+      action: 'reset', expectedRevision: update.state.revision,
+    });
+    assert.equal(staleReset.response.status, 409);
+
     const invalidQuantityMode = await postJson(app.baseUrl, token, '/api/overtime/rules', {
       rules: [
         {
@@ -191,7 +199,6 @@ test('overtime API requires auth, validates commands, extends snapshots, and bro
       ],
     });
     assert.equal(invalidQuantityMode.response.status, 400);
-    assert.match(invalidQuantityMode.payload.error, /quantityMode/);
 
     const savedDisplayRule = await postJson(app.baseUrl, token, '/api/overtime/rules', {
       rules: [

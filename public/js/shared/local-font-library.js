@@ -71,8 +71,23 @@ function replaceLocalFontOptions(select, families, allowedFamilies) {
   select.value = currentValue;
 }
 
-function populateRegisteredSelects(families) {
-  for (const [select, allowedFamilies] of registeredSelects) replaceLocalFontOptions(select, families, allowedFamilies);
+function populateOpenedSelect(event) {
+  const select = event.currentTarget;
+  replaceLocalFontOptions(select, localFontFamilies, registeredSelects.get(select));
+}
+
+function offerLocalFonts(select, allowedFamilies) {
+  const picker = select.closest?.('.lira-select');
+  if (picker && !picker.classList.contains('is-open')) {
+    // A closed picker only needs its saved value. Its full system list can contain hundreds of fonts.
+    select.addEventListener('lira-select-open', populateOpenedSelect, { once: true });
+    return;
+  }
+  replaceLocalFontOptions(select, localFontFamilies, allowedFamilies);
+}
+
+function populateRegisteredSelects() {
+  for (const [select, allowedFamilies] of registeredSelects) offerLocalFonts(select, allowedFamilies);
 }
 
 function installGestureRetry() {
@@ -91,7 +106,7 @@ function installGestureRetry() {
 async function loadRegisteredLocalFonts() {
   if (!registeredSelects.size) return;
   if (localFontFamilies !== null) {
-    populateRegisteredSelects(localFontFamilies);
+    populateRegisteredSelects();
     return;
   }
   if (localFontQuery || typeof window.queryLocalFonts !== 'function') return;
@@ -100,7 +115,7 @@ async function loadRegisteredLocalFonts() {
       .then(() => window.queryLocalFonts())
       .then(normalizeLocalFontFamilies);
     localFontFamilies = await localFontQuery;
-    if (localFontFamilies.length > 0) populateRegisteredSelects(localFontFamilies);
+    if (localFontFamilies.length > 0) populateRegisteredSelects();
   } catch (error) {
     if (error?.name === 'SecurityError') {
       localFontQuery = null;
@@ -156,9 +171,12 @@ export function registerLocalFontSelect(select, families) {
   const allowedFamilies = families && new Set(families.map(family => family.toLocaleLowerCase()));
   registeredSelects.set(select, allowedFamilies);
   if (localFontFamilies !== null) {
-    replaceLocalFontOptions(select, localFontFamilies, allowedFamilies);
+    offerLocalFonts(select, allowedFamilies);
   } else {
     void loadRegisteredLocalFonts();
   }
-  return () => registeredSelects.delete(select);
+  return () => {
+    select.removeEventListener?.('lira-select-open', populateOpenedSelect);
+    registeredSelects.delete(select);
+  };
 }

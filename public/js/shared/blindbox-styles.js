@@ -1,5 +1,9 @@
 export const DEFAULT_BLINDBOX_STYLE = 'classic';
 
+export function usesHeartBoxStats(style, heartOnly) {
+  return style === 'castle' || heartOnly === true || heartOnly === 'true';
+}
+
 export const BLINDBOX_STYLES = Object.freeze([
   Object.freeze({
     id: 'classic',
@@ -41,12 +45,22 @@ export const BLINDBOX_STYLES = Object.freeze([
     tone: 'light',
     swatches: ['#fbf6ec', '#b68a3e', '#11795d'],
   }),
+  Object.freeze({
+    id: 'castle',
+    label: '城堡计数',
+    onlyFor: '心动盲盒',
+    shortLabel: '城堡',
+    description: '今日总抽数、最近两次出堡抽数和本轮进度',
+    tone: 'dark',
+    swatches: ['#1d2839', '#f1f5fc', '#bbcee7'],
+  }),
 ]);
 
 export const BLINDBOX_STYLE_IDS = Object.freeze(BLINDBOX_STYLES.map(style => style.id));
 
 export const BLINDBOX_STYLE_OPTIONS = Object.freeze(
-  Object.fromEntries(BLINDBOX_STYLES.map(style => [style.id, style.label])),
+  Object.fromEntries(BLINDBOX_STYLES.map(style => [style.id,
+    style.onlyFor ? `${style.label}（仅限${style.onlyFor}）` : style.label])),
 );
 
 export function normalizeBlindboxStyle(value) {

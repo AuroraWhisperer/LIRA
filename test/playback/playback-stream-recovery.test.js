@@ -95,6 +95,54 @@ test('a failed URL lookup gives the next independent normal queue entry its own 
   assert.equal(app.savedState().current.requestedBy, '乙');
 });
 
+test('a click during automatic advancement plays the displayed occurrence of a repeated song', async (t) => {
+  const slow = Promise.withResolvers();
+  t.after(() => slow.resolve({}));
+  const requests = [];
+  const repeated = track('c', '歌曲 C');
+  const { app, audio } = await createPlayingApp((_count, request) => {
+    requests.push(request.track.id);
+    return request.track.id === 'b' ? slow.promise : streamFor(request);
+  }, { normalQueueTracks: [], normalQueue: [track('b', '歌曲 B'), { ...repeated, requestedBy: '甲' },
+    { ...repeated, requestedBy: '乙' }, track('d', '歌曲 D')] });
+  await app.emit('playbackQueueBtn', 'click');
+  audio.paused = true;
+  await app.emit('music-player', 'ended');
+  await flushAsyncWork();
+  const list = app.element('playbackQueueList').innerHTML;
+  const button = list.match(/<button\b[^>]*data-playback-queue=[^>]*>/g)[2];
+  const [, playbackQueue] = button.match(/data-playback-queue="([^"]+)"/);
+  const [, playbackIndex] = button.match(/data-playback-index="(\d+)"/);
+  await app.emit('playbackQueueList', 'click', {
+    target: closestTarget({ playbackQueue, playbackIndex }, 'data-playback-queue'),
+  });
+  await flushAsyncWork();
+  slow.resolve({ url: 'https://example.test/b.mp3' });
+  await flushAsyncWork();
+  assert.deepEqual(requests, ['a', 'b', 'c']);
+  assert.equal(audio.dataset.trackId, 'c');
+  assert.equal(app.savedState().current.requestedBy, '乙');
+  assert.deepEqual(app.savedState().normalQueue.map(item => item.requestedBy || item.id), ['甲', 'd']);
+});
+
+test('clicking the row already taken by Next does not consume its same-song successor', async () => {
+  const slow = Promise.withResolvers();
+  const repeated = track('b', '歌曲 B');
+  const { app } = await createPlayingApp((count, request) => count === 2 ? slow.promise : streamFor(request), {
+    normalQueueTracks: [], normalQueue: [{ ...repeated, requestedBy: '甲' }, { ...repeated, requestedBy: '乙' }],
+  });
+  await app.emit('playbackQueueBtn', 'click');
+  await app.emit('playbackNext', 'click');
+  await app.emit('playbackQueueList', 'click', {
+    target: closestTarget({ playbackQueue: 'normal', playbackIndex: '0' }, 'data-playback-queue'),
+  });
+  slow.resolve({ url: 'https://example.test/b.mp3' });
+  await flushAsyncWork();
+  assert.equal(app.resolveStreamRequestCount(), 2);
+  assert.equal(app.savedState().current.requestedBy, '甲');
+  assert.deepEqual(app.savedState().normalQueue.map(item => item.requestedBy), ['乙']);
+});
+
 test('a healthy successor plays after a decode failure and natural completion starts a new playlist pass', async () => {
   const { app, audio } = await createPlayingApp((_count, request) => streamFor(request), {
     queueType: 'playlist', normalQueue: [track('b', 'B')], normalQueueTracks: [track('a', 'A'), track('b', 'B')],

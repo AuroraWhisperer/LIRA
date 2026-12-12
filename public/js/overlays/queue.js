@@ -60,7 +60,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let settings = {};
     let data = { queue: { current: null, waiting: [] }, superChats: [] };
     previewClient = createComponentPreviewClient({
-      onConfig(config) { settings = config; applyState({ settings, ...data }, false); },
+      onConfig(config) { settings = config; applyState({ settings, ...data }, { syncRequestNotice: false }); },
       onData(value) { data = value; applyState({ settings, ...data }); },
       onDispose: disposeSocket,
     });
@@ -104,21 +104,28 @@ function connectSocket() {
       loadState();
     },
     onMessage: (payload) => {
-      if (payload.type !== 'snapshot') return;
+      const patch = payload.type === 'snapshot:patch';
+      if (patch ? !state : payload.type !== 'snapshot') return;
       const reasons = snapshotReasons(payload);
-      if (reasons.length === 1 && payload.reason === 'live:status' && state) {
+      const skipDisplay = patch
+        ? !['queue', 'superChats', 'settings'].some(key => Object.hasOwn(payload.state, key))
+        : reasons.length === 1 && payload.reason === 'live:status';
+      if (skipDisplay && state) {
         requestNotice?.update(payload.state.queue);
-        liveStatusRevision += 1;
-        state.liveStatus = payload.state.liveStatus;
+        if (Object.hasOwn(payload.state, 'liveStatus')) {
+          liveStatusRevision += 1;
+          state.liveStatus = payload.state.liveStatus;
+        }
         return;
       }
-      if (reasons.every(reason => reason?.startsWith('songs:'))) {
+      if (!patch && reasons.every(reason => reason?.startsWith('songs:'))) {
         requestNotice?.update(payload.state.queue);
         return;
       }
       stateRevision += 1;
-      const needsMetadata = queueStyleChanged(state, payload.state) || reasons.some(isSongRequestSnapshotReason);
-      applyState(payload.state);
+      const nextState = patch ? { ...state, ...payload.state } : payload.state;
+      const needsMetadata = queueStyleChanged(state, nextState) || reasons.some(isSongRequestSnapshotReason);
+      applyState(nextState, { reasons });
       if (needsMetadata) scheduleStateRefresh();
     },
   });
@@ -137,13 +144,35 @@ function disposeSocket() {
   socketController = null;
 }
 
-function applyState(nextState, syncRequestNotice = true) {
+function applyState(nextState, { syncRequestNotice = true, reasons = [] } = {}) {
   if (syncRequestNotice) requestNotice?.update(nextState.queue);
   const newKey = computeStateKey(nextState);
+  const previous = state;
   state = nextState;
   if (newKey === lastRenderKey) return;
   lastRenderKey = newKey;
-  render();
+  render(queueStyleChanged(previous, nextState) || liveMovedToFront(previous?.queue, nextState.queue, reasons));
+}
+
+function liveMovedToFront(previous, next, reasons) {
+  const head = next?.current ?? next?.waiting?.[0];
+  if (!head?.is_live || head.id == null || !previous) return false;
+
+  const before = previous.current ? [previous.current, ...(previous.waiting || [])] : previous.waiting || [];
+  const index = before.findIndex(row => row.id === head.id);
+  if (index <= 0) return false;
+  if (head.is_pinned) {
+    if (!before[index].is_pinned) return false;
+    // Re-pinning can change the order while the public pin flag stays set.
+    if (reasons.includes('queue:pin') && !reasons.includes('queue:live') && !reasons.includes('settings')) return false;
+  }
+
+  // A LIVE song must pass a surviving predecessor. Removing or unpinning the songs ahead can also expose a new head.
+  const waiting = new Map((next.waiting || []).map(row => [row.id, row]));
+  return before.slice(0, index).some(row => {
+    const after = waiting.get(row.id);
+    return after && (!row.is_pinned || after.is_pinned);
+  });
 }
 
 function isSongRequestSnapshotReason(reason) {
@@ -203,6 +232,7 @@ function computeStateKey(nextState) {
     settings.queueSongFontSize,
     settings.queueTitleFontSize,
     settings.identityQueueFontSize,
+    style === 'identity' && settings.resourceStyle?.preset !== 'moonlit-queue' && settings.identityQueueMedalStyle === 'level-name',
     settings.queueScrollMode,
     settings.queueScrollSpeed,
     settings.identityQueueScrollSpeed,
@@ -230,9 +260,9 @@ function computeStateKey(nextState) {
   ]);
 }
 
-function render() {
+function render(restartScroll) {
   if (!state) return;
-  const scrollState = captureScrollAnimation();
+  const scrollState = restartScroll ? null : captureScrollAnimation();
   const rawSettings = state.settings || {};
   const style = normalizeQueueStyle(rawSettings.overlayQueueStyle);
   const settings = resolveQueueStyleSettings(rawSettings, style);

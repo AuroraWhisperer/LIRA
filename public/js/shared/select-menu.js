@@ -4,6 +4,7 @@ import { positionSelectMenu } from './select-menu-position.js';
 
 let selectMenuId = 0;
 const enhancedSelects = new WeakMap();
+const openSelectMenus = new Set();
 let selectObserverInstalled = false;
 
 const SELECT_VALUE = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
@@ -102,6 +103,7 @@ function focusOption(state, index) {
 }
 
 function closeMenu(state, { restoreFocus = true } = {}) {
+  openSelectMenus.delete(state);
   if (!state.open) return;
   state.open = false;
   state.ancestorObserver.disconnect();
@@ -120,6 +122,7 @@ function openMenu(state, initialOffset = 0) {
   if (state.open || isSelectUnavailable(state.select)) return;
   closeOpenMenus(state);
   state.open = true;
+  openSelectMenus.add(state);
   state.wrapper.classList.add('is-open');
   state.trigger.setAttribute('aria-expanded', 'true');
   state.menu.hidden = false;
@@ -147,10 +150,10 @@ function openMenu(state, initialOffset = 0) {
 }
 
 function closeOpenMenus(except) {
-  document.querySelectorAll('.lira-select.is-open').forEach((wrapper) => {
-    const state = enhancedSelects.get(wrapper.querySelector('select'));
-    if (state && state !== except) closeMenu(state, { restoreFocus: false });
-  });
+  if (openSelectMenus.size === 0) return;
+  for (const state of [...openSelectMenus]) {
+    if (state !== except) closeMenu(state, { restoreFocus: false });
+  }
 }
 
 function selectOption(state, optionNode, option) {
@@ -416,20 +419,24 @@ function installSelectObserver() {
   selectObserverInstalled = true;
   // Delegate long-lived listeners so they never retain individual controls.
   document.addEventListener('pointerdown', (event) => {
+    if (openSelectMenus.size === 0) return;
     const wrapper = event.target.closest?.('.lira-select');
     closeOpenMenus(enhancedSelects.get(wrapper?.querySelector('select')));
   });
   document.addEventListener('scroll', (event) => {
+    if (openSelectMenus.size === 0) return;
     if (event.target.closest?.('.lira-select-menu')) return;
-    document.querySelectorAll('.lira-select.is-open').forEach((wrapper) => {
-      const state = enhancedSelects.get(wrapper.querySelector('select'));
-      if (!state) return;
+    for (const state of [...openSelectMenus]) {
+      if (!state.select.isConnected) {
+        closeMenu(state, { restoreFocus: false });
+        continue;
+      }
       const rect = state.trigger.getBoundingClientRect();
       // Ignore a queued scroll that already happened before this menu was positioned.
       if (rect.top !== state.anchorRect.top || rect.left !== state.anchorRect.left) {
         closeMenu(state, { restoreFocus: false });
       }
-    });
+    }
   }, true);
   window.addEventListener('resize', () => closeOpenMenus());
   document.addEventListener('reset', (event) => {

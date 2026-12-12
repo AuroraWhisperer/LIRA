@@ -22,6 +22,7 @@ const { migrateSuperChatReceipts } = require('./superchat-receipt-migration');
 const { migrateScenes, migrateComponentOutputSizes, migrateCanvasPresets, migrateSceneDeletion, migrateSceneBodyTokens } = require('./scene-migration');
 const { migrateDanmakuAppearance } = require('./danmaku-appearance-store');
 const { migrateAccountAvatarUploads } = require('./account-avatar-uploads');
+const { migrateSongRequestStatistics } = require('./song-request-statistics');
 
 // ── 迁移注册表 ──
 // 数组下标 + 1 即版本号。只能往末尾追加，不能改动已发布的步骤。
@@ -157,6 +158,13 @@ function getMigrationPlan(options = {}) {
       },
       // v24：将当前自定义头像纳入本工作区的已上传头像。
       migrateAccountAvatarUploads,
+      // v25：保存成功上板时的歌曲统计快照与完整记录起点。
+      migrateSongRequestStatistics,
+      // v26：每个账号只保留从歌曲统计明细中实际删除的条数。
+      (db) => db.exec(`CREATE TABLE IF NOT EXISTS song_request_statistics_deletions (
+        owner_scope TEXT NOT NULL PRIMARY KEY,
+        deleted_count INTEGER NOT NULL CHECK (deleted_count >= 0)
+      )`),
     ] },
 
     // 醒目留言库此前完全没有迁移入口，v1 建立基线以便后续加列
@@ -434,6 +442,16 @@ function getMigrationPlan(options = {}) {
       `),
       // v27: terminal settlement order is independent of registration and wall clocks.
       migrateOvertimeSettlementOrder,
+      // v28: NULL awaits sender evidence, the empty string records a confirmed absence.
+      (db) => {
+        if (!db.prepare("SELECT 1 FROM pragma_table_info('gift_events') WHERE name='blind_box_viewer_key'").get()) {
+          db.exec('ALTER TABLE gift_events ADD COLUMN blind_box_viewer_key TEXT');
+        }
+        db.exec(`CREATE INDEX IF NOT EXISTS idx_blind_box_missing_viewer
+          ON gift_events(source_id, created_at DESC, id DESC)
+          WHERE blind_box_viewer_key IS NULL AND is_blind_box=1 AND status='active'
+            AND detection_status='final' AND cmd='LIRA_SERVER_GIFT'`);
+      },
     ] },
 
     { name: 'musicDb', key: 'music_db', steps: [

@@ -8,6 +8,19 @@ const { isQueueRequestRejection } = require('../../music/queue-service');
 const prefixes = ['/api/queue/'];
 
 const routes = {
+  'GET /api/queue/song-statistics'(context, request, res) {
+    const filters = Object.fromEntries(request.query);
+    filters.method = request.query.getAll('method');
+    filters.library = request.query.getAll('library');
+    sendJson(res, 200, { ok: true, data: context.queue.getSongStatistics(filters) });
+  },
+
+  async 'POST /api/queue/song-statistics/delete'(context, request, res) {
+    const { stableIds } = await request.body(32 * 1024);
+    const deleted = context.queue.deleteSongStatistics(stableIds);
+    sendJson(res, 200, { ok: true, data: { deleted } });
+  },
+
   async 'POST /api/queue/random'(context, request, res) {
     let result;
     try {
@@ -31,6 +44,7 @@ const routes = {
     let item;
     try {
       item = context.queue.add({
+        songId: body.songId,
         songName: body.songName,
         artist: body.artist,
         categoryName: body.categoryName,
@@ -40,6 +54,9 @@ const routes = {
         requesterMedalName: body.requesterMedalName,
         requesterMedalLevel: body.requesterMedalLevel,
         source: body.source || 'admin',
+        requestMethod: 'manual',
+        isSc: false,
+        isHost: true,
         message: body.message || '',
       });
     } catch (error) {
@@ -61,7 +78,7 @@ const routes = {
     try {
       result = context.queue.handleAction(body.action, body.id);
     } catch (error) {
-      if (error.code !== 'QUEUE_LIVE_NOT_FIRST') throw error;
+      if (error.code !== 'QUEUE_LIVE_ITEM_NOT_FOUND') throw error;
       sendJson(res, 409, { ok: false, error: error.message, code: error.code });
       return;
     }

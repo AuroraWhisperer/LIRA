@@ -11,9 +11,13 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  height: calc(100vh - var(--topbar-height, 58px) - var(--player-dock-reserve, 96px));
+  margin-bottom: var(--player-dock-reserve, 96px);
   padding: 8px 16px 0;
   overflow: auto;
+}
+
+.playback-page-header {
+  container: playback-header / inline-size;
 }
 
 .playback-workspaces {
@@ -38,10 +42,9 @@
 .playback-page:not(.active):has(.player-appearance[inert][data-gpu-warmup]) {
   display: block;
   position: fixed;
-  inset: var(--topbar-height, 58px) 0 auto;
-  height: 0;
+  inset: var(--topbar-height, 58px) 0 0;
   padding: 8px 16px 0;
-  overflow: visible;
+  overflow: clip;
   pointer-events: none;
   z-index: -1;
 }
@@ -51,10 +54,14 @@
   display: none;
 }
 
+.playback-page:not(.active):has(.player-appearance[inert][data-gpu-warmup]) .playback-workspaces {
+  height: 100%;
+}
+
 .playback-workspaces > .player-appearance[inert][data-gpu-warmup] {
   position: absolute;
   inset: 0 0 auto;
-  block-size: min(720px, calc(100dvh - var(--topbar-height, 58px)));
+  block-size: min(720px, 100%);
   padding-block: 12px 28px;
   overflow: clip;
   opacity: 0.004;
@@ -63,6 +70,7 @@
 }
 
 .playback-music-workspace {
+  container: playback-music / inline-size;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-areas: 'discovery' 'search' 'match';
@@ -70,7 +78,7 @@
 }
 
 body.player-dock-expanded .playback-page.active {
-  height: calc(100vh - var(--topbar-height, 58px) - var(--player-dock-reserve, 218px));
+  margin-bottom: var(--player-dock-reserve, 218px);
 }
 
 /* ===== 头部区域 ===== */

@@ -4,6 +4,9 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const { RemoteLicenseError } = require('../../src/electron/license/remote-license-error');
 const { GiftSyncState, createRemoteGiftController } = require('../../src/electron/remote-gift-controller');
+const { createFixture: createLedger } = require('../helpers/gift-query-fixture');
+const { getBlindBoxAnalysis } = require('../../src/bilibili/gift/blind-box-analysis');
+const { normalizeProcessedGiftPage } = require('../../src/shared/processed-gift-contract');
 const {
   capabilityPage,
   createDeferred,
@@ -13,6 +16,56 @@ const {
   makeEvent,
   waitFor,
 } = require('../helpers/remote-gift-controller-fixture');
+
+test('a normal cursor check reconciles renamed historical viewers once and offline reads reuse the evidence', async (t) => {
+  const ledger = createLedger({
+    importHistoryRecord: () => assert.fail('backfill re-imported history'),
+    importLiveEvent: () => assert.fail('historical evidence replayed a gift'),
+  });
+  t.after(() => ledger.close());
+  const source = ledger.resolveSource('a'.repeat(64));
+  const other = ledger.resolveSource('b'.repeat(64));
+  ledger.setActiveSource(source.id);
+  const blind = { isBlindBox: true, blindBoxPrice: 1, blindBoxName: '心动盲盒' };
+  ledger.insertGift(source.id, 'before', { ...blind, userName: '旧昵称' });
+  ledger.insertGift(source.id, 'after', { ...blind, userName: '新昵称' });
+  ledger.insertGift(source.id, 'unknown', { ...blind, userName: '新昵称' });
+  ledger.insertGift(other.id, 'before', blind);
+  ledger.store.commitHistoryPage({ sourceId: source.id, projectionGeneration: 1, records: [], nextPageToken: null,
+    hasMore: false, recoveryCursor: 10, syncEpoch: 'epoch-1' });
+  const analysis = (viewer = '') => getBlindBoxAnalysis(ledger.context, { startDate: '2026-09-01', viewer });
+  assert.ok(analysis().items.some(item => item.viewer === 'name:旧昵称'));
+  const batches = [];
+  const f = createFixture({
+    getGiftEventsPage({ blindBoxEvents = [] }) {
+      batches.push(blindBoxEvents);
+      return normalizeProcessedGiftPage(capabilityPage({ blindBoxViewers: blindBoxEvents.map(eventId => ({
+        eventId, viewerKey: eventId === 'unknown' ? null : 'a'.repeat(64),
+      })) }), blindBoxEvents);
+    },
+  });
+  Object.assign(f.options.runtime, {
+    resolveGiftSource: key => ({ id: source.id, sourceKey: key }),
+    getGiftSyncState: ledger.store.getState,
+    listMissingBlindBoxViewers: ledger.store.listMissingBlindBoxViewers,
+    commitGiftCatchUpPage: ledger.store.commitCatchUpPage,
+  });
+  const controller = createRemoteGiftController(f.options);
+  t.after(() => controller.dispose());
+  await controller.start();
+  assert.deepEqual(batches.filter(ids => ids.length).map(ids => ids.toSorted()), [['after', 'before', 'unknown']]);
+  const pulls = batches.length;
+  f.scheduledTimers.at(-1).callback();
+  await controller.whenIdle();
+  assert.equal(batches.length, pulls + 1);
+  assert.deepEqual(batches.at(-1), []);
+  controller.stop();
+  const merged = analysis().items.find(item => item.boxCount === 2);
+  assert.equal(merged.userName, '新昵称');
+  assert.equal(analysis().filters.viewers.length, 2);
+  assert.equal(analysis('name:旧昵称').filters.selectedViewer, merged.viewer);
+  assert.deepEqual(ledger.store.listMissingBlindBoxViewers(other.id), ['before']);
+});
 
 test('unchanged retention summaries preserve the live stream and only request daily maintenance once', async (t) => {
   const f = createFixture({

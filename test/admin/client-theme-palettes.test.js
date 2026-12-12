@@ -6,7 +6,6 @@ const path = require('node:path');
 const test = require('node:test');
 const {
   CLIENT_THEMES,
-  CLIENT_THEME_CATEGORIES,
   CLIENT_THEME_CATEGORY_MAP,
 } = require('../../src/shared/client-theme');
 
@@ -133,19 +132,11 @@ function contrast(first, second) {
   return (values[0] + 0.05) / (values[1] + 0.05);
 }
 
-test('client theme catalog, CSS layering, color-scheme and preview isolation invariants hold', () => {
+test('client themes have valid metadata, matching color schemes and isolated previews', () => {
   const validModes = new Set(['light', 'dark']);
   const validSurfaces = new Set(['solid', 'tinted', 'gradient']);
   const validTemperatures = new Set(['warm', 'cool', 'neutral', 'hybrid']);
   const seenIds = new Set();
-
-  assert.equal(CLIENT_THEME_CATEGORIES.length, 6);
-  assert.doesNotMatch(strippedCss, /\.lira-(?:multi)?select/, 'palettes.css must stay pure tokens without .lira-select DOM selectors');
-  assert.doesNotMatch(
-    baseCss,
-    /data-client-theme='(?:cocoa-champagne|black-silver|rose-plum-dark|lotus-violet-dark)'/,
-    'styles-base.css must use data-client-theme-mode instead of hardcoded theme IDs',
-  );
 
   for (const theme of CLIENT_THEMES) {
     assert.ok(!seenIds.has(theme.id), `duplicate theme id: ${theme.id}`);

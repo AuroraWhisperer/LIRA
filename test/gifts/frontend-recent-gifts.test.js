@@ -10,11 +10,19 @@ const ROOT_DIR = path.join(__dirname, '../..');
 test('recent gifts build six visible rows and recover the latest records across grid and visibility changes', async () => {
   let columns = 3;
   let resize;
-  const renders = [];
+  const cards = [];
+  let created = 0;
   const requests = [];
+  const parseCards = html => [...html.matchAll(/class="gift-name" title="([^"]+)"/g)].map(([, name]) => {
+    created++;
+    return { name, querySelectorAll: () => [], remove() { cards.splice(cards.indexOf(this), 1); } };
+  });
   const list = {
     classList: { toggle() {} }, querySelectorAll: () => [],
-    set innerHTML(value) { renders.push([...value.matchAll(/class="gift-name" title="([^"]+)"/g)].map(match => match[1])); },
+    children: cards,
+    get lastElementChild() { return cards.at(-1); },
+    set innerHTML(html) { cards.splice(0, cards.length, ...parseCards(html)); },
+    insertAdjacentHTML(_position, html) { cards.push(...parseCards(html)); },
   };
   const { giftRecent } = await loadModuleExports(path.join(ROOT_DIR, 'public/js/admin/gifts/recent.js'), {
     AbortController,
@@ -29,30 +37,32 @@ test('recent gifts build six visible rows and recover the latest records across 
     document: { getElementById: () => list },
   });
   const records = batch => Array.from({ length: 30 }, (_, i) => ({ gift_name: `${batch}-${i}` }));
-  for (let i = 0; i < 20; i++) giftRecent.renderGiftRecentList(records(i));
-  assert.equal(renders.flat().length, 360);
+  giftRecent.renderGiftRecentList(records(0));
+  giftRecent.renderGiftRecentList(records(1));
+  assert.equal(created, 36);
   await new Promise(setImmediate);
   resize();
-  assert.equal(renders.length, 20, 'a height-only resize keeps the current cards');
+  assert.equal(created, 36, 'a height-only resize keeps the current cards');
   columns = 5;
   resize();
-  assert.equal(renders.at(-1).at(-1), '19-29');
+  assert.equal(created, 48, 'widening only creates the newly visible cards');
+  assert.equal(cards.at(-1).name, '1-29');
   columns = 1;
   resize();
-  assert.equal(renders.at(-1).length, 6);
+  assert.equal(cards.length, 6);
   giftRecent.setVisible(false);
-  giftRecent.renderGiftRecentList(records(20));
+  giftRecent.renderGiftRecentList(records(2));
   columns = 2;
   resize();
-  assert.equal(renders.length, 22);
+  assert.equal(created, 48);
   giftRecent.setVisible(true);
-  assert.equal(renders.at(-1).at(-1), '20-11');
+  assert.equal(cards.at(-1).name, '2-11');
   giftRecent.setVisible(false);
-  giftRecent.renderGiftRecentList(records(21));
+  giftRecent.renderGiftRecentList(records(3));
   giftRecent.renderGiftRecentList([]);
   giftRecent.refreshArtwork();
   giftRecent.setVisible(true);
-  assert.deepEqual(renders.at(-1), []);
+  assert.deepEqual(cards, []);
   assert.deepEqual(requests, ['/api/overtime/gifts/catalog']);
 });
 

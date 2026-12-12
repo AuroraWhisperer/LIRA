@@ -14,6 +14,7 @@ const REQUEST_REJECTION_CODES = new Set(['SONG_NAME_REQUIRED', 'QUEUE_FULL', 'SO
   'REQUESTER_IDENTITY_REQUIRED', 'REQUESTER_BLACKLISTED', 'REQUESTER_GUARD_REQUIRED', 'REQUESTER_MEDAL_REQUIRED', 'USER_QUEUE_FULL', 'USER_DAILY_LIMIT']);
 const REQUEST_RESULT_RETENTION_MS = 60000;
 const REQUEST_RESULT_LIMIT = 200;
+const KNOWN_REQUEST_METHODS = new Set(['named', 'number', 'random', 'manual']);
 
 function isQueueRequestRejection(error) {
   return REQUEST_REJECTION_CODES.has(error?.code);
@@ -36,7 +37,16 @@ function addQueueItem(context, input, resolvedSong) {
     throw requestRejection('QUEUE_FULL', '点歌队列已达到上限。');
   }
 
-  const matchedSong = resolvedSong === undefined ? context.findSong?.(songName, input.artist) : resolvedSong;
+  const librarySelection = input.requestMethod === 'manual' && input.songId !== undefined;
+  let matchedSong = resolvedSong;
+  if (librarySelection) {
+    matchedSong = Number.isSafeInteger(input.songId) && input.songId > 0 && context.findSongById(input.songId);
+    if (!matchedSong || matchedSong.name !== songName || matchedSong.artist !== cleanText(input.artist)) {
+      throw requestRejection('SONG_NOT_IN_LIBRARY', '所选歌曲已变更或不存在，请刷新歌库后重试。');
+    }
+  } else if (matchedSong === undefined) {
+    matchedSong = context.findSong?.(songName, input.artist);
+  }
   if (settings.onlyFromLibrary === 'true' && !matchedSong) {
     throw requestRejection('SONG_NOT_IN_LIBRARY', '歌库里没有这首歌。');
   }
@@ -60,7 +70,7 @@ function addQueueItem(context, input, resolvedSong) {
     songId: matchedSong ? matchedSong.id : null,
     songName: matchedSong ? matchedSong.name : songName,
     artist: cleanText(input.artist) || (matchedSong ? matchedSong.artist : ''),
-    categoryName: cleanText(input.categoryName) || (matchedSong ? matchedSong.category_name : ''),
+    categoryName: librarySelection ? matchedSong.category_name : cleanText(input.categoryName) || matchedSong?.category_name || '',
     requesterUid: cleanText(input.requesterUid),
     fanScope: input.fanScope,
     identityType: identity?.type || null,
@@ -70,6 +80,9 @@ function addQueueItem(context, input, resolvedSong) {
     requesterMedalLevel: normalizePositiveInteger(input.requesterMedalLevel),
     message: cleanText(input.message),
     source: cleanText(input.source) || 'admin',
+    requestMethod: KNOWN_REQUEST_METHODS.has(input.requestMethod) ? input.requestMethod : 'unknown',
+    isSc: input.isSc === true,
+    isHost: input.isHost === true,
     status: 'waiting',
     isPinned,
     pinnedAt: isPinned ? createdAt : '',
@@ -116,12 +129,19 @@ function cancelQueueItem(context, input) {
   return item;
 }
 
+function queueOrderOptions(context) {
+  const settings = context.settings();
+  return {
+    livePinEnabled: settings.queueLivePinMode !== 'keep',
+    guardPriority: settings.guardPriorityEnabled === 'true',
+  };
+}
+
 function handleQueueAction(context, action, rawId) {
-  const id = Number(rawId);
   const updatedAt = now();
 
   if (action === 'next') {
-    context.store.completeNext(updatedAt, context.settings().guardPriorityEnabled === 'true');
+    context.store.completeNext(updatedAt, queueOrderOptions(context));
     return getQueueSnapshot(context);
   }
   if (action === 'clear') {
@@ -129,15 +149,13 @@ function handleQueueAction(context, action, rawId) {
     return getQueueSnapshot(context);
   }
   if (action === 'live' || action === 'unlive') {
-    const validId = ['number', 'string'].includes(typeof rawId) && Number.isSafeInteger(id) && id > 0;
-    const matched = validId && context.store.setLiveIfFirst(
-      id, action === 'live', updatedAt, context.settings().guardPriorityEnabled === 'true',
-    );
-    if (!matched) {
-      throw Object.assign(new Error('队首已变化，请刷新后重新标记 LIVE。'), { code: 'QUEUE_LIVE_NOT_FIRST' });
+    const id = typeof rawId === 'string' && /^\d+$/.test(rawId) ? Number(rawId) : rawId;
+    if (!Number.isSafeInteger(id) || id <= 0 || !context.store.setLive(id, action === 'live', updatedAt)) {
+      throw Object.assign(new Error('该歌曲已不在队列中，请刷新后重试。'), { code: 'QUEUE_LIVE_ITEM_NOT_FOUND' });
     }
     return getQueueSnapshot(context);
   }
+  const id = Number(rawId);
   if (!Number.isFinite(id)) throw new Error('缺少队列 ID。');
 
   if (action === 'pin' || action === 'unpin') {
@@ -157,7 +175,7 @@ function getQueueSnapshot(context) {
   const timestamp = Date.now();
   const requestResult = context.requestResult;
   const requestResults = (context.requestResults || []).filter((result) => result.expiresAt > timestamp);
-  return { current: null, waiting: context.store.listActive(context.settings().guardPriorityEnabled === 'true'),
+  return { current: null, waiting: context.store.listActive(queueOrderOptions(context)),
     ...(requestResult?.expiresAt > timestamp ? { requestResult: { ...requestResult } } : {}),
     ...(requestResults.length ? { requestResults: requestResults.map((result) => ({ ...result })) } : {}) };
 }

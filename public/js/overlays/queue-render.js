@@ -36,6 +36,10 @@ function songPrefix(item) {
   return (item.is_live ? '<span class="queue-live-badge">LIVE</span> ' : '') + (item.is_pinned ? '📌 ' : '');
 }
 
+function songRowAttributes(item, className) {
+  return item.is_live ? `class="${className} is-live" data-live="true"` : `class="${className}"`;
+}
+
 export function renderClassicQueue(settings, current, waiting, content) {
   const items = [current].concat(waiting).filter(Boolean);
   const baseFontSize = Math.max(
@@ -58,7 +62,7 @@ export function renderClassicQueue(settings, current, waiting, content) {
   const rowsHtml = items
     .map(
       (item, index) => `
-    <div class="overlay-waiting-row">
+    <div ${songRowAttributes(item, 'overlay-waiting-row')}>
       ${shouldShowIndex ? `<div class="index">${index + 1}</div>` : ''}
       <div>
         <div class="song overlay-song-line">
@@ -143,8 +147,8 @@ export function renderIdentityQueue(settings, current, waiting, content, superCh
     : '';
 
   const scRowsHtml = scItems.map((item) => renderIdentitySuperChatRow(item)).join('');
-  const songRowsHtml =
-    songItems.length > 0 ? songItems.map((item, i) => renderIdentityRow(item, i, shouldShowIndex, moonlit)).join('') : '';
+  const medalStyle = moonlit ? 'level' : settings.identityQueueMedalStyle;
+  const songRowsHtml = songItems.map((item, i) => renderIdentityRow(item, i, shouldShowIndex, moonlit, medalStyle)).join('');
   const combinedRows = scRowsHtml + songRowsHtml;
   const totalRows = scItems.length + songItems.length;
 
@@ -191,29 +195,36 @@ export function renderIdentitySuperChatRow(item) {
   `;
 }
 
-export function renderIdentityRow(item, index, showIndex = true, useGuardImages = false) {
+export function renderIdentityRow(item, index, showIndex = true, useGuardImages = false, medalStyle = 'level') {
   const guardLevel = normalizeGuardLevel(item.requester_guard_level);
   const medalLevel = Number(item.requester_medal_level || 0);
   const medalName = String(item.requester_medal_name || '').trim();
-  const identityText = requesterIdentityLabel(guardLevel, medalName);
+  const showNameplate = medalStyle === 'level-name' && medalLevel > 0 && medalName !== '';
+  const identityText = requesterIdentityLabel(guardLevel, showNameplate ? '' : medalName);
   const identityClass = requesterIdentityClass(guardLevel, medalLevel);
   const guardImage = useGuardImages && getGuardIcon(guardLevel);
   const identityHtml = guardImage
     ? `<img class="identity-guard-image" data-guard-icon="${guardLevel}" src="${guardImage}" alt="${guardLabel(guardLevel)}" />`
     : identityText ? `<span class="identity-badge ${identityClass}">${escapeHtml(identityText)}</span>` : '';
+  let medalHtml = '';
+  if (medalLevel > 0) {
+    medalHtml = showNameplate
+      ? `<span class="identity-medal identity-medal-nameplate"><span class="identity-medal-level">${medalLevel}</span>${escapeHtml(medalName)}</span>`
+      : `<span class="identity-medal">${medalLevel}</span>`;
+  }
   const medalClass = medalLevelClass(medalLevel);
   const songName = escapeHtml(displaySongName(item.song_name));
   const fullSongText = songPrefix(item) + songName;
 
   return `
-    <div class="identity-row guard-${guardLevel} medal-${medalClass}">
+    <div ${songRowAttributes(item, `identity-row guard-${guardLevel} medal-${medalClass}`)}>
       ${showIndex ? `<span class="identity-rank">${index + 1}</span>` : ''}
       <span class="identity-content-wrapper">
         <span class="identity-content">
           <span class="identity-song">${fullSongText}</span>
           <span class="identity-requester">${escapeHtml(item.requester_name || '观众')}</span>
           ${identityHtml}
-          ${medalLevel > 0 ? `<span class="identity-medal">${medalLevel}</span>` : ''}
+          ${medalHtml}
         </span>
       </span>
     </div>
@@ -255,7 +266,7 @@ export function renderStorybookRow(item, index) {
   const medalClass = medalLevelClass(medalLevel);
 
   return `
-    <div class="storybook-row guard-${guardLevel} medal-${medalClass}">
+    <div ${songRowAttributes(item, `storybook-row guard-${guardLevel} medal-${medalClass}`)}>
       <span class="storybook-rank">${index + 1}</span>
       <span class="storybook-info-viewport identity-content-wrapper">
         <span class="storybook-info identity-content">
@@ -328,7 +339,7 @@ function renderIllustratedAssetRow(item, style, rank = null) {
   const medalText = medalName ? `${medalName}${medalLevel > 0 ? ` · ${medalLevel}` : ''}` : String(medalLevel);
 
   return `
-    <div class="${style}-row illustrated-queue-row guard-${guardLevel} medal-${medalClass}">
+    <div ${songRowAttributes(item, `${style}-row illustrated-queue-row guard-${guardLevel} medal-${medalClass}`)}>
       ${rank === null ? '' : `<span class="${style}-rank illustrated-rank">${rank}</span>`}
       <span class="${style}-info-viewport illustrated-info-viewport identity-content-wrapper">
         <span class="${style}-info illustrated-info identity-content">

@@ -101,8 +101,20 @@ function createOvertimeService(options = {}) {
     return { ...getSnapshot(), ...getSettlementSummary() };
   }
 
+  function checkRevision(expectedRevision, required = false) {
+    if (expectedRevision === undefined && !required) return;
+    if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
+      throw createPublicError(required ? 'expectedRevision is required when replacing start time.'
+        : 'expectedRevision must be a non-negative safe integer.');
+    }
+    if (expectedRevision !== state.revision) {
+      throw createPublicError('加班状态已变化，请确认当前剩余时间后重试。', 409);
+    }
+  }
+
   function setTime(input) {
     const value = validateTimeInput(input);
+    checkRevision(input.expectedRevision);
     const nextState = materialize();
     if (Object.hasOwn(value, 'initialSeconds')) nextState.initialSeconds = value.initialSeconds;
     if (Object.hasOwn(value, 'remainingSeconds')) {
@@ -119,6 +131,7 @@ function createOvertimeService(options = {}) {
     if (action === 'disable') return disable();
     if (action === 'start') return start(options);
     if (action === 'pause') return pause();
+    checkRevision(options.expectedRevision);
     return reset();
   }
 
@@ -143,12 +156,7 @@ function createOvertimeService(options = {}) {
   function start(input = {}) {
     const replacing = Object.hasOwn(input, 'initialSeconds');
     const time = replacing ? validateTimeInput({ initialSeconds: input.initialSeconds }) : {};
-    if (replacing && (!Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0)) {
-      throw createPublicError('expectedRevision is required when replacing start time.');
-    }
-    if (replacing && input.expectedRevision !== state.revision) {
-      throw createPublicError('加班状态已变化，请确认当前剩余时间后重试。', 409);
-    }
+    if (replacing) checkRevision(input.expectedRevision, true);
     if (input.enable !== undefined && typeof input.enable !== 'boolean') {
       throw createPublicError('enable must be a boolean.');
     }

@@ -5,7 +5,7 @@
 const { cleanText } = require('../shared/utils');
 const { toSimplifiedChinese } = require('../shared/chinese-text');
 const { createNormalizedTagMatcher, normalizeTag } = require('./tag-aliases');
-const { splitSongArtists, splitSongLanguages, splitSongTags } = require('./song-field-utils');
+const { splitSongArtists, splitSongCategories, splitSongLanguages, splitSongTags } = require('./song-field-utils');
 
 const LANGUAGE_ALIAS_GROUPS = [
   ['日语', '日文', '日本语', '日语歌', '日文歌', 'ja', 'jp', 'japanese'],
@@ -116,17 +116,6 @@ function songMatchesTerm(song, term) {
     song.languages.some((language) => term.languages.includes(language)) ||
     song.categories.some((category) => term.categories.includes(category)) ||
     (song.normalizedTags ??= song.tags.map(normalizeTag)).some(term.matchesTag);
-}
-
-function splitSongCategories(value) {
-  return splitSongValues(value, /[\/／;；,，、]+/);
-}
-
-function splitSongValues(value, separator) {
-  return String(value || '')
-    .split(separator)
-    .map((item) => cleanText(item))
-    .filter(Boolean);
 }
 
 function randomLanguageAliases(scopeText) {

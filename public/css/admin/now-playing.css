@@ -1,6 +1,7 @@
 @import url('../shared/now-playing.css');
 
 .now-playing-settings-page {
+  container: now-playing / inline-size;
   display: grid;
   grid-auto-rows: max-content;
   gap: 24px;
@@ -176,7 +177,7 @@
   gap: 8px;
 }
 
-@media (max-width: 1100px) {
+@container now-playing (max-width: 840px) {
   .now-playing-components,
   #nowPlayingBehaviorParameters .scene-extra-parameters {
     grid-template-columns: minmax(0, 1fr);

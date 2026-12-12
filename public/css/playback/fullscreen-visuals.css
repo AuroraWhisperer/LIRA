@@ -278,9 +278,9 @@
 
 .player-fs-vinyl {
   position: relative;
-  max-width: calc(100dvh - var(--player-dock-height, 96px) - 180px);
+  max-width: min(100%, var(--player-vinyl-max-h, 640px));
   isolation: isolate;
-  width: min(520px, 72vmin);
+  width: min(var(--player-vinyl-base, 520px), 100%);
   height: auto;
   aspect-ratio: 1;
   display: block;
@@ -317,7 +317,7 @@
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.88);
   color: #13d987;
-  font-size: clamp(14px, 2.2vmin, 21px);
+  font-size: 18px;
   font-weight: var(--type-weight-bold);
   box-shadow: 0 8px 18px rgba(76, 88, 105, 0.12);
   pointer-events: none;

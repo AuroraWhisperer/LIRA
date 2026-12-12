@@ -73,8 +73,7 @@
   right: 0;
   z-index: 12;
   width: 320px;
-  max-width: calc(100vw - 32px);
-  max-height: calc(100vh - 160px);
+  max-height: 520px;
   overflow-y: auto;
   scrollbar-gutter: stable both-edges;
   padding: 16px;
@@ -262,6 +261,12 @@
   cursor: default;
 }
 
+@container blind-analysis (max-height: 680px) {
+  .blind-analysis-date-popover {
+    max-height: 400px;
+  }
+}
+
 @media (max-width: 680px) {
   .blind-analysis-header {
     flex-wrap: wrap;
@@ -279,5 +284,6 @@
   .blind-analysis-date-popover {
     right: auto;
     left: 0;
+    max-width: 100%;
   }
 }

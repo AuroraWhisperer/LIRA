@@ -273,17 +273,12 @@ test('multiselect filters keep the last choice and clear action reachable in a c
       </div>
     </details><div class="cover"></div></div>
     <script type="module">
-      import { bindFilterMenuPopovers, closeFilterMenusOnOutsideClick } from '/js/admin/song-library-filters.js';
+      import { bindFilterMenuPopovers } from '/js/admin/song-library-filters.js';
       const filters = document.querySelectorAll('details');
       const menu = document.querySelector('.lira-multiselect-menu');
       const clear = menu.querySelector('button');
       menu.addEventListener('change', () => { clear.disabled = !menu.querySelector('input:checked'); });
-      clear.addEventListener('click', () => {
-        menu.querySelectorAll('input').forEach(input => { input.checked = false; });
-        clear.disabled = true;
-      });
       bindFilterMenuPopovers(filters);
-      document.addEventListener('click', event => closeFilterMenusOnOutsideClick(event, filters));
     </script>` });
   const session = openBrowserSession();
   t.after(async () => { await session.close(); await fixture.close(); });
@@ -301,4 +296,66 @@ test('multiselect filters keep the last choice and clear action reachable in a c
   assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= 480, 'selection must not push the clear action out of view');
   await clear.click();
   assert.equal(await last.isChecked(), false);
+});
+
+test('song statistics multiselects submit repeated values and clear one field with one change', async t => {
+  const fragment = fs.readFileSync(path.resolve(__dirname, '../../public/pages/admin/toolbox/song-statistics.html'), 'utf8');
+  const fixture = await startComponentPreviewServer({ parentHtml: fragment });
+  const session = openBrowserSession();
+  t.after(async () => { await session.close(); await fixture.close(); });
+  const page = await session.newPage();
+  page.setDefaultTimeout(5000);
+  const url = `${fixture.origin}/preview-test-host`;
+  assert.equal((await fetch(url)).status, 200);
+  await page.goto(url);
+  await page.evaluate(async () => {
+    const { initSongStatisticsFilterMenus } = await import('/js/admin/song-statistics-filter-menus.js');
+    document.getElementById('otherSongStatisticsFeature').hidden = false;
+    const form = document.getElementById('songStatsFilters');
+    const sync = initSongStatisticsFilterMenus(form);
+    window.updateTags = tags => sync({ categories: [], tags });
+    window.resetFilters = () => { form.reset(); sync(); };
+    window.changes = [];
+    form.addEventListener('change', ({ target }) => {
+      const data = new FormData(form);
+      window.changes.push([target.name, data.getAll('method'), data.getAll('library')]);
+    });
+  });
+
+  const method = page.locator('#songStatsMethod');
+  const library = page.locator('#songStatsLibrary');
+  const more = page.locator('#songStatsMore');
+  await more.click();
+  await method.locator('summary').press('Enter');
+  await method.getByRole('checkbox', { name: '指定' }).waitFor();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Space');
+  await method.getByRole('checkbox', { name: '随机' }).check();
+  await library.locator('summary').click();
+  await library.getByRole('checkbox', { name: '歌库内' }).check();
+  await library.getByRole('checkbox', { name: '未记录' }).check();
+  await library.getByRole('button', { name: '清除歌库归属' }).click();
+
+  const changes = await page.evaluate(() => window.changes);
+  assert.equal(changes.length, 5);
+  assert.deepEqual(changes.slice(-2), [
+    ['library', ['named', 'random'], ['in', 'unknown']],
+    ['library', ['named', 'random'], []],
+  ]);
+  await page.keyboard.press('Escape');
+  assert.equal(await library.locator('summary').evaluate(trigger => document.activeElement === trigger), true);
+  const tag = page.locator('#songStatsTag');
+  const submitted = name => page.locator('#songStatsFilters').evaluate((form, key) => new FormData(form).getAll(key), name);
+  await page.evaluate(() => window.updateTags(['故事']));
+  await tag.selectOption('故事');
+  await more.click();
+  assert.equal(await page.locator('#songStatsApplied').isVisible(), true);
+  assert.deepEqual(await submitted('method'), ['named', 'random']);
+  await page.evaluate(() => window.updateTags([]));
+  assert.deepEqual(await submitted('tag'), ['故事']);
+  await page.evaluate(() => window.resetFilters());
+  assert.deepEqual(await submitted('method'), []);
+  assert.deepEqual(await submitted('tag'), ['']);
+  assert.equal(await tag.locator('option[value="故事"]:not([hidden])').count(), 0);
+  assert.equal(await page.locator('#songStatsApplied').isVisible(), false);
 });

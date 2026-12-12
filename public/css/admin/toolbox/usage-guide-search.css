@@ -90,7 +90,7 @@
 }
 
 .usage-guide-search-list {
-  max-height: min(360px, 45dvh);
+  max-height: 360px;
   margin: 0;
   padding: 0;
   overflow-y: auto;

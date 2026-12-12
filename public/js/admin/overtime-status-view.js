@@ -19,15 +19,22 @@ export function createOvertimeStatusView({
   let lastClockValue = '';
   let busy = false;
 
-  function renderState(nextState, { allowRevisionReset = false } = {}) {
+  function renderState(nextState, { allowRevisionReset = false, fromOverview = false } = {}) {
     if (!nextState || (!allowRevisionReset && Number(nextState.revision) < Number(overtimeState?.revision))) return false;
     const sameRevision = !allowRevisionReset && overtimeState && Number(nextState.revision) === Number(overtimeState.revision);
     if (nextState.limits) onLimits(nextState.limits);
-    overtimeState = { ...overtimeState, ...nextState };
-    if (!sameRevision) {
-      anchorRemainingMs = Number(overtimeState.effectiveRemainingMs) || 0;
-      localAnchorMs = performance.now();
+    const next = { ...overtimeState, ...nextState };
+    const nowMs = performance.now();
+    // A lazy panel can start from an old snapshot. Within one revision elapsed time can only reduce the balance.
+    if (!sameRevision || (fromOverview && overtimeState.status === 'running'
+      && Number.isFinite(nextState.effectiveRemainingMs) && nextState.effectiveRemainingMs < remainingAt(nowMs))) {
+      anchorRemainingMs = Number(next.effectiveRemainingMs) || 0;
+      localAnchorMs = nowMs;
+    } else {
+      next.effectiveRemainingMs = overtimeState.effectiveRemainingMs;
+      next.serverNowMs = overtimeState.serverNowMs;
     }
+    overtimeState = next;
     const statusLabels = {
       disabled: '未开始',
       paused: '已暂停',
@@ -89,12 +96,15 @@ export function createOvertimeStatusView({
     node.classList.toggle('warn', !active);
   }
 
+  function remainingAt(nowMs) {
+    const elapsed = overtimeState.status === 'running' ? Math.max(0, nowMs - localAnchorMs) : 0;
+    return Math.max(0, anchorRemainingMs - elapsed);
+  }
+
   function updateClock() {
     clockTimer = null;
     if (overtimeState) {
-      const nowMs = performance.now();
-      const elapsed = overtimeState.status === 'running' ? Math.max(0, nowMs - localAnchorMs) : 0;
-      const remainingMs = Math.max(0, anchorRemainingMs - elapsed);
+      const remainingMs = remainingAt(performance.now());
       const value = formatClockDisplay(remainingMs, overtimeState.status);
       const clock = byId('overtimeClockValue');
       if (value !== lastClockValue) {

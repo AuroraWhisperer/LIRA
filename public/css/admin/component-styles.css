@@ -54,7 +54,7 @@
 #liveDanmakuFeature.has-resource-style #danmakuStyleChip,
 #liveDanmakuFeature.has-resource-style #danmakuPreviewOverlayBtn,
 #themeForm.has-resource-style > :not(.style-picker) { display: none; }
-.component-style-dialog { box-sizing: border-box; width: min(920px, 94vw); max-height: 88vh; overflow: auto; border: 1px solid var(--color-border-default, #ddd); border-radius: 16px; padding: 20px; background: var(--color-bg-primary, #fff); color: var(--color-text-primary, #262634); }
+.component-style-dialog { box-sizing: border-box; width: min(920px, 94%); max-height: 88%; overflow: auto; border: 1px solid var(--color-border-default, #ddd); border-radius: 16px; padding: 20px; background: var(--color-bg-primary, #fff); color: var(--color-text-primary, #262634); }
 .component-style-dialog > header { display: flex; gap: 16px; justify-content: space-between; align-items: center; margin-bottom: 18px; }
 .component-style-dialog:not(.component-library-manager) { scrollbar-gutter: stable both-edges; }
 .component-style-dialog h2 { margin: 0; font-size: 18px; }
@@ -78,7 +78,7 @@
 .component-style-fields label:has(input[type='checkbox']) { display: flex; align-items: center; gap: 8px; }
 .component-style-fields input[type='checkbox'] { width: 18px; min-height: 18px; margin: 0; }
 .component-style-pack-list { line-height: 1.8; }
-.component-source-import { width: min(480px, 94vw); padding: 24px; border: 1px solid var(--color-border-default); border-radius: var(--radius-xl); box-shadow: none; scrollbar-width: none; }
+.component-source-import { width: min(480px, 94%); padding: 24px; border: 1px solid var(--color-border-default); border-radius: var(--radius-xl); box-shadow: none; scrollbar-width: none; }
 .component-source-import form { display: grid; gap: 20px; }
 .component-source-import p { margin: 0; }
 .component-source-import [hidden], .component-source-import [role='status']:empty { display: none; }

@@ -69,7 +69,7 @@ lira-help:focus-visible {
   inset: auto;
   display: none;
   width: max-content;
-  max-width: min(300px, calc(100vw - 24px));
+  max-width: min(300px, calc(100% - 24px));
   height: auto !important;
   max-height: none !important;
   margin: 0;

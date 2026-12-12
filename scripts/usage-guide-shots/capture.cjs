@@ -186,7 +186,7 @@ async function captureShot(browser, baseUrl, token, shot) {
     }
     if (typeof shot.setup === 'function') await shot.setup(page);
     await tools.settle(page, shot.settleMs || 0);
-    // 点歌确认悬浮通知（#pendingConfirmPopup）会遮挡页面，除专门拍它的镜头外一律隐藏
+    // 非匹配示例展示没有待确认项的点歌队列。
     const covers = [
       ...(shot.type === 'admin' && !shot.allowPendingPopup ? [{ selector: '#pendingConfirmPopup', mode: 'hide' }] : []),
       ...(shot.covers || []),

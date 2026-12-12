@@ -15,10 +15,11 @@ test('blind box snapshots share all-box and heart-box reads and invalidate for w
     blindBoxPrice: 9, totalPrice: 10, createdAt: new Date().toISOString() });
   const rows = t.mock.method(fixture.context.queryStore, 'listBlindBoxRows');
   let heartOnly = false;
+  let style = 'classic';
   const display = createSceneExtraDisplay({ displayPorts: {
     gifts: { getBlindBoxChangeToken: () => getBlindBoxChangeToken(fixture.context),
       getBlindBoxStats: options => getBlindBoxStats(fixture.context, options) },
-    settings: { get: () => ({ blindboxHeartBoxOnly: String(heartOnly) }) },
+    settings: { get: () => ({ blindboxHeartBoxOnly: String(heartOnly), blindboxStyle: style }) },
   } });
   for (let i = 0; i < 20; i++) {
     display('lyrics', () => ({ lyricState: { currentMs: i * 250 }, lyricTimeline: { lines: [] } }));
@@ -37,8 +38,11 @@ test('blind box snapshots share all-box and heart-box reads and invalidate for w
   fixture.giftDb.prepare('UPDATE gift_events SET blind_profit = 2 WHERE is_blind_box = 1').run();
   assert.equal(display('blindbox').summary.totalProfit, 2);
   assert.equal(rows.mock.callCount(), 3, 'in-place changes invalidate even with the same row count');
-  heartOnly = true;
+  style = 'castle';
   assert.equal(display('blindbox').heartBoxProgress.openedSinceCastle, 1);
+  heartOnly = true;
+  style = 'classic';
+  display('blindbox');
   assert.equal(rows.mock.callCount(), 4);
   fixture.giftDb.prepare(`UPDATE gift_events SET is_blind_box = 1, blind_box_name = '心动盲盒',
     blind_box_price = 1, blind_profit = 0 WHERE platform_id = 'lira-server:ordinary-0'`).run();

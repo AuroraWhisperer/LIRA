@@ -200,6 +200,7 @@ test('same-account renewal and reconnect preserve a random request and later swi
   assert.equal(f.rows.length, 1);
   assert.equal(f.rows[0].requesterUid, '42');
   assert.equal(f.rows[0].requesterGuardLevel, 3);
+  assert.partialDeepStrictEqual(f.rows[0], { source: 'random', requestMethod: 'random', isSc: false, isHost: true });
   assert.equal(f.cooldown.size, 0, 'zero cooldown does not persist a request timestamp');
   f.setAccount(84);
   f.setRoom('200');

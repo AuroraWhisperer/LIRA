@@ -8,42 +8,41 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { loadModuleExports } = require('../helpers/frontend-modules');
+const { loadModuleExports, loadModuleScope } = require('../helpers/frontend-modules');
 const { FakeNode } = require('../helpers/fake-dom');
 
 const ROOT_DIR = path.join(__dirname, '../..');
 const QUEUE_ENTRY = path.join(ROOT_DIR, 'public', 'js', 'overlays', 'queue.js');
 const QUEUE_RENDER_ENTRY = path.join(ROOT_DIR, 'public', 'js', 'overlays', 'queue-render.js');
 
-function createFakeList() {
-  const classes = new Set(['paused']);
-  return {
-    scrollHeight: 400,
-    children: [],
-    classList: {
-      add(...names) {
-        names.forEach((name) => classes.add(name));
-      },
-      remove(...names) {
-        names.forEach((name) => classes.delete(name));
-      },
-      contains(name) {
-        return classes.has(name);
-      },
-    },
-    querySelectorAll() {
-      return [];
-    },
-    insertAdjacentHTML() {},
+function createFakeList(className = 'paused') {
+  const list = new FakeNode('div');
+  list.className = className;
+  list.scrollHeight = 400;
+  list.querySelectorAll = () => [];
+  list.insertAdjacentHTML = (_position, html) => { list.loopCopy = html; };
+  const animation = {
+    currentTime: 0,
+    effect: { getTiming: () => ({ duration: 60000 }) },
+    cancel() { this.currentTime = 0; },
   };
+  list.getAnimations = () => {
+    animation.animationName = ['scrolling', 'scrolling-bounce'].find(name => list.classList.contains(name));
+    return animation.animationName ? [animation] : [];
+  };
+  return list;
 }
 
 function createQueueDom() {
   const rootVars = new Map();
+  const rootStyle = {
+    setProperty(name, value) { rootVars.set(name, value); },
+    getPropertyValue(name) { return rootVars.get(name) || ''; },
+  };
   const panelClasses = new Set();
   const panel = {
     className: '',
-    style: {},
+    style: { setProperty() {} },
     classList: {
       add(...names) {
         names.forEach((name) => panelClasses.add(name));
@@ -65,7 +64,7 @@ function createQueueDom() {
       return null;
     },
   };
-  const list = createFakeList();
+  let list = createFakeList();
   const viewport = {
     clientHeight: 400,
     style: {},
@@ -75,9 +74,14 @@ function createQueueDom() {
       return list;
     },
   };
+  let html = '';
   const content = {
     className: '',
-    innerHTML: '',
+    get innerHTML() { return html; },
+    set innerHTML(value) {
+      html = value;
+      list = createFakeList(html.match(/class="((?:classic|identity)-list [^"]*)"/)?.[1]);
+    },
     style: {},
     querySelector(selector) {
       return selector === '.classic-list-window' ||
@@ -98,19 +102,18 @@ function createQueueDom() {
   const document = {
     documentElement: {
       clientHeight: 800,
-      style: {
-        setProperty(name, value) {
-          rootVars.set(name, value);
-        },
-      },
+      style: rootStyle,
     },
     addEventListener() {},
     querySelector(selector) {
-      return selector === '.overlay-panel' ? panel : null;
+      if (selector === '.overlay-panel') return panel;
+      return selector.includes('.scrolling') && list.getAnimations().length ? list : null;
     },
-    getElementById() {
-      return null;
+    getElementById(id) {
+      return id === 'queueContent' ? content : null;
     },
+    createElement: tag => new FakeNode(tag),
+    head: { appendChild() {} },
   };
   return { document, content, viewport, panel, panelClasses, rootVars };
 }
@@ -135,9 +138,10 @@ const BASE_SETTINGS = {
   overlayLowPowerMode: 'false',
 };
 
-test('every queue theme renders all queued songs and escapes viewer text', async () => {
+test('every queue theme escapes viewer text and marks only the LIVE song and its loop copy', async () => {
   const dom = createQueueDom();
   const render = await loadQueueOverlay(dom);
+  dom.viewport.clientHeight = 200;
   const current = {
     song_name: '<em>当前</em>', requester_name: '<b>观众A</b>',
     requester_medal_name: '<i>灯牌</i>', requester_medal_level: 26,
@@ -154,7 +158,21 @@ test('every queue theme renders all queued songs and escapes viewer text', async
     ['renderCherryRibbonQueue', 'cherry-ribbon'],
     ['renderGoldenLilyQueue', 'golden-lily'],
   ]) {
-    render[name]({ ...BASE_SETTINGS, overlayQueueStyle: style }, current, waiting, dom.content, []);
+    const settings = { ...BASE_SETTINGS, overlayQueueStyle: style, queueScrollMode: 'loop' };
+    for (const liveIndex of style === 'classic' ? [0, 2] : [2]) {
+      const [first, ...rest] = [current, ...waiting].map((item, index) => ({ ...item, is_live: index === liveIndex }));
+      render[name](settings, first, rest, dom.content, []);
+      const copiedRows = dom.viewport.querySelector().loopCopy;
+      assert.ok(copiedRows && dom.content.innerHTML.includes(copiedRows), `${style} repeats the original rows`);
+      const rows = copiedRows.trim().split(/(?=<div class="[\w-]+-row\b)/);
+      assert.equal(rows.length, 3, style);
+      rows.forEach((row, index) => {
+        const tag = row.slice(0, row.indexOf('>'));
+        assert.equal(/\bis-live\b/.test(tag), index === liveIndex, style);
+        assert.equal(tag.match(/\bdata-live="([^"]*)"/)?.[1], index === liveIndex ? 'true' : undefined, style);
+        assert.equal(row.includes('class="queue-live-badge"'), index === liveIndex, style);
+      });
+    }
     const html = dom.content.innerHTML;
     assert.match(html, /&lt;em&gt;当前&lt;\/em&gt;/, name);
     assert.match(html, /&lt;b&gt;观众A&lt;\/b&gt;/, name);
@@ -162,6 +180,76 @@ test('every queue theme renders all queued songs and escapes viewer text', async
     assert.doesNotMatch(html, /<em>当前|<b>观众A|<i>灯牌/, name);
     waiting.forEach((item) => assert.ok(html.includes(item.song_name), `${name} keeps ${item.song_name}`));
   }
+});
+
+test('long queues restart only when a LIVE request overtakes a surviving song', async t => {
+  for (const mode of ['bounce', 'loop']) await t.test(mode, async () => {
+    const dom = createQueueDom();
+    dom.viewport.clientHeight = 200;
+    const frames = [];
+    let receive;
+    const evaluate = await loadModuleScope(QUEUE_ENTRY, {
+      document: dom.document, window: { document: dom.document }, location: { search: '' }, URLSearchParams,
+      requestAnimationFrame: callback => frames.push(callback),
+      WebSocket: class {
+        addEventListener(type, listener) { if (type === 'message') receive = listener; }
+      },
+      setTimeout() {}, clearTimeout() {},
+    });
+    evaluate('connectSocket()');
+    const send = (state, reason, type = 'snapshot:patch', reasons) =>
+      receive({ data: JSON.stringify({ type, state, reason, reasons }) });
+    const paint = () => {
+      frames.splice(0).forEach(callback => callback());
+      const list = dom.viewport.querySelector();
+      assert.ok(list.classList.contains(mode === 'bounce' ? 'scrolling-bounce' : 'scrolling'));
+      return list.getAnimations()[0];
+    };
+    const songs = Array.from({ length: 12 }, (_, i) => ({ id: i + 1, song_name: '同名歌曲', requester_name: '同一观众' }));
+    const [a, b, c, ...tail] = songs;
+    const queue = (...first) => ({ current: null, waiting: [...first, ...tail] });
+    const live = row => ({ ...row, is_live: true });
+    send({ settings: { queueScrollMode: mode, overlayIndexThreshold: 11 }, queue: queue(a, b, c) }, 'connect', 'snapshot');
+    paint().currentTime = 6400;
+
+    send({ queue: queue(live(a), b, c) }, 'live:status');
+    assert.equal(paint().currentTime, 6400, 'lighting the first song in place');
+    assert.match(dom.content.innerHTML, /data-live="true"/, 'a patch carrying queue rows applies even with a status reason');
+    send({ queue: queue(a, live(b), c) }, 'queue:live');
+    send({ queue: queue(a, live(b), c, { id: 20, song_name: '加歌' }) }, 'queue:add');
+    assert.equal(paint().currentTime, 6400, 'in-place switch and add before the same frame');
+    send({ queue: queue(live(b), c) }, 'queue:delete');
+    assert.equal(paint().currentTime, 6400, 'removing preceding songs and crossing the index threshold');
+    send({ queue: queue(b, c) }, 'queue:unlive');
+    assert.equal(paint().currentTime, 6400, 'clearing LIVE');
+
+    send({ queue: queue(b, live(c)) }, 'queue:live');
+    send({ queue: queue({ ...live(c), is_pinned: true }, b) }, 'queue:pin');
+    assert.equal(paint().currentTime, 6400, 'manually pinning the LIVE song');
+    send({ queue: queue(b, live(c)) }, 'queue:unpin');
+    send({ queue: queue(live(c), b) }, 'settings');
+    evaluate('relayoutQueue()');
+    assert.equal(paint().currentTime, 0, 'keep to pin discards the pending restore, including during resize');
+
+    paint().currentTime = 3700;
+    send({ queue: { current: live(b), waiting: [c, ...tail] } }, 'songs:save', 'snapshot:patch', ['queue:live', 'songs:save']);
+    assert.equal(paint().currentTime, 0, 'a different request for the same song is promoted');
+  });
+});
+
+test('identity nameplates pair the level with the room medal once and keep guard identity visible', async () => {
+  const dom = createQueueDom();
+  const { renderIdentityQueue } = await loadQueueOverlay(dom);
+  const item = { requester_medal_name: '<星灯>', requester_medal_level: 27 };
+  function text(guard, style) {
+    renderIdentityQueue({ identityQueueMedalStyle: style }, { ...item, requester_guard_level: guard }, [], dom.content);
+    return dom.content.innerHTML.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  assert.match(text(3), /舰长 27$/);
+  assert.match(text(3, 'level-name'), /舰长 27 &lt;星灯&gt;$/);
+  const fan = text(0, 'level-name');
+  assert.match(fan, /27 &lt;星灯&gt;$/);
+  assert.equal(fan.match(/星灯/g).length, 1);
 });
 
 test('queue overlay applies the saved song font size and notice colors', async () => {

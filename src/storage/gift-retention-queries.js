@@ -7,9 +7,18 @@ const { localDetailStart } = require('./gift-detail-coverage');
 function retentionLedgerFilter(db, options, filter, { statistics = false, snapshot = activeSnapshot(db, options.sourceId) } = {}) {
   if (!snapshot) return filter;
   filter.sql = filter.sql.replace("g.status = 'active'", "g.status IN ('active','retention-staged')");
-  filter.sql += ` AND EXISTS (SELECT 1 FROM gift_retention_members m JOIN gift_retention_snapshots s ON s.id=m.snapshot_id
-    WHERE m.event_id=g.id AND s.source_id=g.source_id AND s.sync_epoch=? AND s.phase='active')`;
-  filter.params.push(snapshot.sync_epoch);
+  // Older clients missed membership when a pre-snapshot progress row was updated in place.
+  // Only the full member snapshot anchors that interval; incremental revisions advance their own cursor.
+  filter.sql += ` AND (EXISTS (SELECT 1 FROM gift_retention_members m JOIN gift_retention_snapshots s ON s.id=m.snapshot_id
+    WHERE m.event_id=g.id AND s.source_id=g.source_id AND s.sync_epoch=? AND s.phase='active')
+    OR (g.status='active' AND g.cmd='LIRA_SERVER_GIFT' AND g.remote_final_cursor IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM gift_retention_members m WHERE m.event_id=g.id)
+      AND NOT EXISTS (SELECT 1 FROM gift_retention_receipts r WHERE r.source_id=g.source_id AND r.platform_id=g.platform_id)
+      AND EXISTS (SELECT 1 FROM gift_retention_snapshots base JOIN gift_sync_state sync ON sync.source_id=base.source_id
+        WHERE base.id=? AND base.source_id=g.source_id AND base.phase='active' AND base.sync_epoch=?
+          AND sync.bootstrap_complete=1 AND sync.sync_epoch=base.sync_epoch
+          AND g.remote_final_cursor>base.recovery_cursor AND g.remote_final_cursor<=sync.final_cursor)))`;
+  filter.params.push(snapshot.sync_epoch, snapshot.member_snapshot_id, snapshot.sync_epoch);
   const cutoff = localDetailStart(snapshot);
   if (!statistics && cutoff) {
     filter.sql += ' AND g.created_at>=?';

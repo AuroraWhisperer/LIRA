@@ -1,5 +1,5 @@
 .toast-stack .admin-live-refresh-toast {
-  max-width: min(360px, calc(100vw - 48px));
+  max-width: min(360px, 100%);
   transform: translateY(-4px);
   transition:
     opacity 160ms ease,

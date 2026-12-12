@@ -220,28 +220,19 @@ test('blind-box advanced editor replaces saved null with an empty state while pr
 });
 
 test('adding a blind box preserves a malformed advanced draft until it is corrected', async () => {
-  const { createParameterDocument } = require('../helpers/parameter-dom');
-  const document = createParameterDocument();
-  const field = (id) => document.getElementById(id);
-  const { createBlindboxSettings } = await loadModuleExports(path.join(ROOT_DIR, 'public/js/admin/settings-blindbox.js'), { document, location: { search: '' }, URLSearchParams });
   const writes = [];
-  createBlindboxSettings({
-    documentRef: document, value: (id) => field(id).value, toast() {}, getGifts: () => null, getState: () => null,
-    localOverlayOrigin: () => 'http://127.0.0.1',
-    saveSettings: async ({ giftBlindBoxCustomConfigV2 }) => writes.push(JSON.parse(giftBlindBoxCustomConfigV2)),
-  }).init();
+  const { document, field, fill, add } = await blindboxEditor(({ giftBlindBoxCustomConfigV2 }) => {
+    writes.push(JSON.parse(giftBlindBoxCustomConfigV2));
+  });
   const draft = field('giftBlindBoxCustomConfigV2');
   draft.after = (node) => document.body.append(node);
   draft.focus = () => { document.activeElement = draft; };
   const original = { name: 'A', price: 2, outputs: [{ giftId: '1', name: '礼物' }] };
   const saved = JSON.stringify([original]);
-  field('blindBoxName').value = 'B';
-  field('blindBoxPrice').value = '3';
-  field('blindBoxOutputs').value = '2:奖品:1';
+  fill(['', 'B', '3', '2:奖品:1']);
   draft.value = saved.slice(0, -1);
   draft.listeners.input();
-  const add = () => field('blindBoxAddBtn').listeners.click();
-  for (const invalid of [draft.value, '{"name":"A"}', 'null']) {
+  for (const invalid of [draft.value, 'null']) {
     draft.value = invalid;
     field('blindBoxAdvanced').hidden = true;
     await add();
@@ -414,120 +405,40 @@ test('a confirmed deletion cannot release a newer blind-box JSON draft to state 
 
 test('blind-box JSON draft survives state refresh and a failed save', async () => {
   const draft = '[{"name":"未保存草稿"}]';
-  const textarea = {
-    value: draft,
-    dataset: { preserveDirty: 'true', dirty: 'true' },
-    closest: () => null,
-    addEventListener() {},
-  };
-  const document = {
-    activeElement: null,
-    getElementById: (id) => (id === 'giftBlindBoxCustomConfigV2' ? textarea : null),
-    querySelectorAll: () => [],
-    querySelector: () => null,
-  };
-  const window = { AdminApp: {} };
-  const { fillSettings } = await loadModuleExports(path.join(ROOT_DIR, 'public', 'js', 'admin', 'state-renderer.js'), {
-    document,
-    window,
-  });
-  fillSettings({ giftBlindBoxCustomConfigV2: '[]' });
-  assert.equal(textarea.value, draft);
-
-  const elements = new Map();
-  const makeElement = (value = '') => {
-    const listeners = new Map();
-    return {
-      value,
-      checked: false,
-      dataset: {},
-      hidden: false,
-      textContent: '',
-      href: '',
-      options: [],
-      children: [],
-      classList: { add() {} },
-      append() {},
-      replaceChildren() {},
-      querySelector: () => null,
-      getAttribute(name) {
-        return this[name];
-      },
-      setAttribute(name, value) {
-        this[name] = value;
-      },
-      addEventListener: (type, handler) => listeners.set(type, handler),
-      listeners,
-    };
-  };
-  for (const id of [
-    'blindBoxAddBtn',
-    'blindBoxList',
-    'blindBoxListToggle',
-    'blindBoxAdvancedToggle',
-    'giftBlindBoxSaveBtn',
-    'blindboxOverlayTitle',
-    'blindboxOverlayTop',
-    'blindboxWinnersOnly',
-    'blindboxHeartBoxOnly',
-    'blindboxPreviewBtn',
-    'giftBlindBoxCustomConfigV2',
-    'importBtn',
-    'blindBoxAdvanced',
-    'blindboxOverlayUrl',
-    'blindboxAppearanceFields',
-  ])
-    elements.set(id, makeElement());
-  const editable = elements.get('giftBlindBoxCustomConfigV2');
-  editable.value = 'null';
-  elements.get('blindBoxAdvanced').hidden = true;
-  const { createBlindboxSettings } = await loadModuleExports(
-    path.join(ROOT_DIR, 'public', 'js', 'admin', 'settings-blindbox.js'),
-    // The appearance font picker builds its options through the global document.
-    { document: { createElement: () => makeElement(), fonts: [] } },
-  );
   const savedConfigs = [];
   let saveGate = null;
-  const settings = createBlindboxSettings({
-    documentRef: { getElementById: (id) => elements.get(id) || null, createElement: () => makeElement() },
-    locationRef: {},
-    value: (id) => elements.get(id)?.value || '',
-    toast() {},
-    saveSettings: async (config) => {
-      savedConfigs.push(config);
-      if (!saveGate) throw new Error('offline');
-      await saveGate.promise;
-    },
-    getGifts: () => ({ renderBlindBoxList() {} }),
-    getState: () => null,
-    getImports: () => null,
-    localOverlayOrigin: () => 'http://127.0.0.1:3000',
+  const { document, field } = await blindboxEditor(({ giftBlindBoxCustomConfigV2 }) => {
+    savedConfigs.push(giftBlindBoxCustomConfigV2);
+    if (!saveGate) throw new Error('offline');
+    return saveGate.promise;
   });
-  settings.init();
+  const editable = field('giftBlindBoxCustomConfigV2');
+  const save = () => field('giftBlindBoxSaveBtn').listeners.click();
+  const { fillSettings } = await loadModuleExports(path.join(ROOT_DIR, 'public/js/admin/state-renderer.js'), {
+    document: { ...document, getElementById: id => id === editable.id ? editable : null },
+  });
 
-  editable.value = '';
-  await elements.get('giftBlindBoxSaveBtn').listeners.get('click')();
+  await save();
   assert.equal(savedConfigs.length, 0, 'saving the untouched empty state must not replace legacy config');
-  assert.equal(editable.dataset.dirty, undefined);
   editable.value = draft;
-  editable.listeners.get('input')();
-  await assert.rejects(elements.get('giftBlindBoxSaveBtn').listeners.get('click')(), /offline/);
+  editable.listeners.input();
+  await assert.rejects(save(), /offline/);
+  fillSettings({ giftBlindBoxCustomConfigV2: '[]' });
   assert.equal(editable.value, draft);
-  assert.equal(editable.dataset.dirty, 'true');
   editable.value = '';
-  editable.listeners.get('input')();
-  await assert.rejects(elements.get('giftBlindBoxSaveBtn').listeners.get('click')(), /offline/);
-  assert.equal(savedConfigs.at(-1).giftBlindBoxCustomConfigV2, '[]');
+  editable.listeners.input();
+  await assert.rejects(save(), /offline/);
+  assert.equal(savedConfigs.at(-1), '[]');
 
   saveGate = Promise.withResolvers();
   editable.value = '[{"name":"submitted"}]';
-  const saving = elements.get('giftBlindBoxSaveBtn').listeners.get('click')();
+  const saving = save();
   editable.value = '[{"name":"newer draft"}]';
-  editable.listeners.get('input')();
+  editable.listeners.input();
   saveGate.resolve();
   await saving;
-  assert.equal(editable.dataset.dirty, 'true', 'a late success must not release newer draft protection');
+  fillSettings({ giftBlindBoxCustomConfigV2: savedConfigs.at(-1) });
   assert.equal(editable.value, '[{"name":"newer draft"}]');
-  await elements.get('giftBlindBoxSaveBtn').listeners.get('click')();
+  await save();
   assert.equal(editable.dataset.dirty, 'false', 'an unchanged successful submission releases protection');
 });

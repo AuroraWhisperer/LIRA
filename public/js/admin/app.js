@@ -61,11 +61,15 @@ const desktop = createDesktopShell({
   api: Utils.api,
   showConfirmationDialog: Utils.showConfirmationDialog,
   openUpdatePage() {
-    setMainPage('otherAssistantPage');
-    other.selectFeatureById('otherSettingsFeature');
-    document.getElementById('settingsAboutTab')?.click();
+    openClientSettings('settingsAboutTab');
   },
 });
+
+function openClientSettings(tabId) {
+  setMainPage('otherAssistantPage');
+  other.selectFeatureById('otherSettingsFeature');
+  document.getElementById(tabId).click();
+}
 
 let toolboxRecovery = null;
 function recoverToolboxInitialization(error) {
@@ -87,6 +91,7 @@ const toolbox = createToolboxLifecycle({
   loaders: {
     otherGamesFeature: () => import('./games.js').then((module) => () => module.initGames(stateService.getAppState())),
     otherPkScoreFeature: () => import('./pk-score-calculator.js').then((module) => module.initPkScoreCalculator),
+    otherSongStatisticsFeature: () => import('./song-statistics.js').then((module) => module.initSongStatistics),
     otherWeeklyScheduleFeature: () => import('./weekly-schedule.js').then(module => {
       flushWeeklySchedule = module.flushWeeklySchedule;
       return module.initWeeklySchedule;
@@ -125,11 +130,13 @@ const liveComponents = createToolboxLifecycle({
   onInitError: recoverToolboxInitialization,
 });
 let disposeAudioAssistant;
+let disposeMainPageIndicator;
 let disposePlaybackOutputSettings;
 let disposeTopbarStatus;
 // A beforeunload attempt may be cancelled while this page remains active.
 window.addEventListener('pagehide', () => {
   disposeAudioAssistant?.();
+  disposeMainPageIndicator?.();
   disposePlaybackOutputSettings?.();
   disposeTopbarStatus?.();
   disposeSuperChats();
@@ -186,6 +193,10 @@ async function initializeApp() {
 
   // 初始化各模块表单
   initQueueForm();
+  document.getElementById('queueSettingsBtn').addEventListener('click', () => {
+    openClientSettings('settingsMusicTab');
+    document.getElementById('queueLiveMode').focus();
+  });
   initSuperChatForm();
   songPanel.initSongForm();
   initSongImportUpdate({
@@ -349,13 +360,19 @@ function initMainPages() {
             : 'songAssistantPage';
   setMainPage(initialPage);
 
-  window.addEventListener(
-    'resize',
-    () => {
-      syncMainPageIndicator(document.querySelector('.main-page-tab.active'));
-    },
-    { passive: true },
-  );
+  disposeMainPageIndicator?.();
+  const syncActiveIndicator = () => {
+    syncMainPageIndicator(document.querySelector('.main-page-tab.active'));
+  };
+  const tabs = buttons[0]?.closest?.('.main-page-tabs');
+  if (tabs && typeof ResizeObserver === 'function') {
+    const observer = new ResizeObserver(syncActiveIndicator);
+    observer.observe(tabs);
+    disposeMainPageIndicator = () => observer.disconnect();
+  } else {
+    window.addEventListener('resize', syncActiveIndicator, { passive: true });
+    disposeMainPageIndicator = () => window.removeEventListener?.('resize', syncActiveIndicator);
+  }
 }
 
 // 有效的主页面 ID 列表 — 新增页面时在此注册即可
@@ -377,16 +394,25 @@ const MAIN_PAGE_BODY_MAP = {
   otherAssistantPage: 'other',
 };
 
+const mainPageIndicatorCache = new WeakMap();
+
 function syncMainPageIndicator(activeButton) {
   const tabs = activeButton?.closest('.main-page-tabs');
   if (!tabs) return;
 
   const tabsRect = tabs.getBoundingClientRect();
   const buttonRect = activeButton.getBoundingClientRect();
-  const indicatorX = buttonRect.left - tabsRect.left;
-  tabs.style.setProperty('--main-page-indicator-x', `${indicatorX}px`);
-  tabs.style.setProperty('--main-page-indicator-width', `${buttonRect.width}px`);
-  tabs.classList.add('indicator-ready');
+  const indicatorX = `${buttonRect.left - tabsRect.left}px`;
+  const indicatorWidth = `${buttonRect.width}px`;
+  const cached = mainPageIndicatorCache.get(tabs);
+  if (cached?.x !== indicatorX || cached?.width !== indicatorWidth) {
+    tabs.style.setProperty('--main-page-indicator-x', indicatorX);
+    tabs.style.setProperty('--main-page-indicator-width', indicatorWidth);
+    mainPageIndicatorCache.set(tabs, { x: indicatorX, width: indicatorWidth });
+  }
+  if (!tabs.classList.contains?.('indicator-ready')) {
+    tabs.classList.add('indicator-ready');
+  }
 }
 
 /**

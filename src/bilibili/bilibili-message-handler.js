@@ -22,8 +22,9 @@ function handleDanmakuMessage(context, danmaku, simplified) {
     requesterMedalVerified, currentRoomVerified, isPinned } = danmaku;
   const text = cleanText(message);
   const commandText = simplified === undefined ? toSimplifiedChinese(text) : cleanText(simplified);
-  let settings = source === 'superchat' ? context.settings() : null;
-  if (source === 'superchat' && settings.scSongRequestEnabled === 'false') {
+  const isSc = source === 'superchat';
+  let settings = isSc ? context.settings() : null;
+  if (isSc && settings.scSongRequestEnabled === 'false') {
     return { accepted: false, reason: 'SC 点歌已关闭。',
       ...(commandText.startsWith(NUMBERED_SONG_PREFIX) && { command: { type: 'numbered' } }) };
   }
@@ -56,16 +57,19 @@ function handleDanmakuMessage(context, danmaku, simplified) {
       : { accepted: false, reason: '没有找到你点的待处理歌曲。', command };
   }
 
+  const medalVerified = (requesterMedalVerified ?? currentRoomVerified) === true;
   const requester = {
     requesterUid: uid,
     requesterIdentityType,
     requesterGuardLevel,
-    requesterMedalName,
-    requesterMedalLevel,
+    requesterMedalName: medalVerified ? requesterMedalName : '',
+    requesterMedalLevel: medalVerified ? requesterMedalLevel : 0,
     requesterGuardVerified,
-    requesterMedalVerified,
+    requesterMedalVerified: medalVerified,
     currentRoomVerified,
     viewerRequest: true,
+    isSc,
+    isHost: source === 'admin',
   };
   let numberedSong;
   if (command.type === 'numbered') {
@@ -128,6 +132,7 @@ function handleDanmakuMessage(context, danmaku, simplified) {
         requesterName: userName,
         ...requester,
         fanScope,
+        requestMethod: 'random',
         source: randomSourceValue(command.scopeText),
         message: text,
         messageTimestamp,
@@ -141,6 +146,7 @@ function handleDanmakuMessage(context, danmaku, simplified) {
         requesterName: userName,
         ...requester,
         fanScope,
+        requestMethod: numberedSong ? 'number' : 'named',
         source: source || 'danmaku',
         message: text,
         messageTimestamp,

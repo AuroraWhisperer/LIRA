@@ -464,7 +464,7 @@ export function createPlaybackController(initialOptions = {}) {
     closeTrackMenu: (restoreFocus) => homeHandler.closeTrackMenu(restoreFocus),
     handlePlaybackHomeTrackAction,
     handlePlaybackSearchAction,
-    playPlaybackQueueTrack,
+    playPlaybackQueueTrack: (origin, index) => playPlaybackQueueTrack(origin, uiRenderer.getQueuePopup().renderedQueue[index]),
     jumpToPlaylistTrack,
     rebuildPlaybackShuffleOrder,
     refreshSelectedMusicProviderState: () => providerOperations.refreshSelectedMusicProviderState(),

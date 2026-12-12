@@ -200,7 +200,7 @@ function createBilibiliRuntime(options) {
       uid: String(uid),
       identityType: 'uid',
       fanScope,
-      source: 'danmaku',
+      source: 'admin',
       messageTimestamp: Date.now(),
       requesterGuardLevel: identity?.guard?.level,
       requesterMedalName: identity?.fansMedal?.value?.name,

@@ -13,8 +13,9 @@ import { withMultilingualFallback } from '../shared/font-family.js';
 import { formatTime } from '../shared/display-format.js';
 import { stateService } from './state.js';
 import { bindQueueWheel, createQueueRow, queueButton, renderQueueRows } from './queue-list-view.js';
+import { saveQueueLiveMode } from './queue-live-settings.js';
 
-let queueHeadId = null;
+let liveActionPending = false;
 
 function initQueueForm() {
   const randomButton = document.getElementById('randomSongBtn');
@@ -29,19 +30,6 @@ function initQueueForm() {
       showError(error);
     } finally {
       randomButton.disabled = false;
-    }
-  });
-  const nextButton = document.getElementById('nextBtn');
-  nextButton.addEventListener('click', async () => {
-    if (nextButton.disabled || queueHeadId === null) return;
-    nextButton.disabled = true;
-    try {
-      await api('/api/queue/action', { action: 'done', id: queueHeadId }, { notifyError: false });
-      await stateService.reloadState();
-    } catch (error) {
-      showError(error);
-    } finally {
-      nextButton.disabled = false;
     }
   });
   document.getElementById('clearBtn').addEventListener('click', async () => {
@@ -59,12 +47,14 @@ function initQueueForm() {
 
 function renderQueueState(queue = {}, settings = {}) {
   const queueItems = [queue.current, ...(queue.waiting || [])].filter(Boolean);
-  queueHeadId = queueItems[0]?.id ?? null;
   const list = document.getElementById('queueList');
   const size = document.getElementById('queueSize');
   const label = `${queueItems.length} 首`;
   if (size.textContent !== label) size.textContent = label;
-  renderQueueRows(list, queueItems, createSongRow, queueItems.length ? '' : emptyQueueHtml(settings));
+  renderQueueRows(list, queueItems, createSongRow, queueItems.length ? '' : emptyQueueHtml(settings), {
+    pinLive: settings.queueLivePinMode !== 'keep',
+    configured: settings.queueLivePinModeConfigured === 'true',
+  });
 }
 
 function emptyQueueHtml(settings) {
@@ -83,15 +73,21 @@ function emptyQueueHtml(settings) {
 
 function createSongRow(id) {
   const { element, song, meta, actions, copy } = createQueueRow('复制歌名', '歌名已复制');
-  const actionButton = (action, title, text) => {
-    const button = queueButton(title, text, runQueueAction);
+  const actionButton = (action, title, text, onClick = runQueueAction) => {
+    const button = queueButton(title, text, onClick);
     button.dataset.action = action;
     button.dataset.id = String(id);
     return button;
   };
-  actions.append(actionButton('delete', '删除', '×'));
-  let live, pin;
-  function update(item, index) {
+  let needsModeChoice;
+  const live = actionButton('live', '', 'LIVE', button => runLiveAction(button, needsModeChoice));
+  live.className = 'queue-live-button';
+  live.setAttribute('aria-disabled', String(liveActionPending));
+  actions.prepend(live);
+  const remove = actionButton('delete', '移出点歌队列', '×');
+  actions.append(remove);
+  let pin;
+  function update(item, index, { pinLive, configured }) {
     element.className = item.is_live ? 'queue-row is-live' : 'queue-row';
     const pinMark = item.is_pinned
       ? '<svg class="queue-pin-icon" aria-hidden="true"><use href="/img/admin/workbench-icons.svg#pin"></use></svg>' : '';
@@ -101,15 +97,14 @@ function createSongRow(id) {
     else delete song.dataset.length;
     meta.textContent = `${requesterLabel(item)} · ${sourceLabel(item)} · ${formatTime(item.created_at)}`;
     copy.dataset.copy = item.song_name ?? '';
-    if (index === 0) {
-      live ??= actionButton('live', '', 'LIVE');
-      live.className = 'queue-live-button';
-      live.dataset.action = item.is_live ? 'unlive' : 'live';
-      live.title = item.is_live ? '取消 LIVE，恢复排队顺序' : '标记 LIVE，准备唱或正在唱，保留第 1 位';
-      live.setAttribute('aria-pressed', String(Boolean(item.is_live)));
-      live.setAttribute('aria-label', item.is_live ? '取消 LIVE' : '标记 LIVE');
-      if (!live.parentNode) actions.prepend(live);
-    } else live?.remove();
+    remove.setAttribute('aria-label', `将《${item.song_name}》移出点歌队列`);
+    needsModeChoice = index > 0 && !configured;
+    live.dataset.action = item.is_live ? 'unlive' : 'live';
+    live.title = item.is_live
+      ? (pinLive ? '取消 LIVE，恢复原来位置' : '取消 LIVE')
+      : (pinLive ? '标记 LIVE 并置顶到队首' : '在原位置标记 LIVE');
+    live.setAttribute('aria-pressed', String(Boolean(item.is_live)));
+    live.setAttribute('aria-label', `《${item.song_name}》LIVE`);
     if (index > 0 || item.is_pinned) {
       pin ??= actionButton('pin', '', '');
       pin.dataset.action = item.is_pinned ? 'unpin' : 'pin';
@@ -126,10 +121,51 @@ async function runQueueAction(button) {
   button.disabled = true;
   try {
     await queueAction(button.dataset.action, button.dataset.id);
-  } catch (error) {
-    if (error.code === 'QUEUE_LIVE_NOT_FIRST') await stateService.reloadState();
   } finally {
     button.disabled = false;
+  }
+}
+
+const boundLiveModeDialogs = new WeakSet();
+
+function chooseLiveMode() {
+  const dialog = document.getElementById('queueLiveModeDialog');
+  if (!boundLiveModeDialogs.has(dialog)) {
+    boundLiveModeDialogs.add(dialog);
+    dialog.addEventListener('click', event => {
+      if (event?.target === dialog) dialog.close('');
+    });
+  }
+  dialog.returnValue = '';
+  dialog.showModal();
+  return new Promise(resolve => {
+    dialog.addEventListener('close', () => resolve(dialog.returnValue), { once: true });
+  });
+}
+
+function setLiveActionPending(pending) {
+  liveActionPending = pending;
+  for (const button of document.getElementById('queueList').getElementsByClassName('queue-live-button')) {
+    button.setAttribute('aria-disabled', String(pending));
+  }
+}
+
+async function runLiveAction(button, needsModeChoice) {
+  if (liveActionPending) return;
+  const { action, id } = button.dataset;
+  const chooseMode = action === 'live' && needsModeChoice;
+  setLiveActionPending(true);
+  try {
+    if (chooseMode) {
+      const mode = await chooseLiveMode();
+      if (!mode) return;
+      await saveQueueLiveMode(mode);
+    }
+    await queueAction(action, id, chooseMode);
+  } catch (error) {
+    showError(error);
+  } finally {
+    setLiveActionPending(false);
   }
 }
 
@@ -142,11 +178,14 @@ function applyAdminQueueFontPreview(settings = {}) {
   list.style.setProperty('--admin-queue-font-weight', fontWeight);
 }
 
-async function queueAction(action, id) {
-  console.log('[queueAction]', action, id);
-  const result = await api('/api/queue/action', { action, id });
-  console.log('[queueAction] result:', result);
-  await stateService.reloadState();
+async function queueAction(action, id, settingsSaved = false) {
+  try {
+    await api('/api/queue/action', { action, id });
+  } catch (error) {
+    // api 已提示错误。目标失效或偏好已保存时仍需同步快照。
+    if (error.status !== 409 && !settingsSaved) return;
+  }
+  await stateService.reloadState().catch(showError);
 }
 
 function requesterLabel(item) {

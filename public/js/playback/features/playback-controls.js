@@ -38,6 +38,7 @@ export function createPlaybackControls(deps) {
   const queueManager = deps.queueManager || new QueueManager({ state: playbackState });
   let playRequestGeneration = 0;
   let lyricRequestGeneration = 0;
+  let suspendedLyricGeneration = null;
   let audioRequestGeneration = 0;
   let resolvingTrack = null;
   let pendingQualityRequest = null;
@@ -68,6 +69,7 @@ export function createPlaybackControls(deps) {
 
   function suspendPlaybackForExternalSource() {
     audioRequestGeneration = invalidatePlaybackRequests();
+    suspendedLyricGeneration = lyricRequestGeneration;
     playRequestSource = playbackState.current?.source || null;
     lyricService.suspendWindow();
     getPlaybackAudio()?.pause();
@@ -101,7 +103,12 @@ export function createPlaybackControls(deps) {
     playRequested = true;
     try {
       await preparePlaybackOutput(audio, () => {
-        if (isCurrent() && audio.src === source && audio.paused) return audio.play();
+        if (!isCurrent() || audio.src !== source || !audio.paused) return;
+        // A new track or lyric request advances the generation, including the first resume below.
+        if (suspendedLyricGeneration === lyricRequestGeneration && !Array.isArray(track.lyrics?.lines)) {
+          void loadPlaybackLyrics(track);
+        }
+        return audio.play();
       });
     } catch (error) {
       if (isCurrent() && !isInterruptedMediaPlayError(error)) showError(error);

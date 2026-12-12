@@ -206,7 +206,7 @@ npm run verify
 | [bilibili-diagnostics.test.js](../../../test/bilibili/bilibili-diagnostics.test.js) | `bilibili/bilibili-message-handler`（消息日志格式） | 同上 |
 | [bilibili-runtime.test.js](../../../test/bilibili/bilibili-runtime.test.js) | `server/bilibili-runtime` 的认证缓存、客户端替换与关闭生命周期 | [backend/server-core.md](../backend/server-core.md) |
 | [bilibili-user-meta.test.js](../../../test/bilibili/bilibili-user-meta.test.js) | `bilibili/utils/user-meta-extractor`（用户信息提取） | 同上 |
-| [daily-bot-commands.test.js](../../../test/bots/daily-bot-commands.test.js) | 签到/抽签参与弹幕命令过滤，区分命令与普通聊天 | 同上 |
+| [daily-bot-commands.test.js](../../../test/bots/daily-bot-commands.test.js) | 签到、抽签、点歌与取消点歌的弹幕命令过滤，区分命令与普通聊天 | 同上 |
 | [daily-bot-takeover.test.js](../../../test/bots/daily-bot-takeover.test.js)、[daily-bot-frontend.test.js](../../../test/bots/daily-bot-frontend.test.js)、[daily-bot-editor-electron.test.js](../../../test/desktop/daily-bot-editor-electron.test.js) | 云端词库版本缓存、账号隔离、编辑/预览不请求、失败与并发草稿保留；隔离 Electron 验证正式 preload/IPC | [desktop/preload.md](../desktop/preload.md)、[frontend/app.md](../frontend/app.md) |
 | [custom-reply-service.test.js](../../../test/bots/custom-reply-service.test.js) | 自定义回复匹配、内置命令优先及云端独占接线 | 同上 |
 | [fixed-reply-frontend.test.js](../../../test/bots/fixed-reply-frontend.test.js) | 固定回复编辑器的保存与重试、刷新与并发修改时的草稿保留 | [frontend/app.md](../frontend/app.md) |
@@ -307,7 +307,7 @@ npm run verify
 | [terminal-log.test.js](../../../test/desktop/terminal-log.test.js) | `electron/terminal-log`（终端日志） | [desktop/main.md](../desktop/main.md) |
 | [update-manager.test.js](../../../test/desktop/update-manager.test.js) | `electron/update-manager`（自动更新） | [desktop/update.md](../desktop/update.md) |
 | **存储** | | [backend/storage.md](../backend/storage.md) |
-| [cooldown-store.test.js](../../../test/songs/cooldown-store.test.js) | 冷却 Map 的过期剪枝 | 同上 |
+| [user-request-cooldown.test.js](../../../test/songs/user-request-cooldown.test.js) | 点歌冷却的恢复、过期剪枝、时钟回拨与写入失败 | 同上 |
 | [database-maintenance.test.js](../../../test/storage/database-maintenance.test.js) | 歌库/礼物库旧版本迁移、v3→v4 投影列与身份去重、初始化失败释放句柄 | 同上 |
 | [playback-snapshot-ordering.test.js](../../../test/playback/playback-snapshot-ordering.test.js) | `storage/playback-store`（播放快照顺序、写入代次与播放历史） | 同上 |
 | [superchat-store.test.js](../../../test/gifts/superchat-store.test.js) | `storage/superchat-store` 的 SQLite 映射与领域对象契约 | 同上 |
@@ -322,7 +322,7 @@ npm run verify
 | [frontend-gift-history.test.js](../../../test/gifts/frontend-gift-history.test.js) | 礼物历史抽屉、查询、排序与分页 UI | 同上 |
 | [frontend-blindbox-admin.test.js](../../../test/gifts/frontend-blindbox-admin.test.js) | 盲盒管理与配置 UI | 同上 |
 | [frontend-blindbox-mapping-state.test.js](../../../test/gifts/frontend-blindbox-mapping-state.test.js) | 盲盒映射状态与本地编辑 | 同上 |
-| [frontend-blindbox-mapping-refresh.test.js](../../../test/gifts/frontend-blindbox-mapping-refresh.test.js) | 盲盒映射刷新与目录更新 | 同上 |
+| [frontend-blindbox-mapping-refresh.test.js](../../../test/gifts/frontend-blindbox-mapping-refresh.test.js) | 盲盒映射与目录刷新、配置保存顺序和草稿保护 | 同上 |
 | [frontend-blindbox-overlay.test.js](../../../test/gifts/frontend-blindbox-overlay.test.js) | 盲盒浏览器源渲染 | [frontend/overlays.md](../frontend/overlays.md) |
 | [frontend-recent-gifts.test.js](../../../test/gifts/frontend-recent-gifts.test.js) | 近期礼物卡片、图像与目录事件 | [frontend/app.md](../frontend/app.md) |
 | [frontend-playback.test.js](../../../test/playback/frontend-playback.test.js) | 全屏歌词、收藏分页与播放搜索竞态 | [frontend/playback.md](../frontend/playback.md) |

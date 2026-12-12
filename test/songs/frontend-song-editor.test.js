@@ -81,8 +81,8 @@ test('a large song library renders every song and keeps delegated actions and fi
   assert.equal(await page.locator('#songName').inputValue(), '歌曲 101');
   await page.locator('[data-add-song="101"]').dispatchEvent('click');
   await page.waitForFunction(() => window.pendingSaves.length === 1);
-  assert.deepEqual(await page.evaluate(() => window.pendingSaves.map(({ url, body }) => [url, body.songName])), [
-    ['/api/queue/add', '歌曲 101'],
+  assert.deepEqual(await page.evaluate(() => window.pendingSaves.map(({ url, body }) => [url, body.songId, body.songName])), [
+    ['/api/queue/add', 101, '歌曲 101'],
   ]);
   await page.evaluate(() => {
     window.pendingSaves[0].resolve({ ok: true });

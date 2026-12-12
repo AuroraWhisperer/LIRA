@@ -273,14 +273,14 @@
 .identity-badge,
 .identity-medal {
   flex: 0 0 auto;
-  height: max(17.6px, 1.265em);
+  height: 1.5em;
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: max(3px, 0.15em);
-  padding: 0 0.24em;
-  font-size: 75%;
+  border-radius: max(4px, 0.22em);
+  padding: 0 0.3em;
+  font-size: 80%;
   font-weight: 900;
   line-height: 1;
   text-shadow: none;
@@ -300,6 +300,28 @@
   min-width: 1.45em;
   background: var(--medal-bg);
   color: var(--medal-text);
+}
+
+.identity-medal-nameplate {
+  --medal-ink: color-mix(in srgb, var(--medal-bg) 45%, #27364b);
+  gap: 0.22em;
+  overflow: hidden;
+  border: clamp(1px, 0.1em, 2px) solid var(--medal-ink);
+  padding: 0 0.3em 0 0;
+  background: var(--medal-ink);
+  color: #fff;
+}
+
+.identity-medal-level {
+  display: inline-flex;
+  align-self: stretch;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.4em;
+  padding: 0 0.12em;
+  background: #f4f7fa;
+  color: var(--medal-ink);
+  font-variant-numeric: tabular-nums;
 }
 
 .identity-footer {

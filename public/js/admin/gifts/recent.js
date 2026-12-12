@@ -10,6 +10,9 @@ import { findGiftArtwork, getGuardBadge, getBlindBoxIcon, loadGiftArtworkCatalog
 export const giftRecent = (() => {
   const MAX_RECENT_GIFT_ROWS = 6;
   const HIGH_VALUE_GIFT_MIN_RMB = 1000;
+  const GIFT_CARD_MIN_WIDTH = 270;
+  const GIFT_CARD_GAP = 8;
+  const GIFT_NARROW_BREAKPOINT = 980;
   let recentGiftResizeObserver = null;
   let giftSheenObserver = null;
   let giftSheenMotionQuery = null;
@@ -18,23 +21,75 @@ export const giftRecent = (() => {
   let sheenList = null;
   let latestRecentGiftItems = [];
   let renderedCount = 0;
+  let cachedLayoutColumns = 0;
+  let cachedLayoutPredicted = 0;
+  let cachedLayoutNarrow = null;
   let visible = true;
   let pending = false;
 
-  function visibleGiftCount(list) {
+  function resetLayoutCache() {
+    cachedLayoutColumns = 0;
+    cachedLayoutPredicted = 0;
+    cachedLayoutNarrow = null;
+  }
+
+  function predictRecentGiftColumns(width) {
+    if (!Number.isFinite(width) || width <= 0) return 0;
+    return Math.max(1, Math.floor((width + GIFT_CARD_GAP) / (GIFT_CARD_MIN_WIDTH + GIFT_CARD_GAP)));
+  }
+
+  function isSafeInteriorWidth(width, predicted) {
+    const stride = GIFT_CARD_MIN_WIDTH + GIFT_CARD_GAP;
+    const offset = width + GIFT_CARD_GAP - predicted * stride;
+    return (predicted === 1 || offset >= 2) && offset <= stride - 2;
+  }
+
+  function visibleGiftCount(list, observedWidth) {
+    const narrow = typeof window.innerWidth === 'number' ? window.innerWidth <= GIFT_NARROW_BREAKPOINT : null;
+    const predicted = predictRecentGiftColumns(observedWidth);
+    if (
+      renderedCount > 0 &&
+      predicted > 0 &&
+      narrow !== null &&
+      narrow === cachedLayoutNarrow &&
+      cachedLayoutColumns > 0 &&
+      cachedLayoutColumns === cachedLayoutPredicted &&
+      predicted === cachedLayoutPredicted &&
+      isSafeInteriorWidth(observedWidth, predicted)
+    ) {
+      return Math.min(latestRecentGiftItems.length, cachedLayoutColumns * MAX_RECENT_GIFT_ROWS);
+    }
     const columns = window.getComputedStyle(list).gridTemplateColumns.split(/\s+/).filter(Boolean).length || 1;
+    if (predicted > 0 && narrow !== null) {
+      cachedLayoutColumns = columns;
+      cachedLayoutPredicted = predicted;
+      cachedLayoutNarrow = narrow;
+    } else {
+      resetLayoutCache();
+    }
     return Math.min(latestRecentGiftItems.length, columns * MAX_RECENT_GIFT_ROWS);
   }
 
-  function syncRecentGiftLayout(list) {
-    if (!visible || !latestRecentGiftItems.length) return;
-    const count = visibleGiftCount(list);
-    if (count !== renderedCount) renderRecentCards(list, count);
+  function syncRecentGiftLayout(list, observedWidth) {
+    if (!list || !visible || !latestRecentGiftItems.length) return;
+    const count = visibleGiftCount(list, observedWidth);
+    if (count === renderedCount) return;
+    if (count < renderedCount) {
+      while (list.children.length > count) list.lastElementChild.remove();
+    } else {
+      list.insertAdjacentHTML('beforeend', recentCardsHtml(renderedCount, count));
+      for (let i = renderedCount; i < count; i++) setGiftArtworkFallbacks(list.children[i]);
+    }
+    renderedCount = count;
+    observeGiftSheen(list);
   }
 
   function observeRecentGiftGrid(list) {
     if (recentGiftResizeObserver || !window.ResizeObserver) return;
-    recentGiftResizeObserver = new window.ResizeObserver(() => syncRecentGiftLayout(list));
+    recentGiftResizeObserver = new window.ResizeObserver((entries) => {
+      const width = entries?.[entries.length - 1]?.contentRect?.width;
+      syncRecentGiftLayout(list, width);
+    });
     recentGiftResizeObserver.observe(list);
   }
 
@@ -125,6 +180,7 @@ export const giftRecent = (() => {
     pending = !visible;
     latestRecentGiftItems = pending ? items : orderRecentComboItems(items);
     if (pending) return;
+    resetLayoutCache();
     if (items.length > 0) void loadGiftArtworkCatalog();
     const isEmpty = items.length === 0;
     list.classList.toggle('is-empty', isEmpty);
@@ -144,13 +200,15 @@ export const giftRecent = (() => {
       return;
     }
 
-    renderRecentCards(list, visibleGiftCount(list));
+    renderedCount = visibleGiftCount(list);
+    list.innerHTML = recentCardsHtml(0, renderedCount);
+    setGiftArtworkFallbacks(list);
+    observeGiftSheen(list);
     observeRecentGiftGrid(list);
   }
 
-  function renderRecentCards(list, count) {
-    renderedCount = count;
-    list.innerHTML = latestRecentGiftItems.slice(0, count)
+  function recentCardsHtml(start, end) {
+    return latestRecentGiftItems.slice(start, end)
       .map((item) => {
         const sprintPrice = item.sprint_count_price ?? item.total_price;
         const blindProfit = item.blind_profit;
@@ -183,8 +241,7 @@ export const giftRecent = (() => {
           blindLine = '<span class="gift-result">盈亏待确认</span>';
         }
 
-        return `
-        <div class="${cardClass}"${blindBoxIcon ? ` data-blind-box-theme="${blindBoxIcon.theme}"` : ''}>
+        return `<div class="${cardClass}"${blindBoxIcon ? ` data-blind-box-theme="${blindBoxIcon.theme}"` : ''}>
           <div class="gift-card-content">
             <div class="gift-name" title="${giftName}">${giftName} x${Number(item.num || 1)}</div>
             <div class="gift-meta">
@@ -195,12 +252,9 @@ export const giftRecent = (() => {
             </div>
           </div>
           ${typeIcon}
-        </div>
-      `;
+        </div>`;
       })
       .join('');
-    setGiftArtworkFallbacks(list);
-    observeGiftSheen(list);
   }
 
   function getHighValueGiftArtwork(item) {
@@ -236,6 +290,7 @@ export const giftRecent = (() => {
     visibleSheenCards.clear();
     latestRecentGiftItems = [];
     renderedCount = 0;
+    resetLayoutCache();
     pending = false;
     visible = true;
   }
@@ -245,6 +300,7 @@ export const giftRecent = (() => {
     refreshArtwork,
     setVisible(value) {
       visible = value;
+      if (visible) resetLayoutCache();
       if (visible && pending) renderGiftRecentList(latestRecentGiftItems);
       else if (visible && latestRecentGiftItems.length) syncRecentGiftLayout(document.getElementById('giftRecentList'));
       if (giftSheenMotionQuery) syncGiftSheenTimer();

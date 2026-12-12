@@ -62,6 +62,7 @@ function createRemoteGiftController(options = {}) {
   let epochValidated = false;
   let legacyMode = false;
   let retentionMode = false;
+  let supportsBlindBoxViewers = false;
   let retentionRefreshedAt = 0;
   let lastMaintenanceDay = '';
   let initializing = false;
@@ -191,6 +192,7 @@ function createRemoteGiftController(options = {}) {
     projectionNeedsRebuild = false;
     expectedSyncEpoch = discovery.syncEpoch;
     latestCursor = discovery.latestCursor;
+    supportsBlindBoxViewers = Array.isArray(discovery.blindBoxViewers);
     retentionMode = discovery.giftRetentionVersion === 1;
     if (retentionMode) {
       if (currentState.bootstrapComplete && !requiresProjectionReplacement(currentState, discovery)) {
@@ -228,6 +230,7 @@ function createRemoteGiftController(options = {}) {
     }
     expectedSyncEpoch = discovery.syncEpoch;
     latestCursor = discovery.latestCursor;
+    supportsBlindBoxViewers = Array.isArray(discovery.blindBoxViewers);
     retentionMode = discovery.giftRetentionVersion === 1;
     const bootstrapped = retentionMode ? await synchronizeRetention(true) : await bootstrapHistory(discovery);
     if (!bootstrapped) return false;
@@ -340,11 +343,13 @@ function createRemoteGiftController(options = {}) {
         if (reconnect.isPending()) return false;
         const fence = captureFence();
         const previousCursor = currentState.finalCursor;
+        const blindBoxEvents = supportsBlindBoxViewers ? runtime.listMissingBlindBoxViewers(fence.sourceId) : [];
         const page = await licenseManager.getGiftEventsInternal({
           after: previousCursor,
           limit: 200,
           syncEpoch: currentState.syncEpoch,
           signal: generationController.signal,
+          ...(blindBoxEvents.length ? { blindBoxEvents } : {}),
         });
         if (!ensureFenceCurrent(fence) || projectionNeedsRebuild) return false;
         if (page.syncEpoch !== currentState.syncEpoch || page.nextCursor < currentState.finalCursor) {
@@ -353,12 +358,14 @@ function createRemoteGiftController(options = {}) {
           throw mismatch;
         }
         validateEpochAwareCursorPage(page, previousCursor);
+        supportsBlindBoxViewers = Array.isArray(page.blindBoxViewers);
         latestCursor = page.latestCursor;
         hasMore = page.hasMore;
         currentState = runtime.commitGiftCatchUpPage({
           sourceId: currentSource.id,
           projectionGeneration: fence.projectionGeneration,
           events: page.events,
+          ...(page.blindBoxViewers?.length ? { blindBoxViewers: page.blindBoxViewers } : {}),
           nextCursor: page.nextCursor,
           syncEpoch: page.syncEpoch,
           validatedAt: hasMore ? null : normalizeNow(now()),

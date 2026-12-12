@@ -153,6 +153,25 @@
       </section>
 
       <section id="settingsMusicPanel" class="client-settings-panel client-settings-panel--narrow client-settings-music" role="tabpanel" aria-labelledby="settingsMusicTab" hidden>
+        <section class="client-settings-section" aria-labelledby="queueLiveSettingsTitle">
+          <div class="client-settings-section-head">
+            <h3 id="queueLiveSettingsTitle" class="client-settings-section-label">点歌队列</h3>
+          </div>
+          <div class="client-settings-card">
+            <div class="client-settings-row">
+              <div class="client-settings-row-copy">
+                <label for="queueLiveMode">标记 LIVE 后的位置</label>
+                <p id="queueLivePositionHint">自动置顶的歌在取消或切换 LIVE 后归位。选「保持原位」，点歌板也在原排位显示 LIVE。</p>
+              </div>
+              <select id="queueLiveMode" aria-describedby="queueLivePositionHint" disabled>
+                <option value="" hidden disabled selected>自动置顶（默认）</option>
+                <option value="pin">自动置顶</option>
+                <option value="keep">保持原位</option>
+              </select>
+            </div>
+          </div>
+        </section>
+
         <section class="client-settings-section" aria-labelledby="playbackImportTitle">
           <div class="client-settings-section-head">
             <h3 id="playbackImportTitle" class="client-settings-section-label">点歌导入</h3>

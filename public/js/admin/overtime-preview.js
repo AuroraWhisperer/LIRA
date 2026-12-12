@@ -5,7 +5,7 @@ import { registerComponentPreview } from './component-preview-registry.js';
 import { bindComponentAutosave } from './settings-autosave.js';
 import { bindOvertimeAppearance, createOvertimePreview, projectOvertimePreviewState } from './overtime-preview-factory.js';
 
-export function createOvertimeAppearance({ initial = {}, onSavedState }) {
+export function createOvertimeAppearance({ initial = {}, onSavedState, onTimeConflict }) {
   let current = initial;
   let revisionGeneration = 0;
   const dataListeners = new Set();
@@ -50,13 +50,22 @@ export function createOvertimeAppearance({ initial = {}, onSavedState }) {
     if (state.background) controller.receive({ path: state.background.path || '', fit: state.background.fit || 'cover' });
     for (const listener of dataListeners) listener(projectOvertimePreviewState(current));
   }
-  const getOvertimePreview = () => createOvertimePreview({ controller, async control(change) {
-    const response = change.action === 'time'
-      ? await api('/api/overtime/time', { initialSeconds: change.seconds, remainingSeconds: change.seconds }, { notifyError: false })
-      : await api('/api/overtime/action', { action: change.action }, { notifyError: false });
+  async function control(change) {
+    const time = change.action === 'time';
+    const body = time
+      ? { initialSeconds: change.seconds, remainingSeconds: change.seconds, expectedRevision: change.expectedRevision }
+      : { action: change.action };
+    let response;
+    try {
+      response = await api(time ? '/api/overtime/time' : '/api/overtime/action', body, { notifyError: false });
+    } catch (error) {
+      if (time && error.status === 409) await onTimeConflict?.(change.expectedRevision);
+      throw error;
+    }
     onSavedState(response.data);
     return projectOvertimePreviewState(response.data);
-  }, startActualData(emit) {
+  }
+  const getOvertimePreview = () => createOvertimePreview({ controller, control, startActualData(emit) {
     emit(projectOvertimePreviewState(current));
     dataListeners.add(emit);
     return () => dataListeners.delete(emit);

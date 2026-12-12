@@ -6,9 +6,11 @@ const { cleanText, normalizePositiveInteger } = require('../shared/utils');
 const { toSimplifiedChinese } = require('../shared/chinese-text');
 const { normalizeGuardLevel } = require('../shared/bilibili-value-contract');
 const { rememberRandomRequest } = require('./queue-history-store');
+const { recordSongRequestStatistic } = require('./song-request-statistics');
 
-// 快照、完成队首和 LIVE 使用相同顺序，身份优先由领域层传入。
-const ACTIVE_QUEUE_ORDER = `queue.is_live DESC, queue.is_pinned DESC,
+// 快照和完成队首共用显示顺序。
+const ACTIVE_QUEUE_ORDER = `CASE WHEN ? = 1 THEN queue.is_live ELSE 0 END DESC,
+  queue.is_pinned DESC,
   julianday(NULLIF(queue.pinned_at, '')) DESC,
   CASE WHEN ? = 1 AND queue.requester_guard_level IN (1, 2, 3)
     THEN queue.requester_guard_level ELSE 4 END ASC,
@@ -19,6 +21,10 @@ const ACTIVE_QUEUE_ROWS = `SELECT queue.*, requests.message AS request_message,
     requests.identity_type AS requester_identity_type
   FROM queue LEFT JOIN requests ON requests.queue_id = queue.id
   WHERE queue.status IN ('current', 'waiting')`;
+
+function queueOrderParams({ livePinEnabled = true, guardPriority = false } = {}) {
+  return [Number(livePinEnabled), Number(guardPriority)];
+}
 
 function createQueueStore(
   songDb,
@@ -189,6 +195,7 @@ function createQueueStore(
           );
 
         const requestId = Number(request.lastInsertRowid);
+        if (scope) recordSongRequestStatistic(songDb, scope, stableId, input);
         archiveAccepted(scope || null, { ...input, stableId, queueId, requestId });
         rememberRandomRequest(songDb, requestId, input);
 
@@ -201,11 +208,8 @@ function createQueueStore(
       }
     },
 
-    completeNext(updatedAt, guardPriority = false) {
-      const first = songDb.prepare(FIRST_ACTIVE_ID).get(guardPriority ? 1 : 0);
-      if (!first) return false;
-      updateStatus('queue.id = ?', [first.id], 'done', updatedAt);
-      return true;
+    completeNext(updatedAt, order) {
+      return updateStatus(`queue.id = (${FIRST_ACTIVE_ID})`, queueOrderParams(order), 'done', updatedAt) > 0;
     },
 
     clearActive(updatedAt) {
@@ -223,25 +227,42 @@ function createQueueStore(
         .run(pinned ? 1 : 0, pinnedAt, updatedAt, id);
     },
 
-    setLiveIfFirst(id, live, updatedAt, guardPriority) {
-      const result = songDb.prepare(`UPDATE queue SET is_live = ?, updated_at = ?
-        WHERE id = ? AND id = (${FIRST_ACTIVE_ID})`).run(live ? 1 : 0, updatedAt, id, guardPriority ? 1 : 0);
-      return result.changes > 0;
+    setLive(id, live, updatedAt) {
+      songDb.exec('BEGIN IMMEDIATE');
+      try {
+        const target = songDb.prepare(`SELECT is_live FROM queue
+          WHERE id = ? AND status IN ('current', 'waiting')`).get(id);
+        if (!target) {
+          songDb.exec('ROLLBACK');
+          return false;
+        }
+        if (Boolean(target.is_live) !== live) {
+          if (live) {
+            songDb.prepare('UPDATE queue SET is_live = 0, updated_at = ? WHERE is_live = 1').run(updatedAt);
+          }
+          songDb.prepare('UPDATE queue SET is_live = ?, updated_at = ? WHERE id = ?').run(Number(live), updatedAt, id);
+        }
+        songDb.exec('COMMIT');
+        return true;
+      } catch (error) {
+        songDb.exec('ROLLBACK');
+        throw error;
+      }
     },
 
     setStatus(id, status, updatedAt) {
       updateStatus('queue.id = ?', [id], status, updatedAt);
     },
 
-    listActive(guardPriority = false) {
+    listActive(order) {
       return songDb.prepare(`${ACTIVE_QUEUE_ROWS} ORDER BY ${ACTIVE_QUEUE_ORDER}`)
-        .all(guardPriority ? 1 : 0).map(normalizeQueueRow);
+        .all(...queueOrderParams(order)).map(normalizeQueueRow);
     },
 
     listActiveByRequester({ uid, type }) {
       // 保留原候选顺序：旧行时间无法解析时，撤歌的时间比较会回退到 ID。
       return songDb.prepare(`${ACTIVE_QUEUE_ROWS} AND queue.requester_uid = ? AND requests.identity_type = ?
-        ORDER BY ${ACTIVE_QUEUE_ORDER}`).all(uid, type, 0).map(normalizeQueueRow);
+        ORDER BY ${ACTIVE_QUEUE_ORDER}`).all(uid, type, ...queueOrderParams()).map(normalizeQueueRow);
     },
 
     normalizeCurrentToWaiting(updatedAt) {

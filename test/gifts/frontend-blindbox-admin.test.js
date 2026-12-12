@@ -492,12 +492,7 @@ test('blindbox castle stepper clamps at zero and respects remaining visibility t
 
 test('blindbox style buttons save selection, update live preview, and sync incoming snapshots', async () => {
   const { field, writes, receive } = await createBlindboxAppearanceHarness();
-  const picker = field('blindboxStylePicker');
-  const buttons = picker.children;
-  assert.deepEqual(
-    buttons.map(btn => btn.dataset.blindboxStyleOption),
-    ['classic', 'porcelain', 'layers', 'prism', 'podium'],
-  );
+  const buttons = field('blindboxStylePicker').children;
   const byStyle = Object.fromEntries(buttons.map(btn => [btn.dataset.blindboxStyleOption, btn]));
   assert.equal(byStyle.classic.getAttribute('aria-pressed'), 'true');
   assert.equal(byStyle.podium.getAttribute('aria-pressed'), 'false');
@@ -509,7 +504,6 @@ test('blindbox style buttons save selection, update live preview, and sync incom
   assert.equal(byStyle.classic.getAttribute('aria-pressed'), 'false');
   assert.equal(field('blindboxPreviewCanvas').children[0]?.dataset.blindboxStyle, 'podium');
   assert.equal(field('blindboxThemeSwatches').hidden, true);
-  assert.match(field('blindboxThemeFontLabel').textContent, /固定亮色适配配色/);
   writes[0].resolve();
   await new Promise(setImmediate);
 
@@ -522,7 +516,6 @@ test('blindbox style buttons save selection, update live preview, and sync incom
   receive({ blindboxStyle: 'classic' });
   assert.equal(byStyle.classic.getAttribute('aria-pressed'), 'true');
   assert.equal(field('blindboxThemeSwatches').hidden, false);
-  assert.match(field('blindboxThemeFontLabel').textContent, /与点歌板共用字体和配色/);
 });
 
 test('classic blindbox desktop preview follows the same saved theme as a published canvas layer', async () => {

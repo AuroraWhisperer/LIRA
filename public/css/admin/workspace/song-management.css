@@ -1,5 +1,6 @@
 /* ===== 点歌工作区布局 ===== */
 #songForm {
+  container: song-form / inline-size;
   display: grid;
   gap: var(--spacing-md);
 }
@@ -72,13 +73,13 @@
   min-width: 108px;
 }
 
-@media (max-width: 1100px) {
+@container song-form (max-width: 1034px) {
   #songForm .song-form-fields {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
-@media (max-width: 620px) {
+@container song-form (max-width: 562px) {
   #songForm .song-form-fields,
   #songForm .song-form-details {
     grid-template-columns: 1fr;
@@ -200,7 +201,7 @@
 }
 
 .song-import-table {
-  max-height: min(380px, 45vh);
+  max-height: 360px;
   overflow: auto;
   scrollbar-gutter: stable;
 }

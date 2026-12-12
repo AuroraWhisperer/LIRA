@@ -4,6 +4,7 @@ const { resetGiftProjectionMetadataInTransaction } = require('./gift-projection-
 
 const { createCloudSongSyncStore } = require('./cloud-song-sync-store');
 const { clearAllQueueStatesInTransaction } = require('./playback-store');
+const { now } = require('../shared/utils');
 
 // All operations run inside transactions owned by the clear coordinator.
 // counts records attempted deletions, including progress before a SQL failure.
@@ -31,6 +32,8 @@ const CLEAR_ALL_MATRIX = {
     'song_categories',
     'queue',
     'requests',
+    'song_request_statistics',
+    'song_request_statistics_deletions',
     'random_request_history',
     'import_batches',
     'user_cooldowns',
@@ -76,6 +79,8 @@ function clearSongDataInTransaction(songDb, counts) {
   counts.categories = countRows(songDb, 'song_categories');
   counts.queue = countRows(songDb, 'queue');
   counts.requests = countRows(songDb, 'requests');
+  counts.songRequestStatistics = countRows(songDb, 'song_request_statistics');
+  counts.songRequestStatisticsDeletions = countRows(songDb, 'song_request_statistics_deletions');
   counts.importBatches = countRows(songDb, 'import_batches');
   counts.userCooldowns = countRows(songDb, 'user_cooldowns');
   counts.songCooldowns = countRows(songDb, 'song_cooldowns');
@@ -87,6 +92,9 @@ function clearSongDataInTransaction(songDb, counts) {
   counts.aiBlacklist = countRows(songDb, 'ai_blacklist');
 
   songDb.prepare('DELETE FROM requests').run();
+  songDb.prepare('DELETE FROM song_request_statistics').run();
+  songDb.prepare('DELETE FROM song_request_statistics_deletions').run();
+  songDb.prepare('UPDATE song_request_statistics_meta SET complete_since = ? WHERE id = 1').run(now());
   songDb.prepare('DELETE FROM random_request_history').run();
   songDb.prepare('DELETE FROM queue').run();
   songDb.prepare('DELETE FROM songs').run();

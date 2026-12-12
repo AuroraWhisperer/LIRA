@@ -2,6 +2,7 @@
 
 import { bindTabNavigation } from '../shared/tab-navigation.js';
 import { initDesktopNotificationSettings } from './desktop-notification-settings.js';
+import { initQueueLiveSettings } from './queue-live-settings.js';
 
 const initializedPanels = new WeakSet();
 
@@ -10,6 +11,7 @@ export function initClientSettings({ documentRef = document, storage } = {}) {
   if (!root || initializedPanels.has(root)) return;
   initializedPanels.add(root);
   initDesktopNotificationSettings({ documentRef });
+  initQueueLiveSettings(documentRef);
   const tabs = [...root.querySelectorAll('[data-client-settings-tab]')];
 
   function selectTab(selected) {

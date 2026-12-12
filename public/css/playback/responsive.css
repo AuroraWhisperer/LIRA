@@ -1,4 +1,4 @@
-@media (max-width: 1280px) {
+@container player-stage (max-width: 1280px) {
   .player-fs-content {
     grid-template-columns: minmax(280px, 1fr) minmax(320px, 1fr);
     gap: 40px;
@@ -6,8 +6,12 @@
   }
 
   .player-fs-vinyl {
-    width: min(430px, 65vmin);
+    width: min(430px, 100%);
     height: auto;
+  }
+
+  .player-fs-vinyl::after {
+    font-size: 16px;
   }
 
   .player-fs-title {
@@ -23,20 +27,17 @@
   }
 }
 
-@media (max-width: 1180px) {
-  .playback-page.active {
-    grid-template-columns: 1fr;
-    grid-template-areas:
-      'head'
-      'discovery'
-      'search'
-      'match';
-  }
-
+@container playback-music (max-width: 1148px) {
   .playback-home-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
+  .wesing-capture-layout {
+    grid-template-columns: minmax(0, 1.25fr) minmax(280px, 0.75fr);
+  }
+}
+
+@container playback-dock (max-width: 1180px) {
   .playback-player {
     grid-template-columns: 52px minmax(200px, 1fr) auto;
     gap: 10px;
@@ -46,17 +47,15 @@
   .playback-now {
     grid-template-columns: minmax(0, 220px) minmax(320px, 1fr);
   }
+}
 
+@container playback-header (max-width: 1144px) {
   .playback-account-compact {
     align-items: flex-end;
   }
 
   .playback-account-status {
     justify-content: flex-end;
-  }
-
-  .wesing-capture-layout {
-    grid-template-columns: minmax(0, 1.25fr) minmax(280px, 0.75fr);
   }
 }
 
@@ -119,11 +118,11 @@
   }
 
   .playback-drawer {
-    width: 100vw;
+    width: 100%;
   }
 
   .queue-popup {
-    width: calc(100vw - 32px);
+    width: calc(100% - 32px);
     right: 16px;
     bottom: 16px;
   }
@@ -142,9 +141,11 @@
     --player-dock-height: 102px;
   }
 
-  .playback-page.active {
+  .playback-page.active,
+  body.player-dock-expanded .playback-page.active {
     height: auto;
     min-height: 0;
+    margin-bottom: 0;
     padding: 12px 12px calc(var(--player-dock-reserve, 102px) + 16px);
     overflow: visible;
   }
@@ -174,7 +175,7 @@
   }
 
   .player-fs-vinyl {
-    width: min(320px, 68vmin);
+    width: min(320px, 100%);
     height: auto;
   }
 

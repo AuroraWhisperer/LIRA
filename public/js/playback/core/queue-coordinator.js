@@ -101,10 +101,8 @@ export function createPlaybackQueueCoordinator({
     playPlaybackTrack(track, { origin: 'normal', playlistIndex: index, dailySourceKey });
   }
 
-  function playPlaybackQueueTrack(origin, index) {
-    if (origin !== queueManager.getActiveOrigin() || !Number.isInteger(index)) return;
-    const track = queueManager.getActiveQueue()[index];
-    if (!track) return;
+  function playPlaybackQueueTrack(origin, track) {
+    if (origin !== queueManager.getActiveOrigin() || !queueManager.getActiveQueue().includes(track)) return;
     return playPlaybackTrack(track, {
       origin,
       commitQueueTrack: () => queueManager.takeQueueTrack(origin, queueManager.getActiveQueue().indexOf(track))?.track,

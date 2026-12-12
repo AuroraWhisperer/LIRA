@@ -21,6 +21,7 @@ function archiveQualifiedGift(db, row, timeZone, formatter) {
   }
   if (row.is_blind_box !== 1) return;
   const dimensions = { uid: row.uid, user_name: row.user_name, gift_id: row.gift_id, gift_name: row.gift_name,
+    ...(row.blind_box_viewer_key ? { blind_box_viewer_key: row.blind_box_viewer_key } : {}),
     blind_box_id: row.blind_box_id, blind_box_name: row.blind_box_name,
     gift_variant_id: row.gift_variant_id, blind_box_variant_id: row.blind_box_variant_id,
     unit_price: row.unit_price, known_cost: row.blind_box_price !== null };

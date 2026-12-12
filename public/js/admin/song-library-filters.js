@@ -24,14 +24,16 @@ export function closeFilterMenusOnOutsideClick(event, filters) {
   }
 }
 
+const filterMenuStates = new Map();
+
 export function bindFilterMenuPopovers(filters) {
-  const states = Array.from(filters, wrapper => ({
-    wrapper,
-    trigger: wrapper.querySelector('summary'),
-    menu: wrapper.querySelector('.lira-multiselect-menu'),
-  }));
-  for (const state of states) {
-    const { wrapper, trigger, menu } = state;
+  for (const wrapper of filters) {
+    if (filterMenuStates.has(wrapper)) continue;
+    if (filterMenuStates.size === 0) bindFilterMenuCloseEvents();
+    const trigger = wrapper.querySelector('summary');
+    const menu = wrapper.querySelector('.lira-multiselect-menu');
+    const state = { wrapper, trigger, menu };
+    filterMenuStates.set(wrapper, state);
     menu.popover = 'manual';
     wrapper.addEventListener('toggle', () => {
       trigger.setAttribute('aria-expanded', String(wrapper.open));
@@ -48,11 +50,19 @@ export function bindFilterMenuPopovers(filters) {
     });
     const reposition = () => { if (wrapper.open) positionSelectMenu(state); };
     menu.addEventListener('change', reposition);
-    menu.querySelector('.lira-multiselect-clear').addEventListener('click', reposition);
+    menu.querySelector('.lira-multiselect-clear').addEventListener('click', () => {
+      const selected = menu.querySelectorAll('input[type="checkbox"]:checked');
+      for (const input of selected) input.checked = false;
+      selected[0]?.dispatchEvent(new Event('change', { bubbles: true }));
+    });
   }
+}
+
+function bindFilterMenuCloseEvents() {
+  document.addEventListener('click', event => closeFilterMenusOnOutsideClick(event, filterMenuStates.keys()));
   document.addEventListener('keydown', event => {
     if (event.key !== 'Escape') return;
-    for (const { wrapper, trigger } of states) {
+    for (const { wrapper, trigger } of filterMenuStates.values()) {
       if (!wrapper.open) continue;
       event.preventDefault();
       wrapper.open = false;
@@ -61,14 +71,14 @@ export function bindFilterMenuPopovers(filters) {
   });
   document.addEventListener('scroll', event => {
     if (event.target.closest?.('.lira-multiselect-menu')) return;
-    for (const state of states) {
+    for (const state of filterMenuStates.values()) {
       if (!state.wrapper.open || !state.anchorRect) continue;
       const rect = state.trigger.getBoundingClientRect();
       if (rect.top !== state.anchorRect.top || rect.left !== state.anchorRect.left) state.wrapper.open = false;
     }
   }, true);
   window.addEventListener('resize', () => {
-    for (const { wrapper } of states) wrapper.open = false;
+    for (const wrapper of filterMenuStates.keys()) wrapper.open = false;
   });
 }
 
@@ -122,13 +132,6 @@ export function createSongLibraryFilters({ value, escapeHtml, escapeAttr, deboun
       updateCategoryFilterSummary();
       onChange();
     });
-    document.getElementById('clearCategoryFilter').addEventListener('click', () => {
-      for (const input of document.querySelectorAll('[data-category-filter]:checked')) {
-        input.checked = false;
-      }
-      updateCategoryFilterSummary();
-      onChange();
-    });
     document.getElementById('languageFilter').addEventListener('change', () => {
       onChange();
     });
@@ -140,19 +143,11 @@ export function createSongLibraryFilters({ value, escapeHtml, escapeAttr, deboun
       updateTagFilterSummary();
       onChange();
     });
-    document.getElementById('clearTagFilter').addEventListener('click', () => {
-      for (const input of document.querySelectorAll('[data-tag-filter]:checked')) {
-        input.checked = false;
-      }
-      updateTagFilterSummary();
-      onChange();
-    });
     document.getElementById('enabledFilter').addEventListener('change', () => {
       onChange();
     });
     const filterMenus = document.querySelectorAll('details[name="songLibraryFilter"]');
     bindFilterMenuPopovers(filterMenus);
-    document.addEventListener('click', event => closeFilterMenusOnOutsideClick(event, filterMenus));
   }
 
   function updateOptions(songs, songLanguages, songArtists, songTags) {

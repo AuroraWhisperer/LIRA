@@ -29,8 +29,11 @@ test('queue refreshes its receiving hint only when relevant settings change', as
   settings = { ...settings, danmakuMonitoringEnabled: 'false' };
   render({ state: { queue, settings }, changedKeys: ['settings'] });
   assert.deepEqual(calls[2], [queue, settings]);
+  settings = { ...settings, queueLivePinMode: 'keep' };
+  render({ state: { queue, settings }, changedKeys: ['settings'] });
+  assert.deepEqual(calls[3], [queue, settings], 'mode changes update the row actions even with the same queue order');
   render({ state: { queue, settings }, changedKeys: ['queue'] });
-  assert.equal(calls.length, 4, 'queue changes still render with unchanged settings');
+  assert.equal(calls.length, 5, 'queue changes still render with unchanged settings');
 });
 
 test('settings render reads each component once and projects the current isolated draft to both views', async () => {

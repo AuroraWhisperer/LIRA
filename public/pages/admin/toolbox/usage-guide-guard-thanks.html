@@ -185,22 +185,28 @@
 <h5 class="usage-guide-task-title"><strong>5.4.8 盲盒盈亏榜投屏</strong></h5>
 </div>
 
-<p>这是给观众看的盲盒盈亏排行榜。在独立浏览器源中，<strong>经典暗夜</strong>默认宽 720px，<strong>霜瓷双栏</strong>默认宽 800px。想少占一些直播画面，可以选<strong>无界切片</strong>、<strong>琉璃雅集</strong>或<strong>浅金席卡</strong>，这三款卡片宽 600px。窗口更窄时卡片会跟着收窄，长昵称会显示省略号。后 4 套样式适合亮色直播背景。打开「组件 → 礼物姬 → 盲盒盈亏榜」，在预览区上方或画布右侧点「卡片样式」即可切换，两处会同步更新。</p>
+<p>这是给观众看的盲盒盈亏排行榜。在独立浏览器源中，<strong>经典暗夜</strong>默认宽 720px，<strong>霜瓷双栏</strong>默认宽 800px。想少占一些直播画面，可以选<strong>无界切片</strong>、<strong>琉璃雅集</strong>或<strong>浅金席卡</strong>，这三款卡片宽 600px。窗口更窄时卡片会跟着收窄，长昵称会显示省略号。霜瓷双栏和这三款紧凑榜单适合亮色直播背景。打开「组件 → 礼物姬 → 盲盒盈亏榜」，在预览区上方或画布右侧点「卡片样式」即可切换，两处会同步更新。</p>
 <p>榜单包含服务器已记录、同步完成的当日盲盒，软件未运行或安装前收到的也会计入。日期按实际送礼时间和电脑本机时间判断，重复同步不会重复累计。</p>
 <ul>
-<li><strong>卡片样式：</strong>在「经典暗夜」与 4 套亮色适配紧凑风格之间一键切换；经典样式沿用点歌板字体与配色，其余 4 套保留专属亮色配色并共用点歌板字体。</li>
+<li><strong>卡片样式：</strong>五款盈亏排行榜共用点歌板字体。选「城堡计数（仅限心动盲盒）」可查看出堡进度。</li>
 <li><strong>投屏标题：</strong>可以自己改，默认是「今日盲盒盈亏」。</li>
 <li><strong>排行人数：</strong>默认 3。可直接点快捷预设（仅汇总 / Top 3 / Top 5 / Top 10 / 全部），也可在右侧输入框填 -1（不限）、0（仅汇总）或 1 至 10。</li>
 <li><strong>仅显示盈利：</strong>只显示盈利的观众，默认打开。</li>
 <li><strong>仅显示心动盲盒：</strong>只统计今天开的心动盲盒，打开后展开「心动盲盒 · 场控」设置。</li>
 </ul>
+<p>城堡计数的倍率旁会显示今天一共开了多少抽心动盲盒。每次出堡，这一轮变成「已获得」并带上圆圈勾，下一轮从 0 抽开始。下方最多三张卡，按时间显示最近两次出堡和当前冲刺。更早的轮次会移出画面，抽数仍计入顶部总数。点「示例预览」可直接看三张卡的排版。</p>
+<p>在「布局与外观」里可改标题栏、倍数、总抽数、剩余提示，以及两种小卡的文字、字号和颜色。两张历史卡共用「已获得卡」设置，勾随状态文字变色、缩放。「卡片布局」可改单位、对齐和顺序，选「冲刺中在前」就从本轮往前看。提示里的 <code>{n}</code> 会替换为对应数值。整卡的位置和尺寸在画布中调整。</p>
+<figure class="usage-guide-figure usage-guide-figure--compact">
+<img alt="今天共开 400 抽心动盲盒，最近两次分别在第 100 抽和第 224 抽出堡，当前轮 0 抽" class="usage-guide-image" decoding="async" height="158" loading="lazy" src="/img/usage-guide/D/gift-blindbox-castle-counter.webp" style="--usage-guide-image-width: 560px" width="560"/>
+<figcaption>示例中更早的 76 抽也计入顶部的 400 抽。倍数和剩余堡数由主播填写。</figcaption>
+</figure>
 <p>在「今天几倍堡」输入倍率，或点选 3、4、5、6 倍，榜单就会显示「今天 N 倍堡」。留空或点「不显示」即可隐藏倍率。「还剩几个堡」打开开关后可手动输入或直接点「− / +」增减。打开「出堡后已开盒数」则自动统计今天上一次开出浪漫城堡后又开了多少个心动盲盒。今天还没出堡时显示今日累计，每次开出浪漫城堡后归零重新计算，直送城堡不计入。左侧预览和画布图层都可以切换「今日数据 / 示例预览」，直播源始终展示今日统计。左侧预览还可切换亮色、棋盘或深色底色，底部显示今日汇总。</p>
 <p>
         点击顶栏的浏览器源地址即可复制，再添加到直播姬或 OBS。右侧「在画布中调整」会打开盲盒盈亏榜，可在画布中切换卡片样式、调整位置和尺寸。画面会跟着捕捉窗口自动调整布局。看不到记录时，可能只是没有符合条件的，不是加载失败。
       </p>
 <p>右下方「布局与外观」保留盲盒专属的紧凑布局与自动翻页，修改后自动保存；经典样式与点歌板共用字体和配色，亮色适配样式共用点歌板字体，点「前往点歌板调整 ↗」统一设置。成本和盈亏含义见<a data-usage-guide-link href="#ug-gifts">礼物记录与分析</a>。</p>
 <figure class="usage-guide-figure">
-<img alt="盲盒盈亏榜左侧预览经典暗夜卡片，右侧可调整排行人数、心动盲盒筛选和自动翻页。" class="usage-guide-image" decoding="async" height="979" loading="lazy" src="/img/usage-guide/D/gift-blindbox-leaderboard-settings.webp" style="--usage-guide-image-width: 1220px" width="1220"/>
+<img alt="盲盒盈亏榜左侧预览经典暗夜卡片，右侧可调整排行人数、心动盲盒筛选和自动翻页。" class="usage-guide-image" decoding="async" height="855" loading="lazy" src="/img/usage-guide/D/gift-blindbox-leaderboard-settings.webp" style="--usage-guide-image-width: 1220px" width="1269"/>
 <figcaption>客户端与画布使用同一组盲盒展示参数。</figcaption>
 </figure>
 <figure class="usage-guide-figure usage-guide-figure--compact">

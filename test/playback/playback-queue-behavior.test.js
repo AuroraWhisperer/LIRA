@@ -1017,6 +1017,7 @@ test('a failed manual queue selection retains imported requests until a successf
   await flushAsyncWork();
   await app.emit('playbackPlayPause', 'click');
   await app.emit('playbackImportSongQueue', 'click');
+  await app.emit('playbackQueueBtn', 'click');
   const before = app.savedState();
   const select = async () => {
     await app.emit('playbackQueueList', 'click', {

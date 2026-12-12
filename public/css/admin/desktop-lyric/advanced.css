@@ -207,7 +207,7 @@
 .advanced-lyric-card-art[data-layout='vertical-relay'] > :first-child { font-size: 12px; opacity: .55; }
 .advanced-lyric-card-art[data-layout='vertical-relay'] > :nth-child(2) { font-size: 14px; opacity: .75; }
 .advanced-lyric-card-art[data-layout='vertical-relay'] > :last-child { font-size: 22px; color: var(--card-lyric-accent); }
-.advanced-lyric-card-art:is([data-layout='ink-sweep'], [data-layout='word-rail'], [data-effect='clear-singalong']) { flex-wrap: nowrap; white-space: nowrap; font-size: clamp(15px, 5cqi, 23px); font-weight: 400; }
+.advanced-lyric-card-art:is([data-layout='ink-sweep'], [data-layout='word-rail'], [data-effect='clear-singalong']) { flex-wrap: nowrap; white-space: nowrap; font-size: 19px; font-weight: 400; }
 .advanced-lyric-card-art[data-layout='ink-sweep'] { flex-direction: column; gap: 1px; line-height: 1.08; }
 .advanced-lyric-card-art[data-layout='ink-sweep'] > :nth-child(-n + 2) { isolation: isolate; padding: 3px .85em 3px .22em; }
 .advanced-lyric-card-art[data-layout='ink-sweep'] > :first-child { transform: translateX(-8px); }

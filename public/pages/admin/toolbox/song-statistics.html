@@ -1,0 +1,154 @@
+<section
+  id="otherSongStatisticsFeature"
+  class="other-feature-panel"
+  role="tabpanel"
+  aria-labelledby="otherSongStatisticsFeatureTab"
+  data-other-feature-panel
+  hidden
+>
+  <div class="other-feature-panel-body stack song-stats">
+    <header class="actions song-stats-heading">
+      <div class="client-appearance-filters" role="group" aria-label="歌曲统计视图">
+        <button id="songStatsDetailsMode" type="button" aria-pressed="true" aria-controls="songStatsResults">上板明细</button>
+        <button id="songStatsAnalysisMode" type="button" aria-pressed="false" aria-controls="songStatsResults">数据分析</button>
+      </div>
+      <div id="songStatsDrill" class="actions" hidden>
+        <strong id="songStatsGroupLabel"></strong>
+        <button id="songStatsBack" class="secondary" type="button">返回分组</button>
+      </div>
+      <div class="actions">
+        <button id="songStatsDeleteSelected" class="danger" type="button" hidden disabled>删除所选</button>
+        <button id="songStatsOutside" type="button" class="secondary" title="查看歌库外的指定点歌，按点歌人数排行">库外歌曲榜</button>
+        <button id="songStatsReset" type="button" class="secondary" hidden>重置筛选</button>
+        <button id="songStatsRefresh" type="button">刷新</button>
+      </div>
+    </header>
+    <div class="blind-analysis-summary song-stats-summary" role="group" aria-label="上板统计">
+      <div><span>上板次数</span><strong id="songStatsMatched">—</strong></div>
+      <div><span>不同歌曲</span><strong id="songStatsSongs">—</strong></div>
+      <div><span>可识别观众</span><strong id="songStatsViewers">—</strong></div>
+      <div>
+        <span>累计上板<lira-help label="累计上板说明" tooltip-id="songStatsHistory">
+          <span id="songStatsTrackingSince"></span>
+          起点前仅保留能核实归属的历史记录，部分字段可能缺失。删除明细后，累计上板次数保留。
+        </lira-help></span>
+        <strong id="songStatsTotal">—</strong>
+      </div>
+    </div>
+    <form id="songStatsFilters" class="song-stats-filters" aria-label="筛选上板记录">
+      <label class="song-stats-search">关键词
+        <input id="songStatsSearch" name="q" type="search" placeholder="歌曲、歌手、点歌人或 UID" />
+      </label>
+      <label class="song-stats-range">日期范围（北京时间）
+        <select id="songStatsRange" name="range" data-dropdown-variant="filter">
+          <option value="all">全部日期</option>
+          <option value="today">今天</option>
+          <option value="yesterday">昨天</option>
+          <option value="24h">滚动 24 小时</option>
+          <option value="7d">近 7 个自然日</option>
+          <option value="14d">近 14 个自然日</option>
+          <option value="30d">近 30 个自然日</option>
+          <option value="month">本月</option>
+          <option value="lastMonth">上月</option>
+          <option value="custom">自选日期</option>
+        </select>
+      </label>
+      <label class="song-stats-channel">点歌渠道
+        <select id="songStatsChannel" name="channel" data-dropdown-variant="filter">
+          <option value="">全部渠道</option>
+          <option value="sc">SC 点歌</option>
+          <option value="nonSc">普通点歌</option>
+          <option value="unknown">渠道未记录</option>
+        </select>
+      </label>
+      <label id="songStatsGroupField">明细分组
+        <select id="songStatsGroup" name="group" data-dropdown-variant="filter">
+          <option value="">逐笔明细</option>
+          <option value="day">按日期分组</option>
+          <option value="user">按点歌人分组</option>
+          <option value="artist">按歌手分组</option>
+          <option value="song">按歌曲分组</option>
+          <option value="initial">按首字母分组</option>
+        </select>
+      </label>
+      <button id="songStatsMore" type="button" class="secondary" aria-expanded="false" aria-controls="songStatsAdvanced">更多筛选<span class="lira-select-chevron" aria-hidden="true"></span></button>
+      <fieldset id="songStatsDates" class="actions" hidden disabled>
+        <legend class="sr-only">自选日期（北京时间，含起止日期）</legend>
+        <label>开始日期<input id="songStatsFrom" name="from" type="date" /></label>
+        <label>结束日期<input id="songStatsTo" name="to" type="date" /></label>
+      </fieldset>
+      <div id="songStatsAdvanced" hidden>
+        <div class="category-filter-field">
+          <span id="songStatsMethodLabel">点歌方式</span>
+          <details id="songStatsMethod" class="lira-multiselect" name="songStatsFilter">
+            <summary class="lira-select-trigger" aria-labelledby="songStatsMethodLabel" aria-describedby="songStatsMethodSummary songStatsMethodHint">
+              <span id="songStatsMethodSummary" class="lira-select-value">全部方式</span>
+              <span id="songStatsMethodHint" class="lira-multiselect-hint">匹配任一</span>
+              <span class="lira-select-chevron" aria-hidden="true"></span>
+            </summary>
+            <div class="lira-multiselect-menu">
+              <div class="lira-multiselect-options" role="group" aria-labelledby="songStatsMethodLabel">
+                <label class="lira-multiselect-option"><input type="checkbox" name="method" value="named" /><span>指定</span></label>
+                <label class="lira-multiselect-option"><input type="checkbox" name="method" value="number" /><span>数字</span></label>
+                <label class="lira-multiselect-option"><input type="checkbox" name="method" value="random" /><span>随机</span></label>
+                <label class="lira-multiselect-option"><input type="checkbox" name="method" value="manual" /><span>手动</span></label>
+                <label class="lira-multiselect-option"><input type="checkbox" name="method" value="unknown" /><span>未记录</span></label>
+              </div>
+              <button id="songStatsMethodClear" class="lira-multiselect-clear" type="button" disabled>清除点歌方式</button>
+            </div>
+          </details>
+        </div>
+        <div class="category-filter-field">
+          <span id="songStatsLibraryLabel">歌库归属</span>
+          <details id="songStatsLibrary" class="lira-multiselect" name="songStatsFilter">
+            <summary class="lira-select-trigger" aria-labelledby="songStatsLibraryLabel" aria-describedby="songStatsLibrarySummary songStatsLibraryHint">
+              <span id="songStatsLibrarySummary" class="lira-select-value">全部归属</span>
+              <span id="songStatsLibraryHint" class="lira-multiselect-hint">匹配任一</span>
+              <span class="lira-select-chevron" aria-hidden="true"></span>
+            </summary>
+            <div class="lira-multiselect-menu">
+              <div class="lira-multiselect-options" role="group" aria-labelledby="songStatsLibraryLabel">
+                <label class="lira-multiselect-option"><input type="checkbox" name="library" value="in" /><span>歌库内</span></label>
+                <label class="lira-multiselect-option"><input type="checkbox" name="library" value="out" /><span>歌库外</span></label>
+                <label class="lira-multiselect-option"><input type="checkbox" name="library" value="unknown" /><span>未记录</span></label>
+              </div>
+              <button id="songStatsLibraryClear" class="lira-multiselect-clear" type="button" disabled>清除歌库归属</button>
+            </div>
+          </details>
+        </div>
+        <label>曲风
+          <select id="songStatsCategory" name="category" data-select-search data-dropdown-variant="filter">
+            <option value="">全部曲风</option>
+          </select>
+        </label>
+        <label>标签
+          <select id="songStatsTag" name="tag" data-select-search data-dropdown-variant="filter">
+            <option value="">全部标签</option>
+          </select>
+        </label>
+      </div>
+      <div id="songStatsApplied" class="actions" hidden></div>
+    </form>
+    <section id="songStatsResults" aria-label="查询结果">
+      <p id="songStatsStatus" class="hint" role="status">正在读取上板记录…</p>
+      <div id="songStatsInsights" hidden></div>
+      <div class="table-wrap" id="songStatsTableWrap" tabindex="0" role="region" aria-label="上板记录" hidden>
+        <table id="songStatsTable">
+          <thead><tr id="songStatsHead">
+            <th scope="col"><input id="songStatsSelectPage" type="checkbox" aria-label="选择本页全部上板明细" /></th>
+          </tr></thead>
+          <tbody id="songStatsRows"></tbody>
+        </table>
+      </div>
+      <footer id="songStatsPagination" class="blind-analysis-pagination" hidden>
+        <button id="songStatsPrev" type="button">上一页</button>
+        <span id="songStatsPageInfo"></span>
+        <button id="songStatsNext" type="button">下一页</button>
+        <form id="songStatsJump" hidden>
+          <input type="number" id="songStatsPage" min="1" required aria-label="目标页码" />
+          <button type="submit" class="secondary">跳转</button>
+        </form>
+      </footer>
+    </section>
+  </div>
+</section>

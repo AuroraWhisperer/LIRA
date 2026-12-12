@@ -144,15 +144,16 @@ test('visible blindbox layers share each filter and drop pending reads on hide o
       reads.push({ heartOnly, signal, resolve });
       return promise;
     });
-  function layer(heartBoxOnly) {
+  function layer(heartBoxOnly, blindboxStyle = 'classic') {
     const state = {};
     state.stop = preview.startData({ emit: value => { state.value = value; },
-      controller: { subscribe(receive) { receive({ draft: { heartBoxOnly } }); return () => {}; } } });
+      controller: { subscribe(receive) { receive({ draft: { heartBoxOnly, blindboxStyle } }); return () => {}; } } });
     return state;
   }
   const first = layer(false);
   const second = layer(false);
   const hearts = layer(true);
+  const castle = layer(false, 'castle');
   const publish = epoch => display({ previewData: { blindbox: { epoch, revision: 0, mode: 'live' } } });
   assert.equal(reads.length, 0);
   publish(1);
@@ -160,6 +161,8 @@ test('visible blindbox layers share each filter and drop pending reads on hide o
   first.stop();
   assert.equal(reads[0].signal.aborted, false);
   hearts.stop();
+  assert.equal(reads[1].signal.aborted, false, 'the castle card shares the heart-only read');
+  castle.stop();
   assert.equal(reads[1].signal.aborted, true);
   publish(2);
   assert.equal(reads[0].signal.aborted, true);
@@ -189,7 +192,8 @@ test('blindbox desktop and attached canvas share preview selection and filters w
       return { summary: { boxCount, totalCost: boxCount * 3, totalValue: boxCount * 4, totalProfit: boxCount },
         perUser: Array.from({ length: boxCount }, (_, i) => ({ userName: `${name}${i}`, boxCount: 1,
           totalProfit: 5 - i, uid: 'private-uid', totalCost: 3 })),
-        records: [{ privateDetail: 'record' }], heartBoxProgress: { openedSinceCastle: 13, lastCastleAt: 'private' } };
+        records: [{ privateDetail: 'record' }], heartBoxProgress: boxName === '心动盲盒'
+          ? { totalDraws: 182, openedSinceCastle: 13, lastCastleDraws: 81, previousCastleDraws: 46, lastCastleAt: 'private' } : null };
     },
   } } });
   Object.assign(fixture.runtime.settings, { blindboxOverlayTop: '-1', blindboxWinnersOnly: 'false', blindboxHeartBoxOnly: 'false' });
@@ -264,7 +268,7 @@ test('blindbox desktop and attached canvas share preview selection and filters w
   const projected = (await response.json()).data;
   assert.equal(Object.hasOwn(projected, 'records'), false);
   assert.deepEqual(Object.keys(projected.perUser[0]).sort(), ['boxCount', 'totalProfit', 'userName']);
-  assert.deepEqual(Object.keys(projected.heartBoxProgress), ['openedSinceCastle']);
+  assert.equal(projected.heartBoxProgress, null);
   const command = response.request().postDataJSON();
   const token = (await response.request().allHeaders()).authorization.slice(7);
   assert.equal((await fixture.post(command, '0'.repeat(64))).status, 403);
@@ -303,6 +307,12 @@ test('blindbox desktop and attached canvas share preview selection and filters w
   await card.getByText('重连观众7', { exact: true }).waitFor();
   assert.equal((await fixture.post(command, token)).status, 409);
 
+  await page.locator('[data-blindbox-style-option="castle"]').click();
+  await card.locator('.bb-castle-round:not(.is-complete) strong').filter({ hasText: /^13$/ }).waitFor();
+  assert.deepEqual(await card.locator('.bb-castle-round strong').allTextContents(), ['46', '81', '13']);
+  await page.locator('[data-blindbox-style-option="classic"]').click();
+  await card.getByText('重连观众7', { exact: true }).waitFor();
+
   await field('heartBoxOnly').check();
   await card.getByText('心动观众7', { exact: true }).waitFor();
   await field('blindboxShowOpenedSinceCastle').check();
@@ -331,6 +341,15 @@ test('blindbox desktop and attached canvas share preview selection and filters w
   const published = output.frameLocator('.scene-version:not(.is-staging) iframe');
   await published.getByText('心动观众1', { exact: true }).waitFor();
   assert.deepEqual(await published.locator('.user-name').allTextContents(), ['心动观众0', '心动观众1']);
+  await page.locator('[data-blindbox-style-option="castle"]').click();
+  await page.locator('details[data-parameter-group="castle-completed"] summary').click();
+  await field('blindboxCastleDoneLabel').fill('上轮 <已出堡>');
+  await field('blindboxCastleDoneLabel').press('Tab');
+  await published.getByText('上轮 <已出堡>', { exact: true }).nth(1).waitFor();
+  await published.locator('.bb-castle-details span').filter({ hasText: /182/ }).waitFor();
+  await published.locator('.bb-castle-round.is-complete strong').filter({ hasText: /^81$/ }).waitFor();
+  await card.locator('.bb-castle-round.is-complete strong').filter({ hasText: /^4$/ }).waitFor();
+  await page.locator('[data-blindbox-style-option="classic"]').click();
   await mode.selectOption('live');
   await card.getByText('心动观众1', { exact: true }).waitFor();
   fixture.owner.epoch++;

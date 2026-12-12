@@ -7,6 +7,7 @@
 }
 
 .gift-display-settings {
+  container: gift-display / inline-size;
   min-width: 0;
   padding: var(--spacing-lg);
   border: 1px solid var(--border);
@@ -244,7 +245,7 @@
   display: none;
 }
 
-@media (max-width: 1100px) {
+@container gift-display (max-width: 790px) {
   .gift-display-columns {
     grid-template-columns: 1fr;
   }

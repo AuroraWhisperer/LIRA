@@ -445,11 +445,31 @@
 
 @media (min-width: 981px) {
   #desktopLyricPage > .other-feature-panel-body {
-    container-type: size;
+    overflow: hidden;
+  }
+
+  #desktopLyricPage .desktop-lyric-workspace {
+    height: 100%;
+    align-items: stretch;
+  }
+
+  #desktopLyricPage .desktop-lyric-editor-column {
+    height: 100%;
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+
+  #desktopLyricPage .desktop-lyric-editor-column::-webkit-scrollbar {
+    display: none;
   }
 
   .desktop-lyric-workspace .desktop-lyric-preview-card {
-    height: 100cqh;
+    height: 100%;
+  }
+
+  .desktop-lyric-workspace:not(#desktopLyricPage *) .desktop-lyric-preview-card {
+    min-height: 560px;
   }
 }
 
@@ -473,7 +493,7 @@
   }
 
   .desktop-lyric-workspace .desktop-lyric-preview-stage {
-    height: clamp(240px, 42vh, 380px);
+    height: 320px;
   }
 }
 

@@ -7,8 +7,9 @@ function normalizeGiftRow(row) {
   const blindBoxPrice =
     row.blind_box_price === null || row.blind_box_price === undefined ? null : normalizeMoney(row.blind_box_price);
   const totalPrice = normalizeMoney(row.total_price);
+  const { blind_box_viewer_key, ...fields } = row;
   return {
-    ...row,
+    ...fields,
     num: normalizePositiveInteger(row.num) || 1,
     unit_price: normalizeMoney(row.unit_price),
     total_price: totalPrice,

@@ -1,10 +1,25 @@
 /* 侧栏收起且窗口够宽时，目录与正文并排显示。 */
-@media (min-width: 1120px) {
-  .other-page.sidebar-collapsed .usage-guide-panel {
-    grid-template-columns: 224px minmax(0, 1fr);
-    column-gap: 28px;
-  }
+.usage-guide-panel {
+  container: usage-guide / inline-size;
+}
 
+@media (min-width: 901px) {
+  .usage-guide-panel {
+    container: usage-guide / size;
+  }
+}
+
+.other-page.sidebar-collapsed .usage-guide-panel {
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 0;
+}
+
+.other-page.sidebar-collapsed .usage-guide-intro,
+.other-page.sidebar-collapsed .usage-guide-layout {
+  grid-column: 1 / -1;
+}
+
+@container usage-guide (min-width: 994px) {
   .other-page.sidebar-collapsed .usage-guide-layout {
     display: contents;
   }
@@ -24,12 +39,14 @@
     grid-column: 1;
     grid-row: 1 / span 2;
     align-self: start;
+    width: 224px;
+    margin-inline-end: 28px;
     top: 12px;
     display: flex;
     flex-direction: column;
     container-type: normal;
     gap: 12px;
-    max-height: calc(100dvh - var(--player-dock-reserve, 96px) - 128px);
+    max-height: 920px;
     padding: 4px;
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -95,6 +112,42 @@
 
   .other-page.sidebar-collapsed .usage-guide-section {
     scroll-margin-top: 24px;
+  }
+}
+
+@container usage-guide (min-width: 994px) and (max-height: 960px) {
+  .other-page.sidebar-collapsed .usage-guide-toc {
+    max-height: 780px;
+  }
+}
+
+@container usage-guide (min-width: 994px) and (max-height: 820px) {
+  .other-page.sidebar-collapsed .usage-guide-toc {
+    max-height: 660px;
+  }
+}
+
+@container usage-guide (min-width: 994px) and (max-height: 700px) {
+  .other-page.sidebar-collapsed .usage-guide-toc {
+    max-height: 540px;
+  }
+}
+
+@container usage-guide (min-width: 994px) and (max-height: 580px) {
+  .other-page.sidebar-collapsed .usage-guide-toc {
+    max-height: 440px;
+  }
+}
+
+@container usage-guide (min-width: 994px) and (max-height: 480px) {
+  .other-page.sidebar-collapsed .usage-guide-toc {
+    max-height: 340px;
+  }
+}
+
+@container usage-guide (min-width: 994px) and (max-height: 380px) {
+  .other-page.sidebar-collapsed .usage-guide-toc {
+    max-height: 240px;
   }
 }
 

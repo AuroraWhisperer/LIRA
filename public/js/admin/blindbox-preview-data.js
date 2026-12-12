@@ -1,11 +1,13 @@
+import { usesHeartBoxStats } from '../shared/blindbox-styles.js';
+
 export const BLINDBOX_PREVIEW_SAMPLE = Object.freeze({
-  summary: { boxCount: 22, totalCost: 320, totalValue: 2553.5, totalProfit: 2233.5 },
-  heartBoxProgress: { openedSinceCastle: 7 },
+  summary: { boxCount: 26, totalCost: 390, totalValue: 4699, totalProfit: 4309 },
+  heartBoxProgress: { totalDraws: 26, openedSinceCastle: 7, lastCastleDraws: 15, previousCastleDraws: 4 },
   perUser: [
-    { userName: '心动测试', boxCount: 16, totalProfit: 2153 },
-    { userName: '雾岛听雨', boxCount: 4, totalProfit: 96.5 },
-    { userName: '星川折纸', boxCount: 1, totalProfit: 14 },
-    { userName: '晚风不归', boxCount: 1, totalProfit: -30 },
+    { userName: '心动测试', boxCount: 20, totalProfit: 4223 },
+    { userName: '雾岛听雨', boxCount: 4, totalProfit: 98 },
+    { userName: '星川折纸', boxCount: 1, totalProfit: 1 },
+    { userName: '晚风不归', boxCount: 1, totalProfit: -13 },
   ],
 });
 
@@ -152,8 +154,9 @@ export function createBlindboxCanvasData(startDisplay, readStats, sendMode) {
       let heartOnly;
       let stopStats;
       const stopConfig = controller.subscribe(({ draft }) => {
-        if (heartOnly === draft.heartBoxOnly && stopStats) return;
-        heartOnly = draft.heartBoxOnly;
+        const next = usesHeartBoxStats(draft.blindboxStyle, draft.heartBoxOnly);
+        if (heartOnly === next && stopStats) return;
+        heartOnly = next;
         stopStats?.();
         stopStats = reader.subscribe(heartOnly, (value, _loading, error) => { stats = value; failed = error; render(); });
       });

@@ -10,6 +10,10 @@ const { createCooldownStore } = require('../storage/cooldown-store');
 const { createUserRequestCooldown } = require('../music/user-request-cooldown');
 const { createDailyBotLegacyReader } = require('../storage/daily-bot-legacy-reader');
 const { createQueueStore } = require('../storage/queue-store');
+const { createSongStatisticsQueryStore } = require('../storage/song-statistics-query-store');
+const { deleteSongStatisticsRows } = require('../storage/song-request-statistics');
+const { normalizeSongStatisticsFilters } = require('../music/song-statistics-filters');
+const { createPublicError } = require('../shared/public-error');
 const { createFanProfileStore } = require('../storage/fan-profile-store');
 const { createFanProfileService } = require('../fans/profile-service');
 const { createSuperChatStore } = require('../storage/superchat-store');
@@ -55,6 +59,7 @@ function createDomainServices(options) {
     getFanScope: options.getFanScope,
     archiveAccepted: fans.archiveAccepted,
   });
+  const readSongStatistics = createSongStatisticsQueryStore(db.songDb);
   const superChatStore = createSuperChatStore(db.superChatDb);
   const customReplies = createCustomReplyService({
     settings: () => settingsStore.getSettings(['enableCustomReplyBot', 'customReplyRules']),
@@ -99,8 +104,20 @@ function createDomainServices(options) {
     settings: () => settingsStore.getSettings(),
     defaults: () => settingsStore.getDefaultSettings(),
     findSong: songs.find,
+    findSongById: songStore.findById,
   };
+  function songStatisticsScope() {
+    const scope = options.getFanScope?.();
+    if (!scope) throw createPublicError('当前账号尚未就绪，请登录后查看歌曲统计。', 403);
+    return scope;
+  }
   const queue = {
+    getSongStatistics(filters) {
+      return readSongStatistics(songStatisticsScope(), normalizeSongStatisticsFilters(filters));
+    },
+    deleteSongStatistics(stableIds) {
+      return deleteSongStatisticsRows(db.songDb, songStatisticsScope(), stableIds);
+    },
     getSnapshot: () => queueService.getQueueSnapshot(queueContext),
     recordRequestResult: (input) => queueService.recordQueueRequestResult(queueContext, input),
     add: (input) => queueService.addQueueItem(queueContext, input),

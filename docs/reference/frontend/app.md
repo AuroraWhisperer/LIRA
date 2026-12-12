@@ -17,7 +17,6 @@
 **状态分发、顶栏与礼物面板边界**：
 
 - `state-renderer.js` 读取 `StateService` 的 `changedKeys`，分别调度设置、队列、SC、直播状态、礼物和歌库元数据视图。设置刷新先交由各组件负责模块合并，再从每个控制器读取一次隔离快照，将同一轮草稿投影用于表单和队列样式，不缓存过期草稿。`StateService` 对 JSON 快照字段逐项结构比较，遇差异即退出，避免大型字段双重序列化并兼容既有调用方的原地修改。`queue.js` 以具名 ESM 导出点歌队列操作和渲染，SC 由 `superchat.js` 独立管理；礼物专属快照不会重建队列或覆盖表单。
-- 「完成队首」捕获点击时已渲染的队首 ID，经既有 `done` 动作提交；请求期间禁止重复点击，空队列不发送请求。请求途中身份优先或置顶改变顺序时，不会误完成新队首；失败提示一次并恢复按钮供重试。
 - `live-status-presentation.js` 统一识别长连失败、断开及两种重连失败的四条降级消息，供顶栏、新手引导、礼物统计状态和弹幕工具发送状态共用。降级时显示历史消息监听及可能延迟，不显示长连正常；弹幕工具读取发送状态接口已有的 `liveMessage`，降级时显示黄色「可发送，弹幕可能延迟」。
 - `topbar-status.js` 负责顶栏的紧凑状态条与非模态详情浮层，由 `state-renderer.js` 转发直播字段和本机连接事件。点击浮层与状态按钮以外区域或窗口失焦时，详情自动收起。常态下显示昵称与「已开播 / 未开播」（昵称超长截断、窄窗口隐藏，完整信息保留在详情中）；未开播使用中性色，且不以 `connected` 推断已开播。本机断连或退出时优先覆盖顶栏短状态，详情中将直播状态标注为「上次状态」；仅在状态切换时通过既有 toast 栈提示断连或恢复（重复事件不重复提醒），恢复后重新同步最新直播快照。`settings-operations.js` 在手动刷新期间禁用按钮并更新可访问名称，图标匀速旋转，结束时顺当前方向在 240ms 内停至正位；成功结果复用 toast 栈紧凑勾选，开启「减弱动态效果」时不旋转或描画勾选。顶栏详情仅展示主播、直播间、简短弹幕状态与本机服务状态，与电音助手快捷面板共用 `--color-quick-panel-surface` 与浮层阴影，快捷面板参数文字使用 `--color-primary-text`。
 - 礼物面板将 `changedKeys` 分发至检测状态、诊断、冲刺统计和最近礼物；最近礼物隐藏时只保留最后一份原始列表，重新显示时才排列盲盒连击，后台礼物通知仍逐次处理。仅诊断或直播状态变化不重建两个礼物列表。目录事件独立刷新图片和盲盒，配置输入与展开操作直接刷新盲盒列表，`blindBoxMapping` 独立更新映射状态文字。礼物统计状态同时读取监控礼物开关：关闭时显示黄色「已停收礼物」，长连降级时显示黄色「连接恢复中」，未开播的正常历史监听显示「待开播」。最近礼物图片目录的成功空结果可缓存，失败不写入空缓存且相邻重试间隔至少 5 秒、并发复用在途请求；冷启动时图片索引与官方盲盒奖池共用一次本地目录 GET，房间在售刷新与全量推送按到达顺序合并保留图片。今日盲盒盈亏与分析工作区的刷新/取消规则见 §5。
@@ -194,7 +193,9 @@ topbar: 品牌 Logo + 主页面 Tab（点歌 / 播放 / 礼物 / 组件 / 百宝
 ### 4.1 `queue.js` 与 `superchat.js`（点歌队列与 SC）
 
 - **渲染与空态**：`queue.js` 将点歌队列 `current + waiting` 拼表，显示置顶、序号、来源标签（`admin`/`danmaku`/`superchat`/`random:<scope>`/`history`）、长歌名字号和管理员队列字体预览。空点歌队列根据「暂停点歌」和「弹幕监控」显示真实接收状态。「导入播放器」复用播放队列的匹配流程。`superchat.js` 按快照顺序显示 SC 价格、留言及已处理状态。两张列表由 `state-renderer.js` 分别调度，共用的行渲染器逐行比较内容与位次，按记录 ID 复用行和按钮，仅在成员或顺序改变时核对 DOM 顺序。`StateService` 在同一连接代次内优先接收更高的直播状态 `revision`，包括早发晚到的重连回执。旧协议的 WebSocket 推送按交付顺序应用；HTTP 读取以请求起点、代次和状态时间戳防止回退。单独的直播状态变化只通知对应视图。
-- **操作与 SC 撤销**：点歌队列经 `/api/queue/action` 提交 `done`/`clear`/`pin`/`unpin`/`live`/`unlive`/`delete`，成功后 `reloadState()` 刷新；清空走 `dangerConfirm`，未置顶首行不显示置顶按钮，仅首行显示 LIVE 切换（`aria-pressed`），标记后保留第 1 位，取消恢复规则排序。SC 标记处理走 `/api/superchats/action`，删除与撤销分别走 `/api/superchats/delete` 和 `/api/superchats/undo`。SC 行内删除后，会在「清空 SC 记录」左侧展示本批次删除数量与「撤销」按钮（沿用客户端配色令牌）：连续删除合并为同一批次，自最后一次删除起 10 秒失效，进退场各做 1 秒淡入淡出（开启「减弱动态效果」时跳过渐变），失效后立即禁用按钮并在淡出结束后隐藏；恢复请求串行执行，清空记录时直接调用该模块取消当前撤销提示（后端恢复条件见[醒目留言服务](../backend/bilibili/gift.md)）。撤销令牌、批次代次、过期与退场计时器由 `superchat.js` 统一管理，`app.js` 显式初始化并在退出页面时释放，释放后的排队操作与晚到响应不能修改下一轮视图。
+- 每行的 **×** 按该条点歌的 ID 向 `/api/queue/action` 提交 `delete`。排队顺序改变时仍作用于选中的歌曲，请求期间禁用该按钮，失败时提示并允许重试。`clear`、`pin`/`unpin` 和 `live`/`unlive` 也经同一接口提交，成功后调用 `reloadState()` 刷新。未手动置顶的首行隐藏置顶按钮。每个队列标题栏的垃圾桶按钮都用 `title` 和 `aria-label` 标明清空范围，点击后打开 `dangerConfirm` 确认框。
+- 每首点歌都有 LIVE 切换按钮（`aria-pressed`）。首次标记非队首歌曲时，主播选择「自动置顶」或「保持原位」，偏好保存成功才提交标记。同一次 LIVE 操作期间忽略跨行连点。队列齿轮直达「百宝箱 → 设置 → 音乐播放」的点歌队列控件，两处共用 [queue-live-settings.js](../../../public/js/admin/queue-live-settings.js) 的设置写入。
+- **SC 标记处理**走 `/api/superchats/action`，删除与撤销分别走 `/api/superchats/delete` 和 `/api/superchats/undo`。SC 行内删除后，会在垃圾桶图标左侧展示本批次删除数量与「撤销」按钮（沿用客户端配色令牌）：连续删除合并为同一批次，自最后一次删除起 10 秒失效，进退场各做 1 秒淡入淡出（开启「减弱动态效果」时跳过渐变），失效后立即禁用按钮并在淡出结束后隐藏；恢复请求串行执行，清空记录时直接调用该模块取消当前撤销提示（后端恢复条件见[醒目留言服务](../backend/bilibili/gift.md)）。撤销令牌、批次代次、过期与退场计时器由 `superchat.js` 统一管理，`app.js` 显式初始化并在退出页面时释放，释放后的排队操作与晚到响应不能修改下一轮视图。
 - **状态条归属**：`queue.js` 更新队列计数 `#queueSize`；歌库计数 `#songCount` 与 `#liveStatus` 由 `state-renderer.js` 按对应字段变化更新。
 - **滚轮处理**：SC 与点歌队列共用 [queue-list-view.js](../../../public/js/admin/queue-list-view.js) 的复制按钮绑定和 `bindQueueWheel`，按 `deltaMode` 换算后以 0.3 倍速度滚动列表。触底后拦截当前向下滚动，750 毫秒后放行外层页面；若相邻纵向滚轮事件间隔达到 180 毫秒，视为新手势并提前放行，后续连续输入保持放行。首次在已触底列表上滚动也进入缓冲；反向滚动或列表重新可向下滚动时重置缓冲。空列表、无需滚动的短列表及顶部向上滚动直接交给页面；两个队列分别维护缓冲状态，滚轮绑定返回释放函数。
 
@@ -206,7 +207,7 @@ topbar: 品牌 Logo + 主页面 Tab（点歌 / 播放 / 礼物 / 组件 / 百宝
 
 没有保存请求在途时，同 ID 歌曲的列表刷新按字段与上一次已知歌库基线比较。未修改字段采用最新值，已修改字段保留草稿及输入选区，最新歌库值成为下一次比较的基线。保存现有歌曲时，编辑器提交相对该基线的 `editedFields`。即使歌曲已离开筛选结果，只改备注也会保留导入后的价格和可点状态。
 
-- **渲染与列显隐**：`/api/songs` 列表包含首字母、歌名、歌手、曲风、标签、语言、可点状态、点歌价格和核对备注。歌手、曲风、标签和语言固定显示；仅点歌价格和核对备注在当前列表或筛选结果中整列为空（含纯空白）时隐藏列头和单元格，有内容时恢复（数值 `0` 不当作空值）。首字母、歌名、状态和操作始终保留，空列表提示跨八个固定列。歌名下可展开歌切纯文本。行操作包括编辑（载入表单）、入队（`/api/queue/add`，`source=admin`）和删除（`dangerConfirm` + `/api/songs/delete`）。
+- **渲染与列显隐**：`/api/songs` 列表包含首字母、歌名、歌手、曲风、标签、语言、可点状态、点歌价格和核对备注。歌手、曲风、标签和语言固定显示；仅点歌价格和核对备注在当前列表或筛选结果中整列为空（含纯空白）时隐藏列头和单元格，有内容时恢复（数值 `0` 不当作空值）。首字母、歌名、状态和操作始终保留，空列表提示跨八个固定列。歌名下可展开歌切纯文本。行操作包括编辑（载入表单）、入队（`/api/queue/add`，`source=admin`，同时提交所选行的 `songId`、歌名与歌手）和删除（`dangerConfirm` + `/api/songs/delete`）。
 - **价格与歌切**：始终显示自由文本输入，编辑完整回填 `request_price`/`song_clip`，保存传 `requestPrice`/`songClip`；显式空值清空，表单重置清除 ID、价格、歌切和快捷状态。价格快捷填写为免费/舰长/提督/总督/可编辑 SC 文本，显示 UTF-16 码元长度，超过 1000 通过输入有效性阻止提交（历史超长回填不截断）。停用说明歌曲不出现在公开歌单；保存反馈仅确认本地成功，网页更新以云端同步结果为准。验收见 [点歌资料规范](../../../specs/song-request-metadata.md)。
 - **筛选与曲风拆分**：由 [song-library-filters.js](../../../public/js/admin/song-library-filters.js) 负责，包括搜索框 180ms 防抖、曲风/标签多选（`details.lira-multiselect`，勾选框表示选中，点击外部收起）、语言/歌手下拉与 `enabledOnly` 开关，任意变化触发 `reloadSongs()` 并同步维护候选更新和已选项保留。曲风选项按中英文斜杠、分号、逗号及顿号拆成独立名称，修剪空白、去重并排除空项和「默认」（`R&B` 与含空格名称保持完整）；曲风与标签入口提示「匹配任一」，选择摘要用顿号分隔，不改写原始曲风或同步数据。过滤规则见 [歌库 API](../backend/api.md#7-歌库域songs)。
 
@@ -220,7 +221,7 @@ topbar: 品牌 Logo + 主页面 Tab（点歌 / 播放 / 礼物 / 组件 / 百宝
   - 点歌结果提示复用不透明取色器，分别设置点歌人与歌名颜色。点歌板主题在点歌板页独立自动保存，互不提交对方草稿。
 - **屏蔽词与用户黑名单**：`song-request-blacklist.js` 管理可编辑词条列表（支持添加、删除和回车新增，原生单行输入框自动分列，通过隐藏字段保存换行分隔的 `songRequestBlacklist`）。`song-request-user-blacklist.js` 管理按 UID 的独立用户名单（通过隐藏字段 `songRequestUserBlacklist` 保存 JSON，昵称仅作备注；到期时间按本机时区编辑转为毫秒值，留空永久，定时/时钟回拨核对过期状态）。两类编辑均复用 `data-preserve-dirty`，行内输入保持焦点时不重建行，保存期间继续编辑与失败均保留草稿。删除一个 UID 后，可由另一行复用并提交该 UID。保存期间继续修改这行的备注或再次删除它，下一次自动保存采用最新编辑，并合并其他 UID 的快照更新。
 - **即时开关与 B 站扫码登录**：礼物检测 `enableGiftSprint`、礼物提示 `enableGiftNotification` 为即时开关（失败回滚复选框）。B 站扫码登录仅桌面可用（`window.bilibiliAuth`，Web 模式禁用），登出走 `logoutConfirm`；登录或退出触发 `app:bilibili-auth-changed` 后，设置组合根调用 `reconnectBilibili({ silent: true })` 以当前账号重新握手。
-- **盲盒映射与盲盒投屏**：盲盒映射支持表单添加（chip 展示）、高级 JSON 编辑与逐条删除，保存到 `giftBlindBoxCustomConfigV2`（官方项仅展示 `giftCategory=blindBox` 且具核验产物/权益奖池的记录，排除 ¥15 七夕盲盒 `35429`、保留 ¥25 七夕盲盒 `35141`，默认显示当前直播间可送盒型，其余按需展开；高级编辑空态保留草稿）。盲盒投屏位于「组件 → 礼物姬 → 盲盒盈亏榜」（与「月底冲刺」同级），采用左实时画面预览（内置 5 套卡片样式按钮切换：`classic` 经典暗夜 / `porcelain` 霜瓷双栏 / `layers` 无界切片 / `prism` 琉璃雅集 / `podium` 浅金席卡，与画布右侧参数栏双向同步）与今日盲盒实况摘要、右设置面板的双栏工作区；由 [settings-blindbox.js](../../../public/js/admin/settings-blindbox.js) 的 `createBlindboxSettings` 保存样式（`blindboxStyle`）、标题、人数（支持快捷预设与自定义输入）与筛选，并在面板可见时按需读取 `/api/gifts/blind-box-stats` 刷新预览与摘要，固定地址 `/blindbox`；打开「仅显示心动盲盒」后展开今日倍数（含快捷预设）、剩余堡数（含 `− / +` 步进场控）与出堡后已开盒数；布局与外观保留紧凑布局、自动翻页和主题说明（经典样式与点歌板共用字体和配色，其余 4 套使用亮色直播画面适配配色并共用点歌板字体），通过「前往点歌板调整 ↗」跳转至「点歌 → 点歌板」统一编辑；顶栏提供紧凑网址复制按钮与「在画布中调整」（调用 `openComponentPreview({ id: 'blindbox' })`）。
+- **盲盒映射与盲盒投屏**：盲盒映射支持表单添加（chip 展示）、高级 JSON 编辑与逐条删除，保存到 `giftBlindBoxCustomConfigV2`（官方项仅展示 `giftCategory=blindBox` 且具核验产物/权益奖池的记录，排除 ¥15 七夕盲盒 `35429`、保留 ¥25 七夕盲盒 `35141`，默认显示当前直播间可送盒型，其余按需展开；高级编辑空态保留草稿）。盲盒投屏位于「组件 → 礼物姬 → 盲盒盈亏榜」（与「月底冲刺」同级），采用左实时画面预览（内置 6 套卡片样式按钮切换：`classic` 经典暗夜 / `porcelain` 霜瓷双栏 / `layers` 无界切片 / `prism` 琉璃雅集 / `podium` 浅金席卡 / `castle` 城堡计数（仅限心动盲盒），与画布右侧参数栏双向同步）与今日盲盒实况摘要、右设置面板的双栏工作区；由 [settings-blindbox.js](../../../public/js/admin/settings-blindbox.js) 的 `createBlindboxSettings` 保存样式（`blindboxStyle`）、标题、人数（支持快捷预设与自定义输入）与筛选，并在面板可见时按需读取 `/api/gifts/blind-box-stats` 刷新预览与摘要，固定地址 `/blindbox`；打开「仅显示心动盲盒」后展开今日倍数（含快捷预设）、剩余堡数（含 `− / +` 步进场控）与出堡后已开盒数；布局与外观保留紧凑布局、自动翻页和主题说明（经典样式与点歌板共用字体和配色，4 套亮色榜单使用内置配色并共用点歌板字体），通过「前往点歌板调整 ↗」跳转至「点歌 → 点歌板」统一编辑。城堡计数直接进入心动场控，在「布局与外观」分组编辑卡片、标题、倍数、总抽数与剩余提示，以及已获得卡和冲刺卡。最近两次出堡共用「已获得卡」设置。顶栏提供紧凑网址复制按钮与「在画布中调整」（调用 `openComponentPreview({ id: 'blindbox' })`）。
 - **系统操作**：清歌库/清 SC/清全部走 `dangerConfirm` + `/api/database/*`；退出调用 `/api/system/shutdown`（被接受或收到服务端 `shutdown` 确认后整页替换为退出屏，桌面版带「重新启动」按钮，失败且未收到确认时保留页面并恢复按钮）；重新连接直播间调用 `/api/bilibili/reconnect`。
 
 ### 4.4 `theme.js`（点歌板）与 `display.js`（展示板）
@@ -229,7 +230,7 @@ topbar: 品牌 Logo + 主页面 Tab（点歌 / 播放 / 礼物 / 组件 / 百宝
 - 两者复用 `component-config-controller.js` 的草稿合并与广播/回执竞争确认机制（统一规则见 §7）；`state-renderer.fillSettings()` 不再重复写入这两个表单。
 - 展示板的曲风筛选在桌面与画布双向保存。留空显示全部，显式带 `?category=` 的独立地址按其 URL 显示。展示板与盲盒盈亏榜也会读取点歌板的低功耗设置。歌单板歌名颜色及点歌板歌名／点歌人颜色提供「跟随文字色 / 自定义颜色」选择（继承仍保存空串，自定义黑色有效）；`songBoardSyncTheme` 仅控制展示端跟随点歌板主题，表单仍保留各自已保存的独立设置。
 - 点歌板风格 3–6、直播歌词与大播放器共用 `shared/local-font-library.js` 的本机字体查询（详见 §10，`admin/local-font-library.js` 保留兼容再导出）。
-- 预设卡片点击套用（`classicPresets`/`songBoardPresets`）；`quickBeautifyBtn` 一键美化；点歌板样式切换（`overlayQueueStyle`：`classic` / `identity` / `storybook` / `neon-vinyl` / `cherry-ribbon` / `golden-lily`，遗留 `festival` 归一为 `identity`）。风格 1、2 的选择卡片使用中性底色，风格 3–6 保留素材主题色。管理页通过 `queue-style-settings.js` 只填充并提交当前风格对应的内容字号与纵向滚动设置，风格 3–6 的字体、字重与自定义正文颜色分别持久化，风格 2 专属置顶与规则设置不向插画风格显示或提交。
+- 预设卡片点击套用（`classicPresets`/`songBoardPresets`）；`quickBeautifyBtn` 一键美化；点歌板样式切换（`overlayQueueStyle`：`classic` / `identity` / `storybook` / `neon-vinyl` / `cherry-ribbon` / `golden-lily`，遗留 `festival` 归一为 `identity`）。风格 1、2 的选择卡片使用中性底色，风格 3–6 保留素材主题色。管理页通过 `queue-style-settings.js` 只填充并提交当前风格对应的内容字号与纵向滚动设置，风格 3–6 的字体、字重与自定义正文颜色分别持久化。内置风格 2 在「文字设置」中提供灯牌样式选择，置顶与规则设置也按风格展示。
 - `display.initOverlayUrls()` 生成 `/queue`、`/songlist`、`/lyrics` 的浏览器源地址文本（以 `127.0.0.1` 规范化）。
 
 ### 4.5 歌单导入与云端歌单同步
@@ -260,7 +261,7 @@ topbar: 品牌 Logo + 主页面 Tab（点歌 / 播放 / 礼物 / 组件 / 百宝
 | `notification.js` | 礼物提示（桌面 toast，`gift-notify-toast`，最多 6 条） | snapshot `gifts.recent` 新增比对 |
 | `sprint.js` | 月底冲刺统计、Admin 文字预览与浏览器源入口 | snapshot `giftSprint` |
 | `artwork-catalog.js` | Admin 共用图片目录、身份索引、请求合并、版本防回退与订阅 | `/api/overtime/gifts/catalog` + `Events.GIFT_CATALOG_UPDATED` |
-| `recent.js` | 保留最近礼物数据，按当前列数构建最多 6 行卡片，容器尺寸变化时调整数量 | snapshot `gifts.recent` + `artwork-catalog` 图片查询和刷新回调 |
+| `recent.js` | 保留最近礼物数据，按当前列数构建最多 6 行卡片。窗口换列时仅在列表末尾增减卡片，保留仍可见的卡片与图片 | snapshot `gifts.recent` + `artwork-catalog` 图片查询和刷新回调 |
 | `blindbox.js` | 盲盒映射编辑、官方奖池与房间在售目录。映射面板首次可见时先读当前房间缓存，缺失或房间不符时刷新。切房、保存设置和授权变更会在面板可见时重新核对 | `/api/overtime/gifts/catalog`、`GET /api/overtime/gifts`、`POST /api/overtime/gifts/refresh`、settings 与目录事件 |
 | `blindbox-stats.js` | 今日盲盒汇总/盈亏榜、折叠/可见性、分析入口及完整请求清理 | `GET /api/gifts/blind-box-stats?top=10`、`Events.GIFT_RECEIVED` |
 | `blindbox-analysis.js` / `blindbox-analysis-dates.js` | 盲盒分析工作区（单日/日期区间日历，观众/盲盒共享原生下拉，观众排行/盲盒汇总/开盒记录三视图，25 条分页） | `GET /api/gifts/blind-box-analysis?...` |
@@ -293,7 +294,7 @@ topbar: 品牌 Logo + 主页面 Tab（点歌 / 播放 / 礼物 / 组件 / 百宝
 
 **加班机**：
 
-- **控制台与规则保存**：加班机控制台以小时/分钟输入和一个主按钮完成开始、暂停、继续。加班状态变化或连接基线到达时更新倒计时起点，礼物检测状态单独刷新。`overtime.js` 在开始时先保存未提交规则，仅在初始时长改变或剩余时间为零时调用 `/api/overtime/time`，随后按需 `enable` 并 `start`；覆盖非零剩余时间前确认，任一步失败停止后续步骤。`overtime-time-view.js` 保留时间草稿，未编辑的已保存值保留秒精度。画布加班机在「实际倒计时 · 与客户端同步」模式下支持设置时长及启停（经 `component-preview-dialog.js` 受限 `control` 命令，`display.operation` 回传结果），示例模式只展示不操作。回归见 [frontend-overtime.test.js](../../../test/overtime/frontend-overtime.test.js)。
+- **控制台与规则保存**：加班机控制台以小时/分钟输入和一个主按钮完成开始、暂停、继续。加班状态变化或连接基线到达时更新倒计时起点，首次读取概览可按同修订的较小权威余额校准运行中的时钟，迟到摘要不能让时间回跳。`overtime.js` 通过一次 `start` 请求提交待保存规则、启用状态及需要替换的时长。`overtime-time-view.js` 保留时间草稿，未编辑的已保存值保留秒精度。画布的「实际倒计时 · 与客户端同步」经 `component-preview-dialog.js` 受限 `control` 命令设置时长及启停，`display.operation` 回传结果；示例模式只展示。控制台和画布替换剩余时间时均提交点击时的修订号，覆盖非零余额前确认，冲突后刷新而不自动重试写入。回归见 [frontend-overtime.test.js](../../../test/overtime/frontend-overtime.test.js)。
 - **修订号防护与边界调度**：状态视图拒绝较旧 `revision`（修订号）的 HTTP 回执，外观保存不能把旧背景提升为新权威状态（仅计时推进且背景一致时允许成功并保留较新时钟，背景已被他处改动则提示冲突）；重连快照经 `STATE_LOADED.isConnectionSnapshot` 允许修订号重置，外观模块降代时使重置前保存失效并保留草稿（见 [overtime-appearance-order.test.js](../../../test/overtime/overtime-appearance-order.test.js)）。管理页与直播画面共用 `shared/overtime-time-format.js` 的格式化与 `nextClockDelay` 显示边界计算（普通按秒、天级按分钟、年级按小时单次调度，最短 25ms，暂停/归零/隐藏时不保留定时器，见 [overtime-status-view.test.js](../../../test/overtime/overtime-status-view.test.js)）。
 
 **电音助手**：
@@ -452,3 +453,4 @@ topbar: 品牌 Logo + 主页面 Tab（点歌 / 播放 / 礼物 / 组件 / 百宝
   - `registerFontSelect(select)` 默认提供全部可用的软件字体和本机字体。单个菜单可以传 `{ allowedFonts: { shared: ['maiyuan', 'wenkai'], local: ['Microsoft YaHei'] } }`。`shared` 使用共享目录 ID，`local` 使用已安装的字体族名，忽略大小写。传入清单时，省略或留空的来源提供零项。只列软件字体的菜单会跳过本机字体查询。原生「默认」「继承」等模式由页面提供。超出清单的已保存字体仍显示在当前值上，菜单只提供清单内的字体供重新选择。
   - 周表通过 `{ keepProvidedFonts: true }` 在完整字体库旁保留页面提供的专用字体，例如站酷小薇。同时指定 `allowedFonts` 时，以清单为准。「默认」「继承」等页面模式始终保留。属于共享目录的选项统一按资源就绪状态生成。点歌板、展示板、歌词和画布按已保存的值解析旧字体栈与名称。
 - **本机字体统一枚举**：[shared/local-font-library.js](../../../public/js/shared/local-font-library.js) 统一执行 `queryLocalFonts()`、净化、去重并分发本机字体族（当 Chromium 要求瞬时用户激活时，在用户正常点击或按键后重试，权限边界见 [desktop/main.md](../desktop/main.md#4-主窗口)）；点歌板风格 3–6、直播歌词与大播放器共用同一查询，`admin/local-font-library.js` 保留兼容再导出。资产目录见[静态资源](pages.md#6-静态资源)。
+  - 本机字体清单就绪时，已增强且收起的选择器保留当前字体，首次展开时从共享清单填入系统字体选项。已展开的选择器和原生下拉框直接接收就绪的清单。

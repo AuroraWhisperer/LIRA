@@ -10,13 +10,21 @@ const SHOTS = [
   { id: 'B1', file: 'song-queue-overview', title: '点歌与 SC 队列总览' },
   {
     id: 'B2',
-    file: 'song-queue-item-actions',
-    title: '队列条目：置顶、复制歌名和删除',
-    annotations: [
-      '#queueList .queue-row:nth-child(2) .queue-actions button:nth-child(1)',
-      '#queueList .queue-row:nth-child(2) .queue-actions button:nth-child(2)',
-      '#queueList .queue-row:nth-child(2) .queue-actions button:nth-child(3)',
-    ],
+    file: 'song-queue-live-mode',
+    title: '点歌队列的原位 LIVE 与逐行操作',
+    license: { state: 'authorized' },
+    clip: '.song-queue-panel',
+    setup: async (page) => {
+      await page.locator('#queueSettingsBtn').click();
+      await page.getByRole('button', { name: '标记 LIVE 后的位置' }).click();
+      await page.getByRole('option', { name: '保持原位' }).click();
+      await page.locator('#queueLiveMode:enabled').waitFor({ state: 'attached' });
+      await page.locator('[data-main-page="songAssistantPage"]').click();
+      const row = page.locator('#queueList .queue-row').nth(2);
+      const live = row.locator('.queue-live-button');
+      if (await live.getAttribute('aria-pressed') === 'false') await live.click();
+      await row.locator('[aria-pressed="true"]').waitFor();
+    },
   },
   { id: 'B3', file: 'song-library-list', title: '歌库列表、搜索与筛选', scroll: '#songSearch' },
   { id: 'B4', file: 'song-library-edit', title: '歌曲编辑状态与取消编辑', clip: '#songForm',

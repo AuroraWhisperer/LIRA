@@ -6,6 +6,7 @@ const { NOW_PLAYING_FIELDS } = require('../../public/js/shared/now-playing-appea
 const { BUNNY_OPENING_FIELDS } = require('../../public/js/shared/opening-appearance.js');
 const { LYRIC_VISUAL_DEFAULTS } = require('../../public/js/shared/advanced-lyric-appearance.js');
 const { SHARED_SCENE_SETTING_FIELDS } = require('../../public/js/shared/scene-shared-appearance.js');
+const { CASTLE_FIELDS } = require('../../public/js/shared/blindbox-castle-appearance.js');
 
 // Page capabilities select fields, never a whole runtime object or settings prefix.
 const SETTING_KEYS = {
@@ -17,7 +18,7 @@ const SETTING_KEYS = {
     overlayRuleColor1 overlayRuleColor2 overlayRuleColor3 overlayRuleColor4 overlayRuleColor5 overlayRuleColor6
     overlayRuleFontSize overlayShowIndex overlaySongColor overlayTitle
     queueScrollMode queueScrollSpeed queueSongFontSize queueTitleFontSize queueRequestRequesterColor queueRequestSongColor
-    identityQueueFontSize identityQueueFontFamily identityQueueScrollMode identityQueueScrollSpeed
+    identityQueueFontSize identityQueueFontFamily identityQueueMedalStyle identityQueueScrollMode identityQueueScrollSpeed
     illustratedQueueFontFamily illustratedQueueFontWeight illustratedQueueTextColor illustratedQueueUseCustomTextColor
     storybookQueueFontFamily storybookQueueFontSize storybookQueueFontWeight storybookQueueScrollMode
     storybookQueueScrollSpeed storybookQueueTextColor storybookQueueUseCustomTextColor
@@ -35,7 +36,8 @@ const SETTING_KEYS = {
     songBoardSortMode songBoardSyncTheme songBoardThemeAccent songBoardThemeBackground songBoardThemeOpacity
     songBoardThemePrimary songBoardThemeRadius songBoardThemeText songBoardTitle songBoardTitleFontSize`,
   blindbox: `backdropBlur blindboxStyle blindboxOverlayTitle blindboxOverlayTop blindboxWinnersOnly blindboxHeartBoxOnly blindboxCompact blindboxAutoPages
-    blindboxCastleMultiplier blindboxCastlesRemaining blindboxShowCastlesRemaining blindboxShowOpenedSinceCastle enableGradient glowIntensity gradientEnd
+    blindboxCastleMultiplier blindboxCastlesRemaining blindboxShowCastlesRemaining blindboxShowOpenedSinceCastle
+    ${Object.keys(CASTLE_FIELDS).join(' ')} enableGradient glowIntensity gradientEnd
     overlayFontFamily overlayFontWeight overlayLowPowerMode overlayRequesterColor overlaySongColor
     themeAccent themeBackground themeFontScale themeOpacity themePrimary themeRadius themeText`,
   lyrics: `desktopLyricAlignAnchor desktopLyricAlignPosition desktopLyricBackgroundEnabled
@@ -93,7 +95,7 @@ const DANMAKU_ITEM = {
 };
 const DANMAKU_OVERLAY_ITEM = { ...DANMAKU_ITEM, roomGuardLevel: true, roomMedal: fields('name level') };
 const QUEUE_ITEM = fields(
-  'song_name requester_name is_pinned is_live requester_guard_level requester_medal_level requester_medal_name',
+  'id song_name requester_name is_pinned is_live requester_guard_level requester_medal_level requester_medal_name',
 );
 const QUEUE_REQUEST_RESULT = fields('id accepted requesterName songName reason expiresAt');
 const OVERTIME = {
@@ -198,7 +200,7 @@ const RESPONSE_SCHEMAS = {
     '/api/gifts/blind-box-stats': {
       summary: fields('boxCount totalCost totalValue totalProfit'),
       perUser: [fields('userName boxCount totalProfit')],
-      heartBoxProgress: fields('openedSinceCastle'),
+      heartBoxProgress: fields('totalDraws openedSinceCastle lastCastleDraws previousCastleDraws'),
     },
   },
   'gift-feed': {

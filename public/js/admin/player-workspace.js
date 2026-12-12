@@ -86,7 +86,6 @@ export class PlayerWorkspace {
       additionalRoots: [
         document.querySelector('.playback-player-panel'),
         document.getElementById('queuePopup'),
-        document.getElementById('pendingConfirmPopup'),
       ],
       backdrop: document.getElementById('queuePopupBackdrop'),
     });

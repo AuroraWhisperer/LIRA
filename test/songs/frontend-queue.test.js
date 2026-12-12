@@ -104,6 +104,7 @@ test('queue theme controls collect persistable fields for the selected style', a
   const values = {
     overlayQueueStyle: 'neon-vinyl',
     identityQueueFontSize: '41',
+    identityQueueMedalStyle: 'level-name',
     illustratedQueueFontFamily: 'KaiTi',
     illustratedQueueFontWeight: '700',
     illustratedQueueUseCustomTextColor: 'true',
@@ -127,6 +128,7 @@ test('queue theme controls collect persistable fields for the selected style', a
     const key = style === 'identity' ? 'identityQueueFontFamily' : 'overlayFontFamily';
     const otherKey = style === 'identity' ? 'overlayFontFamily' : 'identityQueueFontFamily';
     assert.equal(collected[key], font, `${style} saves its selected font`);
+    assert.equal(collected.identityQueueMedalStyle, style === 'identity' ? 'level-name' : undefined);
     assert.equal(collected[otherKey], undefined, 'editing one style must not change the other font');
     assert.ok(OVERLAY_THEME_KEYS.includes(key));
     assert.equal(collected.illustratedQueueFontFamily, undefined, 'illustrated fonts remain independent');

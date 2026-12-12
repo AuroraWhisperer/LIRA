@@ -63,6 +63,9 @@ function createGiftProjectionService({ store, settings }, options = {}) {
       throw new Error('PROCESSED_GIFT_EVENT_CONFLICT');
     }
     if (row?.status === 'deleted' || row?.detection_status === 'final') {
+      if (row.status === 'active' && event.phase === 'final' && event.gift.blindBoxViewerKey !== undefined) {
+        store.saveBlindBoxViewer(row.id, event.gift.blindBoxViewerKey);
+      }
       return normalizeGiftRow(row);
     }
 
@@ -95,6 +98,7 @@ function createGiftProjectionService({ store, settings }, options = {}) {
     }
 
     if (event.phase === 'progress') return row;
+    if (gift.blindBoxViewerKey !== undefined) store.saveBlindBoxViewer(row.id, gift.blindBoxViewerKey);
     return finalizeImportedGift(row.id, detectedAtMs, importOptions);
   }
 
@@ -106,21 +110,14 @@ function createGiftProjectionService({ store, settings }, options = {}) {
     const record = canonicalizeProcessedGiftHistoryRecord(input);
     const platformId = `lira-server:${record.eventId}`;
     const existing = store.findEvent(capturedSourceId, platformId, REMOTE_GIFT_COMMAND);
-    if (existing) {
-      if (!isMatchingHistoryProjection(existing, record)) {
-        throw new Error('PROCESSED_GIFT_HISTORY_CONFLICT');
-      }
-      return normalizeGiftRow(existing);
+    if (existing && !isMatchingHistoryProjection(existing, record)) {
+      throw new Error('PROCESSED_GIFT_HISTORY_CONFLICT');
     }
-
-    return normalizeGiftRow(
-      store.insertHistory({
-        gift: record.gift,
-        sourceId: capturedSourceId,
-        platformId,
-        command: REMOTE_GIFT_COMMAND,
-      }),
-    );
+    const row = existing || store.insertHistory({
+      gift: record.gift, sourceId: capturedSourceId, platformId, command: REMOTE_GIFT_COMMAND,
+    });
+    if (record.gift.blindBoxViewerKey !== undefined) store.saveBlindBoxViewer(row.id, record.gift.blindBoxViewerKey);
+    return normalizeGiftRow(row);
   }
 
   function finalizeImportedGift(giftEventId, finalizedAtMs = Math.floor(nowMs()), finalizeOptions = {}) {
@@ -273,7 +270,8 @@ function requireRemoteSource(store, sourceId) {
 function isMatchingHistoryProjection(row, record) {
   if (row.detection_status !== 'final' || row.status !== 'active') return false;
   try {
-    const { display, ...recordGift } = record.gift;
+    const { display, blindBoxViewerKey, ...recordGift } = record.gift;
+    if (row.blind_box_viewer_key && blindBoxViewerKey && row.blind_box_viewer_key !== blindBoxViewerKey) return false;
     for (const [stored, incoming] of [
       [row.avatar_url, display?.avatarUrl],
       [row.guard_level, display?.guardLevel],

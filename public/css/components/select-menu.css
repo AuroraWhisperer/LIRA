@@ -196,7 +196,7 @@
   right: 0;
   left: 0;
   z-index: 70;
-  max-height: min(320px, 45vh);
+  max-height: min(320px, 45%);
   overflow: auto;
   overscroll-behavior: contain;
   padding: 6px;
@@ -487,6 +487,6 @@
 
 @media (max-width: 560px) {
   .lira-select-menu {
-    max-height: min(280px, 42vh);
+    max-height: min(280px, 42%);
   }
 }

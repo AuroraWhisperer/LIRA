@@ -1,4 +1,5 @@
 .other-feature-panel-body.pk-score-panel {
+  container: pk-score-panel / inline-size;
   display: flex;
   flex-direction: column;
   justify-content: safe center;
@@ -165,7 +166,7 @@
   background: var(--color-primary-light);
   font-variant-numeric: tabular-nums;
   /* Totals scale with this column so amounts stay on one line down to the minimum window. */
-  container-type: inline-size;
+  container: pk-score-results / inline-size;
 }
 
 .pk-score-placeholder {
@@ -203,17 +204,51 @@
   overflow-wrap: break-word;
 }
 
+.pk-score-primary {
+  --pk-score-line-budget: 660px;
+}
+
 .pk-score-primary dd {
   color: var(--color-selection-text);
-  font-size: clamp(34px, 13cqi, 54px);
+  font-size: 54px;
   font-weight: 300;
   letter-spacing: -0.02em;
 }
 
 /* Keep even the largest supported amount intact at the desktop's minimum width. */
 #pkScorePrimary {
-  font-size: min(1em, calc(165cqi / var(--pk-score-characters, 1)));
+  font-size: min(1em, calc(var(--pk-score-line-budget) / var(--pk-score-characters, 1)));
   white-space: nowrap;
+}
+
+@container pk-score-results (max-width: 400px) {
+  .pk-score-primary {
+    --pk-score-line-budget: 560px;
+  }
+
+  .pk-score-primary dd {
+    font-size: 48px;
+  }
+}
+
+@container pk-score-results (max-width: 340px) {
+  .pk-score-primary {
+    --pk-score-line-budget: 460px;
+  }
+
+  .pk-score-primary dd {
+    font-size: 42px;
+  }
+}
+
+@container pk-score-results (max-width: 280px) {
+  .pk-score-primary {
+    --pk-score-line-budget: 370px;
+  }
+
+  .pk-score-primary dd {
+    font-size: 34px;
+  }
 }
 
 .pk-score-primary small {
@@ -281,11 +316,7 @@
   font-size: var(--type-size-control);
 }
 
-@media (max-width: 1000px) {
-  .other-feature-panel-body.pk-score-panel {
-    padding: var(--spacing-lg) calc(var(--spacing-lg) - var(--feature-panel-gutter, 0px));
-  }
-
+@container pk-score-panel (max-width: 660px) {
   .pk-score-main {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--spacing-lg);

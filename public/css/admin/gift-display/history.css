@@ -1,6 +1,7 @@
 #giftHistoryDrawer {
+  container: gift-history-drawer / inline-size;
   width: 100%;
-  height: 100dvh;
+  height: 100%;
   top: 0;
   border-left: 0;
 }
@@ -540,7 +541,7 @@ body.desktop-shell #giftHistoryDrawer .gift-drawer-head button {
 
 #giftHistoryDrawer .gift-history-table {
   /* This drawer fills the viewport. Leave the trailing inset available to the native scrollbar. */
-  width: min(100%, calc(100vw - 2 * var(--spacing-lg)));
+  width: calc(100% - var(--spacing-lg));
   min-width: 880px;
   font-size: var(--type-size-body);
 }
@@ -727,7 +728,7 @@ body.desktop-shell #giftHistoryDrawer .gift-drawer-head button {
   background: var(--color-selection-text);
 }
 
-@media (max-width: 1080px) {
+@container gift-history-drawer (max-width: 1080px) {
   #giftHistoryDrawer .gift-history-filter-tray {
     flex-wrap: wrap;
   }

@@ -810,7 +810,7 @@
   flex-shrink: 0;
 }
 
-@media (max-width: 850px) {
+@container gift-history-drawer (max-width: 850px) {
   .gift-export-layout {
     display: flex;
     flex-direction: column;
@@ -822,7 +822,7 @@
   }
   .gift-export-preview-scroll {
     min-height: 240px;
-    max-height: 48dvh;
+    max-height: 360px;
   }
   .gift-export-options {
     flex: 0 0 auto;

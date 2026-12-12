@@ -51,7 +51,7 @@
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  height: clamp(520px, calc(100vh - 210px), 760px);
+  height: 560px;
   min-height: 0;
   overflow: hidden;
   perspective: var(--preview-perspective);
@@ -171,10 +171,10 @@
   flex-direction: column;
   gap: var(--preview-line-gap);
   /* Lay lyrics out against the output canvas. Its side padding leaves room for the manual scrollbar. */
-  width: var(--lyric-canvas-width, 100vw);
+  width: var(--lyric-canvas-width, 100%);
   min-height: 100%;
   margin: 0 auto;
-  padding: 72px clamp(24px, calc(var(--lyric-canvas-width, 100vw) * 0.06), 82px) 180px;
+  padding: 72px clamp(24px, calc(var(--lyric-canvas-width, 100%) * 0.06), 82px) 180px;
   align-items: var(--preview-row-align);
   transform: translate3d(var(--preview-translate-x), var(--preview-translate-y), 0) rotateX(var(--preview-rotate-x))
     rotateY(var(--preview-rotate-y)) scale(var(--preview-scale, 1));

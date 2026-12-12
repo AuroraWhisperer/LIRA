@@ -58,6 +58,8 @@ function createApiContext(options) {
       listCategories: domainServices.songs.listCategories,
     },
     queue: {
+      getSongStatistics: domainServices.queue.getSongStatistics,
+      deleteSongStatistics: domainServices.queue.deleteSongStatistics,
       add: domainServices.queue.add,
       recordRequestResult: domainServices.queue.recordRequestResult,
       requestRandom: bilibili.requestRandomSong,
