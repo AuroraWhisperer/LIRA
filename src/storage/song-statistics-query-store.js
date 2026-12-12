@@ -58,18 +58,19 @@ function createSongStatisticsQueryStore(db) {
       conditions.push(sql);
       args.push(...values);
     }
-    const period = filters.start ? { $start: filters.start, $end: filters.end } : {};
-    if (filters.start) filter('created_at >= $start AND created_at < $end');
-    if (filters.channel === 'unknown') filter('is_sc IS NULL');
-    else if (filters.channel) filter('is_sc = ?', Number(filters.channel === 'sc'));
-    const { methods, libraries } = filters;
-    if (methods.length) filter(`request_method IN (${methods.map(() => '?').join(', ')})`, ...methods);
-    if (libraries.length) {
-      const known = libraries.filter(value => value !== 'unknown').map(value => Number(value === 'in'));
-      const alternatives = known.map(() => 'in_library = ?');
-      if (libraries.includes('unknown')) alternatives.push('in_library IS NULL');
+    function filterFlag(column, choices, positive) {
+      if (!choices.length) return;
+      const known = choices.filter(value => value !== 'unknown').map(value => Number(value === positive));
+      const alternatives = known.map(() => `${column} = ?`);
+      if (choices.includes('unknown')) alternatives.push(`${column} IS NULL`);
       filter(`(${alternatives.join(' OR ')})`, ...known);
     }
+    const period = filters.start ? { $start: filters.start, $end: filters.end } : {};
+    if (filters.start) filter('created_at >= $start AND created_at < $end');
+    const { methods, libraries, channels } = filters;
+    if (methods.length) filter(`request_method IN (${methods.map(() => '?').join(', ')})`, ...methods);
+    filterFlag('in_library', libraries, 'in');
+    filterFlag('is_sc', channels, 'sc');
     const facetSource = `${from} WHERE ${conditions.join(' AND ')}`;
     const facetArgs = args.slice();
     function filterTokens(column, split, comparison, term) {
@@ -118,6 +119,7 @@ function createSongStatisticsQueryStore(db) {
     if (filters.facets) result.facets = {
       categories: readOptions(scope, 'category_name', splitSongCategories),
       tags: readOptions(scope, 'tags', splitSongTags),
+      hasUnknownChannel: Boolean(db.prepare(`SELECT 1 ${account} AND is_sc IS NULL LIMIT 1`).get({ $scope: scope })),
     };
     const source = collectIds ? `${from} WHERE owner_scope = ? AND rowid IN (SELECT value FROM json_each(?))` : filtered;
     const bindings = collectIds ? [scope, summary.ids] : [period, ...args];

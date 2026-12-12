@@ -149,17 +149,9 @@ test('the focused Beijing button exposes its ticking local time, date and weathe
   assert.match(snapshot, /button ".*北京.*20:05:01.*10月23日.*星期五.*暂无天气/);
 });
 
-test('an unavailable 8K map loads the bundled day and night maps and enables globe controls', async t => {
+async function openGlobe(t) {
   const page = await browser.newPage();
   t.after(() => page.close());
-  const maps = [];
-  let bundledDayAvailable = true;
-  await page.route('**/img/admin/world-clock/earth-*', route => {
-    const file = new URL(route.request().url()).pathname.split('/').at(-1);
-    maps.push(file);
-    const missing = file === 'earth-day-8k.png' || (file === 'earth-day.jpg' && !bundledDayAvailable);
-    return missing ? route.fulfill({ status: 404, body: '' }) : route.continue();
-  });
   await page.route('**/api/world-clock/temperature?**', route => route.fulfill({ json: { ok: true, data: { temperature: 14 } } }));
   await page.addInitScript(() => {
     const getParameter = WebGLRenderingContext.prototype.getParameter;
@@ -167,17 +159,75 @@ test('an unavailable 8K map loads the bundled day and night maps and enables glo
       return key === this.MAX_TEXTURE_SIZE ? 8192 : getParameter.call(this, key);
     };
   });
-  const url = `${fixture.origin}/preview-test-host`;
+  const maps = [];
+  page.on('request', request => {
+    const file = new URL(request.url()).pathname.split('/').at(-1);
+    if (file.startsWith('earth-')) maps.push(file);
+  });
+  const url = `${fixture.origin}/preview-test-host?background`;
   assert.equal((await fetch(url)).status, 200);
   await page.goto(url);
-  await page.locator('[data-world-clock="zoom-in"]:enabled').click({ timeout: 10000 });
+  const show = hidden => page.locator('#otherWorldClockFeature').evaluate((node, value) => { node.hidden = value; }, hidden);
+  return { page, maps, show };
+}
+
+test('the globe is interactive before the 8K response and keeps the preview if it fails', async t => {
+  const { page, maps, show } = await openGlobe(t);
+  const highResolution = Promise.withResolvers();
+  await page.route('**/earth-day-8k.png', route => highResolution.resolve(route), { times: 1 });
+  assert.equal(maps.length, 0);
+  await Promise.all([page.waitForRequest('**/earth-day.jpg', { timeout: 5000 }), page.getByRole('tab').hover()]);
+  assert.ok(!maps.includes('earth-day-8k.png'));
+  await Promise.all([page.waitForRequest('**/earth-day-8k.png', { timeout: 10000 }), show(false)]);
+  const marker = page.locator('.world-clock-marker.is-selected');
+  await marker.waitFor({ timeout: 5000 });
+  const left = await marker.evaluate(node => node.style.left);
+  await page.locator('[data-world-clock="zoom-in"]').click({ timeout: 5000 });
+  await page.waitForFunction(left => document.querySelector('.world-clock-marker.is-selected').style.left !== left, left);
+  await (await highResolution.promise).fulfill({ status: 404, body: '' });
+  await show(true);
+  await show(false);
+  await marker.waitFor();
+  assert.ok(await page.locator('[data-world-clock="zoom-in"]').isEnabled());
+  assert.ok(await page.locator('[data-world-clock="message"]').isHidden());
   assert.deepEqual(maps.sort(), ['earth-day-8k.png', 'earth-day.jpg', 'earth-night.jpg']);
-  bundledDayAvailable = false;
+  await page.route('**/earth-day*', route => route.fulfill({ status: 404, body: '' }));
   maps.length = 0;
   await page.reload();
+  await show(false);
   await page.locator('[data-world-clock="message"]').filter({ hasText: '加载失败' }).waitFor();
   assert.ok(await page.locator('[data-world-clock="zoom-in"]').isDisabled());
   assert.deepEqual(maps.sort(), ['earth-day-8k.png', 'earth-day.jpg', 'earth-night.jpg']);
+});
+
+test('the completed day texture replaces the preview without resetting the current view', async t => {
+  const { page, show } = await openGlobe(t);
+  const highResolution = Promise.withResolvers();
+  await page.route('**/earth-day-8k.png', route => highResolution.resolve(route));
+  await Promise.all([page.waitForRequest('**/earth-day-8k.png'), show(false)]);
+  // Take over from the initial city focus animation before comparing the view.
+  await page.locator('[data-world-clock="globe"]').press('ArrowRight');
+  await page.locator('[data-world-clock="zoom-in"]').click();
+  const position = await page.evaluate(async () => {
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    const gl = document.querySelector('[data-world-clock="globe"]').getContext('webgl');
+    window.dayTexture = () => {
+      const unit = gl.getParameter(gl.ACTIVE_TEXTURE);
+      gl.activeTexture(gl.TEXTURE0);
+      const texture = gl.getParameter(gl.TEXTURE_BINDING_2D);
+      gl.activeTexture(unit);
+      return texture;
+    };
+    window.preview = window.dayTexture();
+    return document.querySelector('.world-clock-marker.is-selected').style.left;
+  });
+  // Exercise real decoding and WebGL uploads without allocating a full 8K texture in CI.
+  await (await highResolution.promise).fulfill({ path: path.resolve(__dirname, '../../public/img/admin/world-clock/earth-day.jpg') });
+  await page.waitForFunction(() => {
+    const texture = window.dayTexture();
+    return texture && texture !== window.preview;
+  }, null, { timeout: 10000 });
+  assert.equal(await page.locator('.world-clock-marker.is-selected').evaluate(node => node.style.left), position);
 });
 
 async function drag(page, from, to, release = true) {

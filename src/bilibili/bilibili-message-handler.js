@@ -16,13 +16,18 @@ const { requesterIdentity, userCooldownSeconds, requestRejection, assertSongRequ
 
 // ── 弹幕指令入口 ──
 
+// 随机点歌会把队列 source 改成随机范围，渠道须按原始消息判断。
+const SC_BY_SOURCE = new Map([
+  ['danmaku', false], ['history', false], ['admin', false], ['superchat', true],
+]);
+
 function handleDanmakuMessage(context, danmaku, simplified) {
   const { message, userName, uid, identityType, fanScope, source, messageTimestamp, historyCancellation,
     requesterGuardLevel, requesterMedalName, requesterMedalLevel, requesterGuardVerified,
     requesterMedalVerified, currentRoomVerified, isPinned } = danmaku;
   const text = cleanText(message);
   const commandText = simplified === undefined ? toSimplifiedChinese(text) : cleanText(simplified);
-  const isSc = source === 'superchat';
+  const isSc = SC_BY_SOURCE.get(source) ?? null;
   let settings = isSc ? context.settings() : null;
   if (isSc && settings.scSongRequestEnabled === 'false') {
     return { accepted: false, reason: 'SC 点歌已关闭。',

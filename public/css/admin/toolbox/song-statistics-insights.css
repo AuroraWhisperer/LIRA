@@ -178,7 +178,25 @@ html[data-client-theme='black-silver'] .song-stats-charts {
 .song-stats-ranking-table:has([data-order='songs'][aria-sort]) td:nth-child(3),
 .song-stats-ranking-table:has([data-order='songsByViewers'][aria-sort]) td:nth-child(4) { font-weight: var(--type-weight-semibold); }
 
-.song-stats-audience-share { display: grid; gap: 6px; margin: 0; font-size: var(--type-size-control); overflow-wrap: anywhere; }
+.song-stats-outside {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.song-stats-outside .song-stats-ranking-table :is(th, td) { padding-block: 10px; }
+.song-stats-outside .song-stats-rank-position { width: 3em; }
+.song-stats-ranked-value {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(3ch, max-content);
+  gap: 8px;
+  align-items: center;
+  color: var(--primary-strong);
+  font-weight: var(--type-weight-semibold);
+}
+.song-stats-outside .metric-bar { height: 6px; }
+.song-stats-outside .song-stats-ranking-table .song-stats-rank-value { width: 26%; padding-inline: 16px 8px; }
+.song-stats-outside .song-stats-ranking-table tbody tr:last-child td { border-bottom: 0; }
+
+.song-stats-audience-share { display: grid; gap: 6px; margin: 0; font-size: var(--type-size-control); white-space: nowrap; }
 .song-stats-audience-share figcaption {
   display: flex;
   align-items: baseline;
@@ -208,8 +226,20 @@ html[data-client-theme='black-silver'] .song-stats-charts {
 }
 .song-stats-audience-legend > :last-child { text-align: end; }
 .song-stats-audience-legend > :last-child::before { background: var(--song-stats-series-secondary); }
-.song-stats-audience-values dd { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 5px; margin: 0; }
-.song-stats-audience-values > :last-child dd { justify-content: end; }
+.song-stats-audience-values dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  align-content: center;
+  justify-content: space-between;
+  gap: 0 5px;
+  height: 100%;
+  margin: 0;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--song-stats-series) 10%, var(--surface));
+}
+.song-stats-audience-values > :last-child dd { background: color-mix(in srgb, var(--song-stats-series-secondary) 10%, var(--surface)); }
 .song-stats-audience-values dd b { font-weight: var(--type-weight-semibold); }
 
 .song-stats-hours, .song-stats-hour-ticks { display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); }
@@ -250,6 +280,13 @@ html[data-client-theme='black-silver'] .song-stats-charts {
   }
   .song-stats-enter .song-stats-ranks:not(.song-stats-switch) .metric-bar > span {
     animation: song-stats-fill 460ms cubic-bezier(.22, 1, .36, 1);
+  }
+  .song-stats-ranks.song-stats-switch > li,
+  .song-stats-ranks.song-stats-switch:empty + .hint {
+    animation: song-stats-ranking-in 200ms cubic-bezier(.22, 1, .36, 1) var(--song-stats-delay, 0ms) backwards;
+  }
+  .song-stats-ranks.song-stats-switch .metric-bar > span {
+    animation: song-stats-fill 380ms cubic-bezier(.22, 1, .36, 1) var(--song-stats-delay) backwards;
   }
   .song-stats-enter .song-stats-ranking-table tbody tr, .song-stats-ranking-table.song-stats-switch tbody tr {
     animation: song-stats-ranking-in var(--motion-ui-duration) ease-out;

@@ -12,55 +12,34 @@ function setOptions(select, values) {
   select.value = current;
 }
 
-export function initSongStatisticsFilterMenus(form, openOutside) {
+export function initSongStatisticsFilterMenus(form) {
   const get = name => document.getElementById(`songStats${name}`);
-  const advanced = get('Advanced');
-  const applied = get('Applied');
   const menus = form.querySelectorAll('details.lira-multiselect');
   bindFilterMenuPopovers(menus);
+  let hasUnknownChannel = false;
 
   const syncMenus = Array.from(menus, menu => {
     const summary = menu.querySelector('.lira-select-value');
     const emptyLabel = summary.textContent;
     const options = menu.querySelector('.lira-multiselect-options');
-    const label = document.getElementById(options.getAttribute('aria-labelledby')).textContent;
     const clear = menu.querySelector('.lira-multiselect-clear');
+    const unknown = options.querySelector('input[name="channel"][value="unknown"]');
     function sync() {
+      if (unknown) unknown.labels[0].hidden = !hasUnknownChannel && !unknown.checked;
       const labels = Array.from(options.querySelectorAll('input:checked'), input => input.labels[0].textContent.trim());
       summary.textContent = labels.length ? labels.join('、') : emptyLabel;
       clear.disabled = labels.length === 0;
-      return labels.length ? `${label}：${summary.textContent}` : '';
     }
+    menu.addEventListener('change', sync);
     return sync;
   });
 
-  function sync(facets) {
+  return function sync(facets) {
     if (facets) {
+      hasUnknownChannel = facets.hasUnknownChannel;
       setOptions(get('Category'), facets.categories);
       setOptions(get('Tag'), facets.tags);
     }
-    const labels = syncMenus.map(read => read());
-    if (get('Category').value) labels.push(`曲风：${get('Category').value}`);
-    if (get('Tag').value) labels.push(`标签：${get('Tag').value}`);
-    applied.textContent = labels.filter(Boolean).join(' · ');
-    applied.hidden = !advanced.hidden || !applied.textContent;
-  }
-  advanced.addEventListener('change', () => sync());
-  get('More').addEventListener('click', () => {
-    advanced.hidden = !advanced.hidden;
-    get('More').setAttribute('aria-expanded', String(!advanced.hidden));
-    sync();
-  });
-  get('Outside').addEventListener('click', () => {
-    for (const input of advanced.querySelectorAll('input[type="checkbox"]')) {
-      input.checked = input.value === 'named' || input.value === 'out';
-    }
-    get('Category').value = get('Tag').value = '';
-    const root = get('Insights');
-    root.dataset.ranking = 'songs';
-    root.dataset.songOrder = 'songsByViewers';
-    sync();
-    openOutside();
-  });
-  return sync;
+    for (const syncMenu of syncMenus) syncMenu();
+  };
 }

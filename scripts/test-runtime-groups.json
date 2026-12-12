@@ -74,6 +74,7 @@
     "admin/canvas-songlist",
     "songs/frontend-song-virtual-scroller",
     "songs/frontend-song-editor",
+    "songs/frontend-song-statistics-selection-browser",
     "admin/song-board-settings",
     "admin/text-box-editor"
   ],

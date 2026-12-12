@@ -17,7 +17,7 @@ async function openHistory(t) {
     table { width: 800px; border-collapse: collapse; }
     td { height: 40px; padding: 0; user-select: none; }
     td:first-child { width: 40px; }
-    .gift-history-marquee { position: absolute; pointer-events: none; }
+    .table-selection-marquee { position: absolute; pointer-events: none; }
   </style>${html}`);
   await page.evaluate(async () => {
     const drawer = document.getElementById('giftHistoryDrawer');

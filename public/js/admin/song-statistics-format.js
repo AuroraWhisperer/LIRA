@@ -36,5 +36,11 @@ export function methodBadge({ requestMethod, isSc }) {
   }
   icon.setAttribute('aria-hidden', 'true');
   badge.append(icon, isSc ? `${label}（SC）` : label);
+  if (isSc === null) {
+    const note = document.createElement('small');
+    note.className = 'hint';
+    note.textContent = '渠道未记录';
+    badge.append(note);
+  }
   return badge;
 }

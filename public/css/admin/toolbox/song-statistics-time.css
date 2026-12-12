@@ -7,20 +7,26 @@
 
 .song-stats-week-grid {
   display: grid;
-  grid-template-columns: max-content repeat(24, minmax(0, 1fr));
-  gap: 3px 2px;
+  grid-template-columns: max-content repeat(12, minmax(0, 1fr));
+  gap: 4px;
   color: var(--muted);
   font-size: var(--type-size-caption);
 }
 .song-stats-week-grid > .song-stats-hour-ticks { grid-column: 2 / -1; grid-template-columns: subgrid; }
+.song-stats-week-grid .song-stats-hour-ticks span { justify-self: center; }
 .song-stats-week-row {
   display: grid;
   grid-column: 1 / -1;
   grid-template-columns: subgrid;
-  min-height: 1.6em;
 }
 .song-stats-week-row > [role='rowheader'] { align-self: center; padding-inline-end: 4px; white-space: nowrap; }
-.song-stats-week-grid [role='gridcell'] { cursor: pointer; }
+.song-stats-week-grid [role='gridcell'] {
+  align-self: center;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 4px;
+  cursor: pointer;
+}
 
 .song-stats-heat-tile {
   border-radius: 2px;
@@ -33,6 +39,11 @@
 .song-stats-heat-tile.is-active { z-index: 1; outline: 1px solid var(--text); outline-offset: 1px; }
 .song-stats-week-grid:focus-visible { outline: none; }
 .song-stats-week-grid:focus-visible .is-active { outline: 2px solid var(--color-control-focus); }
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .song-stats-week-grid [role='gridcell'] { transition: transform 120ms ease-out; }
+  .song-stats-week-grid .is-active:hover { transform: scale(1.08); }
+}
 
 .song-stats-week-legend {
   display: flex;

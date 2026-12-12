@@ -12,6 +12,7 @@ const routes = {
     const filters = Object.fromEntries(request.query);
     filters.method = request.query.getAll('method');
     filters.library = request.query.getAll('library');
+    filters.channel = request.query.getAll('channel');
     sendJson(res, 200, { ok: true, data: context.queue.getSongStatistics(filters) });
   },
 

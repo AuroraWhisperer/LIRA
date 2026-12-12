@@ -592,11 +592,11 @@ CSV/XLSX 端点走 `sendCsv`/`sendBuffer` 下载(带 BOM / `Content-Disposition`
 > 模块文件:[src/server/routes/queue-routes.js](../../../src/server/routes/queue-routes.js)
 > 前缀:`/api/queue/`
 
-`GET /api/queue/song-statistics` 供授权管理页查询本机当前账号的歌曲统计。`range` 接受 `all`（默认）、`today`、`yesterday`、`24h`、`7d`、`14d`、`30d`、`month`、`lastMonth` 和 `custom`。自定义日期 `from`、`to` 取北京时间 `YYYY-MM-DD`，含首尾两天。`q` 搜索歌曲、歌手、点歌人或身份值，`method` 支持 `named`、`number`、`random`、`manual`、`unknown`，`library` 支持 `in`、`out`、`unknown`，`category` 和 `tag` 匹配单项。`group` 可取 `day`、`user`、`artist`、`song`、`initial`。查看组内明细时，保留 `group`，将所选组的 `key` 作为 `groupKey` 传回。`page` 从 1 起，每页 50 条记录或分组。参数无效返回 400，账号未就绪返回 403。
+`GET /api/queue/song-statistics` 供授权管理页查询本机当前账号的歌曲统计。`range` 接受 `all`（默认）、`today`、`yesterday`、`24h`、`7d`、`14d`、`30d`、`month`、`lastMonth` 和 `custom`。自定义日期 `from`、`to` 取北京时间 `YYYY-MM-DD`，含首尾两天。`q` 搜索歌曲、歌手、点歌人或身份值，`method` 支持 `named`、`number`、`random`、`manual`、`unknown`，`library` 支持 `in`、`out`、`unknown`，`category` 和 `tag` 匹配单项。`group` 可取 `day`、`user`、`artist`、`song`、`initial`。查看组内明细时，保留 `group`，将所选组的 `key` 作为 `groupKey` 传回。`page` 从 1 起，每页 100 条记录或 100 个分组。参数无效返回 400，账号未就绪返回 403。
 
-`method` 和 `library` 都接受单值或重复的同名参数。同一参数匹配任一值，两组条件取交集。省略该参数表示全部。例如 `method=number&method=random&library=in` 查询歌库内的数字点歌和随机点歌。
+`channel` 支持 `sc`（SC 点歌）、`nonSc`（普通点歌）和 `unknown`（渠道未记录）。`method`、`library` 和 `channel` 都接受单值或重复的同名参数，省略时不限。同一参数匹配任一值，与其他筛选条件取交集，明细、分组和分析使用相同范围。例如 `channel=sc&channel=unknown&library=in` 查询歌库内的 SC 点歌和渠道未记录的点歌。
 
-`channel` 单选 `sc`、`nonSc` 或 `unknown`，分别对应 SC、普通和渠道未记录，省略时不限。`facets=1` 额外返回 `facets.categories` 和 `facets.tags`，分别为当前账号全部留存快照拆分去重后的曲风和标签，不随本次筛选缩小；省略或传 `0` 不查询候选。
+`facets=1` 额外返回 `facets.categories`、`facets.tags`（拆分去重后的曲风和标签）和 `facets.hasUnknownChannel`（是否有 `isSc` 为 `null` 的明细）。候选取当前账号全部留存记录，不随本次筛选或分页缩小；省略或传 `0` 不查询候选。
 
 排行项的 `key` 与对应分组键相同，歌曲项还包含 `songName` 和 `artist`。将 `rank`（`song`、`artist` 或 `user`）与 `rankKey` 成对传入即可查看该项的逐笔明细。不按展示名反查，已有的 `group` 和 `groupKey` 仍限定范围。例如在日期组内点开歌手时，返回该日包含该歌手署名的记录。
 
@@ -616,7 +616,7 @@ CSV/XLSX 端点走 `sendCsv`/`sendBuffer` 下载(带 BOM / `Content-Disposition`
 
 `insights.audience.once` 与 `repeat` 分别包含筛选范围内点过一次和点过至少两次的可识别观众。两组各自返回人数 `viewers` 和贡献的上板次数 `requests`，均使用非主播观众的已核实身份类型与身份值。
 
-`POST /api/queue/song-statistics/delete` 接收 `{stableIds: [...]}`，仅授权管理端可删除当前账号的点歌统计明细。每次提交 1 至 50 个非空字符串，列表或标识无效时整批返回 400。响应 `data.deleted` 是实际删除的行数。重复标识、已删除或属于其他账号的标识不会增加该值。提交成功后重新查询，以返回的 `page` 定位有效页。
+`POST /api/queue/song-statistics/delete` 接收 `{stableIds: [...]}`，仅授权管理端可删除当前账号的点歌统计明细。每次提交 1 至 100 个非空字符串，列表或标识无效时整批返回 400。响应 `data.deleted` 是实际删除的行数。重复标识、已删除或属于其他账号的标识不会增加该值。提交成功后重新查询，以返回的 `page` 定位有效页。
 
 `add` 和 `random` 的已知点歌规则拒绝返回 **400**。`action` 的 LIVE 目标无效时返回 **409** 并跳过广播。未分类异常沿用顶层 **500** 脱敏处理。请求结果通知使用 snapshot 的 `queue:request-result` reason，成功入队使用 `queue:add`，不能将两者混同。
 

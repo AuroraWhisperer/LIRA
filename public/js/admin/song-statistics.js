@@ -3,6 +3,7 @@ import { readApiResponse } from '../shared/json-response.js';
 import { observeAuthorizedAccount } from './authorized-account.js';
 import { isPanelVisible, observePanelVisibility } from './panel-visibility.js';
 import { methodBadge, countFormat, formatShare, periodComparisonText } from './song-statistics-format.js';
+import { initSongStatisticsDates } from './song-statistics-dates.js';
 import { initSongStatisticsFilterMenus } from './song-statistics-filter-menus.js';
 import { renderSongStatisticsInsights } from './song-statistics-insights.js';
 import { createSongStatisticsSelection } from './song-statistics-selection.js';
@@ -65,9 +66,16 @@ function groupRow({ key, label, count }, matched) {
   return row;
 }
 
-function showStatus(message) {
-  get('Status').textContent = message;
-  get('Status').hidden = !message;
+function showStatus(message, title) {
+  const status = get('Status');
+  status.textContent = message;
+  if (title) {
+    const heading = document.createElement('strong');
+    heading.className = 'lira-content-state-title';
+    heading.textContent = title;
+    status.prepend(heading);
+  }
+  status.hidden = !message;
 }
 
 function clearHistory() {
@@ -91,19 +99,20 @@ function clearInsights() {
   get('Insights').replaceChildren();
 }
 
-function renderAnalysis(data, onRank) {
+function renderAnalysis(data, onRank, outside) {
   if (data.matched === 0) {
     clearInsights();
     const comparison = data.insights?.trend?.comparison;
     const change = comparison?.previousCount > 0 ? ` ${periodComparisonText(comparison, 0)}。` : '';
     const coverage = data.insights?.trend?.incomplete ? ` 所选时段记录不完整，连续记录始于 ${formatTime(data.trackingSince)}。` : '';
-    showStatus(emptyMessage(data.total) + change + coverage);
+    const message = outside ? '只统计观众指定、成功上板且当时不在歌库的歌曲。' : emptyMessage(data.total);
+    showStatus(message + change + coverage, outside ? '当前范围暂无库外点歌' : '');
     return;
   }
   if (!(data.matched > 0) || !data.insights?.channels) {
     throw new Error('缺少分析数据。');
   }
-  renderSongStatisticsInsights(get('Insights'), data.insights, onRank);
+  renderSongStatisticsInsights(get('Insights'), data.insights, onRank, outside);
   get('Insights').hidden = false;
   showStatus('');
 }
@@ -138,29 +147,32 @@ function renderDetails(data, group, selectColumn) {
 export function initSongStatistics() {
   const panel = document.getElementById('otherSongStatisticsFeature');
   const form = get('Filters');
-  const syncFilterMenus = initSongStatisticsFilterMenus(form, () => {
-    page = 1;
-    drill = rank = null;
-    get('Group').value = '';
-    setMode(true);
-    query();
-  });
+  const resetDates = initSongStatisticsDates(form);
+  const syncFilterMenus = initSongStatisticsFilterMenus(form);
+  const modes = { details: get('DetailsMode'), analysis: get('AnalysisMode'), outside: get('Outside') };
   let account = '';
-  let analysis = false;
+  let mode = 'details';
   let page = 1;
   let drill = null;
   let rank = null;
   let needFacets = true;
   let timer = null;
+  let switchTimer = null;
   let request = null;
   let refreshPending = false;
-  const selectPage = get('SelectPage');
-  const selectColumn = selectPage.parentElement;
-  const selection = createSongStatisticsSelection({
-    rows: get('Rows'), selectPage, deleteButton: get('DeleteSelected'), reload: () => refresh(false),
-  });
+  const selectColumn = get('SelectPage').parentElement;
+  const selection = createSongStatisticsSelection({ get, reload: () => refresh(false) });
+
+  function endSwitch() {
+    clearTimeout(switchTimer);
+    switchTimer = null;
+    get('Results').inert = false;
+    get('Advanced').inert = false;
+  }
 
   function clearResults(message) {
+    endSwitch();
+    get('Advanced').hidden = mode === 'outside';
     clearInsights();
     get('Rows').replaceChildren();
     selection.clear();
@@ -173,10 +185,10 @@ export function initSongStatistics() {
   function setBusy(busy) {
     get('Results').setAttribute('aria-busy', String(busy));
     get('Refresh').disabled = busy || !account;
-    get('Refresh').textContent = busy ? '刷新中…' : '刷新';
   }
 
   function cancelRead() {
+    endSwitch();
     clearTimeout(timer);
     timer = null;
     refreshPending = false;
@@ -184,7 +196,7 @@ export function initSongStatistics() {
     request = null;
   }
 
-  async function read(params, group) {
+  async function read(params, group, scrollTop) {
     timer = null;
     if (needFacets) params.set('facets', '1');
     const current = new AbortController();
@@ -193,13 +205,14 @@ export function initSongStatistics() {
       const response = await fetch(`/api/queue/song-statistics?${params}`, { signal: current.signal });
       const { data } = await readApiResponse(response, '歌曲统计读取失败');
       if (current.signal.aborted) return;
+      if (switchTimer !== null) clearResults('');
       renderSummary(data);
       if (data.facets) {
         syncFilterMenus(data.facets);
         needFacets = false;
       }
       if (params.has('insights')) {
-        renderAnalysis(data, openRank);
+        renderAnalysis(data, openRank, mode === 'outside');
         return;
       }
       const tableWrap = get('TableWrap');
@@ -207,7 +220,7 @@ export function initSongStatistics() {
       page = data.page;
       renderDetails(data, group, selectColumn);
       if (newPage) {
-        tableWrap.scrollTop = 0;
+        tableWrap.scrollTop = scrollTop;
         selection.clear();
       } else {
         selection.update();
@@ -226,41 +239,52 @@ export function initSongStatistics() {
     }
   }
 
-  function query({ delay = 0, keepResults = false } = {}) {
+  function query({ delay = 0, keepResults = false, scrollTop = 0, switching = false } = {}) {
     cancelRead();
-    get('GroupField').hidden = analysis || Boolean(rank);
-    get('Drill').hidden = !drill && !rank;
-    const sameGroup = rank && drill?.group === rank.group && drill.key === rank.key;
-    const scope = sameGroup ? [rank] : [drill, rank].filter(Boolean);
+    const outside = mode === 'outside';
+    const analysis = mode !== 'details' && !rank;
+    const activeDrill = outside ? null : drill;
+    get('GroupField').hidden = mode !== 'details';
+    get('Drill').hidden = !activeDrill && !rank;
+    const sameGroup = rank && activeDrill?.group === rank.group && activeDrill.key === rank.key;
+    const scope = sameGroup ? [rank] : [activeDrill, rank].filter(Boolean);
     get('GroupLabel').textContent = scope.map(item => `${groupLabels[item.group]} · ${item.label}`).join(' / ');
-    get('Back').textContent = rank ? '返回分析' : '返回分组';
-    const custom = get('Range').value === 'custom';
-    get('Dates').hidden = get('Dates').disabled = !custom;
+    get('Back').textContent = outside ? '返回库外榜' : rank ? '返回分析' : '返回分组';
     const params = new URLSearchParams();
     for (const [key, value] of new FormData(form)) {
+      if (outside && !['q', 'range', 'from', 'to', 'channel'].includes(key)) continue;
       if (value.trim()) params.append(key, value.trim());
     }
     // 明细的分组方式只在钻取后才限定分析范围。
-    if ((analysis || rank) && (!drill || sameGroup)) params.delete('group');
+    if (mode !== 'details' && (!activeDrill || sameGroup)) params.delete('group');
+    get('Reset').hidden = ![...params].some(([key, value]) => key !== 'range' || value !== 'all');
     if (rank) {
       params.set('rank', rank.group);
       params.set('rankKey', rank.key);
     }
-    get('Reset').hidden = ![...params].some(([key, value]) => key !== 'range' || value !== 'all');
-    if (!account || !isPanelVisible(panel)) return;
-    if (custom && (!params.has('from') || !params.has('to') || params.get('from') > params.get('to'))) {
-      clearResults(!params.has('from') || !params.has('to') ? '请选择开始和结束日期。' : '开始日期不能晚于结束日期。');
-      setBusy(false);
+    if (outside) {
+      params.set('method', 'named');
+      params.set('library', 'out');
+    }
+    if (!account || !isPanelVisible(panel)) {
+      get('Advanced').hidden = outside;
       return;
     }
     if (analysis) params.set('insights', 'only');
     else params.set('page', page);
-    if (drill && !sameGroup) params.set('groupKey', drill.key);
-    const group = drill || rank ? '' : params.get('group');
-    if (!keepResults) clearResults(analysis ? '正在读取数据分析…' : '正在读取上板记录…');
+    if (activeDrill && !sameGroup) params.set('groupKey', activeDrill.key);
+    const group = activeDrill || rank ? '' : params.get('group');
+    const loading = !analysis ? '正在读取上板记录…' : outside ? '正在读取库外歌曲榜…' : '正在读取数据分析…';
+    if (switching) {
+      // 短查询直接替换整页，避免在切换途中闪出空表和占位数字。
+      selection.clear();
+      get('Results').inert = true;
+      get('Advanced').inert = true;
+      switchTimer = setTimeout(() => clearResults(loading), 180);
+    } else if (!keepResults) clearResults(loading);
     setBusy(true);
-    if (delay) timer = setTimeout(() => read(params, group), delay);
-    else void read(params, group);
+    if (delay) timer = setTimeout(() => read(params, group, scrollTop), delay);
+    else void read(params, group, scrollTop);
   }
 
   function refresh(keepResults = true) {
@@ -283,46 +307,48 @@ export function initSongStatistics() {
     query({ delay });
   }
 
-  function setMode(showAnalysis) {
-    analysis = showAnalysis;
-    get('DetailsMode').setAttribute('aria-pressed', String(!analysis));
-    get('AnalysisMode').setAttribute('aria-pressed', String(analysis));
-    get('Back').hidden = analysis;
-  }
   function openRank(item) {
     rank = { ...item, listPage: page };
     page = 1;
-    setMode(false);
     query();
     get('Back').focus();
   }
-  function switchMode(showAnalysis) {
-    if (analysis === showAnalysis) return;
+  function switchMode(next) {
+    if (mode === next && !rank) return;
     if (rank) {
       page = rank.listPage;
       rank = null;
     }
-    setMode(showAnalysis);
-    query();
+    mode = next;
+    for (const [key, button] of Object.entries(modes)) button.setAttribute('aria-pressed', String(mode === key));
+    query({ switching: true });
   }
-  get('DetailsMode').addEventListener('click', () => switchMode(false));
-  get('AnalysisMode').addEventListener('click', () => switchMode(true));
+  for (const [key, button] of Object.entries(modes)) button.addEventListener('click', () => switchMode(key));
 
   form.addEventListener('submit', event => event.preventDefault());
   form.addEventListener('input', event => {
     if (event.target.type === 'search' && event.target.name && !event.isComposing) filtersChanged(250);
   });
-  form.addEventListener('change', event => {
-    if (!event.target.matches('select, input[type="date"], input[type="checkbox"]')) return;
+  function onFilterChange(event) {
+    if (event.target !== get('Range') && !event.target.matches('select, input[type="checkbox"]')) return;
     if (event.target === get('Group')) drill = null;
-    if (event.target === get('Channel')) get('Insights').dataset.channel = event.target.value || 'sc';
+    if (event.target.name === 'channel') delete get('Insights').dataset.channel;
     filtersChanged(event.target.type === 'checkbox' ? 180 : 0);
-  });
+  }
+  form.addEventListener('change', onFilterChange);
+  get('Group').addEventListener('change', onFilterChange);
   function resetFilters(clearOptions = false) {
-    form.reset();
+    if (mode === 'outside' && !clearOptions) {
+      get('Search').value = '';
+      for (const input of form.querySelectorAll('input[name="channel"]')) input.checked = false;
+    } else {
+      form.reset();
+      drill = null;
+    }
+    resetDates();
     delete get('Insights').dataset.channel;
     syncFilterMenus(clearOptions ? { categories: [], tags: [] } : undefined);
-    drill = rank = null;
+    rank = null;
     filtersChanged();
   }
   get('Reset').addEventListener('click', () => {
@@ -339,24 +365,26 @@ export function initSongStatistics() {
   });
   get('Back').addEventListener('click', () => {
     if (rank) {
-      switchMode(true);
-      get('AnalysisMode').focus();
+      switchMode(mode);
+      modes[mode].focus();
       return;
     }
     page = drill.listPage;
     drill = null;
-    get('Drill').hidden = true;
+    if (mode === 'analysis') switchMode('details');
+    else query();
     get('Group').focus();
-    query();
   });
-  get('Prev').addEventListener('click', () => { page -= 1; query(); });
-  get('Next').addEventListener('click', () => { page += 1; query(); });
-  get('Jump').addEventListener('submit', event => {
-    event.preventDefault();
-    const target = get('Page').valueAsNumber;
+  function goToPage(target) {
     if (page === target) return;
     page = target;
-    query();
+    query({ scrollTop: get('TableWrap').scrollTop });
+  }
+  get('Prev').addEventListener('click', () => goToPage(page - 1));
+  get('Next').addEventListener('click', () => goToPage(page + 1));
+  get('Jump').addEventListener('submit', event => {
+    event.preventDefault();
+    goToPage(get('Page').valueAsNumber);
   });
   get('Refresh').addEventListener('click', () => refresh());
   const unsubscribe = eventBus.on('queue:song-statistics-changed', scheduleRefresh);

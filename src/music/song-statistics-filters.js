@@ -2,7 +2,7 @@
 
 const { createPublicError } = require('../shared/public-error');
 
-const SONG_STATISTICS_PAGE_SIZE = 50;
+const SONG_STATISTICS_PAGE_SIZE = 100;
 const DAY = 86_400_000;
 const BEIJING_OFFSET = 8 * 3_600_000;
 
@@ -62,11 +62,10 @@ function normalizeSongStatisticsFilters(options = {}, now = Date.now()) {
   const group = options.group || '';
   const methods = normalizeChoices(options.method, ['named', 'number', 'random', 'manual', 'unknown']);
   const libraries = normalizeChoices(options.library, ['in', 'out', 'unknown']);
-  const channel = options.channel || '';
+  const channels = normalizeChoices(options.channel, ['sc', 'nonSc', 'unknown']);
   const rank = options.rank || '';
   const insights = options.insights ?? '0';
   if (!['', 'day', 'user', 'artist', 'song', 'initial'].includes(group) ||
-      !['', 'sc', 'nonSc', 'unknown'].includes(channel) ||
       !['', 'song', 'artist', 'user'].includes(rank) || Boolean(rank) !== Boolean(options.rankKey) ||
       !['0', '1'].includes(options.facets ?? '0') ||
       !['0', '1', 'only'].includes(insights) ||
@@ -77,7 +76,7 @@ function normalizeSongStatisticsFilters(options = {}, now = Date.now()) {
   if (!Number.isSafeInteger(page) || page < 1) throw createPublicError('页码无效。');
   return {
     ...dateBounds(options, now), group, groupKey: options.groupKey ?? null, methods, libraries, page,
-    channel, rank, rankKey: options.rankKey, facets: options.facets === '1',
+    channels, rank, rankKey: options.rankKey, facets: options.facets === '1',
     insights: insights !== '0', insightsOnly: insights === 'only', asOf: now,
     query: (options.q || '').trim(), category: (options.category || '').trim(), tag: (options.tag || '').trim(),
   };

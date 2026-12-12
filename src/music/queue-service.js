@@ -81,7 +81,7 @@ function addQueueItem(context, input, resolvedSong) {
     message: cleanText(input.message),
     source: cleanText(input.source) || 'admin',
     requestMethod: KNOWN_REQUEST_METHODS.has(input.requestMethod) ? input.requestMethod : 'unknown',
-    isSc: input.isSc === true,
+    isSc: typeof input.isSc === 'boolean' ? input.isSc : null,
     isHost: input.isHost === true,
     status: 'waiting',
     isPinned,

@@ -76,14 +76,18 @@ test('successful Bilibili commands carry their method and channel to storage', (
   for (const [message, source, requestMethod, isSc, storedSource] of [
     ['点歌 2002', 'danmaku', 'named', false, 'danmaku'],
     ['数字点歌 1', 'superchat', 'number', true, 'superchat'],
+    ['数字点歌 1', 'history', 'number', false, 'history'],
     ['随机点歌 国语', 'danmaku', 'random', false, 'random:国语'],
     ['随机点歌 国语', 'superchat', 'random', true, 'random:国语'],
+    ['随机点歌', 'admin', 'random', false, 'random'],
+    ['随机点歌', undefined, 'random', null, 'random'],
+    ['点歌 2002', 'unclassified', 'named', null, 'unclassified'],
   ]) {
     const result = handleDanmakuMessage(messages, { message, source, uid: '42', userName: '主播' });
-    assert.partialDeepStrictEqual(result.queueItem, { requestMethod, isSc, isHost: false, source: storedSource });
+    assert.partialDeepStrictEqual(result.queueItem, { requestMethod, isSc, isHost: source === 'admin', source: storedSource });
   }
   const unclassified = addQueueItem(queue, { songName: song.name, source: 'superchat' });
-  assert.partialDeepStrictEqual(unclassified, { requestMethod: 'unknown', isSc: false, isHost: false });
+  assert.partialDeepStrictEqual(unclassified, { requestMethod: 'unknown', isSc: null, isHost: false });
 });
 
 test('manual HTTP admission preserves queue source and sets its own statistics fields', async () => {

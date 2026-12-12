@@ -4,17 +4,17 @@ import { countFormat } from './song-statistics-format.js';
 
 const weekdays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 
-function hourPeriod(hour) {
-  const hh = String(hour).padStart(2, '0');
-  return `${hh}:00–${hh}:59`;
+function hourPeriod(hour, span = 1) {
+  const hh = value => String(value).padStart(2, '0');
+  return `${hh(hour)}:00–${hh(hour + span - 1)}:59`;
 }
 
-function hourTicks() {
+function hourTicks(span = 1) {
   const ticks = element('div', 'song-stats-hour-ticks');
   ticks.setAttribute('aria-hidden', 'true');
-  for (const hour of [0, 6, 12, 18, 23]) {
+  for (const hour of [0, 6, 12, 18, 24 - span]) {
     const tick = element('span', '', `${hour}时`);
-    tick.style.gridColumn = String(hour + 1);
+    tick.style.gridColumn = String(hour / span + 1);
     ticks.append(tick);
   }
   return ticks;
@@ -79,26 +79,32 @@ function weekdayPlot(root, weekdayHours, read) {
   grid.id = `${root.id}-weekday-hours`;
   grid.tabIndex = 0;
   grid.setAttribute('role', 'grid');
-  grid.setAttribute('aria-label', '北京时间上板次数，左右键查看小时，上下键查看星期');
-  grid.append(hourTicks());
-  const counts = weekdayHours.flat();
+  grid.setAttribute('aria-label', '北京时间每两小时上板次数，左右键查看时段，上下键查看星期');
+  grid.append(hourTicks(2));
+  const columns = 12;
+  const rows = weekdayHours.map(hours =>
+    Array.from({ length: columns }, (_, i) => hours[i * 2] + hours[i * 2 + 1]));
+  const counts = rows.flat();
   const peak = Math.max(...counts);
-  let selected = Number(root.dataset.weekdayHour ?? counts.indexOf(peak));
+  let selected = Number(root.dataset.weekdaySlot ?? counts.indexOf(peak));
   const cells = [];
-  for (const [day, hours] of weekdayHours.entries()) {
+  function period(index) {
+    return `${weekdays[Math.floor(index / columns)]} ${hourPeriod((index % columns) * 2, 2)}`;
+  }
+  for (const [day, slots] of rows.entries()) {
     const row = element('div', 'song-stats-week-row');
     row.setAttribute('role', 'row');
     const label = element('span', '', weekdays[day]);
     label.setAttribute('role', 'rowheader');
     row.append(label);
-    for (const [hour, count] of hours.entries()) {
+    for (const count of slots) {
       const index = cells.length;
       const cell = heatTile(count ? Math.ceil(4 * count / peak) : 0);
       cell.id = `${grid.id}-${index}`;
       cell.dataset.slot = String(index);
       cell.setAttribute('role', 'gridcell');
       cell.setAttribute('aria-selected', String(index === selected));
-      cell.setAttribute('aria-label', `${weekdays[day]} ${hourPeriod(hour)} · ${countFormat.format(count)} 次`);
+      cell.setAttribute('aria-label', `${period(index)} · ${countFormat.format(count)} 次`);
       cells.push(cell);
       row.append(cell);
     }
@@ -112,18 +118,20 @@ function weekdayPlot(root, weekdayHours, read) {
     active = index;
     cells[index].classList.add('is-active');
     grid.setAttribute('aria-activedescendant', cells[index].id);
-    read(`${weekdays[Math.floor(index / 24)]} ${hourPeriod(index % 24)}`, counts[index], peak);
+    read(period(index), counts[index], peak);
   }
   function pin(index) {
     cells[selected].setAttribute('aria-selected', 'false');
     selected = index;
-    root.dataset.weekdayHour = String(index);
+    root.dataset.weekdaySlot = String(index);
     cells[index].setAttribute('aria-selected', 'true');
     show(index);
   }
   grid.addEventListener('pointerover', event => {
+    if (event.pointerType === 'touch') return;
     const { slot } = event.target.dataset;
-    if (event.pointerType !== 'touch' && slot !== undefined) show(Number(slot));
+    if (slot !== undefined) show(Number(slot));
+    else if (event.target.closest('[role="rowheader"], .song-stats-hour-ticks')) show(selected);
   });
   grid.addEventListener('pointerleave', () => show(selected));
   grid.addEventListener('focus', () => show(selected));
@@ -134,14 +142,15 @@ function weekdayPlot(root, weekdayHours, read) {
     grid.focus({ preventScroll: true });
   });
   grid.addEventListener('keydown', event => {
-    const hour = active % 24;
-    const rowStart = active - hour;
+    const column = active % columns;
+    const rowStart = active - column;
+    const rowEnd = rowStart + columns - 1;
     const next = {
-      ArrowLeft: rowStart + Math.max(0, hour - 1),
-      ArrowRight: rowStart + Math.min(23, hour + 1),
-      ArrowUp: Math.max(0, rowStart - 24) + hour,
-      ArrowDown: Math.min(counts.length - 24, rowStart + 24) + hour,
-      Home: rowStart, End: rowStart + 23,
+      ArrowLeft: Math.max(rowStart, active - 1),
+      ArrowRight: Math.min(rowEnd, active + 1),
+      ArrowUp: Math.max(0, rowStart - columns) + column,
+      ArrowDown: Math.min(counts.length - columns, rowStart + columns) + column,
+      Home: rowStart, End: rowEnd,
     }[event.key];
     if (next === undefined) return;
     event.preventDefault();

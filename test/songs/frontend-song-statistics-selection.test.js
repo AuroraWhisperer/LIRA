@@ -69,6 +69,7 @@ async function fixture() {
       return () => {};
     } }],
     [js('admin/panel-visibility.js'), { isPanelVisible: () => true, observePanelVisibility: () => () => {} }],
+    [js('admin/song-statistics-dates.js'), { initSongStatisticsDates: () => () => {} }],
     [js('admin/song-statistics-filter-menus.js'), { initSongStatisticsFilterMenus: () => () => {} }],
     [js('admin/song-statistics-insights.js'), { renderSongStatisticsInsights(root, insights, onRank) {
       root.openRank = onRank;
@@ -87,7 +88,7 @@ async function fixture() {
   page.initSongStatistics();
 
   return {
-    get, inputs, header, dialogs, notices, requests, accountChanged,
+    get, inputs, header, dialogs, notices, requests, accountChanged, clock,
     posts: () => requests.filter(request => request.options.method === 'POST'),
     checked: () => inputs().filter(input => input.checked).map(input => input.value),
     select(index, checked) {
@@ -114,7 +115,7 @@ async function fixture() {
       assert.equal(request.url.pathname, '/api/queue/song-statistics');
       request.resolve(Response.json({ ok: true, data: {
         rows: ids.map(stableId => ({ stableId, songName: '同名歌曲' })), groups: [],
-        total: 52, matched: ids.length, songs: 1, viewers: 1, page: 1, pageSize: 50, totalPages: 1,
+        total: 102, matched: ids.length, songs: 1, viewers: 1, page: 1, pageSize: 100, totalPages: 1,
         ...overrides,
       } }));
       await flush();
@@ -183,9 +184,13 @@ test('paging and filters clear even matching IDs, and only drilled group details
   f.get('Back').fire('click');
   assert.deepEqual(f.checked(), []);
   assert.equal(f.requests.at(-1).url.searchParams.toString(), scope.toString());
-  f.get('DetailsMode').fire('click');
+  const beforeBack = f.requests.length;
   f.get('Back').fire('click');
-  assert.equal(f.requests.at(-1).url.searchParams.has('groupKey'), false);
+  const grouped = f.requests.at(-1).url.searchParams;
+  assert.equal(f.requests.length, beforeBack + 1);
+  assert.equal(grouped.get('group'), 'artist');
+  assert.equal(grouped.has('groupKey'), false);
+  assert.equal(grouped.has('insights'), false);
   assert.equal(f.get('DeleteSelected').hidden, true);
 });
 
@@ -196,13 +201,14 @@ test('analysis queries once for the same filters and preserves the detail groupi
   const beforeChecking = f.requests.length;
   f.checkFilters('method', ['number', 'random']);
   assert.equal(f.requests.length, beforeChecking + 1);
+  f.checkFilters('channel', ['sc', 'unknown']);
   f.change('Group', 'song');
   const groups = [{ key: 'A', label: 'A', count: 2 }];
-  await f.render([], { groups, matched: 160, totalPages: 4 });
+  await f.render([], { groups, matched: 360, totalPages: 4 });
   f.get('Page').valueAsNumber = 4;
   f.get('Jump').fire('submit', { preventDefault() {} });
   assert.equal(f.requests.at(-1).url.searchParams.get('page'), '4');
-  await f.render([], { groups, matched: 160, page: 4, totalPages: 4 });
+  await f.render([], { groups, matched: 360, page: 4, totalPages: 4 });
 
   const before = f.requests.length;
   f.get('AnalysisMode').fire('click');
@@ -210,9 +216,10 @@ test('analysis queries once for the same filters and preserves the detail groupi
   const params = f.requests.at(-1).url.searchParams;
   assert.equal(params.get('insights'), 'only');
   assert.deepEqual(params.getAll('method'), ['number', 'random']);
+  assert.deepEqual(params.getAll('channel'), ['sc', 'unknown']);
   assert.equal(params.get('range'), 'today');
   assert.equal(params.has('group'), false);
-  await f.render([], { matched: 160, insights: { channels: { sc: 17 } } });
+  await f.render([], { matched: 360, insights: { channels: { sc: 17 } } });
   assert.equal(f.requests.length, before + 1);
   assert.equal(f.get('Insights').hidden, false);
 
@@ -228,6 +235,58 @@ test('analysis queries once for the same filters and preserves the detail groupi
   assert.equal(detail.get('page'), '4');
   assert.equal(detail.has('rankKey'), false);
   assert.equal(f.get('Insights').hidden, true);
+});
+
+test('outside ranking and its drill use only shared filters, leaving the original detail scope intact', async () => {
+  const f = await fixture();
+  f.change('Range', 'today');
+  f.checkFilters('method', ['random']);
+  f.checkFilters('library', ['in']);
+  f.checkFilters('channel', ['sc', 'nonSc']);
+  f.change('Group', 'artist');
+  await f.render([], { matched: 2, groups: [{ key: '甲', label: '甲', count: 2 }] });
+  const group = f.get('Rows').children[0];
+  f.get('Rows').fire('click', { target: { closest: () => group } });
+  const params = () => f.requests.at(-1).url.searchParams;
+  const original = params().toString();
+  const before = f.requests.length;
+  f.get('Outside').fire('click');
+  f.get('Outside').fire('click');
+  assert.equal(f.requests.length, before + 1);
+  assert.equal(params().get('insights'), 'only');
+  assert.equal(params().get('range'), 'today');
+  assert.deepEqual(params().getAll('channel'), ['sc', 'nonSc']);
+  assert.deepEqual(params().getAll('method'), ['named']);
+  assert.deepEqual(params().getAll('library'), ['out']);
+  assert.equal(params().has('groupKey'), false);
+  const outside = params().toString();
+  await f.render([], { matched: 3, insights: { channels: { sc: 1 } } });
+  f.get('Insights').openRank({ group: 'song', key: '歌曲键', label: '歌曲' });
+  assert.equal(params().get('rankKey'), '歌曲键');
+  assert.equal(params().get('library'), 'out');
+  assert.equal(params().has('insights'), false);
+  f.get('Back').fire('click');
+  assert.equal(params().toString(), outside);
+  f.get('DetailsMode').fire('click');
+  assert.equal(params().toString(), original);
+});
+
+test('switching views blocks stale rows and a superseded read cannot clear or replace the new result', async () => {
+  const f = await fixture();
+  await f.render(['a']);
+  f.selectPage(true);
+  f.get('AnalysisMode').fire('click');
+  const late = f.requests.at(-1);
+  assert.equal(f.get('Results').inert, true);
+  assert.deepEqual(f.checked(), []);
+  assert.equal(f.get('TableWrap').hidden, false);
+  f.get('Outside').fire('click');
+  await f.render([], { matched: 2, insights: { channels: { sc: 2 } } });
+  f.clock.tick(500);
+  await f.render([], { matched: 5, insights: { channels: { sc: 5 } } }, late);
+  assert.equal(f.get('Results').inert, false);
+  assert.equal(f.get('TableWrap').hidden, true);
+  assert.equal(f.get('Insights').textContent, '2');
 });
 
 test('an incoming request during filter debounce updates historical choices in the same read', async () => {
@@ -305,9 +364,9 @@ test('a new filter or account clears the chart and a late analysis cannot replac
 
 test('failed deletion can be retried once, uses the actual deleted count and reloads the nearest valid page', async () => {
   const f = await fixture();
-  await f.render(['first'], { matched: 52, totalPages: 2 });
+  await f.render(['first'], { matched: 102, totalPages: 2 });
   f.get('Next').fire('click');
-  await f.render(['a', 'b'], { page: 2, totalPages: 2, matched: 52 });
+  await f.render(['a', 'b'], { page: 2, totalPages: 2, matched: 102 });
   f.selectPage(true);
   const first = f.remove();
   f.dialogs.at(-1)(true);

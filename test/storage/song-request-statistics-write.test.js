@@ -148,7 +148,7 @@ test('v25 升级后按账号和实际命中数累加，计数失败回滚，重�
   const since = completeSince(db);
   runMigrations(db, key, steps);
 
-  assert.throws(() => deleteSongStatisticsRows(db, alice.scope, Array(51).fill('old-1')), { statusCode: 400 });
+  assert.throws(() => deleteSongStatisticsRows(db, alice.scope, Array(101).fill('old-1')), { statusCode: 400 });
   const selection = ['old-1', 'old-1', 'old-2', 'old-4', 'missing'];
   assert.equal(deleteSongStatisticsRows(db, alice.scope, selection), 2);
   assert.equal(deleteSongStatisticsRows(db, alice.scope, selection), 0);

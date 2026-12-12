@@ -72,7 +72,7 @@ function createBilibiliClient(roomId, context) {
             identityType: danmaku.identityType,
             fanScope,
             roomId,
-            source: danmaku.source || 'danmaku',
+            source: danmaku.source,
             messageTimestamp: danmaku.messageTimestamp,
             historyCancellation: danmaku.historyCancellation,
             requesterGuardLevel: danmaku.requesterGuardLevel,

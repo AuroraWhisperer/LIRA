@@ -644,14 +644,6 @@ body.desktop-shell #giftHistoryDrawer .gift-drawer-head button {
   outline-offset: -2px;
 }
 
-.gift-history-marquee {
-  position: absolute;
-  z-index: 2;
-  pointer-events: none;
-  border: 1px solid var(--primary);
-  background: color-mix(in srgb, var(--primary) 15%, transparent);
-}
-
 #giftHistoryDrawer .gift-drawer-footer {
   flex-wrap: wrap;
   flex-shrink: 0;

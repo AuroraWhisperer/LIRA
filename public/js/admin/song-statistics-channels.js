@@ -4,7 +4,7 @@ import { countFormat, formatShare } from './song-statistics-format.js';
 
 const channels = {
   sc: { label: 'SC 点歌', caption: 'SC 占比' },
-  nonSc: { label: '普通点歌', caption: '普通点歌' },
+  nonSc: { label: '普通点歌', caption: '普通占比' },
   unknown: { label: '渠道未记录', caption: '未记录占比' },
 };
 
@@ -38,7 +38,9 @@ export function channelChart(root, counts, total) {
   let hoveredKey;
   let shownKey;
   const percentage = key => formatShare(counts[key] / total);
-  function highlight(key = root.dataset.channel) {
+  const defaultKey = counts.sc ? 'sc' : counts.nonSc ? 'nonSc' : 'unknown';
+  if (!counts[root.dataset.channel]) delete root.dataset.channel;
+  function highlight(key = root.dataset.channel || defaultKey) {
     if (key === shownKey) return;
     shownKey = key;
     reading.textContent = percentage(key);
@@ -48,7 +50,8 @@ export function channelChart(root, counts, total) {
     }
   }
   function pin(key) {
-    root.dataset.channel = key;
+    if (key) root.dataset.channel = key;
+    key ||= root.dataset.channel || defaultKey;
     for (const button of buttons) button.setAttribute('aria-pressed', String(button.dataset.channel === key));
     highlight(key);
   }
@@ -75,6 +78,7 @@ export function channelChart(root, counts, total) {
   let offset = 0;
   for (const [key, { label }] of Object.entries(channels)) {
     const count = counts[key];
+    if (key === 'unknown' && !count) continue;
     const button = element('button', 'song-stats-channel-key');
     if (count > 0) {
       const start = offset / total;
@@ -108,7 +112,7 @@ export function channelChart(root, counts, total) {
     next.focus({ preventScroll: true });
     pin(next.dataset.channel);
   });
-  pin(root.dataset.channel ?? 'sc');
+  pin();
   panel.append(body);
   return panel;
 }

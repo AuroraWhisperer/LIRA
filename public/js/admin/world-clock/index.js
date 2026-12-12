@@ -3,6 +3,7 @@
 import { baseCities, DEFAULT_IDS, cityFilter } from './base-cities.js';
 import { clockAt, dayDifference, isDaylight, sunDirection } from './time.js';
 import { createGlobe } from './globe.js';
+import { preloadGlobeMaps } from './globe-textures.js';
 import { createTemperatureController } from './temperature.js';
 import { mountCityDrag } from './city-drag.js';
 import { createCityPicker } from './city-picker.js';
@@ -488,6 +489,9 @@ export function initWorldClock() {
       tick();
     });
   }
+  listen(document.getElementById('otherWorldClockFeatureTab'), 'pointerenter', () => {
+    if (!globeStarted) preloadGlobeMaps();
+  });
   listen(get('zoom-in'), 'click', () => globe?.zoom(0.12));
   listen(get('zoom-out'), 'click', () => globe?.zoom(-0.12));
   listen(get('rotate'), 'click', () => globe?.toggleRotation());

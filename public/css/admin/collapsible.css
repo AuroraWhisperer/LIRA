@@ -619,6 +619,14 @@
   border-radius: var(--radius-md);
 }
 
+.table-selection-marquee {
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+  border: 1px solid var(--primary);
+  background: color-mix(in srgb, var(--primary) 15%, transparent);
+}
+
 table {
   width: 100%;
   border-collapse: collapse;

@@ -1,13 +1,17 @@
 import { toast } from '../../shared/utils.js';
 import { readApiResponse } from '../../shared/json-response.js';
 import { createGiftExportPreview } from './export-preview.js';
-import { createGiftHistorySelection } from './history-selection.js';
+import { createTableRowSelection } from '../table-row-selection.js';
 
 export function createGiftHistoryTools({ state, reload, resetPagination }) {
   const get = (id) => document.getElementById(id);
   let selectionController = null;
   let operation = 0;
-  const rowSelection = createGiftHistorySelection({
+  const rowSelection = createTableRowSelection({
+    surface: get('giftHistoryScroll'),
+    body: get('giftHistoryBody'),
+    marquee: get('giftHistoryMarquee'),
+    idAttribute: 'data-event-id',
     state,
     update,
     onManualSelection: () => {

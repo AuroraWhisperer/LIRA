@@ -42,15 +42,16 @@ test('组合筛选、分组与排行明细保留本账号累计，合唱与同�
   add({ stable_id: 'a', category_name: '流行 / 民谣、流行', requester_name: '旧昵称' });
   add({ stable_id: 'b', identity_type: 'open_id', is_sc: 0 });
   add({ stable_id: 'c', song_name: '库外独唱', artist: '', in_library: 0, is_host: 1, is_sc: 0, request_method: 'manual' });
-  add({ stable_id: 'd', owner_scope: 'account-b', legacy: 1 });
+  add({ stable_id: 'd', owner_scope: 'account-b', legacy: 1, is_sc: null });
   add({ stable_id: 'e', artist: '青&青' });
   add({ stable_id: 'unverified', artist: '客座', identity_type: null, request_method: 'unknown' });
-  const filtered = query({ tag: 'live', category: '民谣', q: '南风', method: 'random', insights: '1' });
+  const filtered = query({ tag: 'live', category: '民谣', q: '南风', method: 'random', insights: '1', facets: '1' });
   assert.equal(filtered.total, 5);
   assert.equal(filtered.matched, 3);
   assert.equal(filtered.songs, 2);
   assert.equal(filtered.viewers, 2);
   assert.equal(filtered.hasLegacy, false);
+  assert.equal(filtered.facets.hasUnknownChannel, false);
   assert.equal(filtered.rows.find(row => row.isSc).requestPrice, '舰长；30元SC');
   assert.deepEqual(filtered.insights.channels, { sc: 2, nonSc: 1, unknown: 0 });
   assert.deepEqual(filtered.insights.categories, [{ label: '民谣', count: 3 }, { label: '流行', count: 3 }]);
@@ -95,7 +96,7 @@ test('组合筛选、分组与排行明细保留本账号累计，合唱与同�
   assert.deepEqual(empty.groups, []);
 });
 
-test('方式和歌库组内取并集，渠道单选，候选取本账号全部留存记录', async t => {
+test('方式、歌库和渠道组内取并集、组间取交集，候选取本账号全部留存记录', async t => {
   const { add, query } = fixture(t);
   add({ stable_id: 'known', category_name: '流行 / 民谣、流行', tags: '合唱、Live、合唱' });
   add({ stable_id: 'unknown', request_method: 'manual', in_library: null, is_sc: null });
@@ -114,14 +115,22 @@ test('方式和歌库组内取并集，渠道单选，候选取本账号全部�
   assert.equal(data.insights.weekdayHours[4][16], data.matched);
   assert.deepEqual(data.facets.categories.toSorted(), ['摇滚', '民谣', '流行']);
   assert.deepEqual(data.facets.tags.toSorted(), ['Live', '合唱', '独唱']);
+  assert.equal(query({ channel: 'sc', facets: '1' }).facets.hasUnknownChannel, true);
   assert.equal(query({ method: '', library: [] }).matched, 4);
   assert.deepEqual(query({ library: 'unknown' }).rows.map(row => row.stableId), ['unknown', 'other-method']);
   const channels = { sc: ['other-method', 'known'], nonSc: ['outside'], unknown: ['unknown'] };
   for (const [channel, ids] of Object.entries(channels)) {
     assert.deepEqual(query({ channel }).rows.map(row => row.stableId), ids, channel);
   }
+  const selected = 'channel=sc&channel=unknown&method=manual&method=number&group=day';
+  const { body: { data: grouped } } = await get(`${selected}&insights=1`);
+  assert.deepEqual(grouped.groups.map(group => group.count), [2]);
+  assert.deepEqual(grouped.insights.channels, { sc: 1, nonSc: 0, unknown: 1 });
+  const { body: { data: details } } = await get(`${selected}&groupKey=${grouped.groups[0].key}`);
+  assert.deepEqual(details.rows.map(row => row.stableId), ['unknown', 'other-method']);
+  assert.deepEqual(query({ channel: ['sc', 'nonSc'] }).rows.map(row => row.stableId), ['outside', 'other-method', 'known']);
   for (const params of ['method=invalid&method=random', 'library=invalid&library=in', 'channel=sc,nonSc',
-    'facets=invalid', 'rank=user', 'rankKey=11', 'rank=day&rankKey=2026-12-11']) {
+    'channel=invalid&channel=sc', 'facets=invalid', 'rank=user', 'rankKey=11', 'rank=day&rankKey=2026-12-11']) {
     await assert.rejects(get(params), { statusCode: 400 });
   }
 });
@@ -222,14 +231,16 @@ test('全部筛选先统计再按稳定顺序翻页，末页仍可查到明细�
     is_sc: null, is_host: null, request_price: null, artist: '旧歌手 / 蓝', legacy: 1 });
   add({ stable_id: 'old-b', created_at: '2026-12-10T15:00:00.000Z', song_name: '库外歌', requester_uid: '3', artist: '旧歌手',
     is_sc: 0, in_library: 0 });
-  for (let number = 3; number <= 52; number++) {
+  for (let number = 3; number <= 102; number++) {
     add({ stable_id: `r${number}`, song_name: `曲目 ${number}`, requester_uid: String(number), request_price: '免费' });
   }
   const first = query();
   assert.equal(Object.hasOwn(first, 'insights'), false);
   assert.equal(Object.hasOwn(first, 'facets'), false);
   assert.equal(first.hasLegacy, true);
-  assert.partialDeepStrictEqual(query({ method: 'manual' }), { matched: 0, total: 52, hasLegacy: true });
+  assert.equal(first.pageSize, 100);
+  assert.equal(first.rows.length, 100);
+  assert.partialDeepStrictEqual(query({ method: 'manual' }), { matched: 0, total: 102, hasLegacy: true });
   const reads = t.mock.method(db, 'prepare');
   const second = query({ page: 2, insights: '1' });
   const pagedReads = reads.mock.callCount();
@@ -240,37 +251,40 @@ test('全部筛选先统计再按稳定顺序翻页，末页仍可查到明细�
   assert.ok(reads.mock.callCount() < pagedReads, '仅分析应跳过明细与分组分页查询');
   reads.mock.restore();
   assert.equal(second.totalPages, 2);
-  assert.equal(second.matched, 52);
-  assert.equal(new Set([...first.rows, ...second.rows].map(row => row.stableId)).size, 52);
-  assert.deepEqual(second.insights.channels, { sc: 50, nonSc: 1, unknown: 1 });
-  assert.deepEqual(second.insights.prices, [{ label: '免费', count: 50 }]);
+  assert.equal(second.matched, 102);
+  assert.equal(new Set([...first.rows, ...second.rows].map(row => row.stableId)).size, 102);
+  assert.deepEqual(second.insights.channels, { sc: 100, nonSc: 1, unknown: 1 });
+  assert.deepEqual(second.insights.prices, [{ label: '免费', count: 100 }]);
   assert.equal(second.insights.hours.reduce((sum, count) => sum + count, 0), second.matched);
   assert.equal(second.insights.hours[23], 2);
-  assert.deepEqual(second.insights.audience, { once: { viewers: 49, requests: 49 }, repeat: { viewers: 1, requests: 2 } });
+  assert.deepEqual(second.insights.audience, { once: { viewers: 99, requests: 99 }, repeat: { viewers: 1, requests: 2 } });
   const { artists } = second.insights.rankings;
   assert.deepEqual(artists.at(-1), { key: '旧歌手', label: '旧歌手', count: 2 });
   const artistPage = query({ group: 'artist', page: 99 });
   assert.partialDeepStrictEqual(artistPage, { page: 1, totalPages: 1 });
   assert.deepEqual(artistPage.groups, artists);
   const lastRankPage = query({ rank: 'artist', rankKey: artists[0].key, page: 99 });
-  assert.partialDeepStrictEqual(lastRankPage, { matched: 51, page: 2, totalPages: 2 });
+  assert.partialDeepStrictEqual(lastRankPage, { matched: 101, page: 2, totalPages: 2 });
   assert.deepEqual(lastRankPage.rows.map(row => row.stableId), ['old-a']);
-  const lastGroup = query({ group: 'song', page: 2 }).groups.at(-1);
+  assert.equal(query({ group: 'song' }).groups.length, 100);
+  const lastGroups = query({ group: 'song', page: 2 }).groups;
+  assert.equal(lastGroups.length, 2);
+  const lastGroup = lastGroups.at(-1);
   assert.equal(query({ group: 'song', groupKey: lastGroup.key }).matched, 1);
 
   add({ stable_id: 'foreign', owner_scope: 'account-b' });
   deleteSongStatisticsRows(db, 'account-b', ['foreign']);
   deleteSongStatisticsRows(db, 'account-a', second.rows.map(row => row.stableId));
   const remaining = query({ page: 2, insights: '1' });
-  assert.partialDeepStrictEqual(remaining, { total: 52, matched: 50, hasLegacy: false, songs: 50, viewers: 50, page: 1, totalPages: 1 });
-  assert.deepEqual(remaining.insights.channels, { sc: 50, nonSc: 0, unknown: 0 });
+  assert.partialDeepStrictEqual(remaining, { total: 102, matched: 100, hasLegacy: false, songs: 100, viewers: 100, page: 1, totalPages: 1 });
+  assert.deepEqual(remaining.insights.channels, { sc: 100, nonSc: 0, unknown: 0 });
   assert.equal(remaining.insights.hours[23], 0);
-  assert.deepEqual(remaining.insights.audience, { once: { viewers: 50, requests: 50 }, repeat: { viewers: 0, requests: 0 } });
-  assert.deepEqual(remaining.insights.rankings.artists, [{ key: '蓝', label: '蓝', count: 50 }, { key: '青', label: '青', count: 50 }]);
-  deleteSongStatisticsRows(db, 'account-a', remaining.rows.map(row => row.stableId));
+  assert.deepEqual(remaining.insights.audience, { once: { viewers: 100, requests: 100 }, repeat: { viewers: 0, requests: 0 } });
+  assert.deepEqual(remaining.insights.rankings.artists, [{ key: '蓝', label: '蓝', count: 100 }, { key: '青', label: '青', count: 100 }]);
+  assert.equal(deleteSongStatisticsRows(db, 'account-a', remaining.rows.map(row => row.stableId)), 100);
   const empty = query({ group: 'song', tag: 'Live', insights: '1', facets: '1' });
-  assert.partialDeepStrictEqual(empty, { total: 52, matched: 0, songs: 0, viewers: 0 });
-  assert.deepEqual(empty.facets, { categories: [], tags: [] });
+  assert.partialDeepStrictEqual(empty, { total: 102, matched: 0, songs: 0, viewers: 0 });
+  assert.deepEqual(empty.facets, { categories: [], tags: [], hasUnknownChannel: false });
   assert.deepEqual(empty.groups, []);
   assert.deepEqual(empty.insights.trend.buckets, []);
   assert.deepEqual(empty.insights.hours, Array(24).fill(0));

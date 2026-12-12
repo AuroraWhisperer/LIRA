@@ -1,4 +1,5 @@
 import { coordinates, sunDirection } from './time.js';
+import { configureMap, loadGlobeMaps, uploadDayMap } from './globe-textures.js';
 
 // Coordinates and measured label sizes are in CSS pixels, like the marker layer.
 export function layoutCityLabels(markers, width, height) {
@@ -70,17 +71,7 @@ const FRAGMENT = `
 export async function createGlobe(canvas, markerLayer, onSelect, onRotationChange, onError) {
   const gl = canvas.getContext('webgl', { alpha: true, antialias: false, powerPreference: 'low-power' });
   if (!gl) throw new Error('当前设备无法显示地球');
-  async function loadMap(file) {
-    const image = new Image();
-    image.src = new URL(`../../../img/admin/world-clock/${file}`, import.meta.url).href;
-    try { await image.decode(); }
-    catch { throw new Error('地球影像加载失败，请刷新重试'); }
-    return image;
-  }
-  const dayMap = gl.getParameter(gl.MAX_TEXTURE_SIZE) >= 8192
-    ? loadMap('earth-day-8k.png').catch(() => loadMap('earth-day.jpg'))
-    : loadMap('earth-day.jpg');
-  const images = await Promise.all([dayMap, loadMap('earth-night.jpg')]);
+  const { images, upgrade } = await loadGlobeMaps(gl);
   const program = gl.createProgram();
   for (const [kind, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]]) {
     const shader = gl.createShader(kind);
@@ -108,22 +99,13 @@ export async function createGlobe(canvas, markerLayer, onSelect, onRotationChang
   gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
   const uniforms = Object.fromEntries(['center', 'pixelToCss', 'radius', 'east', 'north', 'front', 'sun', 'dayMap', 'nightMap']
     .map(name => [name, gl.getUniformLocation(program, name)]));
-  const anisotropy = gl.getExtension('EXT_texture_filter_anisotropic');
   const textures = images.map((image, index) => {
     gl.activeTexture(gl.TEXTURE0 + index);
     const texture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, image);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    if (index === 0) {
-      gl.generateMipmap(gl.TEXTURE_2D);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-      if (anisotropy) gl.texParameterf(gl.TEXTURE_2D, anisotropy.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
-    }
+    configureMap(gl, index === 0);
     gl.uniform1i(uniforms[index ? 'nightMap' : 'dayMap'], index);
     return texture;
   });
@@ -144,11 +126,40 @@ export async function createGlobe(canvas, markerLayer, onSelect, onRotationChang
   let points = [];
   let sun = sunDirection();
   let drag = null;
+  let upgradePending = upgrade;
+  let uploadFrame = 0;
+  let resumeUpload;
   const events = new AbortController();
   const listen = (name, listener, options = {}) => canvas.addEventListener(name, listener, { ...options, signal: events.signal });
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const limitLatitude = value => Math.max(-75, Math.min(75, value));
   const wrapLongitude = value => ((value % 360) + 540) % 360 - 180;
+
+  async function nextUploadFrame() {
+    events.signal.throwIfAborted();
+    await new Promise(resolve => {
+      resumeUpload = resolve;
+      if (active) uploadFrame = requestAnimationFrame(resolve);
+    });
+    resumeUpload = null;
+    events.signal.throwIfAborted();
+  }
+
+  function stopGlobe() {
+    cancelAnimationFrame(uploadFrame);
+    events.abort();
+    resumeUpload?.();
+  }
+
+  async function upgradeDayMap() {
+    const texture = await uploadDayMap(gl, events.signal, nextUploadFrame).catch(() => null);
+    if (!texture) return;
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.deleteTexture(textures[0]);
+    textures[0] = texture;
+    startFrame();
+  }
 
   function draw() {
     if (!active || disposed || contextLost || !width || !height || !canvas.width || !canvas.height) return;
@@ -162,6 +173,10 @@ export async function createGlobe(canvas, markerLayer, onSelect, onRotationChang
     for (const key of ['east', 'north', 'front']) gl.uniform3fv(uniforms[key], axes[key]);
     gl.uniform3fv(uniforms.sun, sun);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
+    if (upgradePending) {
+      upgradePending = false;
+      upgradeDayMap();
+    }
     const visiblePoints = [];
     for (const point of points) {
       const dot = axis => point.vector.reduce((sum, value, index) => sum + value * axis[index], 0);
@@ -288,6 +303,7 @@ export async function createGlobe(canvas, markerLayer, onSelect, onRotationChang
   listen('webglcontextlost', event => {
     event.preventDefault();
     contextLost = true;
+    stopGlobe();
     cancelAnimationFrame(animation);
     animation = 0;
     setRotating(false);
@@ -314,8 +330,10 @@ export async function createGlobe(canvas, markerLayer, onSelect, onRotationChang
       active = value;
       if (active) {
         resize(true);
+        if (resumeUpload) uploadFrame = requestAnimationFrame(resumeUpload);
         if (rotating || destination) startFrame();
       } else {
+        cancelAnimationFrame(uploadFrame);
         clearTimeout(bufferResizeTimer);
         bufferResizeTimer = 0;
         cancelAnimationFrame(animation);
@@ -358,7 +376,7 @@ export async function createGlobe(canvas, markerLayer, onSelect, onRotationChang
       cancelAnimationFrame(animation);
       observer.disconnect();
       labelObserver.disconnect();
-      events.abort();
+      stopGlobe();
       markerLayer.replaceChildren();
       for (const texture of textures) gl.deleteTexture(texture);
       gl.deleteBuffer(buffer);

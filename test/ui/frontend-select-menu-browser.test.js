@@ -285,7 +285,7 @@ test('song statistics multiselects submit repeated values and clear one field wi
     document.getElementById('otherSongStatisticsFeature').hidden = false;
     const form = document.getElementById('songStatsFilters');
     const sync = initSongStatisticsFilterMenus(form);
-    window.updateTags = tags => sync({ categories: [], tags });
+    window.updateFacets = (tags, hasUnknownChannel = false) => sync({ categories: [], tags, hasUnknownChannel });
     window.resetFilters = () => { form.reset(); sync(); };
     window.changes = [];
     form.addEventListener('change', ({ target }) => {
@@ -296,8 +296,6 @@ test('song statistics multiselects submit repeated values and clear one field wi
 
   const method = page.locator('#songStatsMethod');
   const library = page.locator('#songStatsLibrary');
-  const more = page.locator('#songStatsMore');
-  await more.click();
   await method.locator('summary').press('Enter');
   await method.getByRole('checkbox', { name: '指定' }).waitFor();
   await page.keyboard.press('Tab');
@@ -318,16 +316,28 @@ test('song statistics multiselects submit repeated values and clear one field wi
   assert.equal(await library.locator('summary').evaluate(trigger => document.activeElement === trigger), true);
   const tag = page.locator('#songStatsTag');
   const submitted = name => page.locator('#songStatsFilters').evaluate((form, key) => new FormData(form).getAll(key), name);
-  await page.evaluate(() => window.updateTags(['故事']));
+  const channel = page.locator('#songStatsChannel');
+  await channel.locator('summary').click();
+  await channel.locator('input[value="sc"]').check();
+  await channel.locator('input[value="nonSc"]').check();
+  assert.deepEqual(await submitted('channel'), ['sc', 'nonSc']);
+  await channel.locator('.lira-multiselect-clear').click();
+  assert.deepEqual(await submitted('channel'), []);
+  const unknown = channel.locator('input[value="unknown"]');
+  await page.evaluate(() => window.updateFacets([], true));
+  await unknown.check();
+  await page.evaluate(() => window.updateFacets([]));
+  assert.deepEqual(await submitted('channel'), ['unknown']);
+  await unknown.uncheck();
+  assert.equal(await unknown.isVisible(), false);
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => window.updateFacets(['故事']));
   await tag.selectOption('故事');
-  await more.click();
-  assert.equal(await page.locator('#songStatsApplied').isVisible(), true);
   assert.deepEqual(await submitted('method'), ['named', 'random']);
-  await page.evaluate(() => window.updateTags([]));
+  await page.evaluate(() => window.updateFacets([]));
   assert.deepEqual(await submitted('tag'), ['故事']);
   await page.evaluate(() => window.resetFilters());
   assert.deepEqual(await submitted('method'), []);
   assert.deepEqual(await submitted('tag'), ['']);
   assert.equal(await tag.locator('option[value="故事"]:not([hidden])').count(), 0);
-  assert.equal(await page.locator('#songStatsApplied').isVisible(), false);
 });

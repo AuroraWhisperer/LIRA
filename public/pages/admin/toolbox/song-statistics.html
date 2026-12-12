@@ -8,18 +8,31 @@
 >
   <div class="other-feature-panel-body stack song-stats">
     <header class="actions song-stats-heading">
-      <div class="client-appearance-filters" role="group" aria-label="歌曲统计视图">
+      <div class="client-appearance-filters song-stats-modes" role="group" aria-label="歌曲统计视图">
         <button id="songStatsDetailsMode" type="button" aria-pressed="true" aria-controls="songStatsResults">上板明细</button>
         <button id="songStatsAnalysisMode" type="button" aria-pressed="false" aria-controls="songStatsResults">数据分析</button>
+        <button id="songStatsOutside" type="button" aria-pressed="false" aria-controls="songStatsResults" title="上板时不在歌库的指定点歌">库外歌曲榜</button>
       </div>
       <div id="songStatsDrill" class="actions" hidden>
         <strong id="songStatsGroupLabel"></strong>
         <button id="songStatsBack" class="secondary" type="button">返回分组</button>
       </div>
       <div class="actions">
+        <span id="songStatsSelectionPreview" class="hint" role="status" hidden></span>
+        <button id="songStatsDeselect" class="secondary" type="button" hidden>取消选择</button>
         <button id="songStatsDeleteSelected" class="danger" type="button" hidden disabled>删除所选</button>
-        <button id="songStatsOutside" type="button" class="secondary" title="查看歌库外的指定点歌，按点歌人数排行">库外歌曲榜</button>
-        <button id="songStatsReset" type="button" class="secondary" hidden>重置筛选</button>
+        <label id="songStatsGroupField">
+          <span class="sr-only">明细分组</span>
+          <select id="songStatsGroup" name="group" form="songStatsFilters" data-dropdown-variant="filter">
+            <option value="">逐笔明细</option>
+            <option value="day">按日期分组</option>
+            <option value="user">按点歌人分组</option>
+            <option value="artist">按歌手分组</option>
+            <option value="song">按歌曲分组</option>
+            <option value="initial">按首字母分组</option>
+          </select>
+        </label>
+        <button id="songStatsReset" type="button" hidden>重置筛选</button>
         <button id="songStatsRefresh" type="button">刷新</button>
       </div>
     </header>
@@ -30,7 +43,7 @@
       <div>
         <span>累计上板<lira-help label="累计上板说明" tooltip-id="songStatsHistory">
           <span id="songStatsTrackingSince"></span>
-          起点前仅保留能核实归属的历史记录，部分字段可能缺失。删除明细后，累计上板次数保留。
+          删除明细后，累计上板次数保留。
         </lira-help></span>
         <strong id="songStatsTotal">—</strong>
       </div>
@@ -39,45 +52,60 @@
       <label class="song-stats-search">关键词
         <input id="songStatsSearch" name="q" type="search" placeholder="歌曲、歌手、点歌人或 UID" />
       </label>
-      <label class="song-stats-range">日期范围（北京时间）
-        <select id="songStatsRange" name="range" data-dropdown-variant="filter">
-          <option value="all">全部日期</option>
-          <option value="today">今天</option>
-          <option value="yesterday">昨天</option>
-          <option value="24h">滚动 24 小时</option>
-          <option value="7d">近 7 个自然日</option>
-          <option value="14d">近 14 个自然日</option>
-          <option value="30d">近 30 个自然日</option>
-          <option value="month">本月</option>
-          <option value="lastMonth">上月</option>
-          <option value="custom">自选日期</option>
-        </select>
-      </label>
-      <label class="song-stats-channel">点歌渠道
-        <select id="songStatsChannel" name="channel" data-dropdown-variant="filter">
-          <option value="">全部渠道</option>
-          <option value="sc">SC 点歌</option>
-          <option value="nonSc">普通点歌</option>
-          <option value="unknown">渠道未记录</option>
-        </select>
-      </label>
-      <label id="songStatsGroupField">明细分组
-        <select id="songStatsGroup" name="group" data-dropdown-variant="filter">
-          <option value="">逐笔明细</option>
-          <option value="day">按日期分组</option>
-          <option value="user">按点歌人分组</option>
-          <option value="artist">按歌手分组</option>
-          <option value="song">按歌曲分组</option>
-          <option value="initial">按首字母分组</option>
-        </select>
-      </label>
-      <button id="songStatsMore" type="button" class="secondary" aria-expanded="false" aria-controls="songStatsAdvanced">更多筛选<span class="lira-select-chevron" aria-hidden="true"></span></button>
-      <fieldset id="songStatsDates" class="actions" hidden disabled>
-        <legend class="sr-only">自选日期（北京时间，含起止日期）</legend>
-        <label>开始日期<input id="songStatsFrom" name="from" type="date" /></label>
-        <label>结束日期<input id="songStatsTo" name="to" type="date" /></label>
-      </fieldset>
-      <div id="songStatsAdvanced" hidden>
+      <div class="category-filter-field song-stats-range">
+        <span id="songStatsDateLabel">日期范围（北京时间）</span>
+        <input id="songStatsRange" name="range" type="hidden" value="all" />
+        <input id="songStatsFrom" name="from" type="hidden" disabled />
+        <input id="songStatsTo" name="to" type="hidden" disabled />
+        <div class="lira-select">
+          <button id="songStatsDateTrigger" class="lira-select-trigger" type="button" popovertarget="songStatsDatePanel"
+            aria-haspopup="dialog" aria-expanded="false" aria-labelledby="songStatsDateLabel songStatsDateValue">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="/img/admin/workbench-icons.svg#calendar-days"></use></svg>
+            <span id="songStatsDateValue" class="lira-select-value">全部日期</span>
+            <span class="lira-select-chevron" aria-hidden="true"></span>
+          </button>
+          <div id="songStatsDatePanel" popover="auto" role="dialog" aria-labelledby="songStatsDateLabel">
+            <div class="song-stats-date-presets" role="group" aria-label="快捷日期">
+              <button type="button" data-song-range="today" aria-pressed="false">今天</button>
+              <button type="button" data-song-range="yesterday" aria-pressed="false">昨天</button>
+              <button type="button" data-song-range="24h" aria-pressed="false">近24小时</button>
+              <button type="button" data-song-range="7d" aria-pressed="false">近 7 天</button>
+              <button type="button" data-song-range="14d" aria-pressed="false">近 14 天</button>
+              <button type="button" data-song-range="30d" aria-pressed="false">近 30 天</button>
+              <button type="button" data-song-range="month" aria-pressed="false">本月</button>
+              <button type="button" data-song-range="lastMonth" aria-pressed="false">上月</button>
+            </div>
+            <fieldset class="song-stats-date-fields">
+              <legend class="sr-only">自选日期（北京时间，含起止日期）</legend>
+              <label>开始日期<input id="songStatsFromDraft" type="date" max="9999-12-31" /></label>
+              <span aria-hidden="true">→</span>
+              <label>结束日期<input id="songStatsToDraft" type="date" max="9999-12-31" /></label>
+              <span id="songStatsDateError" class="field-error" role="alert" hidden>开始日期不能晚于结束日期。</span>
+              <button type="button" data-song-range="all" aria-pressed="true">全部日期</button>
+              <button id="songStatsDateApply" type="button" class="primary" disabled>应用</button>
+            </fieldset>
+          </div>
+        </div>
+      </div>
+      <div class="category-filter-field song-stats-channel">
+        <span id="songStatsChannelLabel">点歌渠道</span>
+        <details id="songStatsChannel" class="lira-multiselect" name="songStatsFilter">
+          <summary class="lira-select-trigger" aria-labelledby="songStatsChannelLabel" aria-describedby="songStatsChannelSummary songStatsChannelHint">
+            <span id="songStatsChannelSummary" class="lira-select-value">全部渠道</span>
+            <span id="songStatsChannelHint" class="lira-multiselect-hint">匹配任一</span>
+            <span class="lira-select-chevron" aria-hidden="true"></span>
+          </summary>
+          <div class="lira-multiselect-menu">
+            <div class="lira-multiselect-options" role="group" aria-labelledby="songStatsChannelLabel">
+              <label class="lira-multiselect-option"><input type="checkbox" name="channel" value="sc" /><span>SC 点歌</span></label>
+              <label class="lira-multiselect-option"><input type="checkbox" name="channel" value="nonSc" /><span>普通点歌</span></label>
+              <label class="lira-multiselect-option" hidden><input type="checkbox" name="channel" value="unknown" /><span>渠道未记录</span></label>
+            </div>
+            <button id="songStatsChannelClear" class="lira-multiselect-clear" type="button" disabled>清除点歌渠道</button>
+          </div>
+        </details>
+      </div>
+      <div id="songStatsAdvanced">
         <div class="category-filter-field">
           <span id="songStatsMethodLabel">点歌方式</span>
           <details id="songStatsMethod" class="lira-multiselect" name="songStatsFilter">
@@ -127,7 +155,6 @@
           </select>
         </label>
       </div>
-      <div id="songStatsApplied" class="actions" hidden></div>
     </form>
     <section id="songStatsResults" aria-label="查询结果">
       <p id="songStatsStatus" class="hint" role="status">正在读取上板记录…</p>
@@ -139,6 +166,7 @@
           </tr></thead>
           <tbody id="songStatsRows"></tbody>
         </table>
+        <div id="songStatsMarquee" class="table-selection-marquee" aria-hidden="true" hidden></div>
       </div>
       <footer id="songStatsPagination" class="blind-analysis-pagination" hidden>
         <button id="songStatsPrev" type="button">上一页</button>
