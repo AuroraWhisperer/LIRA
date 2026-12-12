@@ -3,6 +3,9 @@
 .danmaku-query-reply-group + .danmaku-query-reply-group {
   border-top: 1px solid var(--fixed-divider);
 }
+.danmaku-query-reply-group:not([hidden]) ~ #danmakuQuerySearchEmpty {
+  display: none;
+}
 .danmaku-query-reply-heading {
   display: flex;
   align-items: center;
@@ -60,7 +63,4 @@
 }
 .danmaku-query-reply-name-command {
   grid-column: 2 / -1;
-}
-#danmakuQueryRepliesPanel .daily-library-search {
-  margin-block: 12px;
 }

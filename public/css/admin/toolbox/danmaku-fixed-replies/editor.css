@@ -19,14 +19,24 @@
 .danmaku-fixed-reply-section .switch-control input:checked + .switch-track::after {
   transform: translateX(14px);
 }
+.danmaku-editor-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.danmaku-editor-summary > .hint:last-child {
+  margin-left: auto;
+}
 .danmaku-song-reply-examples > div {
   display: grid;
   grid-template-columns: minmax(100px, 1fr) minmax(0, 3fr);
   gap: 16px;
-  padding: 12px 0;
+  padding: 10px 0;
   border-bottom: 1px solid var(--fixed-divider);
 }
 .danmaku-song-reply-examples dt {
+  font-size: 13px;
   font-weight: 600;
 }
 .danmaku-song-reply-examples dd {
@@ -76,19 +86,23 @@
   grid-column: auto;
   justify-self: start;
 }
-#danmakuExactRepliesPanel > .hint {
-  margin-bottom: var(--spacing-md);
-}
-#danmakuExactFields > .danmaku-custom-reply-add-grid {
-  margin-top: var(--spacing-md);
-}
 .danmaku-fixed-reply-section .danmaku-custom-reply-row {
-  padding-block: 12px;
+  padding-block: 10px;
+}
+.danmaku-fixed-reply-section .danmaku-custom-reply-row:has(.danmaku-custom-reply-fields) {
+  grid-template-columns: 36px minmax(0, 1fr) 30px;
+  gap: 8px;
+  padding-inline: 4px 12px;
+}
+#danmakuExactReplyList input[readonly] {
+  background: var(--fixed-editor-surface);
+  color: var(--muted);
 }
 .danmaku-fixed-reply-section .danmaku-custom-reply-fields {
   gap: 12px;
 }
 .danmaku-fixed-reply-section :is(.danmaku-blessing-list, .danmaku-fortune-list, .danmaku-custom-reply-list) {
+  grid-auto-rows: max-content;
   max-height: none;
   overflow: visible;
   border-width: 1px;
@@ -143,11 +157,12 @@
   background: var(--surface);
   color: var(--text);
 }
-.danmaku-fixed-reply-section :is(.daily-library-delete, .danmaku-blessing-delete, .danmaku-welcome-custom-row > button):not(:disabled) {
+.danmaku-fixed-reply-section :is(.daily-library-delete, .danmaku-blessing-delete, .danmaku-welcome-custom-row > button, .danmaku-welcome-audience-row > button):not(:disabled) {
+  border-color: transparent;
   color: var(--muted);
   text-decoration: none;
 }
-.danmaku-fixed-reply-section :is(.daily-library-delete, .danmaku-blessing-delete, .danmaku-welcome-custom-row > button):is(:hover, :focus-visible):not(:disabled) {
+.danmaku-fixed-reply-section :is(.daily-library-delete, .danmaku-blessing-delete, .danmaku-welcome-custom-row > button, .danmaku-welcome-audience-row > button):is(:hover, :focus-visible):not(:disabled) {
   border-color: var(--danger);
   color: var(--danger);
   text-decoration: none;

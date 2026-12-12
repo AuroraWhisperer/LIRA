@@ -164,7 +164,7 @@ export function initDanmakuWelcome({
     element('TimeCapability').hidden = !loaded || supportsTimeWelcome();
     element('OwnMedalCapability').hidden = !loaded || supportsOwnMedal();
     element('TimePeriod').disabled = !supportsTimeWelcome();
-    element('Count').textContent = loaded ? `${library.items.length} 条` : '未读取';
+    element('Count').textContent = loaded ? `${library.items.length} / 30 条 · 每条最多 80 字` : '未读取';
     element('LibraryStatus').textContent = library.addition
       ? '输入尚未添加，不会随词库保存'
       : library.dirty

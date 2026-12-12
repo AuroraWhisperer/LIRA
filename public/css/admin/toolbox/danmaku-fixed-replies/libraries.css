@@ -2,12 +2,13 @@
 
 .danmaku-scheduled-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(124px, 1fr));
   align-items: end;
   gap: 12px;
 }
 #danmakuScheduledPanel .danmaku-blessings-body {
-  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--fixed-divider);
 }
 .danmaku-welcome-server-status,
 .danmaku-welcome-library-heading {
@@ -44,14 +45,15 @@
   align-items: center;
   gap: 8px;
 }
-#danmakuQueryRepliesPanel > .danmaku-library-pagination,
-#danmakuExactFields > .danmaku-library-pagination,
-#danmakuViewerNamesPanel > .danmaku-library-pagination,
-#danmakuViewerNamesNotice:not(:empty) {
-  margin-top: var(--spacing-md);
-}
 #danmakuViewerNamesPanel > .daily-library-list-actions {
-  margin-bottom: var(--spacing-md);
+  gap: 12px;
+}
+#danmakuViewerNamesCount {
+  margin-right: auto;
+}
+.danmaku-viewer-name-blocklist label {
+  color: var(--text);
+  font-size: inherit;
 }
 .danmaku-fixed-reply-section .danmaku-viewer-name-row {
   grid-template-columns: minmax(150px, 0.8fr) minmax(120px, 1fr) auto;

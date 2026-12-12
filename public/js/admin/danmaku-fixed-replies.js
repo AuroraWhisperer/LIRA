@@ -2,7 +2,7 @@ import { createEditorPagination } from './danmaku-editor-pagination.js';
 import './contextual-help.js';
 
 const TITLES = { checkin: '签到祝福词库', fortune: '抽签设置', names: '昵称管理', random: '点歌回复说明', exact: '完整匹配回复', diy: '关键词回复', welcome: '进场欢迎', pk: 'PK 播报与欢迎', scheduled: '定时／随机弹幕', query: '查询回复指令清单', thanks: '礼物答谢文案', likeThanks: '点赞感谢词库', shareThanks: '分享感谢词库', followThanks: '关注感谢词库' };
-const QUERY_LIST_HELP = '观众发指令查自己，主播发指令查全房（按北京时间统计）。时间词后面加不加“的”都可以，比如“今日礼物”或“今天的礼物”。此处仅作指令速查，无需编辑。';
+const QUERY_LIST_HELP = '按北京时间统计。发送弹幕时，时间后可加「的」。';
 
 export function initFixedReplyEditor({ documentRef = globalThis.document, windowRef = globalThis.window } = {}) {
   const root = documentRef.getElementById('otherDanmakuFeature');

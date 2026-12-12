@@ -102,29 +102,9 @@
 #danmakuGiftThanksLibrary {
   gap: 8px;
 }
-.danmaku-fixed-reply-section .danmaku-thanks-library-controls :is(select, .lira-select) {
-  min-width: 110px;
-}
-.danmaku-thanks-library-description {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.danmaku-thanks-library-description > p {
-  flex: 1;
-}
 .danmaku-thanks-reply {
   gap: 8px;
-  padding-block: 8px;
-}
-.danmaku-thanks-reply-heading .danmaku-thanks-insert {
-  margin-left: auto;
-}
-.danmaku-thanks-reply-heading > strong {
-  margin-right: 0;
-}
-.danmaku-thanks-library-actions {
-  padding-block: 0;
+  padding-block: 12px;
 }
 .danmaku-thanks-preview {
   padding: 8px 12px;

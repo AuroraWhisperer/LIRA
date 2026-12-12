@@ -31,6 +31,30 @@ export class FormsService {
     return initParameterRanges(root);
   }
 
+  initClickMotion() {
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    for (const button of document.querySelectorAll('button[data-click-motion]')) {
+      const reset = button.dataset.clickMotion === 'reset';
+      let icon = button.querySelector('svg');
+      if (!icon) {
+        const ns = 'http://www.w3.org/2000/svg';
+        icon = document.createElementNS(ns, 'svg');
+        icon.setAttribute('aria-hidden', 'true');
+        icon.setAttribute('class', 'click-motion-icon');
+        const use = document.createElementNS(ns, 'use');
+        use.setAttribute('href', `/img/admin/workbench-icons.svg#${reset ? 'rotate-ccw' : 'rotate-cw'}`);
+        icon.append(use);
+        button.prepend(icon);
+      }
+      button.addEventListener('click', () => {
+        const frames = reducedMotion.matches
+          ? [{ opacity: 0.2 }, {}]
+          : { transform: ['rotate(0deg)', reset ? 'rotate(-360deg)' : 'rotate(360deg)'], composite: 'add' };
+        icon.animate(frames, { duration: 420, easing: 'ease-out' });
+      });
+    }
+  }
+
   /**
    * 初始化选项卡
    */

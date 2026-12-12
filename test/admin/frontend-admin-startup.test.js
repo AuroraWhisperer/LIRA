@@ -129,7 +129,7 @@ async function createStartupFixture({ confirm = async () => false, hash } = {}) 
         },
       },
     },
-    './forms.js': { formsService: { initTabs: noop } },
+    './forms.js': { formsService: { initTabs: noop, initClickMotion: noop } },
     './player-workspace.js': {
       playerWorkspace: {
         initWorkspaceControls: () => calls.push('workspace'),

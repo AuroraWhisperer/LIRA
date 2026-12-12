@@ -21,16 +21,20 @@ export function createGiftThanksLibrary(root, changed) {
   const lifetime = new AbortController();
   root.innerHTML = `<div class="danmaku-thanks-library-controls">
     <label>答谢场景<select data-thanks-scene></select></label>
-    <label>发送方式<select data-thanks-mode><option value="plain">普通 · 优先昵称</option><option value="mention">@ 对方</option></select></label>
-    <label class="danmaku-thanks-enabled"><input type="checkbox" data-thanks-enabled>启用这个场景</label>
+    <div class="danmaku-thanks-mode">
+      <span><label for="danmakuThanksMode">发送方式</label><lira-help label="发送方式说明">普通回复优先用自定义昵称，保留大航海头衔。「@ 对方」直接提及观众的 B 站账号。</lira-help></span>
+      <select id="danmakuThanksMode" data-thanks-mode><option value="plain">普通 · 优先昵称</option><option value="mention">@ 对方</option></select>
+    </div>
     <label data-thanks-sample-label>预览礼物<select data-thanks-sample><option value="paid">普通礼物</option><option value="blind">盲盒礼物</option><option value="free">免费礼物</option></select></label>
+    <label class="switch-control danmaku-thanks-enabled"><input type="checkbox" data-thanks-enabled><span class="switch-track"></span>启用当前场景</label>
   </div>
-  <div class="danmaku-thanks-library-description"><p class="hint" data-thanks-description></p>
-    <lira-help label="场景文案说明">每个分类可单独选「普通回复」或「@ 回复」，每次随机挑一条发送。选「@ 回复」时会自动 @ 送礼观众，正文直接写“谢谢你的{礼物}”即可，不用再加 {称呼}。</lira-help>
+  <div class="danmaku-editor-summary">
+    <span class="hint" data-thanks-description></span>
+    <span class="hint">文案参数<lira-help label="答谢文案参数说明">参数可省略，每种最多一次。金额按电池计，免费礼物不显示，盲盒标注盈亏或成本未知。</lira-help></span>
   </div>
   <div id="danmakuGiftThanksList" data-thanks-rows></div>
   <div class="danmaku-thanks-library-actions">
-    <button type="button" class="secondary" data-thanks-add>添加文案</button>
+    <button type="button" class="primary" data-thanks-add>添加文案</button>
     <label>示例文案<select data-thanks-example></select></label>
     <button type="button" class="secondary" data-thanks-use-example>加入示例</button>
     <span class="hint" data-thanks-count></span>
@@ -77,22 +81,22 @@ export function createGiftThanksLibrary(root, changed) {
     rows = [];
     list.replaceChildren();
     scene.value = kind;
-    mode.value = draft[kind].mode;
     mode.setAttribute('aria-label', `${GIFT_THANKS_SCENES[kind]}发送方式`);
+    mode.value = draft[kind].mode;
     enabled.checked = draft[kind].enabled;
     find('[data-thanks-sample-label]').hidden = kind !== 'gift';
     find('[data-thanks-description]').textContent = kind === 'gift'
-      ? '收到普通、免费和盲盒礼物时使用。开通大航海使用对应等级的文案，不会再抽取这一组。'
-      : `开通${GIFT_THANKS_SCENES[kind].replace('答谢', '')}时使用。观众以该身份送普通礼物时，仍使用礼物答谢。`;
+      ? '收到普通、免费或盲盒礼物时随机选一条。开通大航海按等级答谢。'
+      : `开通${GIFT_THANKS_SCENES[kind].replace('答谢', '')}时随机选一条，送礼仍用「礼物答谢」。`;
     examples.replaceChildren(...EXAMPLES[kind].map((text, index) => option(String(index), text)));
     draft[kind].messages.forEach((message, index) => {
       const wrapper = doc.createElement('div');
       wrapper.className = 'danmaku-thanks-reply';
       wrapper.innerHTML = `<div class="danmaku-thanks-reply-heading"><strong></strong>
-        <div class="danmaku-thanks-insert" role="group"></div>
-        <button type="button" class="secondary">删除</button></div>
+        <div class="danmaku-thanks-insert" role="group"><span class="hint">插入</span></div>
+        <button type="button" class="ghost">删除</button></div>
         <div class="danmaku-thanks-text" role="textbox" contenteditable="false" aria-multiline="false" spellcheck="false"></div>
-        <div class="danmaku-thanks-preview"><span class="hint">示例预览 · 不会发送</span><output></output></div>`;
+        <div class="danmaku-thanks-preview"><span class="hint">预览（不发送）</span><output></output></div>`;
       const label = `${GIFT_THANKS_SCENES[kind]}第 ${index + 1} 条`;
       wrapper.querySelector('strong').textContent = `文案 ${index + 1}`;
       const node = wrapper.querySelector('[role="textbox"]');
@@ -146,7 +150,7 @@ export function createGiftThanksLibrary(root, changed) {
       const error = find('[data-thanks-validation]');
       try { normalizeGiftThanksReplies(draft); error.textContent = ''; return true; }
       catch {
-        error.textContent = '每条文案须为 1–120 字；参数可以省略，每种最多一次。请检查各场景是否有空文案或错误的参数。';
+        error.textContent = '请检查各场景：每条文案 1–120 字，不能有重复参数、未知参数或多余的花括号。';
         return false;
       }
     },

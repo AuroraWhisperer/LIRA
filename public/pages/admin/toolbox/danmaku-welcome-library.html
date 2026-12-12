@@ -3,11 +3,11 @@
     当前服务器暂不支持新设置，请联系管理员；欢迎开关和原词库仍可使用。
   </p>
   <div id="danmakuWelcomeParameters">
-    <p class="hint danmaku-welcome-rule-summary">首次欢迎只选一句：个人文案 → 多天未到 → 高荣耀 → 时段或普通。二次问候是首次发送成功后的可选追加；粉丝牌筛选和黑白名单在「欢迎对象」中设置。</p>
+    <p class="hint danmaku-welcome-rule-summary">首次欢迎按顺序选一句：用户定制 → 多天未到 → 高荣耀 → 时段或普通。</p>
     <div id="danmakuWelcomeRules" class="danmaku-welcome-rules">
       <div class="danmaku-welcome-rule">
         <div class="danmaku-welcome-rule-heading">
-          <strong>首次欢迎<lira-help label="首次欢迎规则">延时填 0 为进场立刻欢迎，荣耀填 0 为不限等级。需同时满足「欢迎对象」里的粉丝牌条件才会发送（白名单无视门槛必欢迎，黑名单一律不欢迎）。</lira-help></strong>
+          <strong>首次欢迎<lira-help label="首次欢迎规则">延时填 0 不等待，荣耀填 0 不限等级。粉丝牌和黑白名单在「欢迎对象」中设置。</lira-help></strong>
         </div>
         <div class="danmaku-welcome-rule-controls">
           <label class="danmaku-welcome-field"
@@ -43,7 +43,7 @@
       </div>
       <div class="danmaku-welcome-rule">
         <div class="danmaku-welcome-rule-heading">
-          <strong><span id="danmakuWelcomeGreetingTitle">二次问候</span><lira-help label="二次问候规则">在首次欢迎发出后，再追加一句问候。注意：这里的秒数也是从观众进场那一刻算起（不是首次欢迎后再等几秒），荣耀填 0 为不限等级。</lira-help></strong>
+          <strong><span id="danmakuWelcomeGreetingTitle">二次问候</span><lira-help label="二次问候规则">从进场计时，问候时间须晚于首次欢迎。首次欢迎发送成功后才问候，荣耀填 0 不限等级。</lira-help></strong>
           <label class="switch-control"
             ><input
               id="danmakuWelcomeGreetingToggle"
@@ -87,7 +87,7 @@
       </div>
       <div class="danmaku-welcome-rule danmaku-welcome-rule-attention">
         <div class="danmaku-welcome-rule-heading">
-          <strong><span id="danmakuWelcomeAttentionTitle">高荣耀文案</span><lira-help label="高荣耀文案规则">观众达到该荣耀等级时，自动换用专门的「高荣耀欢迎词库 / 问候词库」（仅替换文案，不会多发一遍）。</lira-help></strong>
+          <strong><span id="danmakuWelcomeAttentionTitle">高荣耀文案</span><lira-help label="高荣耀文案规则">达到该等级时改用高荣耀欢迎词或问候词，不额外发送。</lira-help></strong>
           <label class="switch-control"
             ><input
               id="danmakuWelcomeAttentionToggle"
@@ -120,14 +120,14 @@
       </div>
       <div class="danmaku-welcome-rule">
         <div class="danmaku-welcome-rule-heading">
-          <strong><span id="danmakuWelcomeReturningTitle">多天未到欢迎</span><lira-help label="多天未到欢迎规则">{days} 表示云端记录的两次进场之间相隔的完整天数。首次记录到的观众没有上次进场时间，不会触发这条欢迎。</lira-help></strong>
+          <strong><span id="danmakuWelcomeReturningTitle">多天未到欢迎</span><lira-help label="多天未到欢迎规则">服务器首次记录进场时不触发。不同天数共用一个词库，随机选一句。</lira-help></strong>
           <label class="switch-control">
             <input id="danmakuWelcomeReturningToggle" type="checkbox" disabled aria-labelledby="danmakuWelcomeReturningTitle" aria-describedby="danmakuWelcomeEnableHint" />
             <span class="switch-track"></span>
           </label>
         </div>
         <div class="danmaku-welcome-rule-controls">
-          <p class="danmaku-welcome-returning-summary">距上次进场超过 24 小时才会用到这个词库。欢迎词随机选取，不按天数分组。</p>
+          <p class="danmaku-welcome-returning-summary">距上次进场超过 24 小时</p>
           <p id="danmakuWelcomeReturningCapability" class="hint" role="status" hidden>当前服务器暂不支持多天未到欢迎，请联系管理员。</p>
           <div class="danmaku-welcome-rule-library">
             <button id="danmakuWelcomeReturningLibraryBtn" class="secondary" type="button" data-welcome-library="returningMessages" disabled>多天未到词库</button>
@@ -141,9 +141,7 @@
       <div class="danmaku-welcome-pinyin">
         <div class="danmaku-welcome-pinyin-title">
           <strong id="danmakuWelcomePinyinTitle">昵称生僻字自动注音</strong>
-          <lira-help label="昵称注音说明">
-            自动给昵称里的生僻字加上括号注音（会直接发在欢迎弹幕里）。日常通用字、常见人名用字（如“婷、梓”）以及拿不准读音的多音字不会乱标。
-          </lira-help>
+          <lira-help label="昵称注音说明">在生僻字后用括号标注读音。常用字、常见人名用字和读音不确定的多音字不标注。</lira-help>
         </div>
         <label class="switch-control">
           <input
@@ -166,8 +164,7 @@
   <div id="danmakuWelcomeLibraries" hidden>
     <div class="danmaku-welcome-time-mode">
       <div>
-        <strong id="danmakuWelcomeTimeTitle">时段欢迎</strong><lira-help label="时段欢迎规则">普通首次欢迎按北京时间选择词库。开关切换不会弄丢你写好的普通词库；每个时段可存 1–30 条（每条最多 80 字）。</lira-help>
-        <p class="hint">开启后编辑分时段词库，关闭后编辑普通欢迎词库。</p>
+        <strong id="danmakuWelcomeTimeTitle">时段欢迎</strong><lira-help label="时段欢迎规则">普通首次欢迎按进场时的北京时间选词。关闭后恢复普通词库，两套文案都会保留。</lira-help>
       </div>
       <label class="switch-control">
         <input id="danmakuWelcomeTimeToggle" type="checkbox" disabled aria-labelledby="danmakuWelcomeTimeTitle" />
@@ -176,7 +173,11 @@
     </div>
     <p id="danmakuWelcomeTimeCapability" class="hint" role="status" hidden>当前服务器暂不支持时段欢迎，请联系管理员更新服务器后刷新。</p>
     <div class="danmaku-welcome-library-heading">
-      <span class="danmaku-welcome-library-label"><label for="danmakuWelcomeLibraryKind">通用词库</label><lira-help id="danmakuWelcomeTemplateHelp" label="词库文案说明">{username} 代表观众昵称，没填也会自动补上。舰长、提督、总督头衔会放在昵称前。内容太长时，会保留完整昵称，改用短句。</lira-help></span>
+      <span class="danmaku-welcome-library-label">
+        <label for="danmakuWelcomeLibraryKind">通用词库</label>
+        <lira-help id="danmakuWelcomeTemplateHelp" label="词库文案说明">{username} 代表昵称，省略时自动补上。大航海头衔放在昵称前。</lira-help>
+        <lira-help id="danmakuWelcomeReturningLibraryHint" label="多天未到词库说明" hidden>昵称用 {username} 或 {uname}，相隔的整天数用 {days}。省略昵称会自动补上，两者都省略时还会补上天数。</lira-help>
+      </span>
       <select id="danmakuWelcomeLibraryKind">
         <option id="danmakuWelcomeMessagesOption" value="messages">欢迎词库</option>
         <option value="greetingMessages">问候词库</option>
@@ -190,7 +191,6 @@
       <label for="danmakuWelcomeTimePeriod">北京时间</label>
       <select id="danmakuWelcomeTimePeriod" disabled></select>
     </div>
-    <p id="danmakuWelcomeReturningLibraryHint" class="hint" hidden>每条写一句，发送时随机选。昵称用 {username} 或 {uname}，天数用 {days}。只写「最近好吗？」会自动补上昵称和天数。只填昵称就照原句发，只填天数会在开头加上昵称。弹幕太长会试着改发短句，保留完整昵称。有些旧服务器自带问候开头，只需填后面的话。</p>
     <div id="danmakuWelcomeLibraryDrafts" class="hint" role="status"></div>
     <div id="danmakuWelcomeList" class="danmaku-blessing-list" aria-live="polite"></div>
     <div id="danmakuWelcomePagination" class="danmaku-library-pagination" hidden>

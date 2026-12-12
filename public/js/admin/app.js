@@ -186,6 +186,7 @@ async function initializeApp() {
     getCloseQueuePopup: () => playback.closeQueuePopup,
   });
   formsService.initTabs();
+  formsService.initClickMotion();
 
   await Theme.loadThemeConfig();
 

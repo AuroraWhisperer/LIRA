@@ -100,7 +100,7 @@ topbar: 品牌 Logo + 主页面 Tab（点歌 / 播放 / 礼物 / 组件 / 百宝
 | --- | --- | --- |
 | EventBus | [shared/event-bus.js](../../../public/js/shared/event-bus.js) | 应用内事件总线（`on`/`off`/`once`/`emit`/`clear`），通过具名 ESM 导入同一单例与 `Events` 常量；调试日志直接调用共享 logger |
 | StateService | [admin/state.js](../../../public/js/admin/state.js) | 全局状态唯一入口：WS 客户端 + `/api/state` + `/api/songs` 加载，快照经 EventBus 派发 `STATE_LOADED`/`SONG_UPDATED`，同时以 `CustomEvent`（`app:wesing-state` 等）广播实时状态（详见 [comms.md](comms.md) §3） |
-| FormsService | [admin/forms.js](../../../public/js/admin/forms.js) | 通用控件：`range` ↔ `number` 双向绑定、参数滑块刷新和选项卡；不读取业务设置 |
+| FormsService | [admin/forms.js](../../../public/js/admin/forms.js) | 通用控件：`range` ↔ `number` 双向绑定、参数滑块刷新、选项卡和按钮点击反馈；不读取业务设置。`data-click-motion="refresh"` 顺时针转动图标，`reset` 反向转动；减少动态效果时改用明暗变化。动效仅表示点击，不代表操作成功，也不由后台刷新触发。 |
 | StateRenderer | [admin/state-renderer.js](../../../public/js/admin/state-renderer.js) | 按变化字段分发快照、回填普通设置，保留焦点与未保存修改字段。各独立表单由自己的控制器回填 |
 | PlayerWorkspace | [admin/player-workspace.js](../../../public/js/admin/player-workspace.js) | 播放器工作区：`initWorkspaceControls` 绑定全屏开关、ESC/空格快捷键与 dock 展开/收起（手动状态保存在本机 `lira-player-dock-collapsed`，首次默认收起），管理全屏焦点及收起时依赖弹窗的联动关闭 |
 | Logger | [shared/logger.js](../../../public/js/shared/logger.js) | 默认仅 `localhost`/`127.0.0.1` 启用 debug，可通过具名导入实例的 `enabled` 显式设置；不读取 Admin 状态 |
@@ -174,7 +174,7 @@ topbar: 品牌 Logo + 主页面 Tab（点歌 / 播放 / 礼物 / 组件 / 百宝
 
 1. 初始化桌面外壳与设置表单入口；窗口按钮、本地设置表单、点歌规则及监控操作在等待账号信息读取前完成绑定
 2. `initMainPages()` 绑定主页面 Tab（按 hash 选中初始页）
-3. `playerWorkspace.initWorkspaceControls()` + `formsService.initTabs()`（播放器默认收起、ESC/空格快捷键）
+3. `playerWorkspace.initWorkspaceControls()`（播放器默认收起、ESC/空格快捷键），`formsService.initTabs()` 和 `formsService.initClickMotion()` 初始化选项卡与按钮点击反馈
 4. `await Theme.loadThemeConfig()` 预载主题配置，再直接调用 `initPlaybackAssistant(options)`；首次构造时注入 `toast`/`showError`/`readJsonResponse`、`getWeSingState` getter 和 `closeFullscreenPlayer` 回调。播放器收起通过 `closeQueuePopup` 交由队列 UI 同步关闭状态与焦点
 5. 通过显式 ESM 入口初始化常驻表单、档案以外的业务面板及礼物历史抽屉；可选工具编辑器通过上述激活入口初始化，动态抽奖的 `dispose` 在卸载时调用
 6. `stateService.connectSocket()` + `await stateService.reloadAll()`（先 WS 后 HTTP 兜底）

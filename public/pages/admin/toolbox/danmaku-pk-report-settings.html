@@ -3,21 +3,23 @@
   <div class="danmaku-welcome-rules">
     <div class="danmaku-welcome-rule">
       <div class="danmaku-welcome-rule-heading">
-        <strong id="danmakuPkReportReportTitle">对手信息播报<lira-help label="对手信息播报说明">PK 一开始自动在弹幕里播报对面直播间的大航海人数和在线榜高能观众概况（PK 中途才开启则本局不补播；金额按 1 元 = 10 贡献值估算）。</lira-help></strong>
+        <strong><span id="danmakuPkReportReportTitle">对手信息播报</span><lira-help label="对手信息播报说明">PK 开场播报对方大航海人数和在线榜高能观众概况，中途开启不补播。金额按每 10 贡献值 1 元估算。</lira-help></strong>
         <label class="switch-control"><input id="danmakuPkReportReportToggle" type="checkbox" aria-labelledby="danmakuPkReportReportTitle" disabled /><span class="switch-track"></span></label>
       </div>
     </div>
     <div class="danmaku-welcome-rule">
       <div class="danmaku-welcome-rule-heading">
-        <strong id="danmakuPkReportVisitorTitle">对面观众进场欢迎<lira-help label="对面观众进场欢迎说明">PK 期间，如果识别到有人戴着对面主播的粉丝牌、或在对面在线榜上，进房时就会发串门欢迎词（受平台数据限制，偶尔可能漏认或误判）。不受普通进场欢迎的开关和门槛限制，但依然会屏蔽欢迎黑名单里的人。</lira-help></strong>
+        <strong><span id="danmakuPkReportVisitorTitle">对面观众进场欢迎</span><lira-help label="对面观众进场欢迎说明">PK 期间凭对方粉丝牌或在线榜识别观众，可能漏认或误判。串门欢迎不受普通进场欢迎的开关和门槛限制，仍遵守欢迎黑名单。</lira-help></strong>
         <label class="switch-control"><input id="danmakuPkReportVisitorToggle" type="checkbox" aria-labelledby="danmakuPkReportVisitorTitle" disabled /><span class="switch-track"></span></label>
       </div>
-      <label class="danmaku-welcome-field"><span>进场后</span><input id="danmakuPkReportDelay" type="number" min="0" max="300" step="1" value="5" aria-label="串门欢迎延时秒数" aria-describedby="danmakuPkReportDelayError" disabled /><span>秒</span><span id="danmakuPkReportDelayError" class="danmaku-field-error" role="alert" hidden></span></label>
-      <p class="hint">0 秒表示立即处理，默认 5 秒；实际发送还受排队和冷却限制。</p>
+      <div class="danmaku-welcome-library-heading">
+        <label class="danmaku-welcome-field"><span>进场后</span><input id="danmakuPkReportDelay" type="number" min="0" max="300" step="1" value="5" aria-label="串门欢迎延时秒数" aria-describedby="danmakuPkReportDelayHint danmakuPkReportDelayError" disabled /><span>秒</span><span id="danmakuPkReportDelayError" class="danmaku-field-error" role="alert" hidden></span></label>
+        <span id="danmakuPkReportDelayHint" class="hint">默认 5 秒，0 秒立即处理，发送仍受排队和冷却限制</span>
+      </div>
     </div>
   </div>
   <div class="danmaku-welcome-library-heading">
-    <span class="danmaku-welcome-library-label"><strong>串门欢迎词库</strong><lira-help label="串门欢迎词库说明">串门欢迎时随机选一句。{username} 代表观众昵称，省略时会自动补上。新写的词点「添加文案」加入词库，词库改动自动保存。可存 1–30 条，每条最多 80 字。</lira-help></span>
+    <span class="danmaku-welcome-library-label"><strong>串门欢迎词库</strong><lira-help label="串门欢迎词库说明">每次随机选一句，省略 {username} 会自动补上昵称。点「添加文案」后自动保存，词库保留 1–30 条，每条最多 80 字。</lira-help></span>
     <span id="danmakuPkReportCount" class="hint">未读取</span>
   </div>
   <div id="danmakuPkReportList" class="danmaku-blessing-list" aria-live="polite"></div>

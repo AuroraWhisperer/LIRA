@@ -126,7 +126,7 @@
           运行范围说明
         </a>
         <span id="danmakuRuntimeHint" class="lira-help-tooltip" role="tooltip" popover="hint">关键词回复、点歌回复和 AI 助手需要客户端在线；其他自动互动由云端运行。</span>
-        <button id="dailyBotRefresh" type="button" class="ghost" aria-label="刷新固定回复云端状态" disabled>
+        <button id="dailyBotRefresh" type="button" class="ghost" aria-label="刷新固定回复云端状态" data-click-motion="refresh" disabled>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M20 6v5h-5M4 18v-5h5M18.7 9A7 7 0 0 0 6.4 6.4L4 9m16 6-2.4 2.6A7 7 0 0 1 5.3 15" />
           </svg>
@@ -142,7 +142,7 @@
             <div class="danmaku-fixed-item" data-fixed-item="exact">
               <div class="danmaku-fixed-copy">
                 <div class="danmaku-fixed-item-heading">
-                  <strong id="danmakuExactReplyTitle">完整匹配回复</strong><lira-help label="完整匹配回复说明">观众弹幕与触发词完全一致时自动 @ 回复（忽略首尾空格，英文区分大小写；若与系统指令重名则系统指令优先）。点「编辑」可查看内置“菜单”指令或添加自定义词条。云端运行，关掉软件也生效。</lira-help>
+                  <strong id="danmakuExactReplyTitle">完整匹配回复</strong><lira-help label="完整匹配回复说明">忽略首尾空格，英文区分大小写。内置指令优先，匹配后自动 @ 观众。</lira-help>
                 </div>
                 <span class="danmaku-fixed-summary">弹幕与触发词完全一致时回复</span>
                 <span id="danmakuExactState" class="danmaku-fixed-note" role="status">正在读取云端设置…</span>
@@ -155,7 +155,7 @@
             <div class="danmaku-fixed-item" data-fixed-item="diy">
               <div class="danmaku-fixed-copy">
                 <div class="danmaku-fixed-item-heading">
-                  <strong id="danmakuCustomReplyTitle">关键词回复</strong><lira-help label="关键词回复说明">只要弹幕里包含关键词就自动回复（英文不区分大小写；同时命中多条时只触发排在最前面的规则）。需保持客户端运行。</lira-help>
+                  <strong id="danmakuCustomReplyTitle">关键词回复</strong><lira-help label="关键词回复说明">内置指令和完整匹配优先。关键词不分英文大小写，命中多条时只用第一条。</lira-help>
                 </div
                 ><span class="danmaku-fixed-summary" data-fixed-count="danmakuCustomReplyCount">正在读取规则</span
                 ><span class="danmaku-fixed-note" data-fixed-note="diy"></span>
@@ -182,7 +182,7 @@
             <div class="danmaku-fixed-item" data-fixed-item="checkin">
               <div class="danmaku-fixed-copy">
                 <div class="danmaku-fixed-item-heading">
-                  <strong id="danmakuCheckinTitle">签到机器人</strong><lira-help label="签到机器人说明">观众发“签到”即可打卡（每人每天一次），自动回复累计签到天数和随机祝福语。云端运行，关掉软件也生效。</lira-help>
+                  <strong id="danmakuCheckinTitle">签到机器人</strong><lira-help label="签到机器人说明">每人每天签到一次。回复累计天数和一句随机祝福。</lira-help>
                 </div
                 ><span class="danmaku-fixed-summary">发送“签到”，记录天数并送上祝福</span
                 ><span id="dailyBotcheckinStatus" class="danmaku-fixed-note" role="status">尚未确认云端状态</span>
@@ -196,7 +196,7 @@
             <div class="danmaku-fixed-item" data-fixed-item="fortune">
               <div class="danmaku-fixed-copy">
                 <div class="danmaku-fixed-item-heading">
-                  <strong id="danmakuFortuneTitle">抽签机器人</strong><lira-help label="抽签机器人说明">观众发“抽签”即可抽取运势签文（默认每人每天固定一签，可在设置里改为每次随机）。云端运行，关掉软件也生效。</lira-help>
+                  <strong id="danmakuFortuneTitle">抽签机器人</strong><lira-help label="抽签机器人说明">默认每人每天固定一签，可改为每次随机抽取。</lira-help>
                 </div
                 ><span class="danmaku-fixed-summary">发送“抽签”，获取签文</span
                 ><span id="dailyBotfortuneStatus" class="danmaku-fixed-note" role="status">尚未确认云端状态</span>
@@ -217,7 +217,7 @@
             <div class="danmaku-fixed-item" data-fixed-item="random">
               <div class="danmaku-fixed-copy">
                 <div class="danmaku-fixed-item-heading">
-                  <strong id="danmakuReplyTitle">点歌回复</strong><lira-help label="点歌回复说明">当观众点歌遇到「没搜到歌、正在冷却、队列满了、重复点歌、不在歌库内」等情况时，自动发弹幕 @ 告诉对方原因。文案由系统自动生成，点右侧「说明」可查看示例；关闭后只不再发弹幕提醒，不影响点歌规则本身。</lira-help>
+                  <strong id="danmakuReplyTitle">点歌回复</strong><lira-help label="点歌回复说明">自动 @ 点歌观众，无需写文案。关闭只停发提醒，点歌规则仍然生效。</lira-help>
                 </div
                 ><span class="danmaku-fixed-summary">点歌未通过规则时，回复原因</span>
               </div>
@@ -229,7 +229,7 @@
             <div id="danmakuQueryControls" class="danmaku-fixed-item" data-fixed-item="query">
               <div class="danmaku-fixed-copy">
                 <div class="danmaku-fixed-item-heading">
-                  <strong id="danmakuQueryTitle">查询回复</strong><lira-help label="查询回复说明">观众发弹幕查自己的送礼/盲盒统计，主播发弹幕查全房汇总（支持按日/周/月/年或指定礼物名称查询），云端运行。</lira-help>
+                  <strong id="danmakuQueryTitle">查询回复</strong><lira-help label="查询回复说明">观众查自己的记录，主播查全房汇总。支持按时间或礼物名称查询。</lira-help>
                 </div>
                 <span class="danmaku-fixed-summary">通过弹幕查询礼物和盲盒统计</span>
                 <span id="danmakuQueryStatus" class="danmaku-fixed-note" role="status">正在读取云端状态…</span>
@@ -260,7 +260,7 @@
             <div id="danmakuGiftThanksControls" class="danmaku-fixed-item" data-fixed-item="thanks">
               <div class="danmaku-fixed-copy">
                 <div class="danmaku-fixed-item-heading">
-                  <strong id="danmakuGiftThanksTitle">礼物答谢</strong><lira-help label="礼物答谢说明">收到礼物或有人上舰时自动发弹幕感谢（醒目留言 SC 不在此列）。登录 B 站并同步后可开启，云端运行，关掉软件也生效。</lira-help>
+                  <strong id="danmakuGiftThanksTitle">礼物答谢</strong><lira-help label="礼物答谢说明">登录 B 站并同步后可开启。醒目留言（SC）不触发答谢。</lira-help>
                 </div>
                 <span class="danmaku-fixed-summary">收到礼物或开通大航海时发送答谢</span>
                 <span id="danmakuGiftThanksStatus" class="danmaku-fixed-note" role="status"></span>
@@ -282,7 +282,7 @@
             <div class="danmaku-fixed-item" data-fixed-item="liveGreeting">
               <div class="danmaku-fixed-copy">
                 <div class="danmaku-fixed-item-heading">
-                  <strong id="danmakuWelcomeLiveGreetingTitle">开播连接提示</strong><lira-help label="开播连接提示说明">每场开播且弹幕连接就绪后，机器人会发弹幕确认连接，例如“欢迎「虚拟主播」分区「小梨」回家”。关闭后只停发这条提示，不影响进场欢迎和其他自动回复。</lira-help>
+                  <strong id="danmakuWelcomeLiveGreetingTitle">开播连接提示</strong><lira-help label="开播连接提示说明">每场开播连接成功后发一条弹幕。关闭不影响进场欢迎或其他回复。</lira-help>
                 </div>
                 <span id="danmakuWelcomeLiveGreetingHint" class="danmaku-fixed-summary">用于确认弹幕发送连接是否正常，不建议关闭</span>
                 <span id="danmakuWelcomeLiveGreetingCapability" class="danmaku-fixed-note" role="status" hidden></span>
@@ -338,7 +338,7 @@
             <div class="danmaku-fixed-item" data-fixed-item="scheduled">
               <div class="danmaku-fixed-copy">
                 <div class="danmaku-fixed-item-heading">
-                  <strong id="danmakuScheduledTitle">定时／随机弹幕</strong><lira-help label="定时随机弹幕说明">开播期间按设定的时间间隔，自动从词库里挑一条发到直播间（开启或开播后会先等一个间隔再发第一条；下播自动停止）。云端运行，关掉软件也生效。</lira-help>
+                  <strong id="danmakuScheduledTitle">定时／随机弹幕</strong><lira-help label="定时随机弹幕说明">开启或开播后，等一个发送间隔再发第一条。下播自动停止。</lira-help>
                 </div>
                 <span id="danmakuScheduledSummary" class="danmaku-fixed-summary">直播中按间隔发送词库</span>
                 <span id="danmakuScheduledState" class="danmaku-fixed-note" role="status">正在读取云端设置…</span>
@@ -373,21 +373,29 @@
         <!-- admin-fragment: pages/admin/toolbox/danmaku-viewer-names.html -->
         <!-- admin-fragment: pages/admin/toolbox/danmaku-interaction-thanks-libraries.html -->
         <div id="danmakuSongReplyPanel" data-fixed-editor="random" hidden>
-          <p class="hint">以下为示例，发送时会自动 @ 发起点歌的观众。</p>
+          <div class="danmaku-editor-summary">
+            <strong>回复示例</strong>
+            <span class="hint">遇到以下情况时自动 @ 点歌观众</span>
+          </div>
           <dl id="danmakuSongReplyExamples" class="danmaku-song-reply-examples">
             <div><dt>随机点歌无匹配</dt><dd>歌库里暂时没有「摇滚」类歌曲，换个条件试试～</dd></div>
             <div><dt>多个条件无匹配</dt><dd>暂时没有同时符合「粤语＋民谣」的歌曲，换个条件试试～</dd></div>
             <div><dt>数字超出歌单范围</dt><dd>当前歌单是 1～23 号，换个编号试试～</dd></div>
-            <div><dt>歌曲正在冷却</dt><dd>《晴天》冷却中，还需 2小时15分。<br />按自然日设置时：《晴天》冷却中，明天 00:00 后可再点。</dd></div>
+            <div><dt>歌曲正在冷却</dt><dd>《晴天》冷却中，还需 2小时15分。</dd></div>
+            <div><dt>按自然日冷却</dt><dd>《晴天》冷却中，明天 00:00 后可再点。</dd></div>
             <div><dt>随机候选全部冷却</dt><dd>符合条件的歌曲都在冷却，请稍后再试。</dd></div>
             <div><dt>队列已满</dt><dd>点歌队列满啦，稍后再来试试～</dd></div>
             <div><dt>不允许重复点歌</dt><dd>这首歌已经在队列里啦～</dd></div>
             <div><dt>只允许歌库歌曲</dt><dd>歌库里没找到这首，换一首试试～</dd></div>
           </dl>
-          <p class="hint">成功点歌不发送此类回复。点歌回复需保持客户端运行并登录直播账号。</p>
+          <p class="hint">仅直播中生效，需登录直播账号并保持客户端在线。</p>
         </div>
         <div id="danmakuExactRepliesPanel" data-fixed-editor="exact" hidden>
-          <p class="hint"><span id="danmakuExactReplyCount">0 条</span>自定义规则，最多 30 条。</p>
+          <div class="danmaku-editor-summary">
+            <strong>自定义规则</strong>
+            <span class="hint"><span id="danmakuExactReplyCount">未读取</span> · 上限 30 条</span>
+            <span class="hint">内置「菜单」只读，不占名额</span>
+          </div>
           <template id="danmakuExactBuiltInReply">
             <div class="danmaku-custom-reply-row">
               <span class="danmaku-blessing-index">内置</span>
@@ -401,8 +409,8 @@
             <legend class="sr-only">完整匹配回复规则</legend>
             <div id="danmakuExactReplyList" class="danmaku-custom-reply-list" aria-live="polite"></div>
             <div class="danmaku-custom-reply-add-grid">
-              <label>触发词<input id="danmakuExactKeywordInput" type="text" placeholder="例如：歌单，最多 30 字" /></label>
-              <label>回复内容<input id="danmakuExactReplyInput" type="text" placeholder="例如：发送 点歌 歌名 即可点歌，最多 120 字" /></label>
+              <label>触发词（最多 30 字）<input id="danmakuExactKeywordInput" type="text" placeholder="例如：歌单" /></label>
+              <label>回复内容（最多 120 字）<input id="danmakuExactReplyInput" type="text" placeholder="例如：发送「点歌 歌名」即可点歌" /></label>
               <button id="danmakuExactReplyAddBtn" class="secondary" type="button">添加回复</button>
             </div>
             <div class="danmaku-blessing-actions">
@@ -412,47 +420,54 @@
           </fieldset>
         </div>
         <div id="danmakuQueryRepliesPanel" data-fixed-editor="query" hidden>
-          <p class="hint">在直播间发送对应弹幕，即可自动查询统计结果。</p>
-          <label class="daily-library-search">查找指令<input id="danmakuQueryReplySearch" type="search" placeholder="例如：今日礼物、本月盲盒、2026年" /></label>
-          <div id="danmakuQueryReplyList" class="danmaku-custom-reply-list"></div>
-          <p id="danmakuQuerySearchEmpty" class="hint" role="status" hidden>没有匹配的指令。</p>
+          <div class="danmaku-editor-summary">
+            <label class="daily-library-search">查找指令<input id="danmakuQueryReplySearch" type="search" placeholder="例如：今日礼物" /></label>
+            <span class="hint">观众查自己，主播查全房</span>
+          </div>
+          <div id="danmakuQueryReplyList" class="danmaku-custom-reply-list">
+            <p id="danmakuQuerySearchEmpty" class="danmaku-blessing-empty" role="status">没有匹配的指令。</p>
+          </div>
         </div>
         <form id="danmakuGiftThanksPanel" data-fixed-editor="thanks" hidden>
           <fieldset id="danmakuGiftThanksFields" class="danmaku-reply-fields" disabled>
             <legend class="sr-only">礼物答谢文案</legend>
-            <div class="danmaku-thanks-toolbar">
-              <p class="hint">修改文字或插入参数，发送时自动填入真实内容。<lira-help label="答谢文案参数说明">{称呼} 优先用观众登记过的自定义昵称（并保留舰长/提督/总督头衔）；若开启了 @ 回复，系统会直接 @ 对方，正文中无需再放 {称呼}。{礼物} 自动带上礼物名与合并后的数量；{金额} 按电池数显示，盲盒会显示盈亏或提示成本未知，免费礼物不显示金额。每条模板最多 120 字。填入实际内容后，一组答谢最多发四段。完整内容排不下时，整组跳过，一条也不发。</lira-help></p>
-              <button id="danmakuGiftThanksReset" type="button" class="secondary">恢复默认文案</button>
-            </div>
             <div id="danmakuGiftThanksLibrary" hidden></div>
-            <p id="danmakuGiftThanksLegacyHelp" class="hint">当前服务器使用单条文案：三个参数各保留一次。升级服务器后可使用分等级文案库和 @ 回复。</p>
+            <p id="danmakuGiftThanksLegacyHelp" class="hint">旧版服务器每类仅一条文案，三个参数各保留一次。升级后可分等级答谢和 @ 观众。</p>
             <div id="danmakuGiftThanksLegacy" class="danmaku-thanks-templates">
               <div class="danmaku-thanks-template">
-                <strong id="danmakuThanksgiftLabel">礼物答谢</strong>
-                <div class="danmaku-thanks-insert" role="group" aria-label="插入礼物答谢参数">
-                  <span class="hint">插入：</span>
-                  <button type="button" data-thanks-kind="gift" data-thanks-token="{称呼}">观众称呼</button>
-                  <button type="button" data-thanks-kind="gift" data-thanks-token="{礼物}">礼物和数量</button>
-                  <button type="button" data-thanks-kind="gift" data-thanks-token="{金额}">金额与差额</button>
+                <div class="danmaku-thanks-reply-heading">
+                  <strong id="danmakuThanksgiftLabel">礼物答谢</strong>
+                  <div class="danmaku-thanks-insert" role="group" aria-label="插入礼物答谢参数">
+                    <span class="hint">插入</span>
+                    <button type="button" data-thanks-kind="gift" data-thanks-token="{称呼}">观众称呼</button>
+                    <button type="button" data-thanks-kind="gift" data-thanks-token="{礼物}">礼物和数量</button>
+                    <button type="button" data-thanks-kind="gift" data-thanks-token="{金额}">金额与差额</button>
+                  </div>
                 </div>
                 <div id="danmakuThanksgiftEditor" class="danmaku-thanks-text" role="textbox" aria-labelledby="danmakuThanksgiftLabel" aria-multiline="false" contenteditable="false" spellcheck="false"></div>
                 <div class="danmaku-thanks-preview">
-                  <label class="hint" for="danmakuGiftThanksSample">示例预览（不会发送）</label>
+                  <label class="hint" for="danmakuGiftThanksSample">预览（不发送）</label>
                   <select id="danmakuGiftThanksSample" aria-label="礼物答谢预览示例"><option value="paid">普通礼物</option><option value="blind">盲盒礼物</option><option value="free">免费礼物</option></select>
                   <output id="danmakuThanksgiftPreview"></output>
                 </div>
               </div>
               <div class="danmaku-thanks-template">
-                <strong id="danmakuThanksguardLabel">大航海答谢</strong>
-                <div class="danmaku-thanks-insert" role="group" aria-label="插入大航海答谢参数">
-                  <span class="hint">插入：</span>
-                  <button type="button" data-thanks-kind="guard" data-thanks-token="{称呼}">观众称呼</button>
-                  <button type="button" data-thanks-kind="guard" data-thanks-token="{礼物}">礼物和数量</button>
-                  <button type="button" data-thanks-kind="guard" data-thanks-token="{金额}">金额与差额</button>
+                <div class="danmaku-thanks-reply-heading">
+                  <strong id="danmakuThanksguardLabel">大航海答谢</strong>
+                  <div class="danmaku-thanks-insert" role="group" aria-label="插入大航海答谢参数">
+                    <span class="hint">插入</span>
+                    <button type="button" data-thanks-kind="guard" data-thanks-token="{称呼}">观众称呼</button>
+                    <button type="button" data-thanks-kind="guard" data-thanks-token="{礼物}">礼物和数量</button>
+                    <button type="button" data-thanks-kind="guard" data-thanks-token="{金额}">金额与差额</button>
+                  </div>
                 </div>
                 <div id="danmakuThanksguardEditor" class="danmaku-thanks-text" role="textbox" aria-labelledby="danmakuThanksguardLabel" aria-multiline="false" contenteditable="false" spellcheck="false"></div>
-                <div class="danmaku-thanks-preview"><span class="hint">示例预览（不会发送）</span><output id="danmakuThanksguardPreview"></output></div>
+                <div class="danmaku-thanks-preview"><span class="hint">预览（不发送）</span><output id="danmakuThanksguardPreview"></output></div>
               </div>
+            </div>
+            <div class="danmaku-thanks-toolbar">
+              <span class="hint">每条最多 120 字 · 自动保存<lira-help label="答谢文案发送限制">填入实际内容后最多发 4 段，每段最多 40 个普通汉字。超出则整组不发。</lira-help></span>
+              <button id="danmakuGiftThanksReset" type="button" class="ghost">恢复默认文案</button>
             </div>
             <div class="danmaku-blessing-actions">
               <span id="danmakuGiftThanksSaveState" class="hint" role="status" aria-live="polite">正在读取云端文案…</span>
@@ -472,9 +487,9 @@
             </div>
             <div class="danmaku-blessings-body">
               <div class="danmaku-welcome-library-heading">
-                <label class="daily-library-search">搜索词库<input id="danmakuScheduledLibrarySearch" type="search" placeholder="查找文案" /></label>
+                <span class="danmaku-welcome-library-label"><strong>词库</strong><lira-help label="定时弹幕词库说明">最多 300 条，每条最多 120 字，自动保存。发送前请核对内置文案里的舰礼和点歌规则。</lira-help></span>
+                <label class="daily-library-search"><span class="sr-only">搜索词库</span><input id="danmakuScheduledLibrarySearch" type="search" placeholder="查找文案" /></label>
                 <span id="danmakuScheduledLibraryCount" class="hint">0 条</span>
-                <lira-help label="定时弹幕词库说明">内置了 199 条常用的求关注、加粉丝团、上舰引导和暖场文案（涉及舰礼、点歌规则的句子记得改成你房间的实际情况）。最多可存 300 条，每条最多 120 字，修改后自动保存。</lira-help>
               </div>
               <div id="danmakuScheduledLibraryList" class="danmaku-blessing-list"></div>
               <div class="daily-library-list-actions">
@@ -493,7 +508,6 @@
           <summary>
             <div>
               <h3>关键词回复</h3>
-              <p><span id="danmakuCustomReplyCount">0 条</span></p>
             </div>
             <svg class="danmaku-details-chevron" viewBox="0 0 20 20" fill="none" aria-hidden="true">
               <path
@@ -506,13 +520,18 @@
             </svg>
           </summary>
           <div class="danmaku-blessings-body">
+            <div class="danmaku-editor-summary">
+              <strong>关键词规则</strong>
+              <span class="hint"><span id="danmakuCustomReplyCount">未读取</span> · 上限 30 条</span>
+              <span class="hint">包含关键词时按顺序匹配，只回复第一条</span>
+            </div>
             <div id="danmakuCustomReplyList" class="danmaku-custom-reply-list" aria-live="polite"></div>
             <div class="danmaku-custom-reply-add-grid">
               <label
-                >关键词<input id="danmakuCustomKeywordInput" type="text" maxlength="30" placeholder="例如：怎么点歌"
+                >关键词（最多 30 字）<input id="danmakuCustomKeywordInput" type="text" maxlength="30" placeholder="例如：怎么点歌"
               /></label>
               <label
-                >回复内容<input
+                >回复内容（最多 120 字）<input
                   id="danmakuCustomReplyInput"
                   type="text"
                   maxlength="120"

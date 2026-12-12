@@ -1,8 +1,8 @@
 export function buildBlindboxStyleOptionContent(createEl, style, labelClass) {
   const label = createEl('span', labelClass, style.label);
   if (style.onlyFor) {
-    const qualifier = createEl('small', 'blindbox-style-qualifier', '（仅限');
-    qualifier.append(createEl('wbr'), createEl('span', '', `${style.onlyFor}）`));
+    const qualifier = createEl('small', 'blindbox-style-qualifier', '(仅限');
+    qualifier.append(createEl('wbr'), createEl('span', '', `${style.onlyFor})`));
     label.append(qualifier);
   }
   return [buildBlindboxStyleThumb(createEl, style.id), label];

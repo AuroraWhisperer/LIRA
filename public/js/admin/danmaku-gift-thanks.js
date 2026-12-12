@@ -80,6 +80,7 @@ export function initDanmakuGiftThanks({
   }
   function load(value) {
     libraryRoot.hidden = !advanced;
+    get('danmakuGiftThanksReset').textContent = advanced ? '恢复全部场景默认设置' : '恢复默认文案';
     get('danmakuGiftThanksLegacy').hidden = advanced;
     get('danmakuGiftThanksLegacyHelp').hidden = advanced;
     if (advanced) library.setValue(value);

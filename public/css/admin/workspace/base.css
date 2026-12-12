@@ -149,14 +149,13 @@
   display: none;
 }
 
-.sync-toggle-row {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  flex-wrap: wrap;
-  padding: 12px 0;
-  border-top: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
+.song-board-fields {
+  row-gap: var(--spacing-sm);
+}
+
+.song-board-fields > .switch-control {
+  grid-column: 1 / -1;
+  justify-self: start;
 }
 
 .theme-section {

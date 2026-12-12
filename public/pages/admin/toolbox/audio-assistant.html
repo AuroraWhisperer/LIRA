@@ -63,8 +63,8 @@
           <select id="audioAssistantOutput" data-audio-setting="outputId" aria-describedby="audioAssistantOutputHint"><option value="">自动跟随播放器原输出</option></select>
         </div>
         <div class="audio-assistant-device-actions">
-          <button type="button" class="secondary" data-audio-action="refresh">刷新设备</button>
-          <button type="button" class="secondary" data-audio-action="recover">恢复原声</button>
+          <button type="button" class="secondary" data-audio-action="refresh" data-click-motion="refresh">刷新设备</button>
+          <button type="button" class="secondary" data-audio-action="recover" data-click-motion="reset">恢复原声</button>
           <button type="button" class="secondary" data-audio-action="mixer">音量混合器</button>
         </div>
       </section>
@@ -72,7 +72,7 @@
         <div class="audio-assistant-section-heading">
           <h3 id="audioAssistantSoundTitle">声音调节</h3>
           <div class="audio-assistant-sound-actions">
-            <button type="button" class="secondary" data-audio-action="reset" title="只重置声音参数，保留所选声音来源、设备和处理开关状态">重置声音参数</button>
+            <button type="button" class="secondary" data-audio-action="reset" title="只重置声音参数，保留所选声音来源、设备和处理开关状态" data-click-motion="reset">重置声音参数</button>
             <label class="switch-control"><span data-audio-active-label>当前歌曲</span><input type="checkbox" data-audio-active aria-label="处理当前歌曲" aria-describedby="audioAssistantStatus" /><span class="switch-track"></span></label>
           </div>
         </div>

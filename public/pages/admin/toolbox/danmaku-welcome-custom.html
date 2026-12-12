@@ -1,13 +1,11 @@
 <section id="danmakuWelcomeCustom" class="danmaku-welcome-custom" aria-labelledby="danmakuWelcomeCustomTitle" hidden>
   <div class="danmaku-welcome-custom-heading">
     <strong id="danmakuWelcomeCustomTitle">按用户定制</strong>
-    <lira-help label="按用户定制说明">
-      为指定观众（按 B 站 UID 识别，改名也不影响）设置专属的首次欢迎词，优先级最高。最多可加 100 人，每条最多 80 字，可用 {username} 代入昵称（仍需满足欢迎门槛且不在黑名单中才会发送）。
-    </lira-help>
+    <lira-help label="按用户定制说明">每个 B 站 UID 限一条，最多 80 字，{username} 代表昵称。定制词优先用于首次欢迎，仍须符合欢迎规则和名单限制。</lira-help>
     <span id="danmakuWelcomeCustomCount" class="hint"></span>
   </div>
   <p id="danmakuWelcomeCustomCapability" class="hint" role="status" hidden>当前服务器暂不支持用户定制欢迎词，请联系管理员。</p>
-  <p id="danmakuWelcomeCustomEmpty" class="hint">添加一位观众，为他准备专门的进场欢迎词。</p>
+  <p id="danmakuWelcomeCustomEmpty" class="hint">暂无定制欢迎词</p>
   <div id="danmakuWelcomeCustomList" class="danmaku-welcome-custom-list"></div>
   <p id="danmakuWelcomeCustomError" class="danmaku-field-error" role="alert" tabindex="-1" hidden></p>
   <div id="danmakuWelcomeCustomPagination" class="danmaku-library-pagination" hidden>

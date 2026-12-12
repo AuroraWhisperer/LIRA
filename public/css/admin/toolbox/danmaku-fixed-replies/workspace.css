@@ -312,6 +312,8 @@
   margin-left: auto;
 }
 .danmaku-editor-dismiss {
+  display: grid;
+  place-items: center;
   flex: none;
   width: 34px;
   height: 34px;

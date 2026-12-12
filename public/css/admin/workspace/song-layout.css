@@ -113,6 +113,12 @@ body.player-dock-expanded .song-workspace {
     color 150ms ease;
 }
 
+.queues-row .queue-heading button.icon {
+  width: 32px;
+  min-width: 32px;
+  padding: 0;
+}
+
 .queue-action-icon {
   flex: 0 0 15px;
   width: 15px;
@@ -122,6 +128,12 @@ body.player-dock-expanded .song-workspace {
   stroke-width: 1.75;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+.queue-heading .queue-action-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
 }
 
 .queues-row .queue-actions button[data-copy] {

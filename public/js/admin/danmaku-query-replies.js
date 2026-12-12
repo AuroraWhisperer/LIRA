@@ -35,13 +35,13 @@ const QUERY_GROUPS = [
   {
     title: '指定时间',
     helpLabel: '指定时间写法说明',
-    help: '把“x”换成 1–12 的月份数字（如“3月礼物”或“03月礼物”，不带年份默认查今年）；年份写四位数字即可（如“2025年礼物”、“2025年3月盲盒”）。',
+    help: 'x 填 1–12，如「3月礼物」或「03月礼物」。年份写四位，省略时查今年。',
     rules: TIME_PERIODS.map(periodRule),
   },
   {
     title: '按名称查询',
     helpLabel: '按名称查询说明',
-    help: '把“礼物名称”替换成礼物或盲盒的完整名称，不能只填简称。“本月”也可以换成上面的其他时间，例如“今天”“今年”或“2026年3月”。',
+    help: '时间后填礼物或盲盒的全名。「本月」可换成其他查询时间。',
     rules: [{ label: '指令示例', gift: '本月 礼物名称', giftAliases: [], blindAliases: [], search: '完整名称 礼物名称 盲盒名称' }],
   },
 ];
@@ -120,5 +120,5 @@ export function initDanmakuQueryReplies({ documentRef = globalThis.document } = 
     section.append(...group.rules.map((rule) => createRow(documentRef, rule)));
     return section;
   });
-  list.replaceChildren(...groups);
+  list.replaceChildren(...groups, documentRef.getElementById('danmakuQuerySearchEmpty'));
 }
